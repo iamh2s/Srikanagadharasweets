@@ -1,0 +1,9 @@
+unit: legacy-razorpay-api
+bindings:
+  - type: route-declaration
+    name: "legacy test payment routes"
+    source_loc: "server/razorpayTest.ts:144"
+    target: "server/razorpayTest.ts:144"
+    must_appear_in_target: true
+    notes: "Preserve the externally observable trigger and framework-specific behavior"
+runtime_config: []

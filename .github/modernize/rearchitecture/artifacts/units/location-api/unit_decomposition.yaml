@@ -1,0 +1,7 @@
+unit: location-api
+commit: false
+candidate_splits:
+  - id: "server/locations.ts:36"
+    drivers: [concern_split]
+    rationale: "The external surface and its direct validation, state, or integration concerns may be separated if design chooses, without a committed target split."
+    source_slice: {file: "server/locations.ts", lines: [36, 36]}

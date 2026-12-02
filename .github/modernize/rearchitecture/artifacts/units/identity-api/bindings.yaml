@@ -1,0 +1,9 @@
+unit: identity-api
+bindings:
+  - type: route-declaration
+    name: "/api/v1/auth/*"
+    source_loc: "server/security/identity.ts:51"
+    target: "server/security/identity.ts:51"
+    must_appear_in_target: true
+    notes: "Preserve the externally observable trigger and framework-specific behavior"
+runtime_config: []

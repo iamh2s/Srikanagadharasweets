@@ -1,0 +1,9 @@
+unit: customer-commerce
+bindings:
+  - type: convention
+    name: "commerce and account route family"
+    source_loc: "src/pages/CustomerCommerce.tsx:328"
+    target: "src/pages/CustomerCommerce.tsx:328"
+    must_appear_in_target: true
+    notes: "Preserve the externally observable trigger and framework-specific behavior"
+runtime_config: []

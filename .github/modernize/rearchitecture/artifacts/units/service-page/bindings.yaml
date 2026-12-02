@@ -1,0 +1,9 @@
+unit: service-page
+bindings:
+  - type: convention
+    name: "/stores, /maintenance, /500"
+    source_loc: "src/pages/ServicePage.tsx:5"
+    target: "src/pages/ServicePage.tsx:5"
+    must_appear_in_target: true
+    notes: "Preserve the externally observable trigger and framework-specific behavior"
+runtime_config: []

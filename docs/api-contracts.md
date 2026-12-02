@@ -1,0 +1,122 @@
+# Catalog API and proposed commerce contracts
+
+## Health endpoints
+
+`GET /health/live` confirms the API process is serving requests. `GET /health/ready` returns 200 when the selected mode is ready and 503 when a dependency is unavailable. In foundation mode, readiness checks the migrated PostgreSQL schema and Redis. Both responses are uncached and expose no credentials or dependency errors.
+
+## Firebase identity
+
+In configured foundation mode, `POST /api/v1/auth/session` accepts `{idToken,intent}` where intent is `customer` or `admin`. `GET /api/v1/auth/me` returns the validated session role, expiry and CSRF token, or `data: null`. `GET /api/v1/auth/admin` requires the current Super Admin session. `POST /api/v1/auth/logout` ends the current session. `POST /api/v1/auth/session/revoke` revokes the current identity's application and Firebase refresh sessions. POST requests require the configured exact `Origin` and `X-SKS-Auth: 1`. Authenticated mutations also require the current `X-CSRF-Token`. Responses are uncached.
+
+## Persistent catalog and admin product edits
+
+The SQLite preview also accepts `POST /api/v1/inquiries` from contact and support forms. Send `{name,email,subject,message,location?}` with `X-Inquiry-Request: 1` and a UUID `Idempotency-Key`. Optional location contains `{country?,state?,city?,pincode?}`. Only the acknowledgement reference is public. The preview admin lists submitted records at `GET /api/v1/admin/inquiries` and saves `{status}` with authenticated `PATCH /api/v1/admin/inquiries/:id`. Status choices are New, In review and Resolved. This inbox is separate from enterprise foundation mode.
+
+Address suggestions use GET endpoints under `/api/v1/locations`. `countries` returns names and ISO country codes, `states?country=IN` returns state names and codes, `cities?country=IN&state=TN` returns locality names, and `postalcodes?country=IN&state=TN&city=Chennai` returns codes. Postal-code searches also accept `prefix` and return up to 100 distinct codes. Customers can type locations missing from the suggestions. Postal-code suggestions do not determine delivery eligibility. Geographic data is provided by [CountryStateCity](https://github.com/dr5hn/countries-states-cities-database) under ODbL 1.0.
+
+### PostgreSQL order and stock pilot
+
+With foundation mode and Firebase identity configured, customers can call `GET /api/v1/orders?cursor=…` and `GET /api/v1/orders/:id`. History is scoped to the verified Firebase account that owns each order. The local Firebase workspace includes captured legacy SQLite orders when the saved snapshot has the same verified account ID. Orders without a saved owner are excluded. `POST /api/v1/orders` remains limited to the loopback PostgreSQL checkout pilot with `ORDER_TEST_DATA=1` and requires same-origin and CSRF headers and a UUID `Idempotency-Key`.
+
+POST accepts `{address:{recipient,contact,email?,street,city,state,country?,pincode,giftMessage?},date,slotId,items:[{sku,quantity}]}`. If provided, the country must be India. The server checks the date and slot against synthetic delivery rules, uses PostgreSQL catalog prices, and requires an explicit inventory row for every SKU and date. The fixture uses the selected delivery date as the dispatch date. An accepted order has a 15-minute hold and a 30-minute unpaid expiry. Responses show `AWAITING_PAYMENT`, `HOLD_EXPIRED`, or `EXPIRED`. Replaying the same key and input returns the original order. Reusing the key with different input fails. The existing Razorpay preview remains separate from these orders.
+
+### PostgreSQL Razorpay pilot
+
+The order pilot can run with `PAYMENT_TEST_DATA=1` and server-only Razorpay test credentials. `POST /api/v1/payments/attempts` accepts `{orderId}`; the server creates at most one provider order from the saved total. The order ID is the idempotency boundary for attempts. `POST /api/v1/payments/verify` also accepts the three Razorpay callback fields. `GET /api/v1/payments/attempts/:id/status` uses the internal order ID. These routes require the order owner's session, with CSRF required for writes.
+
+The signature is verified before fetching and matching the provider capture. A signed raw `payment.captured` webhook can reach `POST /api/v1/webhooks/razorpay` through an approved test endpoint. The webhook records its event ID and body digest in the same transaction as the capture. A valid capture before hold expiry marks the order paid and consumes stock together. Late captures and amount or currency mismatches enter payment review. Provider-order creation with an unknown result remains unconfirmed for reconciliation. The pilot does not retry it automatically.
+
+With `VITE_POSTGRES_CHECKOUT=1`, the storefront uses the authenticated order and payment endpoints and shows the saved order in customer history. Build that frontend with Firebase public web settings and point its same-origin API proxy at the foundation server. Enable the order and payment pilot flags first. The standard build keeps the original preview flow.
+
+Super Admin `GET /api/v1/admin/payment-review` lists the latest 100 unresolved payment attempts and anomalies, including the scheduled check count. `POST /api/v1/admin/payment-review/:id/reconcile` checks Razorpay for capture on a known provider order and applies the same guarded transaction. Missing provider order IDs and multiple captures require manual investigation.
+
+The separate local worker can be started with `node --env-file=.env.foundation --run start:payment-reconciler` after building the API and deploying migrations. It checks pending orders first after 10 minutes, then at 15-minute intervals for up to 24 hours. Each sweep claims at most 10 attempts with known Razorpay IDs. A transient provider failure leaves the next check scheduled. Older and unbound attempts remain in admin review. Refunds are a separate workflow.
+
+Foundation mode can serve the public catalog from PostgreSQL when `CATALOG_SOURCE=postgres` is set. The existing category, listing and detail routes retain their public envelopes. Products must be published with all three supported variants to appear in that storefront. The local SQLite preview keeps its separate admin write path.
+
+Run the API on Node.js 22.13 or newer for built-in SQLite support. The API seeds missing products from the storefront catalog on startup and preserves existing edits. The default database is `server/data/catalog.sqlite`. Set server-only `CATALOG_DB_PATH` to a file on persistent storage for an environment where the working directory is ephemeral. Back up that file using a consistent database snapshot.
+
+`PATCH /api/v1/admin/products/:id` updates an existing product. Send the admin session cookie, `X-Admin-Request: 1`, and a JSON body with `name`, `category` and `pricePaise`. The price object must include integer paise for each of `250g`, `500g` and `1kg`. Optional `description` changes the product description. Send either `image` for a product asset path or HTTPS URL, or `imageData` for a base64 JPEG, PNG or WebP up to 2 MiB. Uploads are decoded, resized and stored as WebP in the catalog database. The resulting content-addressed image URL is served by the catalog API. The edit keeps the product ID, URL slug and SKUs and records the actor, timestamp and before/after values.
+
+The admin Products page loads and writes through the same catalog API used by the storefront. The local storefront refreshes on load, window focus and a save from another tab, and updates saved bag display prices by product ID. To enable this in another environment, build the frontend with `VITE_CATALOG_API_ENABLED=1` and route same-origin `/api/v1` requests to the persistent API, including uploaded image URLs. The frontend starts with bundled data and retains the last usable catalog if the API is unavailable. Prerendered metadata is generated from the bundled catalog at build time.
+
+Authenticated product management uses `POST /api/v1/admin/products` to add products, `PATCH /api/v1/admin/products/:id` to edit, and `DELETE /api/v1/admin/products/:id` to archive. Create requires a description and image. Set `bestSeller` to control placement on the homepage. Archiving removes the product from public reads while retaining its ID, URL allocation and history.
+
+### Media and checkout flow
+
+Storefront images and videos bundled in `public/brand`, `public/products` and `public/Video` can be served by the storefront host or a separate HTTPS CDN. Upload those directories to the CDN under their current case-sensitive paths, then set `VITE_MEDIA_ORIGIN` when building the storefront. Put the catalog API on persistent storage. Admin-uploaded WebP images are served by the API with immutable cache headers and can be cached by its production reverse proxy. Existing HTTPS product image URLs work directly. A dedicated CDN origin has yet to be provisioned.
+
+Checkout validates delivery and prices before creating an attempt. A verified capture takes the customer to `/payment/status?reference=…`. The status page rechecks ownership and capture with the server. Admin `GET /api/v1/admin/orders` lists the latest 100 verified test purchases and their saved line snapshots. Earlier verified payments can appear without line details. Pending attempts are excluded.
+
+In the SQLite preview, authenticated `DELETE /api/v1/admin/orders/:id` and `DELETE /api/v1/admin/inquiries/:id` archive one record. Collection DELETE on the same paths without an ID archives every eligible record, including entries beyond the first 100 and enquiries hidden by a status filter. Sends require `X-Admin-Request: 1`; collection DELETE also requires `X-Admin-Confirm: archive-all`. Both return `{data:{archived:number}}`. Archive entries record the admin and timestamp. Original payment and enquiry records are retained, and customer payment status remains accessible to the authorized customer.
+
+### Preview admin reports
+
+- `GET /api/v1/admin/analytics?days=30&rank=units` returns gross verified Razorpay test payment amounts in integer paise, order counts, average order value, recorded delivery charges, daily totals, top products, top delivery cities and enquiry topics. Accepted periods are 7, 30, 90 and 365 days. Use `rank=revenue` to rank products by item revenue. Totals include archived orders, use the order creation date in IST and exclude pending or review payments. Item and delivery breakdowns depend on saved snapshots.
+- `GET /api/v1/admin/audit?days=30&action=Product+edited&offset=0` returns up to 50 events with a next offset. Audit history covers product changes, order and enquiry archives, and newly recorded product creations, status changes, and successful sign-ins and sign-outs. These endpoints require the preview admin session and send `Cache-Control: no-store`.
+
+The migration keeps the original browser storage keys and writes restored and newly selected items to v2 keys. Legacy IDs 5–8 were assigned to different products in successive releases. Shoppers with those entries see a notice to reselect them. Unambiguous items are restored.
+
+## Implemented catalog milestone
+
+Run `npm run dev:api` and `npm run dev` in separate terminals. The API defaults to 127.0.0.1:3001. The Vite development server forwards /api requests to that port. The storefront and API read the same catalog module. The existing storefront renders locally, so browsing and saved bags continue to work without the API process.
+
+| GET path | Behavior |
+| --- | --- |
+| /api/v1/categories | Returns five navigation categories as `{data:[{name,slug,image,route}]}`. Gift Boxes is a collection without individual catalog products. |
+| /api/v1/products | Returns `{data:[...],nextCursor:null}` or a cursor for the next page. Optional q matches name, description or category (up to 100 characters). category accepts a category slug. limit defaults to 20 and accepts 1–50. cursor is the exclusive numeric product ID from the previous page. |
+| /api/v1/products/mysore-pak | Returns one product in the data envelope, including numeric ID, slug, name, category, categorySlug, description, image, currency and variants. Each variant carries sku, weight and pricePaise. The existing 250g Mysore Pak variant is KS-1-250g at 18000 paise. |
+
+The weight-based identifiers use the original product ID and weight; prices can change independently. A stale or unknown product slug returns 404. Unsupported or malformed query fields return 400. Rate-limited requests return 429. Errors include a requestId and the same identifier is available in the X-Request-Id header. The catalog carries the store's existing indicative prices. Availability and approved product disclosures require business data.
+
+## Customer reference notifications in the SQLite preview
+
+An accepted enquiry can include `phone` in international format, for example `+919000000000`. The enquiry form collects email and phone. A new enquiry queues its ticket reference, and a verified Razorpay capture queues its order reference. The database commits the queue entry with the event. The queue tracks email and SMS independently and retries temporary failures. Previously saved records are not backfilled.
+
+In the private `.env.admin-local` file, set `REFERENCE_NOTIFICATIONS=1` and configure `GMAIL_SMTP_USER` and `GMAIL_APP_PASSWORD` for email. For SMS, configure `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, and `TWILIO_MESSAGING_SERVICE_SID`. Restart the backend after editing the file. The worker polls while the preview API is running. Gmail supports App Passwords for eligible accounts with two-step verification. The SMS service needs a sender capable of sending to the customer's destination. [Nodemailer Gmail setup](https://nodemailer.com/guides/using-gmail) and [Twilio Messaging Services](https://www.twilio.com/docs/messaging/api/message-resource).
+
+## Local Firebase admin sign-in
+
+Start the local storefront and API with `npm run firebase:local`. Open `/account` and choose the configured Super Admin Google account to enter the dashboard. See [the local development guide](../read.md) for environment settings and shutdown instructions.
+
+The frontend exchanges the Firebase ID token at `POST /api/v1/auth/session`. The API returns an HttpOnly session cookie and a CSRF token. Protected admin operations verify the active Super Admin session. Mutations also require the configured origin, `X-SKS-Auth: 1`, and the session?s `X-CSRF-Token`. Use `GET /api/v1/auth/me` to restore the session and `POST /api/v1/auth/logout` to sign out.
+
+## Remaining contracts for review
+
+### Local commerce preview
+
+To enable synthetic delivery and stock, set `COMMERCE_TEST_DATA=1` with `NODE_ENV=development` and `HOST=127.0.0.1`. The mode accepts any six-digit PIN code beginning with 1–9. PIN code `600001` retains the local test fee of ₹50 and one-day lead time. Other PIN codes use the regional test fee of ₹90 and two-day lead time. The mode uses a 15:00 IST cutoff, Sunday closure and 12 units per SKU. These rules are synthetic and do not establish real delivery coverage.
+
+- `GET /api/v1/pincodes/:pincode` returns serviceability, fixture charge, lead time and earliest eligible date.
+- `GET /api/v1/delivery/slots?pincode=600001&date=YYYY-MM-DD` returns test slots within the 30-day preview horizon.
+- `POST /api/v1/checkout/preview` accepts `{pincode,date,slotId,items:[{sku,quantity}]}`. It validates delivery and fixture stock and calculates item and delivery totals in integer paise using the current catalog. It returns an estimate without creating a checkout reference, reserving inventory, or contacting a payment provider.
+- `GET /api/v1/cart`, `POST /api/v1/cart/items`, and `PATCH /api/v1/cart/items/:lineId` / `DELETE /api/v1/cart/items/:lineId` manage the loopback guest cart. Writes require `X-Cart-Request: 1`. Add takes `{sku,quantity}` and adds to any existing quantity. Patch takes `{quantity}` and sets the quantity. The returned line ID is its SKU. The guest token is an HttpOnly cookie. Cart writes refresh its 30-day lifetime.
+
+The owner approved online-only checkout, mobile OTP and local test delivery data, a 15-minute stock hold and a 30-minute unpaid order expiry. The expiry and hold rules apply when persistent checkout and order state are implemented.
+
+#### Razorpay test payments
+
+In the local commerce environment, set `RAZORPAY_KEY_ID` to a Razorpay test-mode key and set `RAZORPAY_KEY_SECRET` in the same ignored server environment file. Set `RAZORPAY_WEBHOOK_SECRET` separately for signed webhook testing. Restart the API after changing credentials.
+
+Checkout validates the pincode before review, then lists the earliest date's available fixture slots. It recalculates the item and delivery totals on slot selection. Test payment routes are opt-in loopback routes. The API creates a Razorpay order from the server's calculated amount and keeps an attempt for 30 minutes. It binds the callback to the stored provider order and checks for captured status, matching amount and INR before reporting capture. Signed `payment.captured` events can update the same record. A late capture or amount/currency mismatch remains in review. No stock, dispatch or real order is created from a test payment.
+
+The local Razorpay checkout requires an active Firebase customer session, the configured origin, `X-SKS-Auth: 1` and the session CSRF token to create a payment. Guest catalog and quote requests remain available. `GET /api/v1/auth/checkout-profile` returns the signed-in customer's available contact and delivery fields and CSRF token. `PUT` on the same endpoint validates and saves those fields when the customer chooses to remember them. The signed-in account owns the profile across devices.
+
+`POST /api/v1/payments/attempts` accepts the checkout preview input plus an optional `customer` object with `recipient`, `contact`, `street`, `city`, `state`, and optional `country`, `email`, and `giftMessage`. The preview checkout sends this object. Customer details are saved with the order snapshot and returned only by the authenticated admin order list after payment capture. Older orders can have no customer snapshot. The endpoint requires an unpredictable UUID v4 in `Idempotency-Key`. The browser uses the same header to read `GET /api/v1/payments/attempts/:reference/status` and to submit the provider response to `POST /api/v1/payments/verify`. If the provider create request has an unknown outcome, the attempt keeps its original reference and subsequent identical requests avoid creating a second provider order. `POST /api/v1/webhooks/razorpay` accepts signed raw JSON. The loopback server needs an approved public HTTPS test endpoint for direct Razorpay delivery.
+
+The table below records the wider BRD proposal. The three catalog reads above are implemented. Other endpoints in the table are awaiting the backend BRD and scope approval. Paths are relative to /api/v1.
+
+| Operation | Request and result | Access / constraints |
+| --- | --- | --- |
+| GET /categories, GET /products, GET /products/:slug | Categories; bounded cursor page with q and category; product with variants, integer INR paise, availability and approved disclosures | Public, published items only. Invalid query 400, absent product 404. |
+| POST /auth/challenges, POST /auth/verify, GET /session, DELETE /session | Proposed OTP flow takes a normalized identifier, then a challenge ID and code. Return minimal session identity or revoke it. | Owner to confirm guest and login methods. Expiry, attempt limits, generic challenge response and rotated HttpOnly session cookie. |
+| GET /cart, PUT /cart/items/:sku, DELETE /cart/items/:sku | Read bag, set absolute quantity, remove line. Return canonical items and estimated subtotal. | Current session only. Check bounds, stock and SKU. Merge guest and account carts under a confirmed policy. |
+| POST /checkout/quote | Cart revision, delivery pincode, chosen slot and optional coupon. Return quote ID, expiry, item snapshots, shipping, discount, total and currency. | Server validates serviceability, cutoffs, price and stock. No client-supplied totals. |
+| POST /orders, GET /orders, GET /orders/:id | Create from quote ID and delivery details with Idempotency-Key. Return pending order ID and state. Reads are paginated or by ID. | Verified account or approved verified guest. Server derives owner, rechecks quote and availability and atomically applies stock policy. Same key + same request returns original result. Different request or stale quote returns 409. |
+| POST /orders/:id/payment-attempts, POST /payments/verify | Proposed test provider order and public checkout parameters. Verify returned payment ID, order ID and signature. Return backend-confirmed status, including pending. | Owner-bound order only. Server controls amount and currency and checks provider binding, verification and payment state. |
+| POST /payments/webhooks/razorpay | Raw provider event with authenticated signature. Process once, acknowledge durably, reconcile out-of-order delivery. | Server-only secret, no browser session. Persist event and guarded order transition before acknowledging success. |
+| POST /admin/products and writes to /admin/categories | Proposed creation and category management. | Server-enforced admin role and audit trail. Existing product edits use the PATCH endpoint above. |
+
+Success envelope proposed as `{"data":...}`; list responses may include `nextCursor`. Error example: `{"error":{"code":"QUOTE_EXPIRED","message":"Refresh your order total."},"requestId":"..."}`. Use 201 for creation, 204 for empty success, 400 for malformed input, 401 for missing identity, 403 for denied operations, 404 for unavailable resources, 409 for state conflicts and 429 for rate limits. Do not reveal private object existence to unrelated customers.
+
+Contract tests must cover exact request/response shapes, pagination limits, stale carts, retries, cross-customer access and server pricing. Address book, verified guest tracking, pre-orders, reviews/moderation, gifts, bulk enquiries and content APIs require owner-confirmed workflows and the backend BRD before contracts are frozen.

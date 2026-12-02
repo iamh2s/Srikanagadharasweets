@@ -1,0 +1,115 @@
+import { json, Router, type ErrorRequestHandler, type Response } from 'express'
+import { rateLimit, type Store } from 'express-rate-limit'
+import type { turnstile } from './security/turnstile.js'
+import type { DatabaseSync } from 'node:sqlite'
+import { z } from 'zod'
+import { locationInput } from './locations.js'
+import { referenceNotifications } from './referenceNotifications.js'
+
+const input = z.strictObject({
+  name: z.string().trim().min(1).max(100),
+  email: z.string().trim().max(254).pipe(z.email()),
+  phone: z.string().trim().regex(/^\+[1-9]\d{7,14}$/).optional(),
+  subject: z.string().trim().min(1).max(100),
+  message: z.string().trim().min(1).max(1500),
+  location: locationInput.optional(),
+})
+export const inquiryStatus = z.enum(['New', 'In review', 'Resolved'])
+
+export function inquiryStore(db: DatabaseSync) {
+  referenceNotifications(db)
+  db.exec(`CREATE TABLE IF NOT EXISTS customer_inquiries (
+    id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL, email TEXT NOT NULL, subject TEXT NOT NULL,
+    message TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'New' CHECK (status IN ('New', 'In review', 'Resolved')),
+    createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL, location TEXT, phone TEXT
+  ) STRICT`)
+  db.exec(`CREATE TABLE IF NOT EXISTS admin_inquiry_archives (
+    id TEXT PRIMARY KEY REFERENCES customer_inquiries(id), archivedAt TEXT NOT NULL, actor TEXT NOT NULL
+  ) STRICT`)
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    const columns = db.prepare('PRAGMA table_info(customer_inquiries)').all()
+    if (!columns.some(column => column.name === 'location')) {
+      db.exec('ALTER TABLE customer_inquiries ADD COLUMN location TEXT')
+    }
+    if (!columns.some(column => column.name === 'phone')) db.exec('ALTER TABLE customer_inquiries ADD COLUMN phone TEXT')
+    db.exec(`CREATE TRIGGER IF NOT EXISTS enqueue_inquiry_reference AFTER INSERT ON customer_inquiries
+      BEGIN
+        INSERT OR IGNORE INTO reference_notifications(kind, reference, channel, recipient)
+          VALUES ('ticket', NEW.id, 'email', NEW.email);
+        INSERT OR IGNORE INTO reference_notifications(kind, reference, channel, recipient)
+          SELECT 'ticket', NEW.id, 'sms', NEW.phone WHERE NEW.phone IS NOT NULL;
+      END`)
+    db.exec('COMMIT')
+  } catch (error) {
+    db.exec('ROLLBACK')
+    throw error
+  }
+  const insert = db.prepare('INSERT INTO customer_inquiries (id, name, email, subject, message, createdAt, updatedAt, location, phone) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING')
+  const get = db.prepare('SELECT * FROM customer_inquiries WHERE id = ?')
+  const active = 'id NOT IN (SELECT id FROM admin_inquiry_archives)'
+  const list = db.prepare(`SELECT * FROM customer_inquiries WHERE ${active} ORDER BY createdAt DESC, id DESC LIMIT 100`)
+  const update = db.prepare(`UPDATE customer_inquiries SET status = ?, updatedAt = ? WHERE id = ? AND ${active} RETURNING *`)
+  const activeStatus = db.prepare(`SELECT status FROM customer_inquiries WHERE id = ? AND ${active}`)
+  const archive = db.prepare(`INSERT OR IGNORE INTO admin_inquiry_archives
+    SELECT id, ?, ? FROM customer_inquiries WHERE (? IS NULL OR id = ?)`)
+  const demand = db.prepare(`SELECT subject AS label, COUNT(*) AS count FROM customer_inquiries
+    WHERE createdAt >= ? GROUP BY lower(subject) ORDER BY count DESC, label LIMIT 10`)
+  const read = (row: ReturnType<typeof get.get>) => row && ({
+    ...row, location: typeof row.location === 'string' ? JSON.parse(row.location) : null,
+  })
+  return {
+    create(id: string, fields: z.infer<typeof input>) {
+      const instant = new Date().toISOString()
+      const location = fields.location && Object.keys(fields.location).length ? JSON.stringify(fields.location) : null
+      const phone = fields.phone ?? null
+      const created = insert.run(id, fields.name, fields.email, fields.subject, fields.message, instant, instant, location, phone).changes === 1
+      if (created) return 'created'
+      const previous = get.get(id)
+      return previous && Object.entries({ ...fields, location, phone }).every(([key, value]) => previous[key] === value) ? 'repeat' : 'conflict'
+    },
+    list: () => list.all().map(read),
+    status: (id: string) => activeStatus.get(id)?.status,
+    demand: (start: string) => demand.all(start),
+    archive: (id: string | null, actor: string) => Number(archive.run(new Date().toISOString(), actor, id, id).changes),
+    update: (id: string, status: z.infer<typeof inquiryStatus>) => read(update.get(status, new Date().toISOString(), id)),
+  }
+}
+
+export function inquiryRoutes(store: ReturnType<typeof inquiryStore>, fail: (res: Response, status: number, code: string, message: string) => void,
+  captcha?: ReturnType<typeof turnstile>, rateStore?: Store) {
+  const router = Router()
+  router.get('/captcha', (_req, res) => res.set('Cache-Control', 'no-store').json({ data: { siteKey: captcha?.siteKey ?? null } }))
+  router.post('/', (req, res, next) => {
+    res.set('Cache-Control', 'no-store')
+    const origin = req.get('Origin')
+    if (req.get('X-Inquiry-Request') !== '1' || req.get('Sec-Fetch-Site') === 'cross-site' ||
+      (origin && origin !== `${req.protocol}://${req.get('host')}`)) {
+      return fail(res, 403, 'ORIGIN_DENIED', 'Request unavailable.')
+    }
+    next()
+  }, rateLimit({ windowMs: 15 * 60_000, limit: 10, store: rateStore, standardHeaders: 'draft-8', legacyHeaders: false,
+    handler: (_req, res) => fail(res, 429, 'RATE_LIMITED', 'Please wait before sending another enquiry.'),
+  }), json({ limit: '8kb', inflate: false }), async (req, res) => {
+    const fields = input.safeParse(req.body)
+    const id = z.uuid().safeParse(req.get('Idempotency-Key'))
+    if (!fields.success || !id.success) return fail(res, 400, 'INVALID_INPUT', 'Provide your name, email, topic and message.')
+    if (captcha) {
+      const token = z.string().min(1).max(2048).safeParse(req.get('X-Captcha-Token'))
+      if (!token.success) return fail(res, 403, 'CAPTCHA_REQUIRED', 'Please complete the security check.')
+      let valid: boolean
+      try { valid = await captcha.verify(token.data, 'inquiry') }
+      catch { return fail(res, 503, 'CAPTCHA_UNAVAILABLE', 'The security check is unavailable. Please try again.') }
+      if (!valid) return fail(res, 403, 'CAPTCHA_REQUIRED', 'Please complete a new security check.')
+    }
+    const result = store.create(id.data, fields.data)
+    if (result === 'conflict') return fail(res, 409, 'INQUIRY_CHANGED', 'The enquiry changed. Please try again.')
+    res.status(result === 'created' ? 201 : 200).json({ data: { reference: id.data } })
+  })
+  const bodyError: ErrorRequestHandler = (error, _req, res, next) => {
+    if ([400, 413, 415].includes(error.status)) fail(res, error.status, 'INVALID_INPUT', 'Invalid enquiry details.')
+    else next(error)
+  }
+  router.use(bodyError)
+  return router
+}

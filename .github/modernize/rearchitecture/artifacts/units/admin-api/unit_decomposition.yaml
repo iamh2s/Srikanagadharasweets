@@ -1,0 +1,7 @@
+unit: admin-api
+commit: false
+candidate_splits:
+  - id: "server/adminSession.ts:129"
+    drivers: [concern_split]
+    rationale: "The external surface and its direct validation, state, or integration concerns may be separated if design chooses, without a committed target split."
+    source_slice: {file: "server/adminSession.ts", lines: [129, 129]}

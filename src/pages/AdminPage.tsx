@@ -1,0 +1,656 @@
+import { adminPath } from '../data/adminRoute'
+import { lazy, Suspense, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { Link, useLocation } from 'react-router-dom'
+import { ArrowRight, Boxes, ChartNoAxesColumnIncreasing, ClipboardList, History, LayoutDashboard, Mail, Package, Percent, Pencil, Search, X } from 'lucide-react'
+import { categories, formatPrice } from '../data/storefront'
+import { catalogProduct, fetchCatalog, notifyCatalogChanged } from '../data/catalogClient'
+import { fetchAdminSpecialOffers, formatOfferPrice, type SpecialOffer } from '../data/specialOfferClient'
+import type { Product as CatalogProduct } from './ModulePages'
+import { firebaseSignInEnabled } from '../data/firebaseConfig'
+import './AdminPage.css'
+import { AdminAnalytics, AdminAudit } from './AdminReporting'
+import GlassyDashboard, { GlassySurface } from '../components/ui/glassy-dashboard'
+
+const navigation = [
+  { name: 'Overview', path: adminPath, icon: LayoutDashboard },
+  { name: 'Analytics', path: adminPath + '/analytics', icon: ChartNoAxesColumnIncreasing },
+  { name: 'Audit log', path: adminPath + '/audit', icon: History },
+  { name: 'Products', path: adminPath + '/products', icon: Package },
+  { name: 'Offers', path: adminPath + '/offers', icon: Percent },
+  { name: 'Categories', path: adminPath + '/categories', icon: Boxes },
+  { name: 'Orders', path: adminPath + '/orders', icon: ClipboardList },
+  { name: 'Inquiries', path: adminPath + '/inquiries', icon: Mail },
+]
+const weights = ['250g', '500g', '1kg'] as const
+const inquiryStages = ['New', 'In review', 'Resolved'] as const
+type StoreOrder = {
+  reference: string; amountPaise: number; createdAt: string
+  providerOrderId?: string | null; providerPaymentId?: string | null
+  quote: {
+    pincode: string
+    slot: { startsAt: string; endsAt: string }
+    subtotalPaise: number
+    deliveryPaise: number
+    lines: { sku: string; name: string; weight: string; quantity: number; totalPaise: number }[]
+    customer?: { recipient: string; email?: string; contact: string; street: string; country?: string; state: string; city: string; giftMessage?: string }
+  } | null
+}
+type Inquiry = {
+  id: string; name: string; email: string; subject: string; message: string; status: string; createdAt: string
+  phone?: string | null
+  location?: { country?: string; state?: string; city?: string; pincode?: string } | null
+}
+
+function imageFileData(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result))
+    reader.onerror = () => reject(new Error('Could not read the image file.'))
+    reader.readAsDataURL(file)
+  })
+}
+
+function offerFileData(file: File): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => resolve(String(reader.result))
+    reader.onerror = () => reject(new Error('Could not read the selected media file.'))
+    reader.readAsDataURL(file)
+  })
+}
+
+function EditDialog({ title, children, close, className = '' }: { title: string; children: ReactNode; close: () => void; className?: string }) {
+  const ref = useRef<HTMLDialogElement>(null)
+  useEffect(() => {
+    const dialog = ref.current
+    dialog?.showModal()
+    return () => dialog?.close()
+  }, [])
+  return <dialog className={`ks-admin-dialog ${className}`.trim()} ref={ref} aria-labelledby="admin-edit-title" onCancel={(e) => { e.preventDefault(); close() }}>
+    <header><h2 id="admin-edit-title">{title}</h2><button className="ks-admin-icon-btn" onClick={close} aria-label="Close editor"><X size={19} /></button></header>
+    {children}
+  </dialog>
+}
+
+function adminMutationHeaders(csrfToken: string) {
+  return { 'X-SKS-Auth': '1', 'X-CSRF-Token': csrfToken }
+}
+
+function mediaUploadLabel(image: File | null, video: File | null) {
+  if (image && video) return 'Image and video'
+  if (image) return 'Image'
+  if (video) return 'Video'
+  return ''
+}
+
+function useMediaPreview() {
+  const [file, setFile] = useState<File | null>(null)
+  const [url, setUrl] = useState<string>()
+
+  useEffect(() => {
+    const preview = file ? URL.createObjectURL(file) : undefined
+    setUrl(preview)
+    return () => { if (preview) URL.revokeObjectURL(preview) }
+  }, [file])
+
+  return { url, select: setFile }
+}
+
+function ProductEditor({ product, names, save, close, remove, csrfToken }: {
+  csrfToken: string
+  product: CatalogProduct | null
+  names: Record<string, string>
+  save: (product: CatalogProduct, media: string) => void
+  close: () => void
+  remove: (id: number) => void
+}) {
+  const [saving, setSaving] = useState(false)
+  const [uploading, setUploading] = useState('')
+  const [bestSeller, setBestSeller] = useState(product?.bestSeller ?? false)
+  const [error, setError] = useState('')
+  const imagePreview = useMediaPreview()
+  const videoPreview = useMediaPreview()
+  const imageSrc = imagePreview.url ?? product?.image
+  const videoSrc = (bestSeller ? videoPreview.url : undefined) ?? product?.videoUrl
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    const name = String(form.get('name')).trim()
+    if (!name) return
+    if (saving) return
+    const pricePaise = Object.fromEntries(weights.map(weight => [weight, Math.round(Number(form.get(weight)) * 100)]))
+    setSaving(true)
+    setError('')
+
+    try {
+      const upload = form.get('imageFile')
+      const file = upload instanceof File && upload.size > 0 ? upload : null
+      const video = form.get('videoFile')
+      const videoFile = video instanceof File && video.size > 0 ? video : null
+      if (file && (file.size > 2 * 1024 * 1024 || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type))) {
+        throw new Error('Choose a JPEG, PNG or WebP file up to 2 MB.')
+      }
+      if (videoFile && (videoFile.size > 16 * 1024 * 1024 || !['video/mp4', 'video/webm'].includes(videoFile.type))) {
+        throw new Error('Choose an MP4 or WebM bestseller video up to 16 MB.')
+      }
+      if (videoFile && !bestSeller) throw new Error('Mark this product as a bestseller before uploading its video.')
+      if (videoFile && form.get('removeVideo') === 'on') throw new Error('Choose a new video or remove the current one, not both.')
+      const media = mediaUploadLabel(file, videoFile)
+      setUploading(media)
+      const image = file ? { imageData: await imageFileData(file) } : { image: String(form.get('image')).trim() }
+      const videoData = videoFile
+        ? { videoData: await offerFileData(videoFile) }
+        : form.get('removeVideo') === 'on' ? { videoData: null } : {}
+      const response = await fetch(product ? `/api/v1/admin/products/${product.id}` : '/api/v1/admin/products', {
+        method: product ? 'PATCH' : 'POST',
+        headers: { 'Content-Type': 'application/json', ...adminMutationHeaders(csrfToken) },
+        body: JSON.stringify({ name, category: form.get('category'), description: form.get('description'), pricePaise,
+          bestSeller, inStock: form.get('stockStatus') === 'in', ...image, ...videoData }),
+      })
+      const body = await response.json().catch(() => null)
+      if (!response.ok || !body?.data) throw new Error(body?.error?.message ?? 'Product could not be saved.')
+      save(catalogProduct(body.data), media)
+      notifyCatalogChanged()
+    } catch (error) {
+      setError(error instanceof Error ? error.message : 'Product could not be saved.')
+    } finally {
+      setUploading('')
+      setSaving(false)
+    }
+  }
+  async function archive() {
+    if (!product || saving || !window.confirm(`Remove ${product.name} from the storefront?`)) return
+    setSaving(true)
+
+    try {
+      const response = await fetch(`/api/v1/admin/products/${product.id}`, { method: 'DELETE', headers: { ...adminMutationHeaders(csrfToken) } })
+      if (!response.ok) throw new Error('Product could not be removed.')
+      remove(product.id)
+      notifyCatalogChanged()
+    } catch (err) {
+      console.error(err instanceof Error ? err.message : 'Product could not be removed.')
+    } finally { setSaving(false) }
+  }
+  return <EditDialog title={product ? 'Edit product' : 'Add product'} close={() => { if (!saving) close() }}>
+    <form onSubmit={submit}>
+      <label>Product name<input name="name" required pattern=".*\S.*" maxLength={80} defaultValue={product?.name} /></label>
+      <label>Category<select name="category" defaultValue={product?.category}>{categories.filter(c => c.route !== 'gift-boxes').map((c) => <option key={c.name} value={c.name}>{names[c.name]}</option>)}</select></label>
+      <label>Description<textarea name="description" required rows={4} maxLength={1200} defaultValue={product?.description} /></label>
+      <label>Stock status<select name="stockStatus" defaultValue={product?.inStock === false ? 'out' : 'in'}>
+        <option value="in">In stock</option><option value="out">Out of stock</option>
+      </select></label>
+      <label>Image URL or asset path<input name="image" maxLength={1024} defaultValue={product?.image} /></label>
+      <label>Upload an image<input name="imageFile" type="file" accept="image/jpeg,image/png,image/webp" disabled={saving}
+        onChange={event => imagePreview.select(event.currentTarget.files?.[0] ?? null)} /></label>
+      {imageSrc && <img className="ks-admin-product-photo" src={imageSrc} alt={imagePreview.url ? 'Selected product image preview' : 'Current product image'} />}
+      <fieldset><legend>Price by weight in rupees</legend><div className="ks-admin-prices">{weights.map((w) => <label key={w}>{w}<input name={w} type="number" required min="1" max="999999" step="0.01" defaultValue={product?.prices[w]} /></label>)}</div></fieldset>
+      <label className="ks-admin-checkbox"><input name="bestSeller" type="checkbox" checked={bestSeller} onChange={event => {
+        setBestSeller(event.target.checked)
+        if (!event.target.checked) videoPreview.select(null)
+      }} /> Show in bestsellers</label>
+      <fieldset disabled={saving}>
+        <legend>Bestseller video</legend>
+        {bestSeller && <label>Upload a video<input name="videoFile" type="file" accept="video/mp4,video/webm"
+          onChange={event => videoPreview.select(event.currentTarget.files?.[0] ?? null)} /></label>}
+        {videoSrc && <video key={videoSrc} className="ks-admin-product-video" src={videoSrc} poster={imageSrc}
+          aria-label={videoPreview.url && bestSeller ? 'Selected product video preview' : 'Current product video'} controls playsInline preload="metadata" />}
+        {product?.videoUrl && <label className="ks-admin-checkbox"><input name="removeVideo" type="checkbox" /> Remove current video</label>}
+        <small>Mark this product as a bestseller to upload an MP4 or WebM video up to 16 MB.</small>
+      </fieldset>
+      <p role="status" hidden={!uploading}>{uploading && `Uploading ${uploading.toLowerCase()}…`}</p>
+      {error && <p role="alert">{error}</p>}
+      <button className="ks-admin-primary" type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save product'}</button>
+      {product && <button className="ks-admin-edit" type="button" onClick={archive} disabled={saving}>Remove from storefront</button>}
+    </form>
+  </EditDialog>
+}
+
+function SpecialOfferEditor({ offer, csrfToken, close, save, remove }: {
+  offer: SpecialOffer | null
+  csrfToken: string
+  close: () => void
+  save: (offer: SpecialOffer, media: string) => void
+  remove: (id: number) => void
+}) {
+  const [saving, setSaving] = useState(false)
+  const [uploading, setUploading] = useState('')
+  const [error, setError] = useState('')
+  const imagePreview = useMediaPreview()
+  const videoPreview = useMediaPreview()
+  const imageSrc = imagePreview.url ?? offer?.imageUrl
+  const videoSrc = videoPreview.url ?? offer?.videoUrl
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (saving) return
+    setSaving(true)
+    setError('')
+    try {
+      const form = new FormData(event.currentTarget)
+      const title = String(form.get('title') ?? '').trim()
+      const basePrice = String(form.get('basePrice') ?? '').trim()
+      const image = form.get('imageFile')
+      const video = form.get('videoFile')
+      const imageFile = image instanceof File && image.size ? image : null
+      const videoFile = video instanceof File && video.size ? video : null
+      if (imageFile && (imageFile.size > 2 * 1024 * 1024 || !['image/jpeg', 'image/png', 'image/webp'].includes(imageFile.type))) {
+        throw new Error('Choose a JPEG, PNG or WebP cover image up to 2 MB.')
+      }
+      if (videoFile && (videoFile.size > 16 * 1024 * 1024 || !['video/mp4', 'video/webm'].includes(videoFile.type))) {
+        throw new Error('Choose an MP4 or WebM video up to 16 MB.')
+      }
+      if (imageFile && form.get('removeImage') === 'on') throw new Error('Choose a new cover image or remove the current one, not both.')
+      if (videoFile && form.get('removeVideo') === 'on') throw new Error('Choose a new video or remove the current one, not both.')
+      const media = mediaUploadLabel(imageFile, videoFile)
+      setUploading(media)
+
+      const payload: Record<string, unknown> = {
+        kind: form.get('kind'),
+        title,
+        description: String(form.get('description') ?? '').trim(),
+        details: String(form.get('details') ?? '').trim(),
+        basePricePaise: basePrice ? Math.round(Number(basePrice) * 100) : null,
+        discountPercent: Number(form.get('discountPercent')),
+        published: form.get('published') === 'on',
+      }
+      if (imageFile) payload.imageData = await offerFileData(imageFile)
+      else if (form.get('removeImage') === 'on') payload.imageData = null
+      if (videoFile) payload.videoData = await offerFileData(videoFile)
+      else if (form.get('removeVideo') === 'on') payload.videoData = null
+
+      const response = await fetch(offer ? `/api/v1/admin/offers/${offer.id}` : '/api/v1/admin/offers', {
+        method: offer ? 'PATCH' : 'POST',
+        headers: { 'Content-Type': 'application/json', ...adminMutationHeaders(csrfToken) },
+        body: JSON.stringify(payload),
+      })
+      const body = await response.json().catch(() => null)
+      if (!response.ok || !body?.data) throw new Error(body?.error?.message ?? 'Offer could not be saved.')
+      save(body.data as SpecialOffer, media)
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Offer could not be saved.')
+    } finally {
+      setUploading('')
+      setSaving(false)
+    }
+  }
+
+  async function archive() {
+    if (!offer || saving || !window.confirm(`Remove "${offer.title}" from current offers?`)) return
+    setSaving(true)
+    setError('')
+    try {
+      const response = await fetch(`/api/v1/admin/offers/${offer.id}`, {
+        method: 'DELETE',
+        headers: { ...adminMutationHeaders(csrfToken) },
+      })
+      if (!response.ok) {
+        const body = await response.json().catch(() => null)
+        throw new Error(body?.error?.message ?? 'Offer could not be removed.')
+      }
+      remove(offer.id)
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Offer could not be removed.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return <EditDialog className="ks-admin-offer-dialog" title={offer ? 'Edit offer' : 'Create offer'} close={() => { if (!saving) close() }}>
+    <form onSubmit={submit}>
+      <label>Offer title<input name="title" required maxLength={100} defaultValue={offer?.title} /></label>
+      <label>Offer type<select name="kind" defaultValue={offer?.kind ?? 'combo'}><option value="combo">Combo offer</option><option value="special">Special offer</option></select></label>
+      <label>Short description<textarea name="description" rows={3} required maxLength={700} defaultValue={offer?.description} /></label>
+      <label>Full offer details / what's included<textarea name="details" rows={5} required maxLength={5000} defaultValue={offer?.details} /></label>
+      <fieldset><legend>Pricing and discount</legend>
+        <label>Original combo price (₹)<input name="basePrice" type="number" min="1" max="999999" step="0.01"
+          defaultValue={offer?.basePricePaise == null ? '' : (offer.basePricePaise / 100).toFixed(2)} /></label>
+        <label>Discount (%)<input name="discountPercent" type="number" min="0" max="90" step="1" required defaultValue={offer?.discountPercent ?? 0} /></label>
+        <small>Leave the original price blank for custom combos quoted by the shop. The discounted price is calculated from the original price.</small>
+      </fieldset>
+      <fieldset disabled={saving}><legend>Offer media</legend>
+        <label>Upload cover image<input name="imageFile" type="file" accept="image/jpeg,image/png,image/webp"
+          onChange={event => imagePreview.select(event.currentTarget.files?.[0] ?? null)} /></label>
+        {imageSrc && <img className="ks-admin-offer-image" src={imageSrc} alt={imagePreview.url ? 'Selected cover image preview' : 'Current cover image'} />}
+        {offer?.imageUrl && <label className="ks-admin-checkbox"><input name="removeImage" type="checkbox" /> Remove current cover image</label>}
+        <label>Upload optional video<input name="videoFile" type="file" accept="video/mp4,video/webm"
+          onChange={event => videoPreview.select(event.currentTarget.files?.[0] ?? null)} /></label>
+        {videoSrc && <video key={videoSrc} className="ks-admin-offer-video" src={videoSrc} poster={imageSrc ?? undefined}
+          aria-label={videoPreview.url ? 'Selected offer video preview' : 'Current offer video'} controls playsInline preload="metadata" />}
+        {offer?.videoUrl && <label className="ks-admin-checkbox"><input name="removeVideo" type="checkbox" /> Remove current video</label>}
+        <small>Images: JPEG, PNG or WebP up to 2 MB. Videos: MP4 or WebM up to 16 MB.</small>
+        <small>The cover image displays while the video loads.</small>
+      </fieldset>
+      <label className="ks-admin-checkbox"><input name="published" type="checkbox" defaultChecked={offer?.published ?? false} /> Publish this offer on the storefront</label>
+      {error && <p role="alert">{error}</p>}
+      <p role="status" hidden={!uploading}>{uploading && `Uploading ${uploading.toLowerCase()}…`}</p>
+      <button className="ks-admin-primary" type="submit" disabled={saving}>{saving ? 'Saving…' : offer ? 'Save offer' : 'Create offer'}</button>
+      {offer && <button className="ks-admin-edit ks-admin-remove" type="button" onClick={() => void archive()} disabled={saving}>Remove offer</button>}
+    </form>
+  </EditDialog>
+}
+
+function SpecialOffersAdmin({ csrfToken }: { csrfToken: string }) {
+  const [offers, setOffers] = useState<SpecialOffer[]>([])
+  const [status, setStatus] = useState<'loading' | 'ready' | 'failed'>('loading')
+  const [editing, setEditing] = useState<SpecialOffer | null | undefined>()
+  const [notice, setNotice] = useState('')
+
+  useEffect(() => {
+    const controller = new AbortController()
+    fetchAdminSpecialOffers(controller.signal).then(items => {
+      if (!controller.signal.aborted) { setOffers(items); setStatus('ready') }
+    }).catch(error => {
+      if (!controller.signal.aborted) {
+        setStatus('failed')
+        setNotice(error instanceof Error ? error.message : 'Offers could not be loaded.')
+      }
+    })
+    return () => controller.abort()
+  }, [])
+
+  return <section className="ks-admin-panel">
+    <div className="ks-admin-panel-title"><h2>Special and combo offers</h2>
+      <button className="ks-admin-primary" type="button" onClick={() => setEditing(null)}>Create offer</button>
+    </div>
+    <p>Manage public offer details, discounts, publishing and media.</p>
+    {notice && <p role={status === 'failed' ? 'alert' : 'status'}>{notice}</p>}
+    {status === 'loading' && <p role="status">Loading offers…</p>}
+    {status === 'ready' && !offers.length && <p className="ks-admin-empty">No offers yet. Create one to show it in the storefront.</p>}
+    {offers.map(offer => <article className="ks-admin-row ks-admin-offer-row" key={offer.id}>
+      {offer.imageUrl && <img className="ks-admin-offer-thumb" src={offer.imageUrl} alt="" />}
+      <div><small>{offer.kind === 'combo' ? 'Combo offer' : 'Special offer'} · {offer.published ? 'Published' : 'Draft'}</small>
+        <h3>{offer.title}</h3>
+        <p>{offer.offerPricePaise === null ? 'Quote on request' : `${formatOfferPrice(offer.offerPricePaise)}${offer.discountPercent ? ` · ${offer.discountPercent}% off` : ''}`}</p>
+      </div>
+      <button className="ks-admin-edit" type="button" onClick={() => setEditing(offer)} aria-label={`Edit ${offer.title}`}><Pencil size={14} /> Edit</button>
+    </article>)}
+    {editing !== undefined && <SpecialOfferEditor csrfToken={csrfToken} offer={editing} close={() => setEditing(undefined)}
+      save={(next, media) => {
+        setOffers(items => editing ? items.map(item => item.id === next.id ? next : item) : [...items, next])
+        setEditing(undefined)
+        setNotice(media ? `${media} uploaded successfully. Offer saved.` : 'Offer saved.')
+      }}
+      remove={id => {
+        setOffers(items => items.filter(item => item.id !== id))
+        setEditing(undefined)
+        setNotice('Offer removed from the storefront.')
+      }} />}
+  </section>
+}
+
+function Queue({ items, stages, update, remove, pending }: {
+  items: Inquiry[]; stages: readonly string[]; update: (id: string, stage: string) => void
+  remove: (id: string) => void; pending: boolean
+}) {
+  const [filter, setFilter] = useState('')
+  const [query, setQuery] = useState('')
+  const term = query.trim().toLowerCase()
+  const visible = items.filter(item => (!filter || item.status === filter) &&
+    [item.id, item.subject, item.name, item.email, item.phone, item.location?.city].some(value => value?.toLowerCase().includes(term)))
+  return <section className="ks-admin-panel">
+    <div className="ks-admin-tools"><label>Status<select name="inquiry-status-filter" value={filter} onChange={(e) => setFilter(e.target.value)}><option value="">All statuses</option>{stages.map((s) => <option key={s}>{s}</option>)}</select></label>
+      <label>Search enquiries<input name="inquiry-search" type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Reference, topic or customer" /></label>
+    </div>
+    {visible.map((item) => <article key={item.id} className="ks-admin-row">
+      <div><small>{new Date(item.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST</small>
+        <h3>{item.subject}</h3><p>{[item.name, item.email, item.phone].filter(Boolean).join(' · ')}</p><p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{item.message}</p>
+        {item.location && <p>{[item.location.city, item.location.state, item.location.pincode, item.location.country].filter(Boolean).join(', ')}</p>}
+        <small>{item.id}</small>
+      </div>
+      <div className="ks-admin-record-actions">
+        <select name={`inquiry-status-${item.id}`} value={item.status} disabled={pending} aria-label={`Status for ${item.subject}`} onChange={(e) => update(item.id, e.target.value)}>{stages.map((s) => <option key={s}>{s}</option>)}</select>
+        <button className="ks-admin-edit ks-admin-remove" type="button" disabled={pending}
+          aria-label={`Remove enquiry ${item.id}`} onClick={() => remove(item.id)}>Remove</button>
+      </div>
+    </article>)}
+    {!visible.length && <p className="ks-admin-empty">No enquiries match these filters.</p>}
+  </section>
+}
+
+const firebaseWorkspaceEnabled = import.meta.env.VITE_LOCAL_FIREBASE_ADMIN === '1'
+const FirebaseAccount = lazy(() => import('./FirebaseAccount'))
+export default function AdminPage() {
+  return firebaseSignInEnabled
+    ? <Suspense fallback={null}>{firebaseWorkspaceEnabled
+      ? <FirebaseAccount admin renderAdmin={controls => <AdminWorkspace {...controls} />} />
+      : <GlassySurface><div className="gd-foundation"><FirebaseAccount admin /></div></GlassySurface>
+    }</Suspense>
+    : <GlassySurface><main className="ks-admin-login"><section>
+      <h1>Super Admin</h1>
+      <p role="status">Google sign-in is unavailable in this environment.</p>
+      <Link to="/">Back to the shop</Link>
+    </section></main></GlassySurface>
+}
+
+function AdminWorkspace({ signOut, busy, csrfToken, photoUrl }: { signOut: () => void; busy: boolean; csrfToken: string; photoUrl?: string }) {
+  const path = useLocation().pathname.replace(/\/+$/, '')
+  const section = navigation.find((item) => item.path === path)?.name
+  const [catalog, setCatalog] = useState<CatalogProduct[]>([])
+  const [catalogStatus, setCatalogStatus] = useState<'loading' | 'ready' | 'failed'>('loading')
+  useEffect(() => {
+    const controller = new AbortController()
+    fetchCatalog(controller.signal).then(items => {
+      setCatalog(items)
+      setCatalogStatus('ready')
+    }).catch(() => {
+      if (!controller.signal.aborted) { console.error('Admin catalog could not be loaded.'); setCatalogStatus('failed') }
+    })
+    return () => controller.abort()
+  }, [])
+  const [categoryNames, setCategoryNames] = useState<Record<string, string>>(() =>
+    Object.fromEntries(categories.map((item) => [item.name, item.name])),
+  )
+  const [orders, setOrders] = useState<StoreOrder[]>([])
+  const [orderStatus, setOrderStatus] = useState<'loading' | 'ready' | 'failed'>('loading')
+  const [orderRefresh, setOrderRefresh] = useState(0)
+  useEffect(() => {
+    if (section !== 'Orders' && section !== 'Overview') return
+    const controller = new AbortController()
+    setOrderStatus('loading')
+    fetch('/api/v1/admin/orders', { signal: controller.signal, cache: 'no-store' }).then(async response => {
+      if (!response.ok) throw new Error('Orders unavailable')
+      const { data } = await response.json()
+      if (!controller.signal.aborted) {
+        setOrders(data)
+        setOrderStatus('ready')
+      }
+    }).catch(() => {
+      if (!controller.signal.aborted) { console.error('Admin orders could not be loaded.'); setOrderStatus('failed') }
+    })
+    return () => controller.abort()
+  }, [section, orderRefresh])
+  const [inquiries, setInquiries] = useState<Inquiry[]>([])
+  const [inquiryStatus, setInquiryStatus] = useState<'loading' | 'ready' | 'failed'>('loading')
+  const [inquiryRefresh, setInquiryRefresh] = useState(0)
+  const [inquiryPending, setInquiryPending] = useState('')
+  useEffect(() => {
+    if (section !== 'Inquiries' && section !== 'Overview') return
+    const controller = new AbortController()
+    setInquiryStatus('loading')
+    fetch('/api/v1/admin/inquiries', { signal: controller.signal, cache: 'no-store' }).then(async response => {
+      if (!response.ok) throw new Error('Enquiries unavailable')
+      const { data } = await response.json()
+      if (!controller.signal.aborted) { setInquiries(data); setInquiryStatus('ready') }
+    }).catch(() => { if (!controller.signal.aborted) { console.error('Admin enquiries could not be loaded.'); setInquiryStatus('failed') } })
+    return () => controller.abort()
+  }, [section, inquiryRefresh])
+  const [query, setQuery] = useState('')
+  const [category, setCategory] = useState('')
+  const [bestsellersOnly, setBestsellersOnly] = useState(false)
+  const [orderQuery, setOrderQuery] = useState('')
+  const [orderFrom, setOrderFrom] = useState('')
+  const [orderTo, setOrderTo] = useState('')
+  const [productEdit, setProductEdit] = useState<CatalogProduct | null | undefined>()
+  const [categoryEdit, setCategoryEdit] = useState('')
+  const [notice, setNotice] = useState('')
+  const [removing, setRemoving] = useState(false)
+  async function removeRecords(kind: 'orders' | 'inquiries', id?: string) {
+    if (removing || inquiryPending) return
+    const isOrder = kind === 'orders'
+    const label = isOrder ? 'order' : 'enquiry'
+    const confirmMessage = id ? `Remove this ${label} from the admin list?`
+      : isOrder ? 'Remove all verified orders from the admin list? Payment history will be retained.'
+        : 'Remove all enquiries from the admin inbox? This includes every status.'
+    if (!window.confirm(confirmMessage)) return
+    setRemoving(true)
+
+    setNotice('')
+    try {
+      const response = await fetch('/api/v1/admin/' + kind + (id ? '/' + encodeURIComponent(id) : ''), {
+        method: 'DELETE',
+        headers: { ...adminMutationHeaders(csrfToken), ...(!id && { 'X-Admin-Confirm': 'archive-all' }) },
+      })
+      const payload = await response.json().catch(() => null)
+      if (!response.ok || typeof payload?.data?.archived !== 'number') {
+        throw new Error(payload?.error?.message ?? 'Removal could not be confirmed.')
+      }
+      const count = payload.data.archived
+      const plural = isOrder ? 'orders' : 'enquiries'
+      setNotice(count ? `${count} ${count === 1 ? label : plural} removed.` : `No active ${plural} were removed.`)
+      if (isOrder) {
+        setOrders(items => id ? items.filter(item => item.reference !== id) : [])
+        setOrderRefresh(value => value + 1)
+      } else {
+        setInquiries(items => id ? items.filter(item => item.id !== id) : [])
+        setInquiryRefresh(value => value + 1)
+      }
+    } catch (error) { console.error(error instanceof Error ? error.message : 'Removal could not be confirmed.') }
+    finally { setRemoving(false) }
+  }
+  async function updateInquiry(id: string, status: string) {
+    if (inquiryPending || removing) return
+    setInquiryPending(id)
+
+    try {
+      const response = await fetch('/api/v1/admin/inquiries/' + id, { method: 'PATCH',
+        headers: { 'Content-Type': 'application/json', ...adminMutationHeaders(csrfToken) }, body: JSON.stringify({ status }) })
+      if (!response.ok) throw new Error('Enquiry status could not be saved.')
+      const { data } = await response.json()
+      setInquiries(items => items.map(item => item.id === id ? data : item))
+      setNotice('Enquiry status saved.')
+    } catch { console.error('Enquiry status could not be saved. Please try again.') }
+    finally { setInquiryPending('') }
+  }
+  useEffect(() => {
+    setProductEdit(undefined)
+    setCategoryEdit('')
+    setNotice('')
+
+  }, [section])
+  const visibleProducts = catalog.filter((product) =>
+    (!category || category === product.category) && (!bestsellersOnly || product.bestSeller) && product.name.toLowerCase().includes(query.trim().toLowerCase()),
+  )
+  const orderTerm = orderQuery.trim().toLowerCase()
+  const filteredOrders = orders.filter(order => {
+    const day = new Date(order.createdAt).toLocaleDateString('sv-SE', { timeZone: 'Asia/Kolkata' })
+    const customer = order.quote?.customer
+    return (!orderFrom || day >= orderFrom) && (!orderTo || day <= orderTo) &&
+      [order.reference, order.providerPaymentId, order.providerOrderId, customer?.recipient, customer?.contact,
+        customer?.email, customer?.city, order.quote?.pincode].some(value => value?.toLowerCase().includes(orderTerm))
+  })
+  const orderRows = (data: StoreOrder[]) => <>
+    {orderStatus === 'loading' && <p role="status">Loading orders…</p>}
+    {orderStatus === 'ready' && !data.length && <p className="ks-admin-empty">{orders.length ? 'No orders match these filters.' : 'No active verified test orders.'}</p>}
+    {data.map(order => <article className="ks-admin-row" key={order.reference}>
+      <div><small>{order.reference}</small><h3>{formatPrice(order.amountPaise / 100)}</h3>
+        <p>{new Date(order.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST</p>
+        {order.quote && <><dl className="ks-admin-order-details">
+          <dt>Recipient</dt><dd>{order.quote.customer?.recipient ?? 'Unavailable'}</dd>
+          <dt>Phone number</dt><dd>{order.quote.customer?.contact ?? 'Unavailable'}</dd>
+          <dt>Email</dt><dd>{order.quote.customer?.email ?? 'Unavailable'}</dd>
+          <dt>Delivery address</dt><dd>{order.quote.customer
+            ? [order.quote.customer.street, order.quote.customer.city, order.quote.customer.state, order.quote.pincode, order.quote.customer.country ?? 'India'].join(', ')
+            : 'PIN ' + order.quote.pincode}</dd>
+          <dt>Delivery slot</dt><dd>{order.quote.slot.startsAt.slice(0, 10)} · {order.quote.slot.startsAt.slice(11, 16)}–{order.quote.slot.endsAt.slice(11, 16)} IST</dd>
+          <dt>Items subtotal</dt><dd>{formatPrice(order.quote.subtotalPaise / 100)}</dd>
+          <dt>Delivery fee</dt><dd>{formatPrice(order.quote.deliveryPaise / 100)}</dd>
+          {order.quote.customer?.giftMessage !== undefined && <><dt>Gift message</dt><dd>{order.quote.customer.giftMessage || 'Gift packaging requested'}</dd></>}
+          {order.providerOrderId && <><dt>Razorpay order</dt><dd>{order.providerOrderId}</dd></>}
+          {order.providerPaymentId && <><dt>Razorpay payment</dt><dd>{order.providerPaymentId}</dd></>}
+        </dl><ul>{order.quote.lines.map(line => <li key={line.sku}>{line.quantity} × {line.name} ({line.weight}) · {formatPrice(line.totalPaise / 100)}</li>)}</ul></>}
+      </div><div className="ks-admin-record-actions"><span className="ks-admin-pill">Test payment verified</span>
+        {section === 'Orders' && <button className="ks-admin-edit ks-admin-remove" type="button" disabled={removing || orderStatus !== 'ready'}
+          aria-label={`Remove order ${order.reference}`} onClick={() => void removeRecords('orders', order.reference)}>Remove</button>}
+      </div>
+    </article>)}
+  </>
+  const saveCategory = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const input = event.currentTarget.elements.namedItem('name') as HTMLInputElement
+    const name = input.value.trim()
+    if (!name) return
+    if (Object.entries(categoryNames).some(([id, value]) => id !== categoryEdit && value.toLowerCase() === name.toLowerCase())) {
+      console.error('Choose a different category name.')
+      return
+    }
+    setCategoryNames((old) => ({ ...old, [categoryEdit]: name }))
+    setCategoryEdit('')
+    setNotice('Category updated in this preview.')
+  }
+  return <GlassyDashboard routes={navigation} currentPath={path} title={section === 'Overview' ? 'Store overview' : section ?? 'Page unavailable'}
+    onSignOut={signOut} busy={busy} photoUrl={photoUrl}>
+      <p className="ks-admin-status" role="status">{notice}</p>
+      {section === 'Overview' && <>
+        <AdminAnalytics overview />
+        <div className="ks-admin-metrics">{[
+          { title: 'Catalog products', value: catalog.length, to: 'products', icon: Package },
+          { title: 'Active test orders', value: orders.length, to: 'orders', icon: ClipboardList },
+          { title: 'Open inquiries', value: inquiries.filter((i) => i.status !== 'Resolved').length, to: 'inquiries', icon: Mail },
+        ].map(({ title, value, to, icon: Icon }) => <Link key={to} to={adminPath + '/' + to}><Icon size={22} /><span>{title}</span><strong>{value}</strong><ArrowRight className="ks-admin-metric-arrow" size={16} /></Link>)}</div>
+        <section className="ks-admin-panel"><div className="ks-admin-panel-title"><h2>Recent orders</h2><Link to={adminPath + '/orders'}>Manage orders <ArrowRight size={14} /></Link></div>
+          {orderRows(orders.slice(0, 5))}
+        </section>
+      </>}
+      {section === 'Analytics' && <AdminAnalytics />}
+      {section === 'Audit log' && <AdminAudit />}
+      {section === 'Offers' && <SpecialOffersAdmin csrfToken={csrfToken} />}
+      {section === 'Products' && <section className="ks-admin-panel">
+        <div className="ks-admin-panel-title"><h2>Storefront catalog</h2><button className="ks-admin-primary" type="button" onClick={() => setProductEdit(null)}>Add product</button></div>
+        <div className="ks-admin-tools"><label>Find a product<span className="ks-admin-search"><Search size={16} /><input name="product-search" type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search by name" /></span></label>
+          <label>Category<select name="product-category-filter" value={category} onChange={(e) => setCategory(e.target.value)}><option value="">All categories</option>{categories.map((c) => <option key={c.name} value={c.name}>{categoryNames[c.name]}</option>)}</select></label>
+          <label className="ks-admin-checkbox"><input name="bestsellers-only" type="checkbox" checked={bestsellersOnly} onChange={event => setBestsellersOnly(event.target.checked)} /> Bestsellers only</label>
+        </div>
+        {visibleProducts.map((p) => <article className="ks-admin-row" key={p.id}><div><small>{categoryNames[p.category]}{p.bestSeller && ' · Bestseller'}</small><h3>{p.name}</h3><p>250g · {formatPrice(p.prices['250g'])} · {p.inStock === false ? 'Out of stock' : 'In stock'}</p></div><button className="ks-admin-edit" onClick={() => setProductEdit(p)} aria-label={`Edit ${p.name}`}><Pencil size={14} /> Edit</button></article>)}
+        {catalogStatus === 'loading' && <p role="status">Loading catalog…</p>}
+        {catalogStatus === 'ready' && !visibleProducts.length && <p className="ks-admin-empty">No products match these filters.</p>}
+      </section>}
+      {section === 'Categories' && <section className="ks-admin-panel"><div className="ks-admin-panel-title"><h2>Catalog categories</h2><span>{categories.length} categories</span></div>
+        {categories.map((c) => <article key={c.name} className="ks-admin-row"><div><h3>{categoryNames[c.name]}</h3><p>{catalog.filter((p) => p.category === c.name).length} products</p></div><button className="ks-admin-edit" onClick={() => setCategoryEdit(c.name)} aria-label={`Edit ${categoryNames[c.name]}`}><Pencil size={14} /> Edit</button></article>)}
+      </section>}
+      {section === 'Orders' && <section className="ks-admin-panel">
+        <div className="ks-admin-panel-title"><h2>Verified test orders</h2><div className="ks-admin-record-actions">
+          <button type="button" className="ks-admin-edit" disabled={removing} onClick={() => setOrderRefresh(value => value + 1)}>Refresh</button>
+          <button type="button" className="ks-admin-edit ks-admin-remove" disabled={removing || orderStatus !== 'ready' || !orders.length}
+            onClick={() => void removeRecords('orders')}>Remove all orders</button>
+        </div></div>
+        <div className="ks-admin-tools">
+          <label>Search orders<input name="order-search" type="search" value={orderQuery} onChange={event => setOrderQuery(event.target.value)} placeholder="Reference, customer or PIN" /></label>
+          <label>From (IST)<input name="order-from" type="date" value={orderFrom} max={orderTo || undefined} onChange={event => setOrderFrom(event.target.value)} /></label>
+          <label>To (IST)<input name="order-to" type="date" value={orderTo} min={orderFrom || undefined} onChange={event => setOrderTo(event.target.value)} /></label>
+          <button type="button" className="ks-admin-edit" onClick={() => { setOrderQuery(''); setOrderFrom(''); setOrderTo('') }}>Clear filters</button>
+        </div>
+        {orderRows(filteredOrders)}
+      </section>}
+      {section === 'Inquiries' && <>
+        <div className="ks-admin-panel-title"><h2>Customer enquiries</h2><div className="ks-admin-record-actions">
+          <button type="button" className="ks-admin-edit" disabled={removing || Boolean(inquiryPending)} onClick={() => setInquiryRefresh(value => value + 1)}>Refresh</button>
+          <button type="button" className="ks-admin-edit ks-admin-remove" disabled={removing || Boolean(inquiryPending) || inquiryStatus !== 'ready' || !inquiries.length}
+            onClick={() => void removeRecords('inquiries')}>Remove all enquiries</button>
+        </div></div>
+        {inquiryStatus === 'loading' && <p role="status">Loading enquiries…</p>}
+        {inquiryStatus === 'ready' && <Queue items={inquiries} stages={inquiryStages} update={updateInquiry}
+          remove={id => void removeRecords('inquiries', id)} pending={removing || Boolean(inquiryPending)} />}
+      </>}
+      {!section && <Link className="ks-admin-edit" to={adminPath}>Return to overview</Link>}
+    {productEdit !== undefined && <ProductEditor csrfToken={csrfToken} product={productEdit} names={categoryNames} close={() => setProductEdit(undefined)} remove={(id) => {
+      setCatalog(items => items.filter(item => item.id !== id))
+      setProductEdit(undefined)
+      setNotice('Product removed from storefront.')
+    }} save={(next, media) => {
+      setCatalog(items => productEdit ? items.map(item => item.id === next.id ? next : item) : [...items, next])
+      setProductEdit(undefined)
+      setNotice(media ? `${media} uploaded successfully. Product saved.` : 'Product saved.')
+    }} />}
+    {categoryEdit && <EditDialog title="Edit category" close={() => setCategoryEdit('')}><form onSubmit={saveCategory}><label>Category name<input name="name" required maxLength={80} pattern=".*\S.*" defaultValue={categoryNames[categoryEdit]} /></label><button className="ks-admin-primary">Save preview changes</button></form></EditDialog>}
+  </GlassyDashboard>
+}

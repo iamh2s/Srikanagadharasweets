@@ -1,0 +1,9 @@
+unit: contact-page
+bindings:
+  - type: convention
+    name: "/contact"
+    source_loc: "src/pages/ContactPage.tsx:40"
+    target: "src/pages/ContactPage.tsx:40"
+    must_appear_in_target: true
+    notes: "Preserve the externally observable trigger and framework-specific behavior"
+runtime_config: []

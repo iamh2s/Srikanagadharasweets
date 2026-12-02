@@ -1,0 +1,95 @@
+import { useRef, useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
+import { formatPrice } from '../data/storefront'
+import { loadCheckout, readCheckout } from './TestPayment'
+
+export const postgresCheckoutEnabled = import.meta.env.VITE_POSTGRES_CHECKOUT === '1'
+export type OrderInput = {
+  address: { recipient: string; contact: string; email?: string; street: string; city: string; state: string; country?: 'India'; pincode: string; giftMessage?: string }
+  date: string; slotId: string; items: { sku: string; quantity: number }[]
+}
+type Order = { id: string; status: string; subtotalPaise: number; deliveryPaise: number; totalPaise: number; heldUntil: string }
+type Attempt = { orderId: string; providerOrderId: string | null; keyId: string; currency: string; amountPaise: number; status: string }
+export const authWrite = (csrfToken: string, extra?: Record<string, string>) => ({
+  'Content-Type': 'application/json', 'X-SKS-Auth': '1', 'X-CSRF-Token': csrfToken, ...extra,
+})
+
+export function PostgresCheckoutPayment({ input, reserve, csrfToken }: { csrfToken: string; input: OrderInput; reserve: (locked: boolean) => void }) {
+  const navigate = useNavigate()
+  const [order, setOrder] = useState<Order | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+  const [error, setError] = useState('')
+  const key = useRef<string | null>(null)
+  const orderStatus = order ? '/payment/status?order=' + encodeURIComponent(order.id) : ''
+
+  async function reserveOrder() {
+    if (busy || order) return
+    setBusy(true)
+    reserve(true)
+    setError('')
+    try {
+      key.current ??= crypto.randomUUID()
+      const saved = await readCheckout<Order>('/orders', {
+        method: 'POST', headers: authWrite(csrfToken, { 'Idempotency-Key': key.current }), body: JSON.stringify(input),
+      })
+      setOrder(saved)
+    } catch (err) {
+      reserve(false)
+      setError(err instanceof Error ? err.message : 'Could not reserve this order.')
+    }
+    finally { setBusy(false) }
+  }
+
+  async function pay() {
+    if (!order || busy) return
+    setBusy(true)
+    setError('')
+    setMessage('')
+    try {
+      const headers = authWrite(csrfToken)
+      const attempt = await readCheckout<Attempt>('/payments/attempts', {
+        method: 'POST', headers, body: JSON.stringify({ orderId: order.id }),
+      })
+      if (attempt.status === 'PAID') { navigate(orderStatus, { replace: true }); return }
+      if (attempt.status !== 'PENDING' || !attempt.providerOrderId || attempt.amountPaise !== order.totalPaise) {
+        throw new Error('This order is unavailable for payment. Check its status.')
+      }
+      const Checkout = await loadCheckout()
+      new Checkout({
+        key: attempt.keyId, order_id: attempt.providerOrderId, amount: attempt.amountPaise, currency: attempt.currency,
+        name: 'Kanagadhara Sweets', description: 'Test payment', prefill: { contact: input.address.contact, name: input.address.recipient, email: input.address.email },
+        handler: async result => {
+          try {
+            await readCheckout('/payments/verify', { method: 'POST', headers, body: JSON.stringify({ ...result, orderId: order.id }) })
+            navigate(orderStatus, { replace: true })
+          } catch (err) {
+            setError(err instanceof Error ? err.message : 'Could not confirm payment.')
+          } finally { setBusy(false) }
+        },
+        modal: { ondismiss: () => { setBusy(false); setMessage('Checkout closed. Your stock hold still has its original expiry.') } },
+      }).open()
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not open payment.')
+      setBusy(false)
+    }
+  }
+
+  return <div className="cc-stack">
+    {!order ? <button className="button button-primary" type="button" disabled={busy} onClick={() => void reserveOrder()}>
+          {busy ? 'Reserving stock…' : 'Reserve stock and calculate total'}
+        </button>
+      : <>
+        <div className="cc-total"><span>Items</span><strong>{formatPrice(order.subtotalPaise / 100)}</strong></div>
+        <div className="cc-total"><span>Delivery</span><strong>{formatPrice(order.deliveryPaise / 100)}</strong></div>
+        <div className="cc-total"><span>Test total</span><strong>{formatPrice(order.totalPaise / 100)}</strong></div>
+        <p>Stock held until {new Date(order.heldUntil).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' })} IST.</p>
+        <button className="button button-primary" type="button" disabled={busy || order.status !== 'AWAITING_PAYMENT'} onClick={() => void pay()}>
+          {busy ? 'Processing…' : 'Pay with Razorpay'}
+        </button>
+        <Link className="cc-link" to={orderStatus}>Check order status</Link>
+      </>}
+    {message && <p role="status">{message}</p>}
+    {error && <p role="alert">{error}</p>}
+  </div>
+}

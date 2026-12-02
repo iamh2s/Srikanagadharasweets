@@ -1,0 +1,414 @@
+import { lazy, Suspense, useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import { ArrowRight, Gift, Heart, MapPin, Package, Search } from 'lucide-react'
+import type { CartLine } from '../components/ShoppingOverlays'
+import { formatPrice } from '../data/storefront'
+import { formatOfferPrice } from '../data/specialOfferClient'
+import TestPayment, { readCheckout } from './TestPayment'
+import { firebaseSignInEnabled } from '../data/firebaseConfig'
+import { PostgresCheckoutPayment, postgresCheckoutEnabled, authWrite } from './PostgresCheckoutPayment'
+import { LocationFields } from '../components/LocationFields'
+import './CustomerCommerce.css'
+
+const FirebaseAccount = lazy(() => import('./FirebaseAccount'))
+type Props = { page: string; cart: CartLine[]; cartTotal: number }
+type Address = { name: string; street: string; city: string; state: string; pin: string }
+type OrderItem = { name: string; weight: string; quantity: number; total: number }
+type Order = { ref: string; date: string; items: OrderItem[]; subtotal: number; gift: boolean }
+const ordersKey = 'kanagadhara.demo.orders.v1'
+const demoAddressesEnabled = import.meta.env.DEV && ['localhost', '127.0.0.1'].includes(window.location.hostname)
+const addressesKey = 'kanagadhara.demo.addresses.v1'
+const blankAddress: Address = { name: '', street: '', city: '', state: '', pin: '' }
+const sampleAddress: Address = { name: 'Sample Guest', street: '12 Example Street', city: 'Chennai', state: 'Tamil Nadu', pin: '600001' }
+const addressFields: { key: keyof Address; label: string; limit: number }[] = [
+  { key: 'name', label: 'Recipient name', limit: 120 }, { key: 'street', label: 'Street address', limit: 180 },
+  { key: 'city', label: 'Town or city', limit: 80 }, { key: 'state', label: 'State or union territory', limit: 80 },
+  { key: 'pin', label: 'PIN code', limit: 6 },
+]
+
+function record(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null
+}
+function isAddress(value: unknown): value is Address {
+  return record(value) && addressFields.every(({ key, limit }) => {
+    const field = value[key]
+    return typeof field === 'string' && field.trim().length > 0 && field.length <= limit
+  }) && /^[1-9]\d{5}$/.test(String(value.pin))
+}
+function isOrder(value: unknown): value is Order {
+  return record(value) && typeof value.ref === 'string' && /^KS-[A-F0-9]{16}$/.test(value.ref)
+    && typeof value.date === 'string' && Number.isFinite(Date.parse(value.date))
+    && typeof value.subtotal === 'number' && Number.isFinite(value.subtotal) && value.subtotal >= 0
+    && typeof value.gift === 'boolean' && Array.isArray(value.items) && value.items.length > 0
+    && value.items.every(item => record(item) && typeof item.name === 'string' && typeof item.weight === 'string'
+      && typeof item.quantity === 'number' && Number.isSafeInteger(item.quantity) && item.quantity > 0
+      && typeof item.total === 'number' && Number.isFinite(item.total) && item.total >= 0)
+}
+function saved<T>(key: string, valid: (item: unknown) => item is T): T[] {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(key) ?? '[]')
+    return Array.isArray(value) ? value.filter(valid) : []
+  } catch { return [] }
+}
+function persist(key: string, value: unknown[]) {
+  try { localStorage.setItem(key, JSON.stringify(value)); return true }
+  catch { return false }
+}
+function addressText(a: Address) {
+  return [a.name, a.street, a.city, a.state, a.pin, 'India'].join(', ')
+}
+function AddressFields({ value, change }: { value: Address; change: (a: Address) => void }) {
+  return <><div className="cc-fields">{addressFields.slice(0, 2).map(({ key, label, limit }) =>
+    <label key={key} className={key === 'street' ? 'cc-wide' : undefined}>{label}
+      <input required maxLength={limit} value={value[key]} autoComplete={key === 'street' ? 'street-address' : 'name'}
+        pattern=".*\S.*"
+        onChange={e => change({ ...value, [key]: e.target.value })} />
+    </label>)}</div>
+    <LocationFields checkout className="cc-fields" value={{ country: 'India', state: value.state, city: value.city, pincode: value.pin }}
+      change={({ state, city, pincode }) => change({ ...value, state, city, pin: pincode })} />
+  </>
+}
+function Panel({ title, children }: { title: string; children: ReactNode }) {
+  return <section className="cc-panel"><h2>{title}</h2>{children}</section>
+}
+function Items({ items, subtotal }: { items: OrderItem[]; subtotal: number }) {
+  return <><ul className="cc-items">{items.map((item, i) =>
+    <li key={i}><span><strong>{item.name}</strong><small>{item.weight} · Qty {item.quantity}</small></span>
+      <b>{formatOfferPrice(Math.round(item.total * 100))}</b></li>)}</ul>
+    <div className="cc-total"><span>Estimated item subtotal</span><strong>{formatOfferPrice(Math.round(subtotal * 100))}</strong></div></>
+}
+type CheckoutProfile = { details: Partial<Address & { contact: string; email: string }>; csrfToken: string }
+type Bag = Pick<Props, 'cart' | 'cartTotal'>
+
+function Checkout(bag: Bag) {
+  const [profile, setProfile] = useState<CheckoutProfile | null>()
+  const [failed, setFailed] = useState(false)
+  const [retry, setRetry] = useState(0)
+  useEffect(() => {
+    let request: AbortController
+    async function refresh() {
+      request?.abort()
+      const controller = new AbortController()
+      request = controller
+      try {
+        const options = { cache: 'no-store' as const, signal: controller.signal }
+        const session = await readCheckout<{ role: string } | null>('/auth/me', options)
+        if (session?.role !== 'customer') {
+          if (!controller.signal.aborted) { setProfile(null); setFailed(false) }
+          return
+        }
+        const response = await fetch('/api/v1/auth/checkout-profile', options)
+        if (!response.ok && response.status !== 401) throw new Error()
+        const next = response.ok ? (await response.json()).data as CheckoutProfile : null
+        if (!controller.signal.aborted) { setProfile(next); setFailed(false) }
+      } catch {
+        if (!controller.signal.aborted) { setProfile(undefined); setFailed(true) }
+      }
+    }
+    void refresh()
+    window.addEventListener('focus', refresh)
+    window.addEventListener('sks-refresh-checkout', refresh)
+    return () => {
+      request?.abort()
+      window.removeEventListener('focus', refresh)
+      window.removeEventListener('sks-refresh-checkout', refresh)
+    }
+  }, [retry])
+  if (!bag.cart.length) return <Panel title="Your bag is empty"><Link className="cc-link" to="/shop-all#catalog">Browse the shop</Link></Panel>
+  if (bag.cart.some(line => line.product.inStock === false)) return <Panel title="Some items are out of stock">
+    <p>Remove out-of-stock items from your bag to continue.</p>
+    <Link className="cc-link" to="/cart">Return to your bag</Link>
+  </Panel>
+  if (postgresCheckoutEnabled && bag.cart.some(line => line.product.id < 0)) return <Panel title="Offer checkout unavailable">
+    <p>The PostgreSQL checkout preview currently supports catalog products. You can manage offers in your bag.</p>
+    <Link className="cc-link" to="/cart">Return to your bag</Link>
+  </Panel>
+  if (failed) return <Panel title="Checkout is unavailable"><p>We couldn’t load your account details.</p>
+    <button type="button" className="cc-link" onClick={() => setRetry(value => value + 1)}>Try again</button></Panel>
+  if (profile === undefined) return <Panel title="Checkout"><p role="status">Checking your account…</p></Panel>
+  if (!profile) return <Panel title="Sign in before payment"><p>Sign in with a customer account to continue. Your bag will be here when you return.</p>
+    <Link className="button button-primary" to="/account?next=checkout">Sign in to check out</Link></Panel>
+  return <CustomerCheckout key={profile.csrfToken} {...bag} profile={profile} />
+}
+
+function CustomerCheckout({ cart, cartTotal, profile }: Bag & { profile: CheckoutProfile }) {
+  const [address, setAddress] = useState<Address>({ ...blankAddress, ...profile.details })
+  const [contact, setContact] = useState(profile.details.contact || '')
+  const [email, setEmail] = useState(profile.details.email || '')
+  const [remember, setRemember] = useState(false)
+  const [gift, setGift] = useState(false)
+  const [message, setMessage] = useState('')
+  const [delivery, setDelivery] = useState<{ date: string; slots: { id: string; startsAt: string; endsAt: string }[] } | null>(null)
+  const [slotId, setSlotId] = useState('')
+  const [reserved, setReserved] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const testCheckout = ['localhost', '127.0.0.1'].includes(window.location.hostname)
+  const items = cart.map(({ product, weight, quantity }) => ({ name: product.name, weight: product.id < 0 ? 'Offer' : weight, quantity, total: product.prices[weight] * quantity }))
+  const customer = {
+    recipient: address.name, contact: '+91' + contact, email: email.trim() || undefined,
+    street: address.street, country: 'India' as const, city: address.city, state: address.state,
+    giftMessage: gift ? message.trim() : undefined,
+  }
+
+  async function review(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (busy || !testCheckout) return
+    setBusy(true)
+    setError('')
+    try {
+      const result = await readCheckout<{ serviceable: boolean; earliestDate?: string }>('/pincodes/' + encodeURIComponent(address.pin))
+      if (!result.serviceable || !result.earliestDate) throw new Error('Delivery is unavailable for this PIN code.')
+      const params = new URLSearchParams({ pincode: address.pin, date: result.earliestDate })
+      const options = await readCheckout<NonNullable<typeof delivery>>('/delivery/slots?' + params)
+      if (!options.slots.length) throw new Error('No delivery slots are available. Please try again later.')
+      if (remember) {
+        const { name, street, city, state, pin } = address
+        const response = await fetch('/api/v1/auth/checkout-profile', { method: 'PUT', headers: authWrite(profile.csrfToken),
+          body: JSON.stringify({ name, street, city, state, pin, contact, email: email.trim() }) })
+        if ([401, 403].includes(response.status)) window.dispatchEvent(new Event('sks-refresh-checkout'))
+        if (!response.ok) throw new Error(response.status === 401 ? 'Sign in again to continue.' : 'Your details could not be saved. Retry or continue without saving.')
+      }
+      setDelivery(options)
+      setSlotId(options.slots[0].id)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Delivery could not be checked.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (!testCheckout) return <Panel title="Online checkout is unavailable">
+    <p>You can continue browsing the catalog while online ordering is being prepared.</p>
+    <Link className="cc-link" to="/cart">Return to your bag</Link>
+  </Panel>
+
+  return <div className="cc-grid"><div className="cc-stack">
+    <p className="cc-notice">Test checkout. Use sample details and Razorpay test payment methods.</p>
+    {delivery ? <Panel title="Review and pay">
+      <h3>Delivery address</h3><p>{addressText(address)}</p><h3>Contact number</h3><p>+91 {contact}</p>
+      {customer.email && <><h3>Email</h3><p>{customer.email}</p></>}
+      {gift && <><h3>Gift message</h3><p>{message.trim() || 'Gift packaging requested'}</p></>}
+      {!reserved && <button type="button" className="cc-link" onClick={() => setDelivery(null)}>Edit details</button>}
+      <label>Delivery slot on {new Date(delivery.date + 'T00:00:00Z').toLocaleDateString('en-IN', { dateStyle: 'long', timeZone: 'UTC' })}
+        <select name="delivery-slot" value={slotId} disabled={reserved} onChange={event => setSlotId(event.target.value)}>{delivery.slots.map(slot =>
+          <option key={slot.id} value={slot.id}>{slot.startsAt.slice(11, 16)}–{slot.endsAt.slice(11, 16)} IST</option>
+        )}</select>
+      </label>
+      {postgresCheckoutEnabled ? <PostgresCheckoutPayment key={slotId} csrfToken={profile.csrfToken} reserve={setReserved} input={{
+        address: { ...customer, pincode: address.pin },
+        date: delivery.date, slotId, items: cart.map(({ product, weight, quantity }) => ({ sku: `KS-${product.id}-${weight}`, quantity })),
+      }} /> : <TestPayment key={slotId} csrfToken={profile.csrfToken} pincode={address.pin} cart={cart} date={delivery.date} slotId={slotId} customer={customer} />}
+    </Panel> : <form onSubmit={review}><Panel title="Contact and delivery">
+      <fieldset className="cc-checkout-fields" disabled={busy}>
+      <button type="button" className="cc-link" onClick={() => { setAddress(sampleAddress); setContact(value => value || '9000000000') }}>Fill sample details</button>
+      <label>Contact number (+91)<input name="contact" autoComplete="tel-national" type="tel" inputMode="numeric" required minLength={10} maxLength={10} pattern="[6-9][0-9]{9}" title="Enter a 10-digit Indian mobile number" value={contact} onChange={e => setContact(e.target.value)} /></label>
+      <label>Email address<input name="email" type="email" autoComplete="email" maxLength={254} required value={email} onChange={e => setEmail(e.target.value)} /></label>
+      <AddressFields value={address} change={setAddress} />
+      <label className="cc-check"><input name="remember-checkout-details" type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} />Save these details to my account for next time</label>
+      <label className="cc-check"><input name="gift-order" type="checkbox" checked={gift} onChange={e => setGift(e.target.checked)} /><Gift size={17} /> This is a gift</label>
+      {gift && <label>Gift message (optional)<textarea name="gift-message" maxLength={240} value={message} onChange={e => setMessage(e.target.value)} /></label>}
+      <button className="button button-primary" type="submit">{busy ? 'Checking delivery…' : 'Review and pay'} <ArrowRight size={16} /></button>
+      </fieldset>
+      {error && <p role="alert">{error}</p>}
+    </Panel></form>}
+  </div><Panel title="Your bag"><Items items={items} subtotal={cartTotal} /></Panel></div>
+}
+function AddressBook() {
+  const [entries, setEntries] = useState(() => saved(addressesKey, isAddress))
+  const [address, setAddress] = useState(blankAddress)
+  const [notice, setNotice] = useState('')
+  function change(next: Address[], success: string) {
+    if (!persist(addressesKey, next)) { setNotice('This browser could not update your address book.'); return false }
+    setEntries(next); setNotice(success); return true
+  }
+  function add(event: FormEvent) {
+    event.preventDefault()
+    const existing = saved(addressesKey, isAddress)
+    if (existing.some(a => addressText(a) === addressText(address))) { setNotice('This address is already saved.'); return }
+    if (change([...existing, address], 'Demo address saved.')) setAddress(blankAddress)
+  }
+  return <><div className="cc-grid"><Panel title="Saved on this device">
+    {entries.length ? <ul className="cc-list">{entries.map(a => <li key={addressText(a)}><strong>{a.name}</strong><p>{addressText(a)}</p>
+      <button className="cc-link" onClick={() => change(saved(addressesKey, isAddress).filter(other => addressText(other) !== addressText(a)), 'Address removed.')}>Remove {a.name}</button></li>)}</ul> : <p>Your demo address book is empty.</p>}
+  </Panel><Panel title="Add a demo address"><p>Use a fictional address. Saving it makes it visible to anyone using this browser.</p>
+    <form onSubmit={add}><button type="button" className="cc-link" onClick={() => setAddress(sampleAddress)}>Fill sample address</button>
+      <AddressFields value={address} change={setAddress} /><button className="button button-primary" type="submit">Save demo address on this device</button></form>
+  </Panel></div><p role="status">{notice}</p></>
+}
+function OrderDetails() {
+  const [params] = useSearchParams()
+  const { pathname } = useLocation()
+  const pathRef = /^\/(?:account\/orders\/([^/]+)|orders\/([^/]+)\/confirmation)\/?$/.exec(pathname)
+  const ref = (pathRef?.[1] ?? pathRef?.[2] ?? params.get('ref'))?.trim().toUpperCase()
+  const order = saved(ordersKey, isOrder).find(o => o.ref === ref)
+  return order ? <Panel title="Demo order recorded"><p className="cc-reference">{order.ref}</p>
+    <p>Saved on {new Date(order.date).toLocaleDateString('en-IN')}. Payment and dispatch are unavailable in demo checkout.</p>
+    <Items items={order.items} subtotal={order.subtotal} />
+    {order.gift && <p>Gift packaging requested</p>}
+    {pathname.endsWith('/confirmation') && <p><Link className="cc-link" to={'/account/orders/' + order.ref}>View order details</Link></p>}
+    <Link className="cc-link" to="/account/orders">View order history</Link></Panel> :
+    <Panel title="Order unavailable"><p>Check the reference and use the browser where you placed the demo order.</p><Link className="cc-link" to="/track-order">Look up an order</Link></Panel>
+}
+function History() {
+  const orders = saved(ordersKey, isOrder)
+  return <Panel title="Orders on this device">{orders.length ? <ul className="cc-list">{orders.map(order => <li key={order.ref}>
+    <Link className="cc-link" to={'/account/orders/' + order.ref}>{order.ref}</Link><p>{new Date(order.date).toLocaleDateString('en-IN')} · {formatPrice(order.subtotal)} · Demo order</p>
+  </li>)}</ul> : <><p>Your demo order history is empty.</p><Link className="cc-link" to="/shop-all#catalog">Browse the shop</Link></>}</Panel>
+}
+type AccountOrder = {
+  id: string; status: string; totalPaise: number; createdAt: string
+  subtotalPaise?: number; deliveryPaise?: number; dispatchDate?: string; deliverySlot?: string
+  deliveryAddress?: { recipient?: string; contact?: string; email?: string; street?: string; city?: string; state?: string; pincode?: string }
+  items: { sku: string; productName: string; weightGrams?: number; weightLabel?: string; quantity: number; lineTotalPaise: number }[]
+}
+const orderDate = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeZone: 'Asia/Kolkata' })
+
+function AccountOrderDetails({ order }: { order: AccountOrder }) {
+  const address = order.deliveryAddress
+  return <>
+    <ul>{order.items.map(item => <li key={item.sku}>
+      {item.productName} · {item.weightLabel ?? (item.weightGrams ? item.weightGrams + ' g' : 'Quantity')} × {item.quantity} · {formatPrice(item.lineTotalPaise / 100)}
+    </li>)}</ul>
+    {order.subtotalPaise !== undefined && <p>Items subtotal {formatPrice(order.subtotalPaise / 100)}</p>}
+    {order.deliveryPaise !== undefined && <p>Delivery charge {formatPrice(order.deliveryPaise / 100)}</p>}
+    {order.dispatchDate && <p>Dispatch date {orderDate.format(new Date(order.dispatchDate))}</p>}
+    {order.deliverySlot && <p>Delivery slot {order.deliverySlot}</p>}
+    {address && <section>
+      <h3>Delivery details</h3>
+      <p>{[address.recipient, address.street, address.city, address.state, address.pincode].filter(Boolean).join(', ')}</p>
+      {address.contact && <p>{address.contact}</p>}
+      {address.email && <p>{address.email}</p>}
+    </section>}
+  </>
+}
+
+function AccountOrders({ orderId }: { orderId?: string }) {
+  const [orders, setOrders] = useState<AccountOrder[]>([])
+  const [cursor, setCursor] = useState<string | null>(null)
+  const [nextCursor, setNextCursor] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [failure, setFailure] = useState(0)
+  const [retry, setRetry] = useState(0)
+  useEffect(() => {
+    const controller = new AbortController()
+    setLoading(true)
+    setFailure(0)
+    const path = orderId ? '/' + encodeURIComponent(orderId) : cursor ? '?cursor=' + encodeURIComponent(cursor) : ''
+    fetch('/api/v1/orders' + path, { signal: controller.signal, cache: 'no-store' }).then(async response => {
+      if (!response.ok) {
+        if (!controller.signal.aborted) setFailure(response.status)
+        return
+      }
+      const page = await response.json() as { data: AccountOrder | AccountOrder[]; nextCursor?: string | null }
+      if (controller.signal.aborted) return
+      const entries = Array.isArray(page.data) ? page.data : [page.data]
+      setOrders(previous => cursor ? [...previous, ...entries] : entries)
+      setNextCursor(page.nextCursor ?? null)
+    }).catch(() => { if (!controller.signal.aborted) setFailure(503) })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false) })
+    return () => controller.abort()
+  }, [cursor, orderId, retry])
+  return <Panel title={orderId ? 'Order details' : 'Your orders'}>
+    {failure === 401 && <Link className="cc-link" to="/account?next=orders">Sign in with Google to view your orders</Link>}
+    {failure === 404 && <p role="status">{orderId ? 'This order is unavailable.' : 'Order history is unavailable.'}</p>}
+    {failure !== 0 && failure !== 401 && failure !== 404 && <p role="alert">Could not load orders.{' '}
+      <button className="cc-link" type="button" onClick={() => setRetry(value => value + 1)}>Try again</button>
+    </p>}
+    {loading && <p role="status">Loading orders…</p>}
+    {!loading && !failure && !orders.length && <p>No orders are linked to this Google account yet.</p>}
+    {failure !== 401 && orders.length > 0 && <ul className="cc-list">{orders.map(order => <li key={order.id}>
+      {orderId ? <strong>{order.id}</strong> : <Link className="cc-link" to={'/account/orders/' + order.id}>{order.id}</Link>}
+      <p>{orderDate.format(new Date(order.createdAt))} · {formatPrice(order.totalPaise / 100)} · {order.status.replace(/_/g, ' ').toLowerCase()}</p>
+      {orderId && <AccountOrderDetails order={order} />}
+    </li>)}</ul>}
+    {orderId && <Link className="cc-link" to="/account/orders">View order history</Link>}
+    {!orderId && nextCursor && !failure && <button className="cc-link" type="button" disabled={loading}
+      onClick={() => setCursor(nextCursor)}>Load older orders</button>}
+  </Panel>
+}
+function Tracking() {
+  const navigate = useNavigate()
+  const [ref, setRef] = useState('')
+  return <Panel title="Find a demo order"><p>Enter the reference from an order placed in this browser.</p><form onSubmit={e => {
+    e.preventDefault(); navigate('/order-status?ref=' + encodeURIComponent(ref.trim().toUpperCase()))
+  }}><label>Order reference<input name="order-reference" required maxLength={32} value={ref} placeholder="KS-…" onChange={e => setRef(e.target.value)} /></label>
+    <button className="button button-primary" type="submit">Find order <Search size={16} /></button></form></Panel>
+}
+function PaymentStatus() {
+  const [params] = useSearchParams()
+  const { state } = useLocation()
+  const orderId = postgresCheckoutEnabled ? params.get('order') ?? '' : ''
+  const reference = params.get('reference') ?? ''
+  const [attempt, setAttempt] = useState<{ status: string; amount: number } | null>(null)
+  const [checking, setChecking] = useState(true)
+  const [refresh, setRefresh] = useState(0)
+  useEffect(() => {
+    const controller = new AbortController()
+    setAttempt(null)
+    setChecking(true)
+    if (orderId && /^[a-f0-9-]{36}$/i.test(orderId)) {
+      readCheckout<{ status: string; amountPaise: number }>(`/payments/attempts/${orderId}/status`, { signal: controller.signal })
+        .then(data => { if (!controller.signal.aborted) setAttempt({ status: data.status, amount: data.amountPaise }) })
+        .catch(() => {}).finally(() => { if (!controller.signal.aborted) setChecking(false) })
+      return () => controller.abort()
+    }
+    let token = typeof state?.ownerToken === 'string' ? state.ownerToken : ''
+    try { token ||= sessionStorage.getItem('ks-payment:' + reference) ?? '' } catch { /* State can still provide access. */ }
+    if (!token || !/^[a-f0-9-]{36}$/i.test(reference)) {
+      setChecking(false)
+      return
+    }
+    readCheckout<{ status: string; amount: number }>(`/payments/attempts/${reference}/status`, {
+      signal: controller.signal, headers: { 'Idempotency-Key': token },
+    }).then(setAttempt).catch(() => {}).finally(() => { if (!controller.signal.aborted) setChecking(false) })
+    return () => controller.abort()
+  }, [orderId, reference, refresh, state])
+  if (checking) return <Panel title="Checking payment"><p role="status">Confirming your payment with the server.</p></Panel>
+  if (attempt?.status === 'captured' || attempt?.status === 'PAID') return <Panel title="Payment successful">
+    <p>Your Razorpay test payment was verified.</p><p>Reference {orderId || reference}</p>
+    <p>Amount {formatOfferPrice(attempt.amount)}</p>
+    <Link className="button button-primary" to="/shop-all#catalog">Continue shopping</Link>
+  </Panel>
+  const title = attempt?.status === 'PAYMENT_REVIEW' ? 'Payment under review'
+    : ['pending', 'PENDING', 'CREATING', 'UNPAID'].includes(attempt?.status ?? '') ? 'Payment pending'
+      : ['EXPIRED', 'HOLD_EXPIRED'].includes(attempt?.status ?? '') ? 'Order hold expired' : 'Payment unavailable'
+  return <Panel title={title}>
+    {orderId && <button type="button" className="cc-link" onClick={() => setRefresh(value => value + 1)}>Refresh status</button>}
+    <Link className="cc-link" to="/checkout">Return to checkout</Link>
+  </Panel>
+}
+const accountTools = [
+  { to: '/account/orders', label: 'Order history', description: 'View your demo orders and item details.', icon: Package },
+  { to: '/track-order', label: 'Track an order', description: 'Look up a demo order by its reference number.', icon: Search },
+  { to: '/account/addresses', label: 'Saved addresses', description: 'Add or remove sample delivery addresses.', icon: MapPin },
+  { to: '/account/wishlist', label: 'Wishlist', description: 'Browse the sweets and snacks you saved.', icon: Heart },
+]
+
+const titles: Record<string, string> = { 'payment/status': 'Payment status', checkout: 'Checkout', account: 'Your account', 'account/orders': 'Order history', 'account/addresses': 'Address book', 'order-status': 'Order status', 'track-order': 'Track your order' }
+export function CustomerCommerce({ page, cart, cartTotal }: Props) {
+  const { pathname } = useLocation()
+  const accountOrderId = /^\/account\/orders\/([a-f0-9-]{36})\/?$/i.exec(pathname)?.[1]
+  return <div className="customer-commerce module-content-wrap" data-account-page={page === 'account' && firebaseSignInEnabled || undefined}><header><Link className="cc-link" to={page.startsWith('account/') ? '/account' : '/shop-all#catalog'}>{page.startsWith('account/') ? 'Back to account' : 'Back to shop'}</Link>
+    <h1>{titles[page]}</h1></header>
+    {page === 'checkout' && <Checkout cart={cart} cartTotal={cartTotal} />}
+    {page === 'account' && (firebaseSignInEnabled ? <Suspense fallback={null}><FirebaseAccount /></Suspense> : <>
+      <p className="cc-account-intro">Your demo orders, addresses and favourites are saved in this browser.</p>
+      <nav aria-label="Account tools" className="cc-hub">
+        {accountTools.filter(tool => demoAddressesEnabled || tool.to !== '/account/addresses').map(({ to, label, description, icon: Icon }) => (
+          <Link key={to} to={to}>
+            <Icon aria-hidden="true" />
+            <span><strong>{label}</strong><small>{description}</small></span>
+            <ArrowRight aria-hidden="true" />
+          </Link>
+        ))}
+      </nav>
+    </>)}
+    {page === 'account/orders' && (firebaseSignInEnabled ? <AccountOrders /> : <History />)}
+    {page === 'account/addresses' && (demoAddressesEnabled ? <AddressBook /> : <Panel title="Address book"><p>Delivery details can be saved to your account during checkout.</p></Panel>)}
+    {page === 'order-status' && (firebaseSignInEnabled && accountOrderId
+      ? <AccountOrders key={accountOrderId} orderId={accountOrderId} /> : <OrderDetails />)}
+    {page === 'track-order' && <Tracking />}
+    {page === 'payment/status' && <PaymentStatus />}
+  </div>
+}

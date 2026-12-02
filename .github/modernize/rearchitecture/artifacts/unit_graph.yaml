@@ -1,0 +1,300 @@
+units:
+  - name: home-page
+    trigger: page
+    trigger_detail: "/ and storefront landing"
+    source_anchors:
+      - path: src/pages/HomePage.tsx
+        line: 52
+    exported_signature: []
+    dynamic_entrypoints: []
+    depends_on: []
+    shared_refs:
+      - module: catalog-storefront
+        used_fields:
+          - products
+          - categories
+      - module: shopping-storage
+        used_fields:
+          - cart
+          - wishlist
+      - module: catalog-client
+        used_fields:
+          - fetchCatalog
+          - notifyCatalogChanged
+  - name: catalog-page
+    trigger: page
+    trigger_detail: "/shop-all, /sweets, /savouries"
+    source_anchors:
+      - path: src/pages/ProductPage.tsx
+        line: 213
+    exported_signature: []
+    dynamic_entrypoints: []
+    depends_on: []
+    shared_refs:
+      - module: catalog-storefront
+        used_fields:
+          - products
+          - categories
+      - module: shopping-storage
+        used_fields:
+          - cart
+          - wishlist
+      - module: catalog-client
+        used_fields:
+          - fetchCatalog
+          - notifyCatalogChanged
+  - name: product-detail
+    trigger: page
+    trigger_detail: "/products/:slug and /sweets/:category/:slug"
+    source_anchors:
+      - path: src/pages/ProductDetailPage.tsx
+        line: 17
+    exported_signature: []
+    dynamic_entrypoints: []
+    depends_on: []
+    shared_refs:
+      - module: catalog-storefront
+        used_fields:
+          - products
+          - categories
+  - name: gift-boxes
+    trigger: page
+    trigger_detail: "/gift-boxes"
+    source_anchors:
+      - path: src/pages/GiftBoxesPage.tsx
+        line: 34
+    exported_signature: []
+    dynamic_entrypoints: []
+    depends_on: []
+    shared_refs:
+      - module: catalog-storefront
+        used_fields:
+          - products
+          - categories
+  - name: story-page
+    trigger: page
+    trigger_detail: "/our-story"
+    source_anchors:
+      - path: src/pages/StoryPage.tsx
+        line: 39
+    exported_signature: []
+    dynamic_entrypoints: []
+    depends_on: []
+    shared_refs: []
+  - name: contact-page
+    trigger: page
+    trigger_detail: "/contact"
+    source_anchors:
+      - path: src/pages/ContactPage.tsx
+        line: 40
+    exported_signature: []
+    dynamic_entrypoints: []
+    depends_on: []
+    shared_refs: []
+  - name: customer-support
+    trigger: page
+    trigger_detail: "support route family"
+    source_anchors:
+      - path: src/pages/CustomerSupport.tsx
+        line: 102
+    exported_signature: []
+    dynamic_entrypoints: []
+    depends_on: []
+    shared_refs:
+      - module: location-fields
+        used_fields:
+          - LocationFields
+  - name: customer-commerce
+    trigger: page
+    trigger_detail: "commerce and account route family"
+    source_anchors:
+      - path: src/pages/CustomerCommerce.tsx
+        line: 328
+    exported_signature: []
+    dynamic_entrypoints: []
+    depends_on: []
+    shared_refs:
+      - module: shopping-storage
+        used_fields:
+          - cart
+          - wishlist
+      - module: location-fields
+        used_fields:
+          - LocationFields
+  - name: admin-page
+    trigger: page
+    trigger_detail: "/admin and /admin/*"
+    source_anchors:
+      - path: src/pages/AdminPage.tsx
+        line: 168
+    exported_signature: []
+    dynamic_entrypoints: []
+    depends_on: []
+    shared_refs:
+      - module: catalog-storefront
+        used_fields:
+          - products
+          - categories
+      - module: catalog-client
+        used_fields:
+          - fetchCatalog
+          - notifyCatalogChanged
+  - name: service-page
+    trigger: page
+    trigger_detail: "/stores, /maintenance, /500"
+    source_anchors:
+      - path: src/pages/ServicePage.tsx
+        line: 5
+    exported_signature: []
+    dynamic_entrypoints: []
+    depends_on: []
+    shared_refs: []
+  - name: not-found-page
+    trigger: page
+    trigger_detail: "unknown SPA routes"
+    source_anchors:
+      - path: src/pages/NotFoundPage.tsx
+        line: 13
+    exported_signature: []
+    dynamic_entrypoints: []
+    depends_on: []
+    shared_refs: []
+  - name: catalog-api
+    trigger: api
+    trigger_detail: "/api/v1/categories, /products, /catalog-images"
+    source_anchors:
+      - path: server/app.ts
+        line: 349
+    exported_signature: []
+    dynamic_entrypoints: []
+    depends_on: []
+    shared_refs:
+      - module: catalog-storefront
+        used_fields:
+          - products
+          - categories
+  - name: location-api
+    trigger: api
+    trigger_detail: "/api/v1/locations/:level"
+    source_anchors:
+      - path: server/locations.ts
+        line: 36
+    exported_signature: []
+    dynamic_entrypoints: []
+    depends_on: []
+    shared_refs:
+      - module: prisma-foundation
+        used_fields:
+          - PrismaClient
+  - name: identity-api
+    trigger: api
+    trigger_detail: "/api/v1/auth/*"
+    source_anchors:
+      - path: server/security/identity.ts
+        line: 51
+    exported_signature: []
+    dynamic_entrypoints: []
+    depends_on: []
+    shared_refs:
+      - module: prisma-foundation
+        used_fields:
+          - PrismaClient
+      - module: identity-session
+        used_fields:
+          - csrfToken
+          - session
+  - name: customer-orders-api
+    trigger: api
+    trigger_detail: "/api/v1/orders/*"
+    source_anchors:
+      - path: server/infrastructure/customerOrders.ts
+        line: 40
+    exported_signature: []
+    dynamic_entrypoints: []
+    depends_on: []
+    shared_refs:
+      - module: prisma-foundation
+        used_fields:
+          - PrismaClient
+      - module: identity-session
+        used_fields:
+          - csrfToken
+          - session
+  - name: commerce-payments-api
+    trigger: api
+    trigger_detail: "/api/v1/payments/*, /webhooks/razorpay"
+    source_anchors:
+      - path: server/infrastructure/commercePayments.ts
+        line: 133
+    exported_signature: []
+    dynamic_entrypoints: []
+    depends_on: []
+    shared_refs:
+      - module: prisma-foundation
+        used_fields:
+          - PrismaClient
+      - module: identity-session
+        used_fields:
+          - csrfToken
+          - session
+  - name: admin-api
+    trigger: api
+    trigger_detail: "/api/v1/admin/*"
+    source_anchors:
+      - path: server/adminSession.ts
+        line: 129
+    exported_signature: []
+    dynamic_entrypoints: []
+    depends_on: []
+    shared_refs:
+      - module: prisma-foundation
+        used_fields:
+          - PrismaClient
+      - module: identity-session
+        used_fields:
+          - csrfToken
+          - session
+  - name: inquiries-api
+    trigger: api
+    trigger_detail: "POST /api/v1/inquiries"
+    source_anchors:
+      - path: server/inquiries.ts
+        line: 78
+    exported_signature: []
+    dynamic_entrypoints: []
+    depends_on: []
+    shared_refs:
+      - module: identity-session
+        used_fields:
+          - csrfToken
+          - session
+  - name: delivery-api
+    trigger: api
+    trigger_detail: "pincode and delivery slot routes"
+    source_anchors:
+      - path: server/delivery.ts
+        line: 49
+    exported_signature: []
+    dynamic_entrypoints: []
+    depends_on: []
+    shared_refs: []
+  - name: guest-cart-api
+    trigger: api
+    trigger_detail: "/api/v1/cart/*"
+    source_anchors:
+      - path: server/guestCart.ts
+        line: 32
+    exported_signature: []
+    dynamic_entrypoints: []
+    depends_on: []
+    shared_refs: []
+  - name: legacy-razorpay-api
+    trigger: api
+    trigger_detail: "legacy test payment routes"
+    source_anchors:
+      - path: server/razorpayTest.ts
+        line: 144
+    exported_signature: []
+    dynamic_entrypoints: []
+    depends_on: []
+    shared_refs: []

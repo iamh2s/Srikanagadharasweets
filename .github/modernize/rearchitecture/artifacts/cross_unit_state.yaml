@@ -1,0 +1,57 @@
+flows:
+  - name: browser bag and wishlist
+    medium: session
+    key: "kanagadhara.demo.cart and kanagadhara.demo.wishlist"
+    writer:
+      unit: customer-commerce
+      source_loc: "src/pages/CustomerCommerce.tsx:328"
+    reader:
+      unit: home-page
+      source_loc: "src/App.tsx:201"
+    pairing: matched
+    must_preserve: true
+    must_confirm: null
+    verification_hint: "Verify cart and wishlist survive route changes and invalid saved entries are filtered."
+    notes: "Shopping state is held in React plus browser localStorage."
+  - name: catalog refresh event
+    medium: http-header
+    key: "sks-catalog-changed"
+    writer:
+      unit: admin-page
+      source_loc: "src/pages/AdminPage.tsx:168"
+    reader:
+      unit: catalog-page
+      source_loc: "src/data/catalogClient.ts:1"
+    pairing: matched
+    must_preserve: true
+    must_confirm: null
+    verification_hint: "Verify product mutation broadcasts and refreshes open storefront catalog views."
+    notes: "Custom browser event plus storage event signaling."
+  - name: identity session cookie
+    medium: cookie
+    key: "sks_session"
+    writer:
+      unit: identity-api
+      source_loc: "server/security/identity.ts:90"
+    reader:
+      unit: customer-orders-api
+      source_loc: "server/infrastructure/customerOrders.ts:44"
+    pairing: matched
+    must_preserve: true
+    must_confirm: null
+    verification_hint: "Verify cookie, CSRF, expiry, and role checks in an authenticated browser flow."
+    notes: "Cookie session is resolved by middleware into customerUid."
+  - name: order stock hold
+    medium: database
+    key: "CommerceOrder.heldUntil and InventoryDay stock"
+    writer:
+      unit: customer-orders-api
+      source_loc: "server/infrastructure/customerOrders.ts:45"
+    reader:
+      unit: commerce-payments-api
+      source_loc: "server/infrastructure/commercePayments.ts:133"
+    pairing: matched
+    must_preserve: true
+    must_confirm: null
+    verification_hint: "Verify hold expiry, stock state, and payment status remain consistent."
+    notes: "Postgres rows form the implicit handoff between reservation and payment."

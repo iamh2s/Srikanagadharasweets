@@ -1,0 +1,30 @@
+user_intent:
+  raw_request: "Analyze my full project clearly."
+  inferred_acceptance: ["produce source-anchored architecture artifacts", "preserve existing behavior", "identify the existing runtime boundary"]
+  cleanup_required: false
+strategy: phased
+runtime_reachable:
+  - src/main.tsx
+  - src/App.tsx
+  - server/index.ts
+  - server/app.ts
+  - server/prisma/schema.prisma
+must_rewrite: []
+copy_as_is:
+  - src/main.tsx
+  - src/App.tsx
+  - server/index.ts
+  - server/app.ts
+  - server/prisma/schema.prisma
+legacy_allowed_to_remain:
+  - server/catalogDatabase.ts
+  - server/razorpayTest.ts
+  - dist/
+  - dist-firebase/
+  - node_modules/
+defer_cleanup:
+  - "No target stack or rewrite request was provided; deferring legacy preview-store and test-payment cleanup."
+full_rewrite_reason: null
+implementation_rule: >
+  This analysis has no rewrite implementation scope. A future implementation must use must_rewrite,
+  not all discovered source anchors, and must not treat legacy_allowed_to_remain as rewrite targets.

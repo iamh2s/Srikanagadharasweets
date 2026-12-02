@@ -1,0 +1,75 @@
+modules:
+  - name: catalog-storefront
+    kind: store
+    source_loc: "src/data/storefront.ts:1"
+    used_by_units: [home-page, catalog-page, product-detail, gift-boxes, admin-page, catalog-api]
+    fields:
+      - name: products
+        type: "Product[]"
+      - name: categories
+        type: "Category[]"
+    god_class: false
+    split_candidate: false
+    migration_strategy: copy
+    notes: "Shared bundled catalog data is consumed by storefront pages and the preview API."
+  - name: shopping-storage
+    kind: store
+    source_loc: "src/data/shoppingStorage.ts:1"
+    used_by_units: [home-page, catalog-page, customer-commerce]
+    fields:
+      - name: cart
+        type: "CartLine[]"
+      - name: wishlist
+        type: "number[]"
+    god_class: false
+    split_candidate: false
+    migration_strategy: wrap
+    notes: "Browser localStorage adapter; preserve its validation and cross-tab behavior."
+  - name: catalog-client
+    kind: utility
+    source_loc: "src/data/catalogClient.ts:1"
+    used_by_units: [home-page, catalog-page, admin-page]
+    fields:
+      - name: fetchCatalog
+        type: "(signal?: AbortSignal) => Promise<Product[]>"
+      - name: notifyCatalogChanged
+        type: "() => void"
+    god_class: false
+    split_candidate: false
+    migration_strategy: wrap
+    notes: "Browser catalog fetch and same-window/custom storage change notification."
+  - name: location-fields
+    kind: utility
+    source_loc: "src/components/LocationFields.tsx:1"
+    used_by_units: [customer-commerce, customer-support]
+    fields:
+      - name: LocationFields
+        type: "React component"
+    god_class: false
+    split_candidate: false
+    migration_strategy: copy
+    notes: "Shared country/state/city/pincode UI control."
+  - name: prisma-foundation
+    kind: store
+    source_loc: "server/infrastructure/foundation.ts:5"
+    used_by_units: [identity-api, customer-orders-api, commerce-payments-api, admin-api, location-api]
+    fields:
+      - name: PrismaClient
+        type: "server/generated/prisma/client.PrismaClient"
+    god_class: false
+    split_candidate: false
+    migration_strategy: wrap
+    notes: "Foundation PostgreSQL access is shared by foundation-mode routers."
+  - name: identity-session
+    kind: store
+    source_loc: "server/security/identity.ts:51"
+    used_by_units: [identity-api, customer-orders-api, commerce-payments-api, admin-api, inquiries-api]
+    fields:
+      - name: csrfToken
+        type: "string"
+      - name: session
+        type: "Session"
+    god_class: false
+    split_candidate: false
+    migration_strategy: wrap
+    notes: "Signed-in session and CSRF identity propagated by middleware and res.locals."

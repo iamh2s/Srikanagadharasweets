@@ -1,0 +1,247 @@
+generator client {
+  provider               = "prisma-client"
+  output                 = "../generated/prisma"
+  moduleFormat           = "esm"
+  importFileExtension    = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum CustomerStatus {
+  ACTIVE
+  DISABLED
+}
+
+model Customer {
+  id          String            @id @default(uuid()) @db.Uuid
+  firebaseUid String            @unique @db.VarChar(128)
+  name        String?           @db.VarChar(120)
+  email       String?           @db.VarChar(254)
+  phone       String?           @db.VarChar(20)
+  status      CustomerStatus    @default(ACTIVE)
+  createdAt   DateTime          @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime          @updatedAt @db.Timestamptz(3)
+  checkoutDetails Json?
+  addresses   CustomerAddress[]
+  orders      CommerceOrder[]
+}
+
+model Administrator {
+  // The migration constrains this ID to 1, enforcing a single administrator.
+  id          Int       @id @default(1)
+  firebaseUid String   @unique @db.VarChar(128)
+  role        String    @default("SUPER_ADMIN") @db.VarChar(32)
+  active      Boolean   @default(true)
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+  lastLoginAt DateTime? @db.Timestamptz(3)
+  revokedAt   DateTime? @db.Timestamptz(3)
+}
+
+model CustomerAddress {
+  id           String   @id @default(uuid()) @db.Uuid
+  customerId   String   @db.Uuid
+  customer     Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  recipient    String   @db.VarChar(120)
+  addressLine1 String   @db.VarChar(180)
+  addressLine2 String?  @db.VarChar(180)
+  city         String   @db.VarChar(80)
+  state        String   @db.VarChar(80)
+  postalCode   String   @db.VarChar(12)
+  country      String   @default("IN") @db.Char(2)
+  isDefault    Boolean  @default(false)
+
+  @@index([customerId])
+}
+
+model Category {
+  id          Int       @id @default(autoincrement())
+  slug        String    @unique @db.VarChar(120)
+  name        String    @db.VarChar(120)
+  description String?
+  active      Boolean   @default(true)
+  products    Product[]
+}
+
+model Product {
+  id          Int              @id @default(autoincrement())
+  slug        String           @unique @db.VarChar(120)
+  categoryId  Int
+  category    Category         @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  name        String           @db.VarChar(120)
+  description String
+  active      Boolean          @default(true)
+  featured    Boolean          @default(false)
+  createdAt   DateTime         @default(now()) @db.Timestamptz(3)
+  updatedAt   DateTime         @updatedAt @db.Timestamptz(3)
+  variants    ProductVariant[]
+  media       ProductMedia[]
+
+  @@index([categoryId, active, id])
+}
+
+model ProductVariant {
+  id          Int     @id @default(autoincrement())
+  productId   Int
+  product     Product @relation(fields: [productId], references: [id], onDelete: Restrict)
+  sku         String  @unique @db.VarChar(64)
+  weightGrams Int
+  pricePaise  Int
+  active      Boolean @default(true)
+  inventory   InventoryDay[]
+  orderLines  CommerceOrderLine[]
+
+  @@unique([productId, weightGrams])
+}
+
+model InventoryDay {
+  variantId    Int
+  dispatchDate DateTime       @db.Date
+  stock        Int
+  variant      ProductVariant @relation(fields: [variantId], references: [id], onDelete: Restrict)
+
+  @@id([variantId, dispatchDate])
+}
+
+model CommerceOrder {
+  id             String              @id @default(uuid()) @db.Uuid
+  customerId     String              @db.Uuid
+  customer       Customer            @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  idempotencyKey String              @db.Uuid
+  intentHash     String              @db.Char(64)
+  dispatchDate   DateTime            @db.Date
+  deliverySlot   String              @db.VarChar(20)
+  deliveryAddress Json
+  subtotalPaise  Int
+  deliveryPaise  Int
+  totalPaise     Int
+  heldUntil      DateTime            @db.Timestamptz(3)
+  expiresAt      DateTime            @db.Timestamptz(3)
+  createdAt      DateTime            @default(now()) @db.Timestamptz(3)
+  paymentState   OrderPaymentState   @default(UNPAID)
+  paidAt         DateTime?           @db.Timestamptz(3)
+  payment        CommercePayment?
+  lines          CommerceOrderLine[]
+
+  @@unique([customerId, idempotencyKey])
+  @@index([customerId, createdAt, id])
+  @@index([dispatchDate, heldUntil])
+}
+
+enum OrderPaymentState {
+  UNPAID
+  PAID
+  PAYMENT_REVIEW
+}
+
+enum CommercePaymentState {
+  CREATING
+  PENDING
+  CAPTURED
+  REVIEW
+}
+
+model CommercePayment {
+  orderId            String               @id @db.Uuid
+  order              CommerceOrder        @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  providerOrderId    String?              @unique @db.VarChar(80)
+  providerPaymentId  String?              @unique @db.VarChar(80)
+  state              CommercePaymentState @default(CREATING)
+  reviewReason       String?              @db.VarChar(32)
+  createdAt          DateTime             @default(now()) @db.Timestamptz(3)
+  verifiedAt         DateTime?            @db.Timestamptz(3)
+  nextReconcileAt    DateTime?            @db.Timestamptz(3)
+  reconcileChecks    Int                  @default(0)
+  events             CommercePaymentEvent[]
+  refunds            CommerceRefund[]
+
+  @@index([state, nextReconcileAt])
+}
+
+enum CommerceRefundState {
+  UNCONFIRMED
+  PENDING
+  PROCESSED
+  FAILED
+}
+
+model CommerceRefund {
+  id                 String              @id @default(uuid()) @db.Uuid
+  idempotencyKey     String              @unique @db.Uuid
+  orderId            String              @db.Uuid
+  payment            CommercePayment     @relation(fields: [orderId], references: [orderId], onDelete: Restrict)
+  providerRefundId   String?             @unique @db.VarChar(80)
+  amountPaise        Int
+  reason             String              @db.VarChar(32)
+  requestedBy        String              @db.VarChar(128)
+  state              CommerceRefundState @default(UNCONFIRMED)
+  createdAt          DateTime            @default(now()) @db.Timestamptz(3)
+  updatedAt          DateTime            @updatedAt @db.Timestamptz(3)
+
+  @@index([orderId, createdAt])
+}
+
+model CommercePaymentEvent {
+  eventId       String          @id @db.VarChar(100)
+  paymentId     String          @db.Uuid
+  payment       CommercePayment @relation(fields: [paymentId], references: [orderId], onDelete: Restrict)
+  payloadHash   String          @db.Char(64)
+  receivedAt    DateTime        @default(now()) @db.Timestamptz(3)
+
+  @@index([paymentId])
+}
+
+model CommerceOrderLine {
+  orderId        String         @db.Uuid
+  order          CommerceOrder  @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  variantId      Int
+  variant        ProductVariant @relation(fields: [variantId], references: [id], onDelete: Restrict)
+  sku            String         @db.VarChar(64)
+  productName    String         @db.VarChar(120)
+  weightGrams    Int
+  quantity       Int
+  unitPricePaise Int
+  lineTotalPaise Int
+
+  @@id([orderId, variantId])
+  @@index([variantId, orderId])
+}
+
+model ProductMedia {
+  id         Int     @id @default(autoincrement())
+  productId  Int
+  product    Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  objectKey  String  @db.VarChar(512)
+  sortOrder  Int
+
+  @@unique([productId, sortOrder])
+}
+
+model SpecialOffer {
+  id              Int      @id @default(autoincrement())
+  seedKey         String?  @unique @db.VarChar(64)
+  kind            String   @db.VarChar(16)
+  title           String   @db.VarChar(100)
+  description     String   @db.VarChar(700)
+  details         String   @db.Text
+  basePricePaise  Int?
+  discountPercent Int      @default(0)
+  imageId         String?  @db.Char(64)
+  imagePath       String?  @db.VarChar(1024)
+  videoId         String?  @db.Char(64)
+  published       Boolean  @default(false)
+  archived        Boolean  @default(false)
+  editedBy        String?  @db.VarChar(128)
+  createdAt       DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @db.Timestamptz(3)
+
+  @@index([archived, published, kind, id])
+}
+
+model SpecialOfferMedia {
+  id        String   @id @db.Char(64)
+  mime      String   @db.VarChar(32)
+  bytes     Bytes    @db.ByteA
+  createdAt DateTime @default(now()) @db.Timestamptz(3)
+}

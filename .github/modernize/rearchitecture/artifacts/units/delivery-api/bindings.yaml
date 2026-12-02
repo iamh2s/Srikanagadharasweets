@@ -1,0 +1,9 @@
+unit: delivery-api
+bindings:
+  - type: route-declaration
+    name: "pincode and delivery slot routes"
+    source_loc: "server/delivery.ts:49"
+    target: "server/delivery.ts:49"
+    must_appear_in_target: true
+    notes: "Preserve the externally observable trigger and framework-specific behavior"
+runtime_config: []

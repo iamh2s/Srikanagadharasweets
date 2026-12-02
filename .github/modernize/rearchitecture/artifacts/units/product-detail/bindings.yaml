@@ -1,0 +1,9 @@
+unit: product-detail
+bindings:
+  - type: convention
+    name: "/products/:slug and /sweets/:category/:slug"
+    source_loc: "src/pages/ProductDetailPage.tsx:17"
+    target: "src/pages/ProductDetailPage.tsx:17"
+    must_appear_in_target: true
+    notes: "Preserve the externally observable trigger and framework-specific behavior"
+runtime_config: []

@@ -1,0 +1,39 @@
+seams:
+  - id: "server/index.ts:31"
+    description: "Foundation mode cuts from local SQLite/catalog preview resources to PostgreSQL, Redis, Firebase identity, and foundation routers."
+    source: inferred
+    cut_between:
+      migrated_side: catalog-api
+      frozen_side: legacy preview application
+    protocol_shift: null
+    frozen_side_rule: "The legacy preview/catalog side MUST NOT be refactored or recompiled during a foundation-only migration."
+    bridge_points:
+      - at: "server/index.ts:31 -> server/app.ts:349"
+        from_form: "catalogDatabase SQLite-backed publicCatalog"
+        to_form: "postgresCatalog(foundation.prisma)"
+        mapping_rule: "Select publicCatalog by CATALOG_SOURCE=postgres and preserve /api/v1/categories and /api/v1/products response envelopes."
+        edge_cases:
+          - "Missing PostgreSQL foundation returns readiness unavailable and no live catalog."
+          - "Bundled catalog remains valid in preview mode."
+        idempotency_retry: "Catalog reads are safe to retry; no write bridge is inferred."
+        fallback: "Preserve the existing source-catalog fallback behavior rather than silently changing response shape."
+        must_preserve: true
+  - id: "server/app.ts:313"
+    description: "Legacy local test payment routes meet foundation commerce payment routes."
+    source: inferred
+    cut_between:
+      migrated_side: commerce-payments-api
+      frozen_side: legacy-razorpay-api
+    protocol_shift: {from: "local SQLite test payment", to: "PostgreSQL and Razorpay HTTP"}
+    frozen_side_rule: "The legacy Razorpay test-payment implementation MUST remain unchanged unless it is explicitly in must_rewrite."
+    bridge_points:
+      - at: "server/app.ts:313 -> server/infrastructure/commercePayments.ts:133"
+        from_form: "Legacy test reference/status and local payment-store routes"
+        to_form: "Foundation order/payment APIs with provider order IDs and signed callbacks"
+        mapping_rule: "Map foundation order ID and payment status to the frontend payment-status contract; do not change the legacy response shape on the frozen side."
+        edge_cases:
+          - "Expired stock hold must be reported as HOLD_EXPIRED."
+          - "Duplicate payment attempts must return an existing provider order."
+        idempotency_retry: "Payment attempt and webhook application use provider/order identifiers as idempotency keys."
+        fallback: "Preserve 502/409 payment-unconfirmed and retry-again behavior."
+        must_preserve: true

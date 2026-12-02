@@ -1,0 +1,23 @@
+unit: catalog-api
+side_effects:
+  - source_loc: "server/app.ts:349"
+    effect: "API request handling and persistence or provider side effects"
+    must_preserve: true
+branches:
+  - source_loc: "server/app.ts:349"
+    condition: "External route or request input is valid and the required resource or session is available"
+    behavior: "Serve the normal page or response; otherwise use the source-defined unavailable, unauthorized, or not-found path"
+    must_preserve: true
+error_paths:
+  - source_loc: "server/app.ts:349"
+    trigger: "Invalid input, missing resource, denied session, or downstream failure"
+    outcome: "Surface the unit-specific user-visible or HTTP error contract"
+    contract: "Source-defined status code, error object, or page state"
+    must_preserve: true
+concurrency:
+  model: async
+  tx_boundary:
+    source_loc: "server/app.ts:349"
+    scope: "Use the source-defined database or provider transaction scope; no additional transaction is inferred"
+    isolation: "source-defined"
+    must_preserve: true

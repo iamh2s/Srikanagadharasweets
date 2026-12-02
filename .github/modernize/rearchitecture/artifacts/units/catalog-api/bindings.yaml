@@ -1,0 +1,9 @@
+unit: catalog-api
+bindings:
+  - type: route-declaration
+    name: "/api/v1/categories, /products, /catalog-images"
+    source_loc: "server/app.ts:349"
+    target: "server/app.ts:349"
+    must_appear_in_target: true
+    notes: "Preserve the externally observable trigger and framework-specific behavior"
+runtime_config: []

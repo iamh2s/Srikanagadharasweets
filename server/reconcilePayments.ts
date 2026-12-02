@@ -1,0 +1,33 @@
+import { setTimeout } from 'node:timers/promises'
+import { PrismaPg } from '@prisma/adapter-pg'
+import { PrismaClient } from './generated/prisma/client.js'
+import { readEnvironment } from './config/environment.js'
+import { createCommercePaymentService } from './infrastructure/commercePayments.js'
+
+async function run() {
+  const env = readEnvironment()
+  if (env.PAYMENT_TEST_DATA !== '1') throw new Error('The payment pilot must be enabled.')
+  const db = new PrismaClient({ adapter: new PrismaPg({
+    connectionString: env.DATABASE_URL, max: 3, connectionTimeoutMillis: 1500, statement_timeout: 3000,
+  }) })
+  const worker = createCommercePaymentService(db, { keyId: env.RAZORPAY_KEY_ID!, keySecret: env.RAZORPAY_KEY_SECRET! })
+  const shutdown = new AbortController()
+  for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => shutdown.abort())
+  try {
+    while (!shutdown.signal.aborted) {
+      try {
+        console.log(JSON.stringify({ event: 'payment_reconcile_tick', ...await worker.reconcileDue() }))
+      } catch {
+        console.error(JSON.stringify({ event: 'payment_reconcile_unavailable' }))
+      }
+      await setTimeout(60_000, undefined, { signal: shutdown.signal }).catch(error => {
+        if (!shutdown.signal.aborted) throw error
+      })
+    }
+  } finally { await db.$disconnect() }
+}
+
+void run().catch(() => {
+  console.error(JSON.stringify({ event: 'payment_reconcile_start_failed' }))
+  process.exitCode = 1
+})

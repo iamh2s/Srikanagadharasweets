@@ -1,0 +1,327 @@
+import { createHmac, randomUUID } from 'node:crypto'
+import assert from 'node:assert/strict'
+import { once } from 'node:events'
+import { test } from 'node:test'
+import { Router } from 'express'
+import { adminManagement } from './dist/server/adminSession.js'
+import { createApp } from './dist/server/app.js'
+import { catalogDatabase } from './dist/server/catalogDatabase.js'
+import { readEnvironment } from './dist/server/config/environment.js'
+import { customerOrderRoutes } from './dist/server/infrastructure/customerOrders.js'
+import { identityRoutes } from './dist/server/security/identity.js'
+import { turnstile } from './dist/server/security/turnstile.js'
+
+test('foundation mode requires both service URLs and redacts invalid input', () => {
+  assert.equal(readEnvironment({}).APP_MODE, 'preview')
+  assert.equal(readEnvironment({}).PORT, 3001)
+  assert.throws(() => readEnvironment({ APP_MODE: 'foundation' }), /DATABASE_URL, REDIS_URL/)
+  assert.throws(() => readEnvironment({ PORT: '65536' }), /PORT/)
+  assert.throws(() => readEnvironment({ NODE_ENV: 'production' }), /APP_MODE/)
+  assert.throws(() => readEnvironment({ DATABASE_URL: 'invalid-password-value' }), { message: 'Invalid server configuration: DATABASE_URL' })
+  assert.equal(readEnvironment({
+    APP_MODE: 'foundation', DATABASE_URL: 'postgresql://localhost/sks', REDIS_URL: 'redis://localhost', PORT: '3002',
+  }).PORT, 3002)
+})
+
+test('production Firebase sign-in requires both CAPTCHA keys', () => {
+  const production = {
+    NODE_ENV: 'production', APP_MODE: 'foundation', DATABASE_URL: 'postgresql://localhost/sks',
+    REDIS_URL: 'redis://localhost', FIREBASE_PROJECT_ID: 'fixture', SUPER_ADMIN_UID: 'owner',
+    AUTH_ORIGIN: 'https://store.example.invalid',
+  }
+  assert.throws(() => readEnvironment(production), /TURNSTILE_SITE_KEY, TURNSTILE_SECRET_KEY/)
+  assert.equal(readEnvironment({ ...production, TURNSTILE_SITE_KEY: 'fixture-site', TURNSTILE_SECRET_KEY: 'fixture-secret' }).TURNSTILE_SITE_KEY, 'fixture-site')
+})
+
+test('CAPTCHA protects admin elevation while customer sign-in stays available', async t => {
+  const origin = 'https://store.example.invalid'
+  let captchaRequests = 0
+  const captcha = turnstile('fixture-site', 'fixture-secret', new URL(origin).hostname, async (url, init) => {
+    captchaRequests++
+    assert.equal(url, 'https://challenges.cloudflare.com/turnstile/v0/siteverify')
+    assert.equal(init.body.get('secret'), 'fixture-secret')
+    const token = init.body.get('response')
+    if (token === 'outage') return new Response(null, { status: 503 })
+    if (token === 'duplicate') return Response.json({ success: false, 'error-codes': ['timeout-or-duplicate'] })
+    return Response.json({ success: true,
+      hostname: token === 'wrong-host' ? 'wrong.example.invalid' : 'store.example.invalid',
+      action: token === 'wrong-action' ? 'other' : 'login',
+    })
+  })
+  const { router } = identityRoutes({
+    allowSignIn: async () => true,
+    verify: async token => ({ uid: token, provider: 'google.com', emailVerified: true,
+      authTime: Math.floor(Date.now() / 1000), mfa: true }),
+    activeAdmin: async uid => uid === 'fixture-admin-identity',
+    registerCustomer: async () => true,
+    recordAdminLogin: async () => {},
+    sessions: { issue: async () => {} },
+  }, { authOrigin: origin, secure: true, requireMfa: true, captcha })
+  const server = createApp(undefined, undefined, false, undefined, undefined, router).listen(0, '127.0.0.1')
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  await once(server, 'listening')
+  const base = 'http://127.0.0.1:' + server.address().port + '/api/v1/auth'
+  const settings = await fetch(base + '/captcha')
+  assert.deepEqual(await settings.json(), { data: { siteKey: 'fixture-site' } })
+  const login = (intent, captchaToken, idToken = 'fixture-admin-identity') => fetch(base + '/session', {
+    method: 'POST', headers: { Origin: origin, 'X-SKS-Auth': '1', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ idToken, intent, captchaToken }),
+  })
+  for (const intent of ['admin', 'auto']) {
+    for (const token of [undefined, 'duplicate', 'wrong-host', 'wrong-action']) {
+      assert.equal((await login(intent, token)).status, 403)
+    }
+    assert.equal((await login(intent, 'outage')).status, 503)
+  }
+  const prior = captchaRequests
+  for (const response of [await login('customer'), await login('auto', undefined, 'fixture-customer-identity')]) {
+    assert.equal(response.status, 200)
+    assert.equal((await response.json()).data.role, 'customer')
+  }
+  assert.equal(captchaRequests, prior)
+  for (const intent of ['admin', 'auto']) {
+    const response = await login(intent, 'valid')
+    assert.equal(response.status, 200)
+    assert.equal((await response.json()).data.role, 'superAdmin')
+  }
+})
+
+test('foundation readiness fails closed and the preview admin and payments stay unmounted', async t => {
+  const catalog = catalogDatabase(':memory:')
+  let dependencyAvailable = false
+  const server = createApp(undefined, catalog, true, undefined, async () => dependencyAvailable).listen(0, '127.0.0.1')
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve))
+    catalog.close()
+  })
+  await once(server, 'listening')
+  const origin = 'http://127.0.0.1:' + server.address().port
+  assert.equal((await fetch(origin + '/health/live')).status, 200)
+  const failed = await fetch(origin + '/health/ready')
+  assert.equal(failed.status, 503)
+  assert.equal(failed.headers.get('cache-control'), 'no-store')
+  assert.deepEqual(await failed.json(), { status: 'unavailable' })
+  dependencyAvailable = true
+  assert.equal((await fetch(origin + '/health/ready')).status, 200)
+  assert.equal((await fetch(origin + '/api/v1/admin/session/status')).status, 404)
+  assert.equal((await fetch(origin + '/api/v1/payments/test/status')).status, 404)
+  assert.equal((await fetch(origin + '/api/v1/products')).status, 200)
+})
+
+test('Firebase session boundary checks origins, account status, verified Google admin identity and revocation', async t => {
+  const byDigest = new Map()
+  const sessionReads = []
+  const disabled = new Set()
+  const revoked = new Set()
+  const now = Math.floor(Date.now() / 1000)
+  const claims = (uid, overrides = {}) => ({ uid, provider: 'google.com', emailVerified: true, authTime: now, mfa: true, ...overrides })
+  const tokens = {
+    'fixture-owner-token-valid': claims('owner', { picture: 'https://lh3.googleusercontent.com/test-avatar' }),
+    'fixture-customer-token-ok': claims('customer', { picture: 'https://lh3.googleusercontent.com/customer-avatar' }),
+    'fixture-admin-token-unmfa': claims('owner', { mfa: false }),
+    'fixture-password-token-ok': claims('owner', { provider: 'password' }),
+    'fixture-phone-token-ok': claims('owner', { provider: 'phone', emailVerified: false, phone: '+16505550123' }),
+    'fixture-phone-no-number': claims('customer', { provider: 'phone', phone: undefined }),
+    'fixture-token-unverified': claims('customer', { emailVerified: false }),
+  }
+  const profiles = new Map()
+  const services = {
+    checkoutProfile: async uid => profiles.get(uid) ?? {},
+    saveCheckoutDetails: async (uid, details) => { profiles.set(uid, details) },
+    verify: async token => tokens[token] ?? null,
+    account: async uid => ({ disabled: disabled.has(uid), validAfter: revoked.has(uid) ? now + 1 : 0 }),
+    activeAdmin: async uid => uid === 'owner',
+    activeCustomer: async () => true,
+    registerCustomer: async () => true,
+    recordAdminLogin: async () => {},
+    revokeFirebase: async uid => { revoked.add(uid) },
+    allowSignIn: async () => true,
+    sessions: {
+      issue: async (digest, session) => { byDigest.set(digest, session) },
+      read: async (digest, renewIdle) => {
+        sessionReads.push(renewIdle)
+        return byDigest.get(digest) ?? null
+      },
+      remove: async digest => { byDigest.delete(digest) },
+      revokeAll: async uid => { for (const [digest, session] of byDigest) if (session.uid === uid) byDigest.delete(digest) },
+    },
+  }
+  const origin = 'https://store.example.invalid'
+  const catalog = catalogDatabase(':memory:')
+  const adminEvents = []
+  const { router, customerOnly, adminOnly } = identityRoutes(
+    services, { authOrigin: origin, secure: true, requireMfa: true },
+    (event, requestId) => adminEvents.push({ event, requestId }),
+  )
+  const orderProbe = Router().post('/', customerOnly, (_req, res) => res.json({ uid: res.locals.customerUid }))
+  router.use('/customer-probe', orderProbe)
+  const inbox = catalog.inquiries()
+  const paymentStore = catalog.testPayments()
+  const routes = adminManagement(catalog, 'Super Admin', adminOnly, paymentStore, inbox)
+  const history = customerOrderRoutes({ commerceOrder: { findMany: async () => [], findFirst: async () => null } },
+    customerOnly, Date.now, false, paymentStore.customerHistory)
+  const secret = randomUUID()
+  const prior = [process.env.RAZORPAY_KEY_ID, process.env.RAZORPAY_KEY_SECRET]
+  process.env.RAZORPAY_KEY_ID = 'rzp_test_fixture'
+  process.env.RAZORPAY_KEY_SECRET = secret
+  let amount
+  const gateway = async (url, init) => {
+    if (url.endsWith('/orders')) {
+      const order = JSON.parse(init.body)
+      amount = order.amount
+      return Response.json({ ...order, id: 'order_fixture' })
+    }
+    return Response.json({ id: 'pay_fixture', order_id: 'order_fixture', amount, currency: 'INR', status: 'captured' })
+  }
+  let server
+  try {
+    server = createApp(undefined, catalog, true, gateway, async () => true, router, undefined, history, undefined,
+      { routes, inbox }, false, customerOnly, undefined, false)
+      .listen(0, '127.0.0.1')
+  } finally {
+    for (const [index, key] of ['RAZORPAY_KEY_ID', 'RAZORPAY_KEY_SECRET'].entries()) {
+      if (prior[index] === undefined) delete process.env[key]
+      else process.env[key] = prior[index]
+    }
+  }
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve))
+    catalog.close()
+  })
+  await once(server, 'listening')
+  const base = 'http://127.0.0.1:' + server.address().port + '/api/v1/auth'
+  const headers = { Origin: origin, 'X-SKS-Auth': '1', 'Content-Type': 'application/json' }
+  const login = (idToken, intent, extra = {}) => fetch(base + '/session', {
+    method: 'POST', headers: { ...headers, ...extra }, body: JSON.stringify({ idToken, intent }),
+  })
+  const cookie = response => response.headers.get('set-cookie').split(';')[0]
+  const admin = value => fetch(base + '/admin', { headers: { Cookie: value } })
+  assert.equal((await login('fixture-owner-token-valid', 'admin', { Origin: 'https://foreign.invalid' })).status, 403)
+  assert.equal((await login('fixture-invalid-token-value', 'customer')).status, 401)
+  assert.equal((await login('fixture-token-unverified', 'customer')).status, 401)
+  assert.equal((await login('fixture-customer-token-ok', 'admin')).status, 403)
+  assert.equal((await login('fixture-admin-token-unmfa', 'admin')).status, 403)
+  assert.equal((await login('fixture-password-token-ok', 'admin')).status, 403)
+  const customer = await login('fixture-customer-token-ok', 'customer')
+  assert.equal(customer.status, 200)
+  const customerCookie = cookie(customer)
+  assert.equal((await admin(customerCookie)).status, 403)
+  const { data: customerSession } = await customer.json()
+  assert.equal(customerSession.photoUrl, 'https://lh3.googleusercontent.com/customer-avatar')
+  const order = extra => fetch(base + '/customer-probe', {
+    method: 'POST', headers: { ...headers, Cookie: customerCookie, ...extra },
+  })
+  assert.equal((await order({})).status, 403)
+  assert.deepEqual(await (await order({ 'X-CSRF-Token': customerSession.csrfToken, 'X-Order-Test-Actor': 'forged' })).json(), { uid: 'customer' })
+  for (const token of ['fixture-phone-token-ok']) {
+    const result = await login(token, 'auto')
+    assert.equal(result.status, 200)
+    assert.equal((await result.json()).data.role, 'customer')
+    assert.equal((await admin(cookie(result))).status, 403)
+    assert.equal((await login(token, 'admin')).status, 403)
+  }
+  assert.equal((await login('fixture-phone-no-number', 'auto')).status, 401)
+  const automaticCustomer = await login('fixture-customer-token-ok', 'auto')
+  assert.equal(automaticCustomer.status, 200)
+  assert.equal((await automaticCustomer.json()).data.role, 'customer')
+  assert.equal((await admin(cookie(automaticCustomer))).status, 403)
+  assert.equal((await login('fixture-admin-token-unmfa', 'auto')).status, 403)
+  const owner = await login('fixture-owner-token-valid', 'auto')
+  assert.equal(owner.status, 200)
+  const { data: ownerSession } = await owner.json()
+  assert.equal(ownerSession.role, 'superAdmin')
+  assert.ok(Date.parse(ownerSession.idleExpiresAt) <= Date.now() + 15 * 60_000)
+  assert.equal(ownerSession.photoUrl, 'https://lh3.googleusercontent.com/test-avatar')
+  const rawCookie = owner.headers.get('set-cookie')
+  assert.match(rawCookie, /^__Host-sks_session=/)
+  assert.match(rawCookie, /HttpOnly/)
+  assert.match(rawCookie, /Secure/)
+  assert.equal((await admin(cookie(owner))).status, 200)
+  const restored = await fetch(base + '/me', { headers: { Cookie: cookie(owner) } })
+  assert.equal(sessionReads.at(-1), false)
+  assert.equal((await restored.json()).data.photoUrl, 'https://lh3.googleusercontent.com/test-avatar')
+  disabled.add('owner')
+  assert.equal((await admin(cookie(owner))).status, 403)
+  disabled.clear()
+  const rotated = await login('fixture-owner-token-valid', 'admin', { Cookie: cookie(owner) })
+  assert.equal(rotated.status, 200)
+  assert.equal((await admin(cookie(owner))).status, 403)
+  const rotatedCookie = cookie(rotated)
+  const { data: { csrfToken } } = await rotated.json()
+  const manage = (path, options) => fetch(base.replace(/auth$/, 'admin') + path, options)
+  assert.equal((await manage('/orders')).status, 403)
+  assert.equal((await manage('/orders', { headers: { Cookie: customerCookie } })).status, 403)
+  assert.equal((await manage('/orders', { headers: { Cookie: rotatedCookie } })).status, 200)
+  assert.equal((await manage('/session/status', { headers: { Cookie: rotatedCookie } })).status, 404)
+  const api = base.slice(0, -'/auth'.length)
+  assert.equal((await fetch(base + '/checkout-profile')).status, 401)
+  const profile = { name: 'Fixture Buyer', email: 'buyer@example.invalid', contact: '9000000000',
+    street: '12 Example Street', city: 'New Delhi', state: 'Delhi', pin: '110001' }
+  const profileHeaders = { ...headers, Cookie: customerCookie, 'X-CSRF-Token': customerSession.csrfToken }
+  assert.equal((await fetch(base + '/checkout-profile', { method: 'PUT', headers: { ...headers, Cookie: customerCookie }, body: JSON.stringify(profile) })).status, 403)
+  assert.equal((await fetch(base + '/checkout-profile', { method: 'PUT', headers: profileHeaders, body: JSON.stringify(profile) })).status, 204)
+  const ownProfile = await fetch(base + '/checkout-profile', { headers: profileHeaders })
+  assert.deepEqual((await ownProfile.json()).data.details, profile)
+  assert.equal((await fetch(base + '/checkout-profile', { headers: { Cookie: rotatedCookie } })).status, 401)
+  const otherCustomer = await login('fixture-phone-token-ok', 'customer')
+  assert.deepEqual((await (await fetch(base + '/checkout-profile', { headers: { Cookie: cookie(otherCustomer) } })).json()).data.details, {})
+  for (const [requestHeaders, status] of [[{}, 401], [{ Cookie: rotatedCookie }, 401], [{ Cookie: customerCookie }, 403]]) {
+    assert.equal((await fetch(api + '/payments/attempts', { method: 'POST', headers: requestHeaders })).status, status)
+  }
+  const paymentHeaders = { ...profileHeaders, 'Idempotency-Key': randomUUID() }
+  const post = (path, payload) => fetch(api + path, { method: 'POST', headers: paymentHeaders, body: JSON.stringify(payload) })
+  const { data: availability } = await (await fetch(api + '/payments/test/status')).json()
+  assert.equal(availability.enabled, true)
+  const { data: delivery } = await (await fetch(api + '/pincodes/110001')).json()
+  const quote = { pincode: '110001', date: delivery.earliestDate, slotId: 'morning', items: [{ sku: 'KS-1-250g', quantity: 1 }] }
+  assert.equal((await post('/checkout/preview', quote)).status, 200)
+  const begun = await post('/payments/attempts', { ...quote, customer: { recipient: 'Fixture Buyer', email: 'fixture@example.invalid', contact: '+919000000000',
+    street: '12 Example Street', city: 'New Delhi', state: 'Delhi', country: 'India' } })
+  assert.equal(begun.status, 201)
+  const { data: attempt } = await begun.json()
+  const captured = await post('/payments/verify', { razorpay_order_id: 'order_fixture', razorpay_payment_id: 'pay_fixture',
+    razorpay_signature: createHmac('sha256', secret).update('order_fixture|pay_fixture').digest('hex') })
+  assert.equal((await captured.json()).data.status, 'captured')
+  const localHistory = catalog.testPayments().customerHistory
+  const [localOrder] = localHistory.list('customer', null)
+  assert.equal(localOrder.id, attempt.reference)
+  assert.equal(localOrder.deliveryAddress.recipient, 'Fixture Buyer')
+  assert.equal(localOrder.items[0].sku, 'KS-1-250g')
+  assert.equal(localHistory.find('owner', attempt.reference), null)
+  assert.deepEqual(localHistory.list('owner', null), [])
+  assert.deepEqual(localHistory.list('customer', localOrder), [])
+  const listed = await fetch(api + '/orders', { headers: { Cookie: customerCookie } })
+  assert.deepEqual((await listed.json()).data.map(order => order.id), [attempt.reference])
+  const details = await fetch(api + '/orders/' + attempt.reference, { headers: { Cookie: customerCookie } })
+  assert.equal((await details.json()).data.deliveryAddress.recipient, 'Fixture Buyer')
+  assert.equal((await fetch(api + '/orders/' + attempt.reference, { headers: { Cookie: cookie(otherCustomer) } })).status, 404)
+  const { data: orders } = await (await manage('/orders', { headers: { Cookie: rotatedCookie } })).json()
+  assert.deepEqual(orders.map(order => order.reference), [attempt.reference])
+  const fields = { name: 'Firebase admin fixture', category: 'Ghee Sweets', description: 'Fixture product',
+    image: '/products/mysore-pak.webp', pricePaise: { '250g': 10000, '500g': 20000, '1kg': 40000 } }
+  const update = (path, method, extra = {}, fieldsToSend) => manage(path, {
+    method, headers: { ...headers, Cookie: rotatedCookie, ...extra }, body: JSON.stringify(fieldsToSend),
+  })
+  const csrf = { 'X-CSRF-Token': csrfToken }
+  assert.equal((await update('/products', 'POST', {}, fields)).status, 403)
+  assert.equal((await update('/products', 'POST', { ...csrf, Origin: 'https://foreign.invalid' }, fields)).status, 403)
+  const created = await update('/products', 'POST', csrf, fields)
+  assert.equal(created.status, 201)
+  const { data: product } = await created.json()
+  const productPath = '/products/' + product.id
+  assert.equal((await update(productPath, 'PATCH', csrf, { ...fields, bestSeller: true })).status, 200)
+  assert.equal((await update(productPath, 'DELETE', csrf)).status, 204)
+  const revoke = extra => fetch(base + '/session/revoke', { method: 'POST', headers: { ...headers, Cookie: rotatedCookie, ...extra } })
+  assert.equal((await revoke({})).status, 403)
+  assert.equal((await revoke({ 'X-CSRF-Token': csrfToken })).status, 204)
+  assert.equal((await admin(cookie(rotated))).status, 403)
+  const idleCustomer = [...byDigest.values()].find(session => session.uid === 'customer')
+  assert.ok(idleCustomer)
+  idleCustomer.idleExpiresAt = Date.now() - 1
+  assert.deepEqual(await (await fetch(base + '/me', { headers: { Cookie: customerCookie } })).json(), { data: null })
+  assert.equal((await fetch(base + '/checkout-profile', { headers: { Cookie: customerCookie } })).status, 401)
+  assert.deepEqual([...new Set(adminEvents.map(({ event }) => event))], [
+    'admin_sign_in_denied', 'admin_sign_in_succeeded', 'admin_sessions_revoked',
+  ])
+  for (const entry of adminEvents) assert.match(entry.requestId, /^[a-f0-9-]{36}$/)
+})

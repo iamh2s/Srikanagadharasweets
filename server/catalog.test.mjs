@@ -1,0 +1,378 @@
+import assert from 'node:assert/strict'
+import { createHmac, randomUUID } from 'node:crypto'
+import { once } from 'node:events'
+import { after, before, test } from 'node:test'
+import { MemoryStore } from 'express-rate-limit'
+import { RedisStore } from 'rate-limit-redis'
+import { createClient } from 'redis'
+import { createApp } from './dist/server/app.js'
+import { catalogDatabase } from './dist/server/catalogDatabase.js'
+import './dist/server/infrastructure/foundation.js'
+
+let server
+let api
+before(async () => {
+  server = createApp().listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  api = 'http://127.0.0.1:' + server.address().port + '/api/v1'
+})
+after(() => new Promise((resolve) => server.close(resolve)))
+
+test('serves existing categories and stable catalog IDs with canonical SKU prices', async () => {
+  const { data: categories } = await (await fetch(api + '/categories')).json()
+  assert.equal(categories.length, 5)
+  assert.ok(categories.some(({ slug }) => slug === 'ghee-sweets'))
+  const { data, nextCursor } = await (await fetch(api + '/products')).json()
+  assert.deepEqual(data.map(({ id }) => id), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16])
+  assert.equal(nextCursor, null)
+  const product = (await (await fetch(api + '/products/mysore-pak')).json()).data
+  assert.deepEqual(product, data[0])
+  assert.equal(product.currency, 'INR')
+  assert.deepEqual(product.variants, [
+    { sku: 'KS-1-250g', weight: '250g', pricePaise: 18000 },
+    { sku: 'KS-1-500g', weight: '500g', pricePaise: 35000 },
+    { sku: 'KS-1-1kg', weight: '1kg', pricePaise: 68000 },
+  ])
+})
+
+test('applies search and category before pagination', async () => {
+  const path = api + '/products?category=traditional-sweets&q=SWEET'
+  const page = await (await fetch(path + '&limit=2')).json()
+  assert.deepEqual(page.data.map(({ id }) => id), [1, 3])
+  assert.equal(page.nextCursor, '3')
+  const last = await (await fetch(path + '&cursor=' + page.nextCursor)).json()
+  assert.deepEqual(last.data.map(({ id }) => id), [4, 5, 6, 10, 12, 13, 14])
+  assert.equal(last.nextCursor, null)
+  const search = await (await fetch(api + '/products?category=ghee-sweets&q=mysore')).json()
+  assert.deepEqual(search.data.map(({ id }) => id), [16])
+  assert.deepEqual(await (await fetch(api + '/products?category=gift-boxes')).json(), { data: [], nextCursor: null })
+})
+
+test('returns bounded validation errors or missing resources with a request ID', async () => {
+  for (const [path, expected] of [
+    ['/products?limit=0',400], ['/products?limit=51',400], ['/products?q=a&q=b',400],
+    ['/products?cursor=-1',400], ['/products?category=missing',400], ['/products?extra=1',400],
+    ['/products?q=' + 'a'.repeat(101),400], ['/products/missing',404], ['/products/%ZZ',400],
+    ['/categories?q=test',400], ['/products/mysore-pak?extra=1',400],
+  ]) {
+    const response = await fetch(api + path)
+    assert.equal(response.status, expected, path)
+    const body = await response.json()
+    assert.ok(body.error.code && body.error.message)
+    assert.equal(body.requestId, response.headers.get('x-request-id'))
+  }
+})
+
+test('limits rapid requests with consistent errors', async () => {
+  const limited = createApp(1).listen(0, '127.0.0.1')
+  try {
+    await once(limited, 'listening')
+    const url = 'http://127.0.0.1:' + limited.address().port + '/api/v1/categories'
+    assert.equal((await fetch(url)).status, 200)
+    const response = await fetch(url)
+    assert.equal(response.status, 429)
+    assert.equal((await response.json()).error.code, 'RATE_LIMITED')
+  } finally {
+    await new Promise((resolve) => limited.close(resolve))
+  }
+})
+
+test('requires a fresh enquiry CAPTCHA when configured', async t => {
+  const used = new Set()
+  const captcha = { siteKey: 'fixture-site-key', async verify(token, action) {
+    assert.equal(action, 'inquiry')
+    if (token === 'outage') throw new Error('Provider unavailable')
+    if (token !== 'fixture-valid' || used.has(token)) return false
+    used.add(token)
+    return true
+  } }
+  const catalog = catalogDatabase(':memory:')
+  const server = createApp(undefined, catalog, false, undefined, undefined, undefined,
+    undefined, undefined, undefined, undefined, false, undefined, undefined, true, { captcha })
+    .listen(0, '127.0.0.1')
+  t.after(async () => { await new Promise(resolve => server.close(resolve)); catalog.close() })
+  await once(server, 'listening')
+  const url = 'http://127.0.0.1:' + server.address().port + '/api/v1/inquiries'
+  const post = token => fetch(url, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Inquiry-Request': '1',
+      'Idempotency-Key': randomUUID(), ...(token ? { 'X-Captcha-Token': token } : {}) },
+    body: JSON.stringify({ name: 'Fixture Customer', email: 'customer@example.invalid',
+      subject: 'Fixture enquiry', message: 'A test enquiry.' }),
+  })
+  assert.deepEqual(await (await fetch(url + '/captcha')).json(), { data: { siteKey: 'fixture-site-key' } })
+  assert.equal((await post()).status, 403)
+  assert.equal((await post('invalid')).status, 403)
+  assert.equal((await post('outage')).status, 503)
+  assert.equal((await post('fixture-valid')).status, 201)
+  assert.equal((await post('fixture-valid')).status, 403)
+  assert.equal(catalog.inquiries().list().length, 1)
+})
+
+test('rate limits clients independently only through an explicitly trusted proxy', async () => {
+  for (const trustedProxies of [[], ['127.0.0.1']]) {
+    const limited = createApp(1, undefined, false, undefined, undefined, undefined,
+      undefined, undefined, undefined, undefined, false, undefined, { trustedProxies }).listen(0, '127.0.0.1')
+    try {
+      await once(limited, 'listening')
+      const url = 'http://127.0.0.1:' + limited.address().port + '/api/v1/categories'
+      const request = address => fetch(url, { headers: { 'X-Forwarded-For': address } })
+      assert.equal((await request('192.0.2.1')).status, 200)
+      assert.equal((await request('192.0.2.2')).status, trustedProxies.length ? 200 : 429)
+      assert.equal((await request('192.0.2.1')).status, 429)
+    } finally {
+      await new Promise(resolve => limited.close(resolve))
+    }
+  }
+})
+
+test('API requests fail closed when the shared limiter cannot count a request', async t => {
+  const store = new MemoryStore()
+  store.increment = async () => { throw new Error('private store failure details') }
+  const limited = createApp(1, undefined, false, undefined, undefined, undefined,
+    undefined, undefined, undefined, undefined, false, undefined, { store }).listen(0, '127.0.0.1')
+  t.after(() => new Promise(resolve => limited.close(resolve)))
+  await once(limited, 'listening')
+  const base = 'http://127.0.0.1:' + limited.address().port
+  const response = await fetch(base + '/api/v1/categories')
+  assert.equal(response.status, 500)
+  assert.equal((await response.json()).error.message, 'Request could not be completed.')
+  assert.equal((await fetch(base + '/health/live')).status, 200)
+})
+
+test('Redis shares per-client quotas across API replicas', {
+  skip: !process.env.SKS_RATE_LIMIT_TEST_REDIS_URL && 'requires a disposable Redis instance',
+}, async t => {
+  const redis = createClient({
+    url: process.env.SKS_RATE_LIMIT_TEST_REDIS_URL,
+    disableOfflineQueue: true,
+    socket: { reconnectStrategy: false, connectTimeout: 1500 },
+  })
+  await redis.connect()
+  t.after(() => { if (redis.isOpen) redis.destroy() })
+  const prefix = 'sks:test:rate:' + randomUUID() + ':'
+  const endpoints = []
+  for (let replica = 0; replica < 2; replica += 1) {
+    const store = new RedisStore({ prefix, sendCommand: (...args) => redis.sendCommand(args) })
+    const instance = createApp(1, undefined, false, undefined, undefined, undefined,
+      undefined, undefined, undefined, undefined, false, undefined, { store, trustedProxies: ['127.0.0.1'] })
+      .listen(0, '127.0.0.1')
+    t.after(() => new Promise(resolve => instance.close(resolve)))
+    await once(instance, 'listening')
+    endpoints.push('http://127.0.0.1:' + instance.address().port + '/api/v1/categories')
+  }
+  const request = (endpoint, address) => fetch(endpoint, { headers: { 'X-Forwarded-For': address } })
+  assert.equal((await request(endpoints[0], '192.0.2.1')).status, 200)
+  assert.equal((await request(endpoints[1], '192.0.2.1')).status, 429)
+  assert.equal((await request(endpoints[1], '192.0.2.2')).status, 200)
+  redis.destroy()
+  assert.equal((await request(endpoints[0], '192.0.2.3')).status, 500)
+})
+
+test('local commerce uses delivery fixtures and server prices without accepting client totals', async () => {
+  assert.equal((await fetch(api + '/pincodes/600001')).status, 404)
+  const catalog = catalogDatabase()
+  const preview = createApp(undefined, catalog, true).listen(0, '127.0.0.1')
+  try {
+    await once(preview, 'listening')
+    const root = 'http://127.0.0.1:' + preview.address().port + '/api/v1'
+    assert.equal((await fetch(root + '/pincodes/60001')).status, 400)
+    assert.equal((await fetch(root + '/pincodes/000000')).status, 400)
+    const nationwide = await (await fetch(root + '/pincodes/110001')).json()
+    assert.equal(nationwide.data.serviceable, true)
+    assert.equal(nationwide.data.chargePaise, 9000)
+    const { data: delivery } = await (await fetch(root + '/pincodes/600001')).json()
+    assert.equal(delivery.serviceable, true)
+    assert.equal(delivery.chargePaise, 5000)
+    const date = delivery.earliestDate
+    const slots = await (await fetch(root + `/delivery/slots?pincode=600001&date=${date}`)).json()
+    assert.equal(slots.data.slots.length, 2)
+    assert.equal((await fetch(root + '/delivery/slots?pincode=600001&date=2026-02-30')).status, 400)
+    const body = { pincode: '600001', date, slotId: 'morning', items: [{ sku: 'KS-1-250g', quantity: 2 }] }
+    const quote = payload => fetch(root + '/checkout/preview', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload),
+    })
+    const response = await quote(body)
+    assert.equal(response.status, 200)
+    const { data } = await response.json()
+    assert.equal(data.mode, 'test')
+    assert.equal(data.subtotalPaise, 36000)
+    assert.equal(data.totalPaise, 41000)
+    assert.equal((await quote({ ...body, totalPaise: 1 })).status, 400)
+    assert.equal((await quote({ ...body, date: '2020-01-01' })).status, 409)
+    assert.equal((await quote({ ...body, items: [{ sku: 'KS-1-250g', quantity: 13 }] })).status, 409)
+    assert.equal((await quote({ ...body, items: [...body.items, ...body.items] })).status, 400)
+    const writeHeaders = { 'Content-Type': 'application/json', 'X-Cart-Request': '1' }
+    const add = await fetch(root + '/cart/items', {
+      method: 'POST', headers: writeHeaders, body: JSON.stringify(body.items[0]),
+    })
+    assert.equal(add.status, 200)
+    const cookie = add.headers.get('set-cookie')
+    assert.match(cookie, /HttpOnly/i)
+    const ownerHeaders = { ...writeHeaders, Cookie: cookie.split(';')[0] }
+    const owner = await (await fetch(root + '/cart', { headers: ownerHeaders })).json()
+    assert.equal(owner.data.subtotalPaise, 36000)
+    const visitor = await (await fetch(root + '/cart')).json()
+    assert.deepEqual(visitor.data.items, [])
+    const line = root + '/cart/items/KS-1-250g'
+    assert.equal((await fetch(line, { method: 'DELETE', headers: { Cookie: ownerHeaders.Cookie } })).status, 403)
+    const updated = await fetch(line, { method: 'PATCH', headers: ownerHeaders, body: JSON.stringify({ quantity: 3 }) })
+    assert.equal((await updated.json()).data.subtotalPaise, 54000)
+    const product = catalog.list().find(item => item.id === 1)
+    const fields = { name: product.name, category: product.category,
+      pricePaise: Object.fromEntries(product.variants.map(variant => [variant.weight, variant.pricePaise])) }
+    assert.equal(product.inStock, true)
+    assert.equal(catalog.update(1, { ...fields, inStock: false }, 'fixture').inStock, false)
+    const unavailable = await quote(body)
+    assert.equal(unavailable.status, 409)
+    assert.equal((await unavailable.json()).error.code, 'STOCK_UNAVAILABLE')
+    assert.equal((await fetch(line, { method: 'PATCH', headers: ownerHeaders, body: JSON.stringify({ quantity: 4 }) })).status, 409)
+    assert.equal((await fetch(line, { method: 'PATCH', headers: ownerHeaders, body: JSON.stringify({ quantity: 2 }) })).status, 200)
+    const removed = await fetch(line, { method: 'DELETE', headers: ownerHeaders })
+    assert.deepEqual((await removed.json()).data.items, [])
+    assert.equal(catalog.update(1, { ...fields, inStock: true }, 'fixture').inStock, true)
+    assert.equal((await quote(body)).status, 200)
+  } finally {
+    await new Promise(resolve => preview.close(resolve))
+    catalog.close()
+  }
+})
+
+test('Razorpay test checkout prices on the server and verifies only matching captured payments', async () => {
+  const secret = randomUUID()
+  const webhookSecret = randomUUID()
+  const keys = { RAZORPAY_KEY_ID: 'rzp_test_fixture', RAZORPAY_KEY_SECRET: secret, RAZORPAY_WEBHOOK_SECRET: webhookSecret,
+    ADMIN_USERNAME: 'order-test', ADMIN_PASSWORD: randomUUID(), NODE_ENV: 'test' }
+  const old = Object.fromEntries(Object.keys(keys).map(key => [key, process.env[key]]))
+  let order
+  let creates = 0
+  let status = 'authorized'
+  const provider = async (url, init) => {
+    if (url.endsWith('/orders')) {
+      creates++
+      order = { ...JSON.parse(init.body), id: 'order_fixture' }
+      return Response.json(order)
+    }
+    assert.ok(url.endsWith('/payments/pay_fixture'))
+    return Response.json({ id: 'pay_fixture', order_id: order.id, amount: order.amount, currency: order.currency, status })
+  }
+  let preview
+  const catalog = catalogDatabase()
+  try {
+    Object.assign(process.env, keys)
+    // This gateway contract test injects a fixture customer. Session and CSRF checks run in foundation.test.mjs.
+    const fixtureCustomer = (_req, res, next) => { res.locals.customerUid = 'fixture-buyer'; next() }
+    preview = createApp(undefined, catalog, true, provider, undefined, undefined, undefined, undefined, undefined, undefined, true, fixtureCustomer).listen(0, '127.0.0.1')
+  } finally {
+    for (const [key, value] of Object.entries(old)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  }
+  try {
+    await once(preview, 'listening')
+    const root = 'http://127.0.0.1:' + preview.address().port + '/api/v1'
+    assert.equal((await fetch(root + '/admin/orders')).status, 401)
+    assert.equal((await fetch(root + '/admin/analytics')).status, 401)
+    const signedIn = await fetch(root + '/admin/session', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Admin-Request': '1' },
+      body: JSON.stringify({ username: keys.ADMIN_USERNAME, password: keys.ADMIN_PASSWORD }),
+    })
+    assert.equal(signedIn.status, 200)
+    const cookie = signedIn.headers.get('set-cookie').split(';')[0]
+    const adminOrders = async () => (await (await fetch(root + '/admin/orders', { headers: { Cookie: cookie } })).json()).data
+    const report = async () => (await (await fetch(root + '/admin/analytics?days=30&rank=revenue', { headers: { Cookie: cookie } })).json()).data.sales
+    const locations = async path => (await (await fetch(root + '/locations/' + path)).json()).data
+    assert.ok((await locations('countries')).some(country => country.code === 'IN' && country.name === 'India'))
+    assert.ok((await locations('states?country=IN')).some(state => state.code === 'TN' && state.name === 'Tamil Nadu'))
+    assert.ok((await locations('cities?country=IN&state=TN')).includes('Chennai'))
+    assert.ok((await locations('postalcodes?country=IN&state=TN&city=Chennai')).includes('600001'))
+    const { data: delivery } = await (await fetch(root + '/pincodes/110001')).json()
+    const customer = { recipient: 'Fixture Guest', email: 'fixture@example.invalid', contact: '+919000000000',
+      street: '12 Example Street', city: 'New Delhi', state: 'Delhi', country: 'India' }
+    const payload = { pincode: '110001', date: delivery.earliestDate, slotId: 'morning', items: [{ sku: 'KS-1-250g', quantity: 1 }], customer }
+    const headers = { 'Content-Type': 'application/json', 'Idempotency-Key': randomUUID() }
+    const post = (path, body) => fetch(root + path, { method: 'POST', headers, body: JSON.stringify(body) })
+    assert.equal((await post('/payments/attempts', { ...payload, amount: 1 })).status, 400)
+    assert.equal((await post('/payments/attempts', { ...payload, customer: { ...customer, contact: '1234' } })).status, 400)
+    const begun = await post('/payments/attempts', payload)
+    assert.equal(begun.status, 201)
+    const { data: attempt } = await begun.json()
+    assert.equal(attempt.amount, 27000)
+    assert.equal(attempt.status, 'pending')
+    const notifications = catalog.referenceNotifications()
+    const messages = []
+    const deliver = channel => (recipient, subject, message) => messages.push({ channel, recipient, subject, message })
+    assert.equal(await notifications.deliver('email', deliver('email')), false)
+    assert.deepEqual(await adminOrders(), [])
+    assert.equal((await report()).revenuePaise, 0)
+    const statusUrl = root + '/payments/attempts/' + attempt.reference + '/status'
+    assert.equal((await fetch(statusUrl)).status, 404)
+    const pending = (await (await fetch(statusUrl, { headers })).json()).data
+    assert.equal(pending.status, 'pending')
+    assert.equal(pending.customer, undefined)
+    assert.equal((await post('/payments/attempts', payload)).status, 200)
+    assert.equal((await post('/payments/attempts', { ...payload, customer: { ...customer, city: 'Chennai' } })).status, 409)
+    assert.equal(creates, 1)
+    const callback = { razorpay_order_id: 'order_fixture', razorpay_payment_id: 'pay_fixture', razorpay_signature: '0'.repeat(64) }
+    assert.equal((await post('/payments/verify', callback)).status, 400)
+    callback.razorpay_signature = createHmac('sha256', secret).update('order_fixture|pay_fixture').digest('hex')
+    assert.equal((await (await post('/payments/verify', callback)).json()).data.status, 'pending')
+    status = 'captured'
+    const rawEvent = JSON.stringify({ event: 'payment.captured', payload: { payment: { entity: {
+      id: 'pay_fixture', order_id: order.id, amount: order.amount, currency: order.currency, status,
+    } } } })
+    const signature = createHmac('sha256', webhookSecret).update(rawEvent).digest('hex')
+    assert.equal((await fetch(root + '/webhooks/razorpay', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Razorpay-Signature': '0'.repeat(64) }, body: rawEvent,
+    })).status, 400)
+    for (let i = 0; i < 2; i++) {
+      const webhook = await fetch(root + '/webhooks/razorpay', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Razorpay-Signature': signature }, body: rawEvent,
+      })
+      assert.equal(webhook.status, 204)
+    }
+    assert.equal((await (await post('/payments/verify', callback)).json()).data.status, 'captured')
+    const orders = await adminOrders()
+    assert.equal(orders.length, 1)
+    assert.equal(orders[0].reference, attempt.reference)
+    assert.equal(orders[0].quote.pincode, '110001')
+    assert.deepEqual(orders[0].quote.customer, customer)
+    assert.equal(orders[0].providerPaymentId, 'pay_fixture')
+    assert.equal(orders[0].quote.lines[0].name, 'Mysore Pak')
+    assert.equal(await notifications.deliver('email', deliver('email')), true)
+    assert.equal(await notifications.deliver('sms', deliver('sms')), true)
+    assert.equal(await notifications.deliver('sms', deliver('sms')), false)
+    assert.deepEqual(messages.map(row => row.recipient), [customer.email, customer.contact])
+    assert.ok(messages.every(row => row.message.includes(attempt.reference)))
+    const admin = { Cookie: cookie, 'X-Admin-Request': '1' }
+    const bulk = { ...admin, 'X-Admin-Confirm': 'archive-all' }
+    const remove = (suffix, headers = admin) => fetch(root + '/admin/orders' + suffix, { method: 'DELETE', headers })
+    assert.equal((await remove('', { 'X-Admin-Request': '1', 'X-Admin-Confirm': 'archive-all' })).status, 401)
+    assert.equal((await remove('', admin)).status, 400)
+    assert.equal((await remove('', { ...bulk, Origin: 'https://elsewhere.invalid' })).status, 403)
+    assert.equal((await remove('/' + randomUUID()).then(r => r.json())).data.archived, 0)
+    assert.equal((await remove('/' + attempt.reference).then(r => r.json())).data.archived, 1)
+    assert.deepEqual(await adminOrders(), [])
+    assert.equal((await (await fetch(statusUrl, { headers })).json()).data.status, 'captured')
+    const extra = catalog.testPayments()
+    const extraReference = randomUUID()
+    extra.create('other-owner', extraReference, 'fixture', { totalPaise: 18000 })
+    extra.attach.run('order_extra', extraReference)
+    extra.resolve.run('captured', 'pay_extra', extraReference)
+    assert.equal((await remove('', bulk).then(r => r.json())).data.archived, 1)
+    assert.equal((await remove('', bulk).then(r => r.json())).data.archived, 0)
+    assert.deepEqual(await adminOrders(), [])
+    const sales = await report()
+    assert.equal(sales.revenuePaise, 45_000)
+    assert.equal(sales.orderCount, 2)
+    assert.equal(sales.averagePaise, 22_500)
+    assert.equal(sales.products[0].label, 'Mysore Pak')
+    assert.deepEqual(sales.cities, [{ label: 'New Delhi, Delhi', count: 1 }])
+    const audit = await fetch(root + '/admin/audit?action=Order+archived', { headers: admin })
+    assert.equal(audit.status, 200)
+    assert.equal((await audit.json()).data.events.length, 2)
+  } finally {
+    await new Promise(resolve => preview.close(resolve))
+    catalog.close()
+  }
+})

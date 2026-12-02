@@ -1,0 +1,222 @@
+import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { createHmac, randomUUID } from 'node:crypto'
+import { once } from 'node:events'
+import { mkdtemp, readFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { test } from 'node:test'
+import express from 'express'
+import { PrismaPg } from '@prisma/adapter-pg'
+import { PrismaClient } from './dist/server/generated/prisma/client.js'
+import { createApp } from './dist/server/app.js'
+import { catalogDatabase } from './dist/server/catalogDatabase.js'
+import { commercePaymentRoutes } from './dist/server/infrastructure/commercePayments.js'
+import { customerOrderRoutes } from './dist/server/infrastructure/customerOrders.js'
+import { firebaseIdentity } from './dist/server/infrastructure/firebaseIdentity.js'
+import { identityRoutes } from './dist/server/security/identity.js'
+
+const pause = () => new Promise(resolve => setTimeout(resolve, 100))
+
+test('configured checkout and the admin review queue work in Chrome using disposable services', { timeout: 90_000 }, async t => {
+  const connectionString = process.env.SKS_ORDER_TEST_DATABASE_URL ?? ''
+  const database = new URL(connectionString)
+  assert.equal(database.hostname, '127.0.0.1')
+  assert.match(database.pathname, /^\/sks_order_test_[a-z0-9]+$/)
+  assert.ok(process.env.SKS_TEST_CHROME)
+  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString }) })
+  const catalog = catalogDatabase(':memory:')
+  const dist = resolve('server/data/checkout-browser-dist')
+  const html = await readFile(join(dist, 'index.html'))
+  const headers = JSON.parse(await readFile('vercel.json', 'utf8')).routes[0].headers
+  assert.equal(headers['X-Frame-Options'], 'DENY')
+  assert.match(headers['Content-Security-Policy'], /frame-ancestors 'none'/)
+  const web = express()
+  web.use((req, res, next) => {
+    if (!req.path.startsWith('/api/')) res.set(headers)
+    next()
+  })
+  let api
+  web.use((req, res, next) => req.url.startsWith('/api/') ? api(req, res, next) : next())
+  web.use(express.static(dist))
+  web.get(/.*/, (_req, res) => res.type('html').send(html))
+  const server = web.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve))
+    catalog.close()
+    await db.$disconnect()
+  })
+  const origin = 'http://127.0.0.1:' + server.address().port
+  const sessions = new Map()
+  const users = { 'browser-customer-fixture-token': 'fixture-buyer', 'browser-superadmin-fixture-token': 'fixture-admin' }
+  const profileService = firebaseIdentity(db, null, 'fixture-pilot', 'fixture-admin')
+  const savedDetails = { name: 'Fixture Buyer', email: 'buyer@example.invalid', contact: '9000000000',
+    street: '42 Example Road', city: 'Chennai', state: 'Tamil Nadu', pin: '600001' }
+  const identity = identityRoutes({
+    verify: async token => users[token] ? { uid: users[token], provider: 'google.com', emailVerified: true,
+      authTime: Math.floor(Date.now() / 1000), mfa: true } : null,
+    account: async () => ({ disabled: false, validAfter: 0 }),
+    activeAdmin: async uid => uid === 'fixture-admin',
+    activeCustomer: async uid => uid === 'fixture-buyer',
+    checkoutProfile: profileService.checkoutProfile, saveCheckoutDetails: profileService.saveCheckoutDetails,
+    registerCustomer: async uid => uid === 'fixture-buyer',
+    recordAdminLogin: async () => {}, allowSignIn: async () => true, revokeFirebase: async () => {},
+    sessions: {
+      issue: async (key, payload) => { sessions.set(key, payload) }, read: async key => sessions.get(key) ?? null,
+      remove: async key => { sessions.delete(key) }, revokeAll: async () => {},
+    },
+  }, { authOrigin: origin, secure: false, requireMfa: true })
+  const secret = randomUUID()
+  const created = new Map()
+  function capture(id) {
+    return { id: 'pay_fixture' + id.replace('order_fixture', ''), order_id: id,
+      amount: created.get(id).amount, currency: 'INR', status: 'captured' }
+  }
+  const provider = async (url, init) => {
+    if (url.endsWith('/orders')) {
+      const order = { ...JSON.parse(init.body), id: 'order_fixture' + (created.size + 1) }
+      created.set(order.id, order)
+      return Response.json(order)
+    }
+    if (url.endsWith('/payments')) return Response.json({ items: [capture(url.split('/').at(-2))] })
+    return Response.json(capture(url.split('/').at(-1).replace('pay_fixture', 'order_fixture')))
+  }
+  const orders = customerOrderRoutes(db, identity.customerOnly)
+  const payments = commercePaymentRoutes(db, identity.customerOnly, { keyId: 'rzp_test_fixture', keySecret: secret },
+    provider, Date.now, identity.adminOnly)
+  api = createApp(undefined, catalog, false, undefined, async () => true, identity.router, undefined, orders, payments)
+  assert.equal(await db.commerceOrder.count(), 0)
+  await db.customer.create({ data: { firebaseUid: 'fixture-buyer', checkoutDetails: savedDetails } })
+  const { data: delivery } = await (await fetch(origin + '/api/v1/pincodes/600001')).json()
+  await db.product.create({ data: {
+    name: 'Fixture Mysore Pak', slug: 'fixture-mysore-pak', description: 'Browser fixture',
+    category: { create: { name: 'Fixture', slug: 'fixture' } },
+    variants: { create: { sku: 'KS-1-250g', weightGrams: 250, pricePaise: 18000,
+      inventory: { create: { dispatchDate: new Date(delivery.earliestDate + 'T00:00:00Z'), stock: 2 } } } },
+  } })
+  const profile = await mkdtemp(join(tmpdir(), 'sks-browser-pilot-'))
+  const chrome = spawn(process.env.SKS_TEST_CHROME, ['--headless=new', '--remote-debugging-port=0',
+    '--user-data-dir=' + profile, 'about:blank'], { stdio: 'ignore', windowsHide: true })
+  t.after(() => { chrome.kill() })
+  let port
+  for (let i = 0; i < 60 && !port; i++) {
+    try { port = (await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).trim().split(/\s+/)[0] }
+    catch { await pause() }
+  }
+  assert.ok(port, 'Chrome DevTools port is available')
+  const [page] = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json()
+  const ws = new WebSocket(page.webSocketDebuggerUrl)
+  t.after(() => ws.close())
+  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject })
+  const replies = new Map()
+  ws.onmessage = ({ data }) => {
+    const message = JSON.parse(data)
+    if (replies.has(message.id)) { replies.get(message.id)(message.result); replies.delete(message.id) }
+  }
+  let id = 0
+  const send = (method, params = {}) => new Promise(resolve => {
+    const next = ++id
+    replies.set(next, resolve)
+    ws.send(JSON.stringify({ id: next, method, params }))
+  })
+  async function run(expression) {
+    const result = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })
+    if (result?.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text)
+    return result?.result?.value
+  }
+  async function wait(expression) {
+    for (let i = 0; i < 120; i++) { if (await run(expression)) return; await pause() }
+    throw new Error('Expected browser state: ' + expression)
+  }
+  const click = label => run(`Array.from(document.querySelectorAll('button')).find(button=>button.textContent.trim()===${JSON.stringify(label)}).click()`)
+  const signIn = (idToken, intent) => run(`fetch('/api/v1/auth/session',{method:'POST',headers:{'Content-Type':'application/json','X-SKS-Auth':'1'},body:${JSON.stringify(JSON.stringify({ idToken, intent }))}}).then(r=>r.status)`)
+  await send('Page.enable')
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
+  const signature = createHmac('sha256', secret).update('order_fixture1|pay_fixture1').digest('hex')
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: `
+    if(location.origin===${JSON.stringify(origin)}) {
+      localStorage.setItem('kanagadhara.cart.v2','[{"productId":1,"weight":"250g","quantity":1}]');
+      window.Razorpay=class { constructor(options){this.options=options} open(){
+        if(this.options.order_id==='order_fixture1') this.options.handler({razorpay_order_id:'order_fixture1',razorpay_payment_id:'pay_fixture1',razorpay_signature:'${signature}'});
+        else this.options.modal.ondismiss();
+      }}
+    }` })
+  await send('Page.navigate', { url: origin + '/account/addresses' })
+  await wait("document.body.innerText.includes('Delivery details can be saved to your account')")
+  assert.equal(await run(`(() => {
+    localStorage.setItem('kanagadhara.demo.addresses.v1', JSON.stringify([{name:'Private Fixture',street:'12 Old Lane',city:'Chennai',state:'Tamil Nadu',pin:'600001'}]));
+    return !!document.querySelector('.customer-commerce form');
+  })()`), false)
+  await send('Page.reload')
+  await wait("document.body.innerText.includes('Delivery details can be saved to your account')")
+  assert.equal(await run("document.body.innerText.includes('Private Fixture')"), false)
+  await send('Page.navigate', { url: origin + '/checkout' })
+  await wait("document.body.innerText.includes('Sign in before payment')")
+  assert.equal(await run("document.querySelector('a[href=\"/account?next=checkout\"]') !== null"), true)
+  await wait("Boolean(document.querySelector('.store-welcome a[href*=account]'))")
+  assert.equal(await run("document.querySelector('.store-welcome a[href*=privacy]').pathname"), '/privacy')
+  await click('Continue with essential cookies')
+  await run("document.querySelector('a[href*=\u0022next=checkout\u0022]').click()")
+  await wait("location.pathname === '/account' && document.body.innerText.includes('Continue with Google')")
+  assert.equal(await signIn('browser-customer-fixture-token', 'customer'), 200)
+  await send('Page.reload')
+  await wait("location.pathname==='/checkout' && document.querySelector('input[name=email]')?.value==='buyer@example.invalid'")
+  assert.equal(await run("document.querySelector('input[autocomplete=street-address]').value"), savedDetails.street)
+  assert.equal(await run("document.querySelector('input[name=pincode]').value"), savedDetails.pin)
+  async function reserve() {
+    await click('Fill sample details')
+    await wait("document.querySelector('input[name=contact]').value==='9000000000'")
+    await run(`(() => {
+      const field = document.querySelector('input[name=email]');
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,'fixture@example.invalid');
+      field.dispatchEvent(new Event('input',{bubbles:true}));
+    })()`)
+    await run("Array.from(document.querySelectorAll('label')).find(el => el.textContent.includes('Save these details')).querySelector('input').click()")
+    await run("document.querySelector('.customer-commerce form').requestSubmit()")
+    await wait("document.body.innerText.includes('Reserve stock and calculate total')")
+    await click('Reserve stock and calculate total')
+    await wait("document.body.innerText.includes('Pay with Razorpay')")
+  }
+  await reserve()
+  assert.equal((await db.customer.findUniqueOrThrow({ where: { firebaseUid: 'fixture-buyer' } })).checkoutDetails.email, 'fixture@example.invalid')
+  await click('Pay with Razorpay')
+  await wait("location.pathname==='/payment/status' && document.body.innerText.includes('Payment successful')")
+  await send('Page.reload')
+  await wait("document.body.innerText.includes('Payment successful')")
+  assert.equal((await db.inventoryDay.findFirst()).stock, 1)
+  await send('Page.navigate', { url: origin + '/checkout' })
+  await wait("document.body.innerText.includes('Fill sample details')")
+  await reserve()
+  await click('Pay with Razorpay')
+  await wait("document.body.innerText.includes('Checkout closed')")
+  assert.equal(await signIn('browser-superadmin-fixture-token', 'admin'), 200)
+  await send('Page.navigate', { url: origin + '/adminofkanagadhara' })
+  await wait("document.body.innerText.includes('Check Razorpay')")
+  await click('Check Razorpay')
+  await wait("document.body.innerText.includes('Payment confirmed and stock updated.')")
+  assert.equal((await db.inventoryDay.findFirst()).stock, 0)
+  assert.equal(await db.commerceOrder.count({ where: { paymentState: 'PAID' } }), 2)
+
+  await send('Page.reload')
+  await wait("document.body.innerText.includes('Signed in as the authorized Super Admin.')")
+  await run(`(() => {
+    const realFetch = window.fetch.bind(window)
+    window.fetch = (input, options) => String(input) === '/api/v1/auth/me'
+      ? realFetch(input).then(response => new Promise(resolve => {
+        window.releaseStaleSession = async () => {
+          const data = await response.json()
+          resolve(new Response(JSON.stringify(data)))
+          return options.signal.aborted
+        }
+      }))
+      : realFetch(input, options)
+    window.dispatchEvent(new Event('focus'))
+  })()`)
+  await wait("typeof window.releaseStaleSession === 'function'")
+  await run("document.querySelector('.ks-admin-login .cc-stack > button.button-primary').click()")
+  await wait("document.body.innerText.includes('Continue with Google')")
+  assert.equal(await run('window.releaseStaleSession()'), true)
+  assert.equal(await run("fetch('/api/v1/auth/admin').then(response => response.status)"), 403)
+  assert.equal(await run("document.body.innerText.includes('Continue with Google')"), true)
+})

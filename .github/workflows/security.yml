@@ -1,0 +1,83 @@
+name: Security checks
+
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: local-ci-fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Scan Git history
+        run: >-
+          docker run --rm -v "$PWD:/repo:ro"
+          -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo
+          ghcr.io/gitleaks/gitleaks:v8.24.3 git --redact=100 --log-opts="--all" /repo
+      - run: npm audit --omit=dev --package-lock-only --audit-level=high
+      - run: npm ci
+      - run: npm test
+        env:
+          SKS_RATE_LIMIT_TEST_REDIS_URL: redis://127.0.0.1:6379
+      - run: npm run build
+      - run: node --test tests/seo.test.mjs
+      - name: Scan built storefront
+        run: docker run --rm -v "$PWD/dist:/build:ro" ghcr.io/gitleaks/gitleaks:v8.24.3 dir --redact=100 /build
+      - name: Run disposable PostgreSQL integrations
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker exec "$POSTGRES_CONTAINER" createdb -U postgres sks_order_test_ci
+          export DATABASE_URL=postgresql://postgres:local-ci-fixture@127.0.0.1:5432/sks_order_test_ci
+          npm run db:migrate
+          SKS_ORDER_TEST_DATABASE_URL="$DATABASE_URL" npm run test:orders:postgres
+          docker exec "$POSTGRES_CONTAINER" createdb -U postgres sks_offer_test_ci
+          export DATABASE_URL=postgresql://postgres:local-ci-fixture@127.0.0.1:5432/sks_offer_test_ci
+          npm run db:migrate
+          SKS_OFFER_TEST_DATABASE_URL="$DATABASE_URL" npm run test:offers:postgres
+      - name: Run disposable browser integration
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+          DATABASE_URL: postgresql://postgres:local-ci-fixture@127.0.0.1:5432/sks_order_test_browser
+          VITE_POSTGRES_CHECKOUT: '1'
+          VITE_FIREBASE_API_KEY: fixture-browser-key
+          VITE_FIREBASE_AUTH_DOMAIN: fixture.invalid
+          VITE_FIREBASE_PROJECT_ID: fixture-pilot
+          VITE_FIREBASE_APP_ID: fixture-browser-app
+        run: |
+          docker exec "$POSTGRES_CONTAINER" createdb -U postgres sks_order_test_browser
+          npm run db:migrate
+          npm exec -- vite build --outDir server/data/checkout-browser-dist
+          SKS_TEST_CHROME="$(command -v google-chrome)" SKS_ORDER_TEST_DATABASE_URL="$DATABASE_URL" npm run test:checkout:browser

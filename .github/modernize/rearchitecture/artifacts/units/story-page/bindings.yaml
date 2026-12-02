@@ -1,0 +1,9 @@
+unit: story-page
+bindings:
+  - type: convention
+    name: "/our-story"
+    source_loc: "src/pages/StoryPage.tsx:39"
+    target: "src/pages/StoryPage.tsx:39"
+    must_appear_in_target: true
+    notes: "Preserve the externally observable trigger and framework-specific behavior"
+runtime_config: []

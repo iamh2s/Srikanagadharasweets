@@ -1,0 +1,349 @@
+
+/* =====================================================
+   KANAGADHARA SWEETS — LANDING PAGE
+   Premium Cream & Maroon Theme
+   Original Typography Preserved
+   ===================================================== */
+
+.portal-landing-copy {
+  --hero-ivory: #fffdf5;
+  --hero-cream: #fff0d5;
+  --hero-gold: #dfbc8e;
+  --hero-maroon: #641b24;
+  --hero-maroon-light: #800020;
+  --hero-maroon-dark: #480b18;
+  --hero-border: #e6c89a;
+}
+
+
+/* =====================================================
+   MAIN HEADING — CREAM DOMINANT GRADIENT
+   ===================================================== */
+
+.site-shell .portal-landing-copy h1.portal-landing-title {
+  background: linear-gradient(
+    110deg,
+    #fffdf5 0%,
+    #fff5e1 35%,
+    #fff0d5 75%,
+    #dfbc8e 100%
+  ) !important;
+
+  background-clip: text !important;
+  -webkit-background-clip: text !important;
+
+  color: transparent !important;
+  -webkit-text-fill-color: transparent !important;
+  -webkit-text-stroke: 0 !important;
+
+  text-shadow: none !important;
+}
+
+
+/* =====================================================
+   HIGHLIGHTED TEXT — EVERY BITE
+   ===================================================== */
+
+.site-shell .portal-landing-copy
+.portal-landing-title em {
+  color: inherit !important;
+
+  background: none !important;
+
+  -webkit-text-fill-color: transparent !important;
+  -webkit-text-stroke: 0 !important;
+
+  text-shadow: none !important;
+}
+
+
+/* =====================================================
+   EYEBROW — FRESHLY MADE, ROOTED IN TRADITION
+   ===================================================== */
+
+.site-shell .portal-landing-copy
+.portal-landing-eyebrow {
+  color: #fff0d5 !important;
+  -webkit-text-fill-color: #fff0d5 !important;
+
+  text-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.35);
+}
+
+
+/* Decorative line */
+
+.site-shell .portal-landing-copy
+.portal-landing-eyebrow::before {
+  background: linear-gradient(
+    90deg,
+    #fffdf5,
+    #dfbc8e
+  ) !important;
+}
+
+
+/* =====================================================
+   DESCRIPTION — PREMIUM CREAM
+   ===================================================== */
+
+.site-shell .portal-landing-copy
+.portal-landing-description {
+  color: #fff5e1 !important;
+  -webkit-text-fill-color: #fff5e1 !important;
+
+  text-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.4);
+}
+
+
+/* =====================================================
+   SHOP OUR FAVOURITES — PREMIUM MAROON BUTTON
+   ===================================================== */
+
+.site-shell .portal-landing-copy
+.portal-landing-cta {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+
+  background: linear-gradient(
+    135deg,
+    #800020 0%,
+    #641b24 50%,
+    #480b18 100%
+  ) !important;
+
+  color: #fff5e1 !important;
+  -webkit-text-fill-color: #fff5e1 !important;
+
+  border: 1px solid #e6c89a !important;
+
+  text-decoration: none !important;
+  text-shadow: none !important;
+
+  box-shadow:
+    0 0 8px rgba(230, 200, 154, 0.25),
+    0 0 18px rgba(230, 200, 154, 0.15);
+
+  animation:
+    portalMaroonGlow 3s ease-in-out infinite;
+
+  transition:
+    transform 300ms ease,
+    box-shadow 300ms ease,
+    filter 300ms ease;
+
+  cursor: pointer;
+}
+
+
+/* =====================================================
+   SOFT CHAMPAGNE BREATHING GLOW
+   ===================================================== */
+
+@keyframes portalMaroonGlow {
+
+  0%,
+  100% {
+    box-shadow:
+      0 0 5px rgba(230, 200, 154, 0.25),
+      0 0 12px rgba(230, 200, 154, 0.15),
+      0 4px 12px rgba(0, 0, 0, 0.15);
+  }
+
+  50% {
+    box-shadow:
+      0 0 12px rgba(230, 200, 154, 0.55),
+      0 0 26px rgba(230, 200, 154, 0.30),
+      0 0 36px rgba(255, 240, 213, 0.12);
+  }
+
+}
+
+
+/* =====================================================
+   MOVING CREAM SHINE EFFECT
+   ===================================================== */
+
+.site-shell .portal-landing-copy
+.portal-landing-cta::before {
+  content: "";
+
+  position: absolute;
+  top: 0;
+  left: 0;
+
+  width: 35%;
+  height: 100%;
+
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(255, 245, 225, 0.15) 25%,
+    rgba(255, 245, 225, 0.45) 50%,
+    rgba(255, 245, 225, 0.15) 75%,
+    transparent 100%
+  );
+
+  transform:
+    translateX(-150%)
+    skewX(-25deg);
+
+  animation:
+    portalMaroonShine 4s ease-in-out infinite;
+
+  pointer-events: none;
+}
+
+
+/* Shine movement */
+
+@keyframes portalMaroonShine {
+
+  0%,
+  20% {
+    transform:
+      translateX(-150%)
+      skewX(-25deg);
+  }
+
+  65%,
+  100% {
+    transform:
+      translateX(450%)
+      skewX(-25deg);
+  }
+
+}
+
+
+/* =====================================================
+   BUTTON ARROW — CREAM
+   ===================================================== */
+
+.site-shell .portal-landing-copy
+.portal-landing-cta svg {
+  color: #fff5e1 !important;
+  stroke: #fff5e1 !important;
+
+  flex-shrink: 0;
+
+  transition: transform 300ms ease;
+}
+
+
+/* =====================================================
+   DESKTOP HOVER ANIMATIONS
+   ===================================================== */
+
+@media (hover: hover) and (pointer: fine) {
+
+  .site-shell .portal-landing-copy
+  .portal-landing-cta:hover {
+    animation-play-state: paused;
+
+    background: linear-gradient(
+      135deg,
+      #92253d 0%,
+      #751c2e 50%,
+      #480b18 100%
+    ) !important;
+
+    color: #fff5e1 !important;
+    -webkit-text-fill-color: #fff5e1 !important;
+
+    border-color: #fff0d5 !important;
+
+    transform: translateY(-3px);
+
+    filter: brightness(1.08);
+
+    box-shadow:
+      0 0 12px rgba(230, 200, 154, 0.60),
+      0 0 25px rgba(230, 200, 154, 0.30),
+      0 8px 20px rgba(0, 0, 0, 0.20) !important;
+  }
+
+  /* Arrow moves forward */
+
+  .site-shell .portal-landing-copy
+  .portal-landing-cta:hover svg {
+    transform: translateX(5px);
+  }
+
+}
+
+
+/* =====================================================
+   BUTTON PRESS EFFECT
+   ===================================================== */
+
+.site-shell .portal-landing-copy
+.portal-landing-cta:active {
+  transform: scale(0.97);
+}
+
+
+/* =====================================================
+   KEYBOARD ACCESSIBILITY
+   ===================================================== */
+
+.site-shell .portal-landing-copy
+.portal-landing-cta:focus-visible {
+  outline: 2px solid #fff5e1;
+  outline-offset: 5px;
+}
+
+
+/* =====================================================
+   MOBILE OPTIMIZATION
+   Preserve original responsive layout and font sizes
+   ===================================================== */
+
+@media (max-width: 768px) {
+
+  .site-shell .portal-landing-copy
+  .portal-landing-cta {
+    animation-duration: 4s;
+  }
+
+  .site-shell .portal-landing-copy
+  .portal-landing-cta::before {
+    animation-duration: 5s;
+  }
+
+  .site-shell .portal-landing-copy
+  .portal-landing-description {
+    text-shadow:
+      0 2px 5px rgba(0, 0, 0, 0.45);
+  }
+
+}
+
+
+/* =====================================================
+   REDUCED MOTION — ACCESSIBILITY
+   ===================================================== */
+
+@media (prefers-reduced-motion: reduce) {
+
+  .site-shell .portal-landing-copy
+  .portal-landing-cta,
+
+  .site-shell .portal-landing-copy
+  .portal-landing-cta::before,
+
+  .site-shell .portal-landing-copy
+  .portal-landing-cta svg {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+  }
+
+  .site-shell .portal-landing-copy
+  .portal-landing-cta::before {
+    display: none;
+  }
+
+}

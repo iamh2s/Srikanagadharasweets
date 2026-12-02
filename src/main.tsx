@@ -1,0 +1,30 @@
+import { isAdminPath } from './data/adminRoute'
+import React from 'react'
+import ReactDOM from 'react-dom/client'
+import 'aos/dist/aos.css'
+import { createBrowserRouter, RouterProvider } from 'react-router-dom'
+import App from './App'
+import { StoreErrorBoundary } from './pages/ServicePage'
+import './index.css'
+import { configureAnalytics } from './data/cookiePreference'
+
+const router = createBrowserRouter([
+  { path: '*', element: <StoreErrorBoundary><App /></StoreErrorBoundary> },
+])
+
+// One guard per router instance, including during React Fast Refresh.
+router.getBlocker('admin-exit', ({ currentLocation, nextLocation }) =>
+  isAdminPath(currentLocation.pathname) && !isAdminPath(nextLocation.pathname) &&
+  !window.confirm('You are leaving the admin page. Do you want to continue?'),
+)
+if (import.meta.hot) import.meta.hot.dispose(() => router.dispose())
+
+ReactDOM.createRoot(document.getElementById('root')!).render(
+  <React.StrictMode>
+    <RouterProvider router={router} />
+  </React.StrictMode>,
+)
+
+configureAnalytics()
+window.addEventListener('sks-cookie-choice', configureAnalytics)
+window.addEventListener('storage', configureAnalytics)

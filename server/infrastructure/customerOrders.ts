@@ -1,0 +1,161 @@
+import { createHash } from 'node:crypto'
+import { json, Router, type ErrorRequestHandler, type RequestHandler, type Response } from 'express'
+import { z } from 'zod'
+import { Prisma, type PrismaClient } from '../generated/prisma/client.js'
+import { testDeliverySelection } from '../delivery.js'
+import type { testPaymentStore } from '../razorpayTest.js'
+
+const requiredText = (limit: number) => z.string().trim().min(1).max(limit)
+const orderInput = z.strictObject({
+  address: z.strictObject({
+    recipient: requiredText(120), contact: z.string().regex(/^\+91[6-9]\d{9}$/),
+    street: requiredText(180), city: requiredText(80), state: requiredText(80),
+    country: z.literal('India').optional(), email: z.string().trim().max(254).pipe(z.email()).optional(),
+    pincode: z.string().regex(/^[1-9]\d{5}$/), giftMessage: z.string().trim().max(240).optional(),
+  }),
+  date: z.iso.date(),
+  slotId: z.enum(['morning', 'afternoon']),
+  items: z.array(z.strictObject({
+    sku: z.string().regex(/^KS-[1-9]\d{0,15}-(?:250g|500g|1kg)$/), quantity: z.number().int().min(1).max(100),
+  })).min(1).max(30).refine(items => new Set(items.map(item => item.sku)).size === items.length),
+})
+const reference = z.uuid()
+const orderLines = { lines: { orderBy: { variantId: 'asc' } } } satisfies Prisma.CommerceOrderInclude
+type Order = Prisma.CommerceOrderGetPayload<{ include: typeof orderLines }>
+const hold = 15 * 60_000
+const unpaidWindow = 30 * 60_000
+
+function publicOrder(order: Order, now: number) {
+  const status = order.paymentState !== 'UNPAID' ? order.paymentState : order.expiresAt.getTime() <= now ? 'EXPIRED'
+    : order.heldUntil.getTime() <= now ? 'HOLD_EXPIRED' : 'AWAITING_PAYMENT'
+  return {
+    id: order.id, status, mode: 'test', currency: 'INR', createdAt: order.createdAt, paidAt: order.paidAt,
+    heldUntil: order.heldUntil, expiresAt: order.expiresAt, dispatchDate: order.dispatchDate.toISOString().slice(0, 10),
+    deliverySlot: order.deliverySlot, deliveryAddress: order.deliveryAddress,
+    subtotalPaise: order.subtotalPaise, deliveryPaise: order.deliveryPaise, totalPaise: order.totalPaise,
+    items: order.lines.map(({ sku, productName, weightGrams, quantity, unitPricePaise, lineTotalPaise }) =>
+      ({ sku, productName, weightGrams, quantity, unitPricePaise, lineTotalPaise })),
+  }
+}
+
+export function customerOrderRoutes(
+  prisma: PrismaClient, customerOnly: RequestHandler, now = Date.now, allowTestCheckout = true,
+  localHistory?: ReturnType<typeof testPaymentStore>['customerHistory'],
+) {
+  const router = Router()
+  const fail = (res: Response, status: number, code: string, message: string) =>
+    res.status(status).json({ error: { code, message }, requestId: res.locals.requestId })
+  router.use(customerOnly)
+  if (allowTestCheckout) router.post('/', json({ limit: '8kb', inflate: false }), async (req, res) => {
+    const key = reference.safeParse(req.get('Idempotency-Key'))
+    const request = orderInput.safeParse(req.body)
+    if (!key.success || !request.success || Object.keys(req.query).length) {
+      return fail(res, 400, 'INVALID_INPUT', 'Provide valid order details and an Idempotency-Key UUID.')
+    }
+    const { address, date, slotId } = request.data
+    const items = [...request.data.items].sort((a, b) => a.sku.localeCompare(b.sku))
+    const hash = createHash('sha256').update(JSON.stringify({ address, date, slotId, items })).digest('hex')
+    const uid: string = res.locals.customerUid
+    const result = await prisma.$transaction(async tx => {
+      const [owner] = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "Customer"
+        WHERE "firebaseUid" = ${uid} AND "status" = 'ACTIVE' FOR UPDATE`
+      if (!owner) return { error: 'ACCOUNT_UNAVAILABLE' } as const
+      const prior = await tx.commerceOrder.findUnique({
+        where: { customerId_idempotencyKey: { customerId: owner.id, idempotencyKey: key.data } }, include: orderLines,
+      })
+      if (prior) return prior.intentHash === hash ? { order: prior, created: false } as const : { error: 'ORDER_CHANGED' } as const
+
+      const available = await tx.productVariant.findMany({
+        where: { sku: { in: items.map(item => item.sku) }, active: true, product: { active: true, category: { active: true } } },
+        include: { product: { select: { name: true } } }, orderBy: { id: 'asc' },
+      })
+      if (available.length !== items.length) return { error: 'STOCK_UNAVAILABLE' } as const
+      const dispatchDate = new Date(date + 'T00:00:00.000Z')
+      const variantIds = available.map(variant => variant.id)
+      const stock = await tx.$queryRaw<{ variantId: number; stock: number }[]>`
+        SELECT "variantId", "stock" FROM "InventoryDay"
+        WHERE "dispatchDate" = ${dispatchDate}::date AND "variantId" IN (${Prisma.join(variantIds)})
+        ORDER BY "variantId" FOR UPDATE`
+      const instant = now()
+      const slot = testDeliverySelection(address.pincode, date, slotId, instant)
+      if (!slot) return { error: 'SLOT_UNAVAILABLE' } as const
+      if (stock.length !== items.length) return { error: 'STOCK_UNAVAILABLE' } as const
+      const held = await tx.commerceOrderLine.groupBy({
+        by: ['variantId'], where: { variantId: { in: variantIds }, order: {
+          dispatchDate, heldUntil: { gt: new Date(instant) }, paymentState: { not: 'PAID' },
+        } },
+        _sum: { quantity: true },
+      })
+      const requested = new Map(items.map(item => [item.sku, item.quantity]))
+      const lines = available.map(variant => {
+        const quantity = requested.get(variant.sku)!
+        return { variantId: variant.id, sku: variant.sku, productName: variant.product.name,
+          weightGrams: variant.weightGrams, quantity, unitPricePaise: variant.pricePaise,
+          lineTotalPaise: variant.pricePaise * quantity }
+      })
+      if (lines.some(line => line.quantity + (held.find(item => item.variantId === line.variantId)?._sum.quantity ?? 0)
+          > stock.find(item => item.variantId === line.variantId)!.stock)) {
+        return { error: 'STOCK_UNAVAILABLE' } as const
+      }
+      const subtotalPaise = lines.reduce((sum, line) => sum + line.lineTotalPaise, 0)
+      const totalPaise = subtotalPaise + slot.chargePaise
+      if (totalPaise > 2_147_483_647) return { error: 'ORDER_LIMIT' } as const
+      const order = await tx.commerceOrder.create({
+        data: { customerId: owner.id, idempotencyKey: key.data, intentHash: hash, dispatchDate,
+          deliverySlot: slotId, deliveryAddress: address, subtotalPaise, deliveryPaise: slot.chargePaise, totalPaise,
+          heldUntil: new Date(instant + hold), expiresAt: new Date(instant + unpaidWindow),
+          createdAt: new Date(instant), lines: { create: lines } },
+        include: orderLines,
+      })
+      return { order, created: true } as const
+    }, { isolationLevel: 'ReadCommitted' })
+    if ('error' in result && result.error) {
+      const descriptions = {
+        ACCOUNT_UNAVAILABLE: 'Customer access is unavailable.', ORDER_CHANGED: 'This request key belongs to another order.',
+        STOCK_UNAVAILABLE: 'One or more items are unavailable in the requested quantity.',
+        SLOT_UNAVAILABLE: 'Choose an available delivery date and slot.', ORDER_LIMIT: 'Order total exceeds the allowed limit.',
+      } as const
+      return fail(res, result.error === 'ACCOUNT_UNAVAILABLE' ? 403 : 409, result.error, descriptions[result.error])
+    }
+    res.status(result.created ? 201 : 200).json({ data: publicOrder(result.order!, now()) })
+  })
+  router.get('/', async (req, res) => {
+    const cursor = req.query.cursor
+    if (!Object.keys(req.query).every(key => key === 'cursor') || (cursor !== undefined && !reference.safeParse(cursor).success)) {
+      return fail(res, 400, 'INVALID_CURSOR', 'Use a valid order cursor.')
+    }
+    const owner = { firebaseUid: String(res.locals.customerUid), status: 'ACTIVE' as const }
+    const anchor = typeof cursor === 'string'
+      ? await prisma.commerceOrder.findFirst({ where: { id: cursor, customer: owner }, select: { id: true, createdAt: true } })
+        ?? localHistory?.find(owner.firebaseUid, cursor)
+      : null
+    if (cursor && !anchor) return fail(res, 404, 'ORDER_NOT_FOUND', 'Order unavailable.')
+    const orders = await prisma.commerceOrder.findMany({
+      where: {
+        customer: owner,
+        ...(anchor ? { OR: [{ createdAt: { lt: anchor.createdAt } },
+          { createdAt: anchor.createdAt, id: { lt: anchor.id } }] } : {}),
+      }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], include: orderLines, take: 21,
+    })
+    const instant = now()
+    const page = [...orders.map(order => publicOrder(order, instant)), ...(localHistory?.list(owner.firebaseUid, anchor ?? null) ?? [])]
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime() || b.id.localeCompare(a.id))
+    res.json({ data: page.slice(0, 20), nextCursor: page.length > 20 ? page[19].id : null })
+  })
+  router.get('/:id', async (req, res) => {
+    if (!reference.safeParse(req.params.id).success || Object.keys(req.query).length) {
+      return fail(res, 400, 'INVALID_INPUT', 'Use a valid order ID.')
+    }
+    const order = await prisma.commerceOrder.findFirst({ where: { id: req.params.id,
+      customer: { firebaseUid: String(res.locals.customerUid), status: 'ACTIVE' } }, include: orderLines })
+    const result = order ? publicOrder(order, now()) : localHistory?.find(String(res.locals.customerUid), req.params.id)
+    if (!result) return fail(res, 404, 'ORDER_NOT_FOUND', 'Order unavailable.')
+    res.json({ data: result })
+  })
+  const handleBody: ErrorRequestHandler = (error, _req, res, next) => {
+    if ([400, 413, 415].includes(error.status)) fail(res, error.status, 'INVALID_INPUT', 'Invalid order request body.')
+    else next(error)
+  }
+  router.use(handleBody)
+  return router
+}

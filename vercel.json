@@ -1,0 +1,13 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "routes": [
+    {"src":"/(.*)","headers":{"Content-Security-Policy":"default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src https://challenges.cloudflare.com 'self' https://apis.google.com https://www.gstatic.com https://www.google.com https://www.recaptcha.net https://www.googletagmanager.com https://checkout.razorpay.com; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; media-src 'self' blob: https:; connect-src https://challenges.cloudflare.com 'self' https://*.googleapis.com https://*.firebaseapp.com https://*.google-analytics.com https://www.googletagmanager.com https://*.razorpay.com; frame-src https://challenges.cloudflare.com https://*.firebaseapp.com https://www.google.com https://www.recaptcha.net https://*.razorpay.com","X-Frame-Options":"DENY","Cross-Origin-Opener-Policy":"same-origin-allow-popups","X-Content-Type-Options":"nosniff","Referrer-Policy":"strict-origin-when-cross-origin"},"continue":true},
+    {"src":"/(.*)","has":[{"type":"query","key":"q"}],"headers":{"X-Robots-Tag":"noindex, follow"},"continue":true},
+    {"src":"/(.*)","has":[{"type":"query","key":"sort"}],"headers":{"X-Robots-Tag":"noindex, follow"},"continue":true},
+    {"src":"/(.*)","has":[{"type":"query","key":"wishlist"}],"headers":{"X-Robots-Tag":"noindex, follow"},"continue":true},
+    {"handle":"filesystem"},
+    {"src":"/(?:adminofkanagadhara(?:/.*)?|account(?:/(?:orders(?:/[^/]+)?|addresses|wishlist))?|cart|checkout|payment/status|order-status|track-order|orders/[^/]+/confirmation|search|maintenance|500)/?","dest":"/private.html"},
+    {"src":"/festival/[^/]+/?","dest":"/festival-preorders/index.html"},
+    {"src":"/(?!api(?:/|$)).*","dest":"/404.html","status":404}
+  ]
+}

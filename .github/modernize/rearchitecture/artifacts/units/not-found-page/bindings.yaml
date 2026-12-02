@@ -1,0 +1,9 @@
+unit: not-found-page
+bindings:
+  - type: convention
+    name: "unknown SPA routes"
+    source_loc: "src/pages/NotFoundPage.tsx:13"
+    target: "src/pages/NotFoundPage.tsx:13"
+    must_appear_in_target: true
+    notes: "Preserve the externally observable trigger and framework-specific behavior"
+runtime_config: []

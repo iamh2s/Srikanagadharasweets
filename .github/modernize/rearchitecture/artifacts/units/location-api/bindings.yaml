@@ -1,0 +1,9 @@
+unit: location-api
+bindings:
+  - type: route-declaration
+    name: "/api/v1/locations/:level"
+    source_loc: "server/locations.ts:36"
+    target: "server/locations.ts:36"
+    must_appear_in_target: true
+    notes: "Preserve the externally observable trigger and framework-specific behavior"
+runtime_config: []

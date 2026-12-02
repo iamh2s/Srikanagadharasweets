@@ -1,0 +1,9 @@
+unit: guest-cart-api
+bindings:
+  - type: route-declaration
+    name: "/api/v1/cart/*"
+    source_loc: "server/guestCart.ts:32"
+    target: "server/guestCart.ts:32"
+    must_appear_in_target: true
+    notes: "Preserve the externally observable trigger and framework-specific behavior"
+runtime_config: []

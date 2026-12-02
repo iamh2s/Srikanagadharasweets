@@ -1,0 +1,399 @@
+
+import { RedisStore } from 'rate-limit-redis'
+import { isIP } from 'node:net'
+import { createApp } from './app.js'
+import { adminManagement } from './adminSession.js'
+import { mkdirSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { catalogDatabase } from './catalogDatabase.js'
+import { readEnvironment } from './config/environment.js'
+import { createFoundation } from './infrastructure/foundation.js'
+import { foundationSpecialOfferStore } from './infrastructure/foundationSpecialOffers.js'
+import { firebaseIdentity } from './infrastructure/firebaseIdentity.js'
+import { identityRoutes } from './security/identity.js'
+import { turnstile } from './security/turnstile.js'
+import { postgresCatalog } from './infrastructure/postgresCatalog.js'
+import { customerOrderRoutes } from './infrastructure/customerOrders.js'
+import { commercePaymentRoutes } from './infrastructure/commercePayments.js'
+import { startReferenceNotifications } from './referenceNotifications.js'
+
+// ======================================================
+// ENVIRONMENT CONFIGURATION
+// ======================================================
+
+const env = readEnvironment()
+
+const isProduction = env.NODE_ENV === 'production'
+const isFoundation = env.APP_MODE === 'foundation'
+
+const isLocalDevelopment =
+  env.NODE_ENV === 'development' &&
+  env.HOST === '127.0.0.1'
+
+const enableTestDelivery =
+  isLocalDevelopment &&
+  process.env.COMMERCE_TEST_DATA === '1'
+
+const enableTestOrders =
+  isLocalDevelopment &&
+  env.ORDER_TEST_DATA === '1'
+
+const enableTestPayments =
+  isLocalDevelopment &&
+  env.PAYMENT_TEST_DATA === '1'
+
+const enableLocalAdmin =
+  env.LOCAL_FIREBASE_ADMIN === '1'
+
+// ======================================================
+// POSTGRESQL AND REDIS
+// ======================================================
+
+const foundation = isFoundation
+  ? createFoundation(
+      env.DATABASE_URL!,
+      env.REDIS_URL!,
+    )
+  : undefined
+
+// ======================================================
+// CATALOG DATABASE
+// ======================================================
+
+const databasePath = resolve(
+  process.env.CATALOG_DB_PATH ||
+    'server/data/catalog.sqlite',
+)
+
+const useLocalStore =
+  !foundation || enableLocalAdmin
+
+if (useLocalStore) {
+  mkdirSync(dirname(databasePath), {
+    recursive: true,
+  })
+}
+
+const catalog = catalogDatabase(
+  useLocalStore ? databasePath : ':memory:',
+  foundation ? foundationSpecialOfferStore(foundation.prisma) : undefined,
+)
+
+// ======================================================
+// APPLICATION READINESS
+// ======================================================
+
+let stopping = false
+
+const ready = foundation
+  ? () =>
+      stopping
+        ? Promise.resolve(false)
+        : foundation.readiness()
+  : undefined
+
+// ======================================================
+// FIREBASE AUTHENTICATION
+// ======================================================
+
+const captcha = env.TURNSTILE_SITE_KEY && env.TURNSTILE_SECRET_KEY && env.AUTH_ORIGIN
+  ? turnstile(env.TURNSTILE_SITE_KEY, env.TURNSTILE_SECRET_KEY, new URL(env.AUTH_ORIGIN).hostname)
+  : undefined
+
+const identity =
+  foundation &&
+  env.FIREBASE_PROJECT_ID &&
+  env.SUPER_ADMIN_UID &&
+  env.AUTH_ORIGIN
+    ? identityRoutes(
+        firebaseIdentity(
+          foundation.prisma,
+          foundation.redis,
+          env.FIREBASE_PROJECT_ID,
+          env.SUPER_ADMIN_UID,
+        ),
+        {
+          authOrigin: env.AUTH_ORIGIN,
+          captcha,
+
+          secure: isProduction,
+
+          requireMfa:
+            isProduction ||
+            env.AUTH_REQUIRE_ADMIN_MFA === '1',
+        },
+        (event, requestId) => console.info(JSON.stringify({ event, requestId })),
+      )
+    : undefined
+
+// ======================================================
+// PUBLIC PRODUCT CATALOG
+// ======================================================
+
+const publicCatalog =
+  foundation &&
+  env.CATALOG_SOURCE === 'postgres'
+    ? postgresCatalog(foundation.prisma)
+    : undefined
+
+// ======================================================
+// CUSTOMER ORDERS
+// ======================================================
+
+const orders =
+  foundation &&
+  identity
+    ? customerOrderRoutes(
+        foundation.prisma,
+        identity.customerOnly,
+        Date.now,
+        enableTestOrders,
+        enableLocalAdmin ? catalog.testPayments().customerHistory : undefined,
+      )
+    : undefined
+
+// ======================================================
+// RAZORPAY TEST PAYMENTS
+// ======================================================
+
+const payments =
+  foundation &&
+  identity &&
+  enableTestPayments
+    ? commercePaymentRoutes(
+        foundation.prisma,
+        identity.customerOnly,
+        {
+          keyId: env.RAZORPAY_KEY_ID!,
+          keySecret: env.RAZORPAY_KEY_SECRET!,
+          webhookSecret:
+            env.RAZORPAY_WEBHOOK_SECRET,
+        },
+        fetch,
+        Date.now,
+        identity.adminOnly,
+      )
+    : undefined
+
+// ======================================================
+// ADMIN MANAGEMENT
+// ======================================================
+
+const inbox =
+  identity && enableLocalAdmin
+    ? catalog.inquiries()
+    : undefined
+
+const localAdmin =
+  identity && inbox
+    ? {
+        inbox,
+
+        routes: adminManagement(
+          catalog,
+          'Super Admin',
+          identity.adminOnly,
+          catalog.testPayments(),
+          inbox,
+        ),
+      }
+    : undefined
+
+// ======================================================
+// CREATE EXPRESS APPLICATION
+// ======================================================
+
+// Trust only controlled proxies that normalize forwarding headers.
+const trustedProxies = (process.env.TRUSTED_PROXY_IPS ?? '').split(',').map(value => value.trim()).filter(Boolean)
+if (trustedProxies.some(address => !isIP(address))) throw new Error('TRUSTED_PROXY_IPS requires explicit IP addresses.')
+const rateLimitStore = (prefix: string) => isProduction && foundation ? new RedisStore({
+  prefix,
+  sendCommand: (...args: string[]) => foundation.redis
+    .withCommandOptions({ abortSignal: AbortSignal.timeout(1500) }).sendCommand(args),
+}) : undefined
+
+const app = createApp(
+  undefined,
+  catalog,
+  enableTestDelivery,
+  undefined,
+  ready,
+  identity?.router,
+  publicCatalog,
+  orders,
+  payments,
+  localAdmin,
+  false,
+  identity?.customerOnly,
+  { store: rateLimitStore('sks:rate:api:'), trustedProxies },
+  enableTestOrders,
+  { captcha, store: rateLimitStore('sks:rate:inquiries:') },
+)
+
+// ======================================================
+// START HTTP SERVER
+// ======================================================
+
+const server = app.listen(
+  env.PORT,
+  env.HOST,
+  () => {
+    console.log(
+      JSON.stringify({
+        event: 'api_listening',
+        mode: env.APP_MODE,
+        port: env.PORT,
+      }),
+    )
+
+    console.log('\n========================================')
+    console.log(' SRI KANAGADHARA SWEETS — API SERVER')
+    console.log('========================================')
+
+    console.log(
+      `API: http://${env.HOST}:${env.PORT}`,
+    )
+
+    console.log(`Mode: ${env.APP_MODE}`)
+    console.log(`Environment: ${env.NODE_ENV}`)
+
+    console.log(
+      `PostgreSQL / Redis: ${
+        foundation ? 'Configured' : 'Disabled'
+      }`,
+    )
+
+    console.log(
+      `Firebase Auth: ${
+        identity ? 'Enabled' : 'Disabled'
+      }`,
+    )
+
+    console.log(
+      `Test Delivery Flag: ${
+        enableTestDelivery ? 'Enabled' : 'Disabled'
+      }`,
+    )
+
+    console.log(
+      `Customer Orders: ${
+        orders ? 'Enabled' : 'Disabled'
+      }`,
+    )
+
+    console.log(
+      `Delivery Routes: ${
+        (orders && enableTestOrders) || (enableTestDelivery && (!foundation || localAdmin))
+          ? 'Expected enabled'
+          : 'Disabled'
+      }`,
+    )
+
+    console.log(
+      `Razorpay Test Payments: ${
+        payments ? 'PostgreSQL test checkout' : enableTestDelivery && (!foundation || localAdmin) ? 'Local test checkout (see /api/v1/payments/test/status)' : 'Disabled'
+      }`,
+    )
+
+    console.log(
+      `Local Admin: ${
+        localAdmin ? 'Enabled' : 'Disabled'
+      }`,
+    )
+
+    console.log('========================================\n')
+
+    if (
+      isFoundation &&
+      enableTestDelivery &&
+      !(orders && enableTestOrders) && !localAdmin
+    ) {
+      console.warn(
+        '[DELIVERY] Order router is disabled. ' +
+        'Check ORDER_TEST_DATA and Firebase identity.',
+      )
+    }
+  },
+)
+
+server.on('error', (error) => {
+  const code = (error as NodeJS.ErrnoException).code
+  console.error(JSON.stringify({ event: 'api_listener_error', code }))
+  process.exitCode = 1
+  void shutdown('SERVER_ERROR')
+})
+
+// ======================================================
+// REFERENCE NOTIFICATIONS
+// ======================================================
+
+const stopNotifications =
+  !foundation &&
+  process.env.REFERENCE_NOTIFICATIONS === '1'
+    ? startReferenceNotifications(
+        catalog.referenceNotifications(),
+      )
+    : undefined
+
+// ======================================================
+// GRACEFUL SHUTDOWN
+// ======================================================
+
+async function shutdown(signal: string) {
+  if (stopping) return
+
+  stopping = true
+
+  console.log(`\n[API] Shutdown requested: ${signal}`)
+
+  const deadline = setTimeout(
+    () => {
+      console.error('[API] Shutdown timed out.')
+      process.exit(1)
+    },
+    stopNotifications ? 60_000 : 10_000,
+  )
+
+  deadline.unref()
+
+  try {
+    if (server.listening) {
+      await new Promise<void>((resolve, reject) => {
+        server.close((error) => {
+          if (error) reject(error)
+          else resolve()
+        })
+      })
+    }
+  } catch {
+    process.exitCode = 1
+  }
+
+  try {
+    await stopNotifications?.()
+  } catch {
+    process.exitCode = 1
+  }
+
+  try {
+    catalog.close()
+  } catch {
+    process.exitCode = 1
+  }
+
+  try {
+    await foundation?.close()
+  } catch {
+    process.exitCode = 1
+  } finally {
+    clearTimeout(deadline)
+  }
+
+  console.log('[API] Shutdown completed.')
+}
+
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.once(signal, () => {
+    void shutdown(signal)
+  })
+}

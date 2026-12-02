@@ -1,0 +1,113 @@
+contracts:
+  - name: storefront catalog
+    unit: catalog-api
+    type: rest
+    stability: frozen
+    source_loc: "server/app.ts:349"
+    contract:
+      method: "GET"
+      path: "/api/v1/categories; /api/v1/products; /api/v1/products/:slug; /api/v1/catalog-images/:id"
+      request: "q/category/limit/cursor query parameters and slug/id path parameters"
+      response: "{data: ...} or image bytes"
+      error: "{error:{code,message},requestId}"
+      auth: "public"
+    target_contract:
+      method: "preserve the listed HTTP methods and paths"
+      notes: "Preserve query validation, cursor semantics, response envelopes, cache headers, and error shape."
+    semantic_divergence: []
+  - name: location delivery lookup
+    unit: location-api
+    type: rest
+    stability: frozen
+    source_loc: "server/locations.ts:38"
+    contract:
+      method: "GET"
+      path: "/api/v1/locations/:level"
+      request: "country/state/city/location query values"
+      response: "location option arrays"
+      error: "{error:{code,message},requestId}"
+      auth: "public"
+    target_contract:
+      method: "GET /api/v1/locations/:level"
+      notes: "Preserve Zod validation and location response data."
+    semantic_divergence: []
+  - name: firebase identity session
+    unit: identity-api
+    type: rest
+    stability: frozen
+    source_loc: "server/security/identity.ts:90"
+    contract:
+      method: "POST/GET/PUT"
+      path: "/api/v1/auth/session; /me; /admin; /logout; /session/revoke; /checkout-profile"
+      request: "Firebase ID token, cookie/CSRF headers, checkout profile body"
+      response: "session data or checkout details"
+      error: "{error:{code,message},requestId}"
+      auth: "HttpOnly session cookie plus CSRF"
+    target_contract:
+      method: "preserve the listed identity and session endpoints"
+      notes: "Preserve cookie role, expiry, origin checks, MFA/admin checks, and CSRF behavior."
+    semantic_divergence: []
+  - name: customer order
+    unit: customer-orders-api
+    type: rest
+    stability: frozen
+    source_loc: "server/infrastructure/customerOrders.ts:45"
+    contract:
+      method: "POST/GET"
+      path: "/api/v1/orders; /api/v1/orders/:id"
+      request: "Idempotency-Key UUID and order input"
+      response: "order data and cursor"
+      error: "{error:{code,message},requestId}"
+      auth: "customer session"
+    target_contract:
+      method: "POST /api/v1/orders and GET /api/v1/orders/:id"
+      notes: "Preserve idempotency by customer/key, ReadCommitted transaction scope, and public order shape."
+    semantic_divergence: []
+  - name: commerce payment
+    unit: commerce-payments-api
+    type: rest
+    stability: frozen
+    source_loc: "server/infrastructure/commercePayments.ts:133"
+    contract:
+      method: "POST/GET"
+      path: "/api/v1/payments/attempts; /payments/verify; /payments/attempts/:id/status; /webhooks/razorpay"
+      request: "order ID, Razorpay callback, signed raw webhook"
+      response: "payment status or 204 webhook acknowledgement"
+      error: "{error:{code,message},requestId}"
+      auth: "customer session and provider signature"
+    target_contract:
+      method: "preserve the listed payment methods and paths"
+      notes: "Preserve signature verification, provider mismatch checks, event deduplication, and refund routes."
+    semantic_divergence: []
+  - name: admin management
+    unit: admin-api
+    type: rest
+    stability: frozen
+    source_loc: "server/adminSession.ts:129"
+    contract:
+      method: "GET/POST/PATCH/DELETE"
+      path: "/api/v1/admin/*"
+      request: "authenticated super-admin mutations"
+      response: "admin resource data"
+      error: "{error:{code,message},requestId}"
+      auth: "superAdmin session plus CSRF"
+    target_contract:
+      method: "preserve the admin route family"
+      notes: "Preserve session, analytics, audit, inquiry, order, and product operations."
+    semantic_divergence: []
+  - name: delivery preview
+    unit: delivery-api
+    type: rest
+    stability: frozen
+    source_loc: "server/delivery.ts:57"
+    contract:
+      method: "GET/POST"
+      path: "/api/v1/pincodes/:pincode; /api/v1/delivery/slots"
+      request: "pincode/date/slotId/items"
+      response: "serviceability, slot and preview data"
+      error: "{error:{code,message},requestId}"
+      auth: "public preview or customer payment attempt"
+    target_contract:
+      method: "preserve the listed delivery methods and paths"
+      notes: "Preserve cutoff, Sunday, stock, and slot validation semantics."
+    semantic_divergence: []

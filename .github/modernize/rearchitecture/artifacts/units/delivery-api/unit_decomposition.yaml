@@ -1,0 +1,7 @@
+unit: delivery-api
+commit: false
+candidate_splits:
+  - id: "server/delivery.ts:49"
+    drivers: [concern_split]
+    rationale: "The external surface and its direct validation, state, or integration concerns may be separated if design chooses, without a committed target split."
+    source_slice: {file: "server/delivery.ts", lines: [49, 49]}

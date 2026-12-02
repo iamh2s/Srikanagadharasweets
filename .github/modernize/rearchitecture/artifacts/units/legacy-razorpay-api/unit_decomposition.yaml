@@ -1,0 +1,7 @@
+unit: legacy-razorpay-api
+commit: false
+candidate_splits:
+  - id: "server/razorpayTest.ts:144"
+    drivers: [concern_split]
+    rationale: "The external surface and its direct validation, state, or integration concerns may be separated if design chooses, without a committed target split."
+    source_slice: {file: "server/razorpayTest.ts", lines: [144, 144]}

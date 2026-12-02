@@ -1,0 +1,7 @@
+unit: contact-page
+commit: false
+candidate_splits:
+  - id: "src/pages/ContactPage.tsx:40"
+    drivers: [concern_split]
+    rationale: "The external surface and its direct validation, state, or integration concerns may be separated if design chooses, without a committed target split."
+    source_slice: {file: "src/pages/ContactPage.tsx", lines: [40, 40]}
