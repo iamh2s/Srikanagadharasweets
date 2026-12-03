@@ -31,6 +31,12 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   const headers = JSON.parse(await readFile('vercel.json', 'utf8')).routes[0].headers
   assert.equal(headers['X-Frame-Options'], 'DENY')
   assert.match(headers['Content-Security-Policy'], /frame-ancestors 'none'/)
+  const connectSrc = headers['Content-Security-Policy'].split(';')
+    .map(directive => directive.trim().split(/\s+/)).find(([name]) => name === 'connect-src')
+  assert.ok(connectSrc?.includes('https://apis.google.com'))
+  assert.ok(connectSrc.includes('https://www.google.com/images/cleardot.gif'))
+  assert.ok(!connectSrc.some(source => ['*', 'https:', 'http:', 'https://*'].includes(source)))
+  assert.equal(headers['Cross-Origin-Opener-Policy'], 'same-origin-allow-popups')
   const web = express()
   web.use((req, res, next) => {
     if (!req.path.startsWith('/api/')) res.set(headers)
