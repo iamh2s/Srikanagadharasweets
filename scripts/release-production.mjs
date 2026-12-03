@@ -1,0 +1,246 @@
+﻿import { execFile, execFileSync } from 'node:child_process'
+import { promisify } from 'node:util'
+import { setTimeout as sleep } from 'node:timers/promises'
+
+const execute = promisify(execFile)
+const repository = 'iamh2s/Srikanagadharasweets'
+const renderOrigin = 'https://srikanagadharasweets.onrender.com'
+const storefront = 'https://srikanagadharasweets.vercel.app'
+const storefrontHost = new URL(storefront).hostname
+const renderPending = new Set(['created', 'queued', 'build_in_progress', 'pre_deploy_in_progress', 'update_in_progress'])
+const vercelPending = new Set(['QUEUED', 'INITIALIZING', 'BUILDING'])
+const secretNames = ['RENDER_API_KEY', 'RENDER_SERVICE_ID', 'VERCEL_TOKEN', 'VERCEL_ORG_ID', 'VERCEL_PROJECT_ID']
+
+class ReleaseError extends Error {}
+const requireCondition = (condition, message) => { if (!condition) throw new ReleaseError(message) }
+const describe = error => error instanceof ReleaseError ? error.message : 'Unexpected release error. Inspect the failed step.'
+const fullSha = value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value)
+const deploymentId = deployment => deployment.id ?? deployment.uid
+
+async function read(url, { label, token, method = 'GET', body } = {}) {
+  let response
+  try {
+    response = await fetch(url, {
+      method, redirect: 'error', signal: AbortSignal.timeout(20_000),
+      headers: { Accept: 'application/json', ...(token && { Authorization: 'Bearer ' + token }),
+        ...(body && { 'Content-Type': 'application/json' }) },
+      body: body ? JSON.stringify(body) : undefined,
+    })
+  } catch {
+    throw new ReleaseError(label + ' network request failed')
+  }
+  requireCondition(response.ok, label + ' returned HTTP ' + response.status)
+  try { return await response.json() }
+  catch { throw new ReleaseError(label + ' returned an invalid response') }
+}
+
+async function until(label, timeout, action) {
+  const deadline = Date.now() + timeout
+  do {
+    const result = await action()
+    if (result) return result
+    await sleep(6000)
+  } while (Date.now() < deadline)
+  throw new ReleaseError(label + ' timed out')
+}
+
+function checkoutSha() {
+  return execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
+}
+
+function migrationsCompatible(previous, current) {
+  try {
+    execFileSync('git', ['diff', '--quiet', previous, current, '--', 'server/prisma/migrations'], { stdio: 'ignore' })
+    return fullSha(previous)
+  } catch { return false }
+}
+
+async function smoke(origin, { staged = false } = {}) {
+  let page
+  try { page = await fetch(origin + '/adminofkanagadhara', { redirect: 'error', signal: AbortSignal.timeout(20_000) }) }
+  catch { throw new ReleaseError('Storefront admin document network request failed') }
+  if (staged && [401, 403].includes(page.status)) {
+    await page.body?.cancel()
+    console.log('Staged Vercel URL is protected. Production smoke checks will run after promotion.')
+    return
+  }
+  requireCondition(page.ok && page.headers.get('content-type')?.includes('text/html'), 'Storefront admin document unavailable')
+  requireCondition(page.headers.get('content-security-policy')?.includes("frame-ancestors 'none'"), 'Storefront security policy missing')
+  await page.body?.cancel()
+  const [catalog, captcha, session] = await Promise.all([
+    read(origin + '/api/v1/products', { label: 'Products proxy' }),
+    read(origin + '/api/v1/auth/captcha', { label: 'CAPTCHA proxy' }),
+    read(origin + '/api/v1/auth/me', { label: 'Guest session proxy' }),
+  ])
+  requireCondition(catalog.data !== undefined, 'Products proxy did not return catalog data')
+  requireCondition(typeof captcha.data?.siteKey === 'string' && captcha.data.siteKey.length > 0, 'CAPTCHA proxy is unavailable')
+  requireCondition(session.data === null, 'Guest session response was unexpected')
+}
+
+async function main() {
+  const env = process.env
+  const sha = env.GITHUB_SHA
+  const missing = secretNames.filter(key => !env[key])
+  requireCondition(missing.length === 0, 'Missing GitHub Actions secrets: ' + missing.join(', '))
+  requireCondition(env.GITHUB_ACTIONS === 'true' && env.GITHUB_REPOSITORY === repository &&
+    env.GITHUB_REF === 'refs/heads/main' && fullSha(sha) && checkoutSha() === sha, 'Release checkout is not the tested main commit')
+  requireCondition(/^srv-[a-z0-9-]+$/i.test(env.RENDER_SERVICE_ID), 'Invalid Render service ID')
+  requireCondition(/^prj_[a-z0-9]+$/i.test(env.VERCEL_PROJECT_ID), 'Invalid Vercel project ID')
+  requireCondition(/^(?:team_|user_)?[a-z0-9]+$/i.test(env.VERCEL_ORG_ID), 'Invalid Vercel organization ID')
+
+  const renderBase = 'https://api.render.com/v1/services/' + env.RENDER_SERVICE_ID
+  const render = (path, method = 'GET', body) => read(renderBase + path, {
+    label: 'Render ' + method + (path.startsWith('/deploys') ? ' deploy' : path === '/rollback' ? ' rollback' : ' service'),
+    token: env.RENDER_API_KEY, method, body,
+  })
+  const vercel = (path, query = {}) => {
+    const url = new URL(path, 'https://api.vercel.com')
+    if (env.VERCEL_ORG_ID.startsWith('team_')) url.searchParams.set('teamId', env.VERCEL_ORG_ID)
+    for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value)
+    return read(url, { label: 'Vercel deployment lookup', token: env.VERCEL_TOKEN })
+  }
+  const vercelDeployment = async key => {
+    const deploy = await vercel('/v13/deployments/' + encodeURIComponent(key))
+    requireCondition(deploy.projectId === env.VERCEL_PROJECT_ID && /^dpl_[a-z0-9]+$/i.test(deploymentId(deploy)), 'Vercel deployment belongs to a different project')
+    return deploy
+  }
+  const renderDeployments = async () => (await render('/deploys?limit=30')).map(item => item.deploy)
+  const checkReady = () => until('Render foundation readiness', 120_000, async () => {
+    try { return (await read(renderOrigin + '/health/ready', { label: 'Render readiness' })).status === 'ready' }
+    catch { return false }
+  })
+  async function waitRender(id, expectedSha) {
+    requireCondition(/^dep-[a-z0-9-]+$/i.test(id), 'Render supplied an invalid deployment ID')
+    const deployment = await until('Render deploy', 900_000, async () => {
+      const item = await render('/deploys/' + id)
+      if (item.status === 'live') return item
+      requireCondition(renderPending.has(item.status), 'Render deployment failed or ended before going live')
+      return false
+    })
+    requireCondition(deployment.commit?.id === expectedSha, 'Render live commit differs from the expected commit')
+    await checkReady()
+    console.log('Render live commit and foundation readiness verified (PostgreSQL and Redis): ' + expectedSha)
+  }
+  const cliEnv = { ...env, VERCEL_TELEMETRY_DISABLED: '1', CI: '1' }
+  delete cliEnv.RENDER_API_KEY
+  delete cliEnv.RENDER_SERVICE_ID
+  delete cliEnv.VERCEL_TOKEN
+  const cli = async (command, ...args) => {
+    try {
+      const result = await execute('npx', ['--yes', 'vercel@68.4.0', command, ...args, '--token', env.VERCEL_TOKEN], {
+        env: cliEnv, timeout: 720_000, maxBuffer: 8 * 1024 * 1024,
+      })
+      return result.stdout.trim()
+    } catch { throw new ReleaseError('Vercel CLI ' + command + ' failed. Review the project deployment event in Vercel.') }
+  }
+  const mainHead = () => read('https://api.github.com/repos/' + repository + '/git/ref/heads/main', { label: 'GitHub main lookup' })
+  if ((await mainHead()).object?.sha !== sha) {
+    console.log('A newer push is on main. Skipping this older release.')
+    return
+  }
+
+  const service = await render('')
+  requireCondition(service.branch === 'main' && service.type === 'web_service' &&
+    service.repo?.replace(/\.git\/?$/, '').replace(/\/$/, '').toLowerCase() === ('https://github.com/' + repository).toLowerCase() &&
+    service.serviceDetails?.url?.replace(/\/$/, '') === renderOrigin, 'Render secret points to a different service or branch')
+  if (service.autoDeployTrigger !== 'off' && !(service.autoDeployTrigger === undefined && service.autoDeploy === 'no')) {
+    await render('', 'PATCH', { autoDeployTrigger: 'off' })
+  }
+  const renderSettings = await render('')
+  requireCondition(renderSettings.autoDeployTrigger === 'off' ||
+    (renderSettings.autoDeployTrigger === undefined && renderSettings.autoDeploy === 'no'), 'Render independent deploys are still enabled')
+  console.log('Independent Render Git deployments are disabled')
+
+  const priorVercel = await vercelDeployment(storefrontHost)
+  requireCondition(priorVercel.readyState === 'READY', 'Existing Vercel production deployment is not ready')
+  const deployments = await vercel('/v6/deployments', { projectId: env.VERCEL_PROJECT_ID, target: 'production', limit: '30' })
+  requireCondition(!deployments.deployments.some(d => vercelPending.has(d.readyState ?? d.state)), 'Another Vercel production deployment is in progress')
+  const existing = deployments.deployments.find(d => d.meta?.releaseSha === sha && (d.readyState ?? d.state) === 'READY')
+
+  if (priorVercel.meta?.releaseSha !== sha && !existing) {
+    await cli('pull', '--yes', '--environment=production')
+    await cli('build', '--prod')
+    try {
+      await execute('docker', ['run', '--rm', '-v', process.cwd() + '/.vercel/output:/build:ro',
+        'ghcr.io/gitleaks/gitleaks:v8.24.3', 'dir', '--redact=100', '/build'], { env: cliEnv, timeout: 120_000 })
+    } catch { throw new ReleaseError('Vercel production output did not pass secret scanning') }
+    console.log('Vercel production build prepared from the tested checkout')
+  }
+
+  if ((await mainHead()).object?.sha !== sha) {
+    console.log('A newer push is on main. Skipping before deployment.')
+    return
+  }
+  requireCondition(deploymentId(await vercelDeployment(storefrontHost)) === deploymentId(priorVercel),
+    'Vercel production changed outside this release')
+
+  const recentRender = await renderDeployments()
+  const priorRender = recentRender.find(d => d.status === 'live')
+  requireCondition(priorRender && fullSha(priorRender.commit?.id), 'No previous live Render commit available for recovery')
+  const active = recentRender.filter(d => renderPending.has(d.status))
+  requireCondition(active.length <= 1 && active.every(d => d.commit?.id === sha), 'Another Render deployment is already in progress')
+  await checkReady()
+  const backendChange = priorRender.commit.id !== sha
+  let candidate
+  let promotionMayBePending = false
+  try {
+    const target = active[0] ?? (backendChange ? await render('/deploys', 'POST', { commitId: sha }) : priorRender)
+    await waitRender(target.id, sha)
+    if (priorVercel.meta?.releaseSha === sha) {
+      await smoke(storefront)
+      console.log('Verified release already live on both hosts')
+      return
+    }
+    if (existing) {
+      candidate = await vercelDeployment(deploymentId(existing))
+    } else {
+      const output = await cli('deploy', '--prod', '--prebuilt', '--skip-domain', '--archive=tgz', '--yes', '--meta', 'releaseSha=' + sha)
+      const hostname = output.match(/^https:\/\/([a-z0-9-]+\.vercel\.app)$/im)?.[1]
+      requireCondition(hostname, 'Vercel CLI did not return a valid deployment URL')
+      candidate = await vercelDeployment(hostname)
+    }
+    requireCondition(candidate.readyState === 'READY' && candidate.target === 'production' && candidate.meta?.releaseSha === sha,
+      'Vercel staged production deployment does not match the tested commit')
+    requireCondition(/^[a-z0-9-]+\.vercel\.app$/i.test(candidate.url), 'Unexpected Vercel deployment host')
+    await smoke('https://' + candidate.url, { staged: true })
+    requireCondition(deploymentId(await vercelDeployment(storefrontHost)) === deploymentId(priorVercel),
+      'Vercel production changed before promotion')
+    requireCondition((await renderDeployments()).find(d => d.status === 'live')?.commit?.id === sha, 'Render changed before frontend promotion')
+    promotionMayBePending = true
+    await cli('promote', deploymentId(candidate), '--yes')
+    await until('Vercel production alias', 120_000, async () => deploymentId(await vercelDeployment(storefrontHost)) === deploymentId(candidate))
+    promotionMayBePending = false
+    await smoke(storefront)
+    console.log('Vercel production commit and storefront API connectivity verified: ' + sha)
+  } catch (error) {
+    console.error('Release failed: ' + describe(error))
+    try {
+      const liveFrontend = await vercelDeployment(storefrontHost)
+      if (candidate && deploymentId(liveFrontend) === deploymentId(candidate)) {
+        await cli('rollback', deploymentId(priorVercel), '--yes')
+        await until('Vercel rollback', 120_000, async () => deploymentId(await vercelDeployment(storefrontHost)) === deploymentId(priorVercel))
+        console.log('Vercel production alias restored')
+      } else {
+        requireCondition(deploymentId(liveFrontend) === deploymentId(priorVercel), 'Unknown frontend revision is live; stop automatic recovery')
+        requireCondition(!promotionMayBePending, 'Vercel promotion may still be pending; verify dashboard status before rolling back Render')
+      }
+      if (backendChange) {
+        const current = await renderDeployments()
+        const liveBackend = current.find(d => d.status === 'live')
+        requireCondition(!current.some(d => renderPending.has(d.status)), 'A Render deployment is still pending; check its status before recovery')
+        if (liveBackend?.commit?.id === sha) {
+          requireCondition(migrationsCompatible(priorRender.commit.id, sha), 'Migration files changed; review database compatibility before manually rolling back Render')
+          const reverted = await render('/rollback', 'POST', { deployId: priorRender.id })
+          await waitRender(reverted.id, priorRender.commit.id)
+        } else {
+          requireCondition(liveBackend?.commit?.id === priorRender.commit.id, 'Unknown backend revision is live; stop automatic recovery')
+        }
+      }
+    } catch (recoveryError) {
+      console.error('Recovery requires attention: ' + describe(recoveryError))
+    }
+    process.exitCode = 1
+  }
+}
+
+main().catch(error => { console.error(describe(error)); process.exitCode = 1 })

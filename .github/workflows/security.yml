@@ -3,6 +3,7 @@ name: Security checks
 on:
   pull_request:
   push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -48,6 +49,7 @@ jobs:
           ghcr.io/gitleaks/gitleaks:v8.24.3 git --redact=100 --log-opts="--all" /repo
       - run: npm audit --omit=dev --package-lock-only --audit-level=high
       - run: npm ci
+      - run: node --check scripts/release-production.mjs
       - run: npm test
         env:
           SKS_RATE_LIMIT_TEST_REDIS_URL: redis://127.0.0.1:6379
@@ -81,3 +83,30 @@ jobs:
           npm run db:migrate
           npm exec -- vite build --outDir server/data/checkout-browser-dist
           SKS_TEST_CHROME="$(command -v google-chrome)" SKS_ORDER_TEST_DATABASE_URL="$DATABASE_URL" npm run test:checkout:browser
+
+  release:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    concurrency:
+      group: sri-kanagadhara-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+          cache: npm
+      - name: Release the verified commit
+        env:
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          RENDER_SERVICE_ID: ${{ secrets.RENDER_SERVICE_ID }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        run: node scripts/release-production.mjs

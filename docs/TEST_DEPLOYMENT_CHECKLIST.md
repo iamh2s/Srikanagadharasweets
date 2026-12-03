@@ -41,3 +41,18 @@ If pre-deploy commands are unavailable for the service, run the migration from a
 - [ ] At `/adminofkanagadhara`, verify Turnstile, Google sign-in and the Super Admin role. Verify an ordinary customer is denied admin access.
 - [ ] Treat hosted admin management, enquiries and payments as separate feature gates. The local browser checkout fixture does not establish that those hosted routes are available.
 - [ ] If the release fails, redeploy the previous known-good Render and Vercel revisions. Keep existing database records and migration history intact.
+
+## Automated production releases
+
+The Security checks workflow runs on each main push. A release begins only after the tests, production builds, dependency audit and secret scans pass for that commit. Pull requests run verification without deployment access. Release jobs serialize and skip a commit that is no longer the head of main. A workflow rerun can reuse a ready deployment for the same commit.
+
+Production uses these GitHub Actions repository secret names.
+
+- RENDER_API_KEY and RENDER_SERVICE_ID identify the existing Render API service. The API identity needs permission to read, update automatic deploy settings, deploy, and roll back that service.
+- VERCEL_TOKEN, VERCEL_ORG_ID and VERCEL_PROJECT_ID identify the existing Vercel project. The token needs permission to read the project and deployment, pull production build settings, deploy, promote, and roll back.
+
+Vercel Git deployments are disabled in vercel.json. The release verifies that Render automatic deployment is off and disables it through the API if it has drifted. Keep the Render migration command and production service settings configured separately. Preserve manual deployment pauses outside the workflow.
+
+The pipeline builds and scans the Vercel production artifact from the verified checkout. It deploys the exact SHA to Render first and waits for that SHA and foundation readiness, which checks PostgreSQL and Redis. It then uploads the matching Vercel build without assigning the production domain, verifies deployment metadata, promotes it, and checks the public storefront, product API, CAPTCHA settings, and signed-out session endpoint. If Vercel Deployment Protection blocks unauthenticated checks of the staged URL, public HTTP verification runs after promotion with automatic rollback on failure.
+
+The workflow records the previous deployment on each host. If a release fails, it only rolls back a deployment it can identify as the candidate. If Prisma migration files differ from the earlier backend revision, the workflow stops before automatically rolling back the backend. Review database compatibility manually. Database records and migration history remain intact. A failed or ambiguous rollback requires dashboard verification before retrying.
