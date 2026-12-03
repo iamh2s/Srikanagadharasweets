@@ -16,6 +16,7 @@ export function createFoundation(databaseUrl: string, redisUrl: string) {
   redis.on('error', () => { /* Readiness reports only availability. */ })
   void redis.connect().catch(() => { /* A failed connection leaves readiness unavailable. */ })
 
+  let lastHealth: string | undefined
   async function readiness() {
     const [postgres, cache] = await Promise.allSettled([
       prisma.administrator.findFirst({ select: { id: true } }),
@@ -23,7 +24,15 @@ export function createFoundation(databaseUrl: string, redisUrl: string) {
         ? redis.withCommandOptions({ abortSignal: AbortSignal.timeout(1500) }).ping()
         : Promise.reject(new Error('Redis unavailable')),
     ])
-    return postgres.status === 'fulfilled' && cache.status === 'fulfilled' && cache.value === 'PONG'
+    const postgresReady = postgres.status === 'fulfilled'
+    const redisReady = cache.status === 'fulfilled' && cache.value === 'PONG'
+    const health = JSON.stringify({ event: 'foundation_readiness', postgresReady, redisReady })
+    if (health !== lastHealth) {
+      if (postgresReady && redisReady) console.info(health)
+      else console.warn(health)
+      lastHealth = health
+    }
+    return postgresReady && redisReady
   }
   async function close() {
     if (redis.isOpen) redis.destroy()
