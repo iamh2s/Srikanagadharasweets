@@ -171,19 +171,38 @@ async function main() {
     await cli('build', '--prod')
     const scanDir = await mkdtemp(join(tmpdir(), 'sks-production-scan-'))
     const scanConfig = join(scanDir, 'gitleaks.toml')
+    const scanReport = join(scanDir, 'report.json')
     try {
-      const policy = [
-        '[extend]', 'useDefault = true', '[[rules]]', 'id = "gcp-api-key"',
-        '[[rules.allowlists]]', 'condition = "AND"', 'regexTarget = "secret"',
+      // The generic detector also recognizes this exact value after the GCP rule excludes it.
+      const policy = ['[extend]', 'useDefault = true', ...['gcp-api-key', 'generic-api-key'].flatMap(id => [
+        '[[rules]]', 'id = "' + id + '"', '[[rules.allowlists]]', 'condition = "AND"', 'regexTarget = "secret"',
         'paths = ["(^|/)static/.*[.]js$"]', 'regexes = ["^' + publicFirebaseKey + '$"]',
-      ].join('\n')
+      ])].join('\n')
       await writeFile(scanConfig, policy, { mode: 0o600 })
       await execute('docker', ['run', '--rm', '-v', process.cwd() + '/.vercel/output:/build:ro',
-        '-v', scanConfig + ':/scan-config.toml:ro', 'ghcr.io/gitleaks/gitleaks:v8.24.3',
-        'dir', '--config=/scan-config.toml', '--redact=100', '/build'], { env: cliEnv, timeout: 120_000 })
-    } catch {
-      throw new ReleaseError('Vercel production output did not pass secret scanning')
+        '-v', scanDir + ':/audit', 'ghcr.io/gitleaks/gitleaks:v8.24.3',
+        'dir', '--config=/audit/gitleaks.toml', '--report-format=json', '--report-path=/audit/report.json',
+        '--redact=100', '/build'], { env: cliEnv, timeout: 120_000 })
+    } catch (error) {
+      const findings = await readFile(scanReport, 'utf8').then(JSON.parse).catch(() => null)
+      if (Array.isArray(findings) && findings.length) {
+        const categories = new Set(findings.map(({ RuleID, File }) => {
+          const path = String(File).replace(/^\/?build\//, '')
+          const area = /(^|\/)static\//.test(path) ? 'static' : /(^|\/)functions\//.test(path) ? 'functions'
+            : ['builds.json', 'config.json', 'diagnostics/build-diagnostics.json'].includes(path) ? path : 'metadata'
+          const ext = /\.(?:js|map|json|html|css|txt|env|log)$/.exec(path)?.[0] ?? 'other'
+          return (/^[a-z0-9-]{1,60}$/.test(RuleID) ? RuleID : 'unknown') + '/' + area + '/' + ext
+        }))
+        throw new ReleaseError('Vercel artifact scan findings: ' + findings.length + ' (' + [...categories].join(', ') + ')')
+      }
+      const detail = String(error?.stderr ?? '')
+      const cause = /permission denied/i.test(detail) ? 'permission denied'
+        : /pull rate limit|toomanyrequests|manifest unknown/i.test(detail) ? 'scanner image unavailable'
+        : /config.*(?:invalid|error)|failed to load config/i.test(detail) ? 'invalid scanner configuration'
+        : error?.killed ? 'timeout' : 'scanner execution failed'
+      throw new ReleaseError('Vercel production artifact scan stopped: ' + cause)
     } finally {
+      await unlink(scanReport).catch(() => {})
       await unlink(scanConfig).catch(() => {})
       await rmdir(scanDir).catch(() => {})
     }
