@@ -6,7 +6,7 @@ export type AdminSignInDenial = AdminMappingDenial | 'administrator_not_authoriz
 
 export type AuthSessionStage =
   | 'sign_in_rate_limit' | 'parse_request' | 'firebase_verify_token' | 'postgres_admin_lookup'
-  | 'captcha_verify' | 'postgres_customer_sync' | 'redis_session_remove'
+  | 'admin_email_otp' | 'captcha_verify' | 'postgres_customer_sync' | 'redis_session_remove'
   | 'postgres_admin_login' | 'redis_session_issue' | 'set_session_cookie'
 
 const safeCodes = new Set([

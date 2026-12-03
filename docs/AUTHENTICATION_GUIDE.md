@@ -62,24 +62,27 @@ Once built, run `npm run auth:check-firebase` from the Render service shell. It 
 
 ### Diagnose ADMIN_ACCESS_DENIED
 
-The admin response stays generic. Search runtime logs for `admin_sign_in_denied` with the request ID to find its fixed `reason`. The server distinguishes an unauthorized Google identity, a UID mismatch, an absent or conflicting PostgreSQL administrator, inactive or revoked access, a missing MFA claim, and authentication older than five minutes.
+The admin response stays generic. Search runtime logs for `admin_sign_in_denied` with the request ID to find its fixed `reason`. The server distinguishes an unauthorized Google identity, a UID mismatch, an absent or conflicting PostgreSQL administrator, inactive or revoked access, and authentication older than five minutes.
 
-Run `npm run auth:check-firebase -- --check-admin-access` for a read-only check of TOTP enrollment and the PostgreSQL admin slot. On a service without a Shell, the temporary Start Command `npm run auth:check-firebase -- --check-admin-access || true; exec npm run start:api` writes only sanitized results to runtime logs. Restore the previous Start Command afterward. On production the app still requires a successful MFA challenge for Super Admin access.
+Run `npm run auth:check-firebase -- --check-admin-access` for a read-only check of OTP settings and the PostgreSQL admin slot. On a service without a Shell, the temporary Start Command `npm run auth:check-firebase -- --check-admin-access || true; exec npm run start:api` writes only sanitized results to runtime logs. Restore the previous Start Command afterward. Verify delivery with a real sign-in after rollout.
 
 If the check reports `ADMINISTRATOR_MISSING` and the intended verified Firebase identity is confirmed, `npm run db:provision-admin` can create the singleton administrator. Its insert skips duplicates and never replaces or reactivates an existing row. Stop on `ADMINISTRATOR_CONFLICT`, `ADMINISTRATOR_INACTIVE` or `ADMINISTRATOR_REVOKED`. To run an approved one-time check and provision on Render Free, preserve the service?s existing migration policy and use a temporary command such as `npm run db:migrate && npm run db:provision-admin && exec npm run start:api`. Restore the previous Start Command after verification.
 
-## Administrator passkeys
+## Administrator Gmail verification
 
-In foundation production, administrator sessions require a WebAuthn assertion after a successful Turnstile challenge and a recent verified Google sign-in. The RP ID is the hostname of `AUTH_ORIGIN`. Passkeys registered for a local or preview hostname cannot be used on the production hostname. The browser requires a secure context. Choose Windows Hello on a supported Windows browser when the device prompt appears.
+Foundation administrator login requires Turnstile, a recent verified Google sign-in, an active PostgreSQL administrator matching the configured Firebase UID, and successful verification of a code. The backend sends codes exclusively to the configured Gmail mailbox through Brevo's HTTPS transactional email API. Gmail SMTP is unnecessary.
 
-Apply Prisma migrations and verify readiness before releasing the matching frontend. Existing administrator sessions are rejected by the passkey policy until their holder signs in through the new flow. Customer sessions keep their existing policy.
+Configure these values in the Render backend environment.
 
-### Operator approval and recovery
+- ADMIN_OTP_EMAIL holds the designated administrator Gmail address.
+- ADMIN_OTP_SENDER holds the email address on your verified Brevo sender or domain.
+- ADMIN_OTP_BREVO_API_KEY holds the private transactional API key.
+- ADMIN_OTP_HMAC_KEY holds an independently generated 32-byte random key encoded as 64 hexadecimal characters.
 
-An operator with independent access to the hosting environment must confirm the intended owner through an established administrative channel before approving a passkey. Use a fresh 32-byte random value represented as 64 lowercase hex characters. Give the raw value only to the verified owner via an approved private channel. Set `ADMIN_PASSKEY_APPROVAL_SHA256` to the lowercase hexadecimal SHA-256 of the raw text in the operator environment. Run `npm run auth:admin-passkey -- approve` after migrating. The command independently checks Firebase and the provisioned PostgreSQL administrator. It prints status only. Remove the temporary approval variable after the command runs.
+The OTP configuration must stay on Render. Apply pending migrations through the existing deployment process. Existing passkey rows and migration history are retained. Deploy the backend first and verify readiness and the emailOtp capability before rolling out the matching Vercel frontend. The new backend rejects old administrator sessions and leaves customer sessions unchanged. Keep automatic deployments paused.
 
-The owner opens **Enroll a passkey** on the Super Admin page, enters the one-time approval, completes CAPTCHA and Google sign-in, and follows Windows Hello. Approval expires after ten minutes and the WebAuthn challenge expires after three minutes. Enrollment grants no session. The owner completes a fresh sign-in to authenticate with the new passkey.
+OTP codes expire after five minutes. The pending cookie lasts 15 minutes. Resending replaces the previous code with a 60-second cooldown and hourly sending limits. The Redis record contains a keyed digest, never the code. Failed delivery or unavailable Redis blocks administrator session creation. The hosted diagnostic confirms settings and mapping without sending any email. Verify successful delivery, a fresh admin login, logout, and rejection of attempts by another account before declaring the release ready.
 
-For loss or suspected compromise, run `npm run auth:admin-passkey -- revoke-all` from the independently authorized operator environment. This marks existing passkeys revoked, invalidates pending registration approvals and challenges, and rejects sessions linked to revoked credentials. Once the owner is verified again, issue a fresh approval. If a Render service has no Shell, use a temporary Start Command with the existing migration gate and the operator command ahead of `npm run start:api`. After use restore the original Start Command and remove the approval variable. Check runtime logs for the fixed operator status. Never put the raw approval into logs, shell arguments, or Git.
+Email OTP is lower assurance than WebAuthn. In particular, when Google sign-in and delivery use the same Gmail account, compromise of that account can compromise both steps. Email OTP is not phishing-resistant MFA.
 
-If an old Firebase TOTP factor is still enrolled for the owner, verify the passkey login before removing only that factor through the independently authorized Firebase workflow. Retire any obsolete local enrollment helper.
+Brevo documents its HTTPS endpoint at https://developers.brevo.com/reference/send-transac-email. Resend also offers an HTTPS API and a free tier. This app uses Brevo and requires a verified sender before delivery.

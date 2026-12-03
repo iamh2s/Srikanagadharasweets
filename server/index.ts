@@ -10,7 +10,7 @@ import { readEnvironment } from './config/environment.js'
 import { createFoundation } from './infrastructure/foundation.js'
 import { foundationSpecialOfferStore } from './infrastructure/foundationSpecialOffers.js'
 import { firebaseIdentity } from './infrastructure/firebaseIdentity.js'
-import { adminPasskeys } from './security/adminPasskeys.js'
+import { adminEmailOtp } from './security/adminEmailOtp.js'
 import { identityRoutes } from './security/identity.js'
 import { turnstile } from './security/turnstile.js'
 import { postgresCatalog } from './infrastructure/postgresCatalog.js'
@@ -116,12 +116,10 @@ const identity =
         {
           authOrigin: env.AUTH_ORIGIN,
           captcha,
-          passkeys: isProduction || env.AUTH_REQUIRE_ADMIN_MFA === '1'
-            ? adminPasskeys(foundation.prisma, {
-              async set(key, value, ttl) { await foundation.redis.set(key, value, { EX: ttl }) },
-              consume: key => foundation.redis.getDel(key),
-            }, env.AUTH_ORIGIN) : undefined,
-
+          otp: adminEmailOtp(foundation.redis,
+            env.ADMIN_OTP_EMAIL && env.ADMIN_OTP_SENDER && env.ADMIN_OTP_BREVO_API_KEY && env.ADMIN_OTP_HMAC_KEY
+              ? { email: env.ADMIN_OTP_EMAIL, sender: env.ADMIN_OTP_SENDER, apiKey: env.ADMIN_OTP_BREVO_API_KEY, secret: env.ADMIN_OTP_HMAC_KEY }
+              : undefined),
           secure: isProduction,
 
           requireMfa:
