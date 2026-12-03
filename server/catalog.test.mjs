@@ -3,7 +3,7 @@ import { createHmac, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { after, before, test } from 'node:test'
 import { MemoryStore } from 'express-rate-limit'
-import { RedisStore } from 'rate-limit-redis'
+import { redisRateLimitStore } from './dist/server/infrastructure/redisRateLimitStore.js'
 import { createClient } from 'redis'
 import { createApp } from './dist/server/app.js'
 import { catalogDatabase } from './dist/server/catalogDatabase.js'
@@ -152,7 +152,7 @@ test('Redis shares per-client quotas across API replicas', {
   const prefix = 'sks:test:rate:' + randomUUID() + ':'
   const endpoints = []
   for (let replica = 0; replica < 2; replica += 1) {
-    const store = new RedisStore({ prefix, sendCommand: (...args) => redis.sendCommand(args) })
+    const store = redisRateLimitStore(redis, prefix)
     const instance = createApp(1, undefined, false, undefined, undefined, undefined,
       undefined, undefined, undefined, undefined, false, undefined, { store, trustedProxies: ['127.0.0.1'] })
       .listen(0, '127.0.0.1')
@@ -164,8 +164,14 @@ test('Redis shares per-client quotas across API replicas', {
   assert.equal((await request(endpoints[0], '192.0.2.1')).status, 200)
   assert.equal((await request(endpoints[1], '192.0.2.1')).status, 429)
   assert.equal((await request(endpoints[1], '192.0.2.2')).status, 200)
+  assert.equal((await request(endpoints[0], '2001:db8:100::1')).status, 200)
+  assert.equal((await request(endpoints[1], '2001:db8:100::2')).status, 429)
+  assert.equal((await request(endpoints[1], '2001:db8:200::1')).status, 200)
   redis.destroy()
-  assert.equal((await request(endpoints[0], '192.0.2.3')).status, 500)
+  assert.equal((await request(endpoints[0], '192.0.2.3')).status, 503)
+  await redis.connect()
+  assert.equal((await request(endpoints[0], '192.0.2.3')).status, 200)
+  assert.equal((await request(endpoints[1], '192.0.2.1')).status, 429)
 })
 
 test('local commerce uses delivery fixtures and server prices without accepting client totals', async () => {

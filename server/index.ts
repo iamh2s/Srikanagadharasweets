@@ -1,5 +1,5 @@
 
-import { RedisStore } from 'rate-limit-redis'
+import { redisRateLimitStore } from './infrastructure/redisRateLimitStore.js'
 import { isIP } from 'node:net'
 import { createApp } from './app.js'
 import { adminManagement } from './adminSession.js'
@@ -206,11 +206,9 @@ const localAdmin =
 // Trust only controlled proxies that normalize forwarding headers.
 const trustedProxies = (process.env.TRUSTED_PROXY_IPS ?? '').split(',').map(value => value.trim()).filter(Boolean)
 if (trustedProxies.some(address => !isIP(address))) throw new Error('TRUSTED_PROXY_IPS requires explicit IP addresses.')
-const rateLimitStore = (prefix: string) => isProduction && foundation ? new RedisStore({
-  prefix,
-  sendCommand: (...args: string[]) => foundation.redis
-    .withCommandOptions({ abortSignal: AbortSignal.timeout(1500) }).sendCommand(args),
-}) : undefined
+const rateLimitStore = (prefix: string) => isProduction && foundation
+  ? redisRateLimitStore(foundation.redis, prefix)
+  : undefined
 
 const app = createApp(
   undefined,

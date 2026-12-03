@@ -55,7 +55,10 @@
     "@prisma/config": {
       "effect": "3.22.5"
     },
-    "cross-spawn": "7.1.2"
+    "cross-spawn": "7.1.2",
+    "faye-websocket": {
+      "websocket-driver": "0.8.1"
+    }
   },
   "devDependencies": {
     "@types/aos": "^3.0.8",

@@ -12,9 +12,21 @@ export function createFoundation(databaseUrl: string, redisUrl: string) {
       query_timeout: 1800,
     }),
   })
-  const redis = createClient({ url: redisUrl, disableOfflineQueue: true, socket: { connectTimeout: 1500 } })
-  redis.on('error', () => { /* Readiness reports only availability. */ })
-  void redis.connect().catch(() => { /* A failed connection leaves readiness unavailable. */ })
+  const redis = createClient({ url: redisUrl, disableOfflineQueue: true, socket: {
+    connectTimeout: 1500,
+    reconnectStrategy: retries => Math.min(250 * 2 ** Math.min(retries, 5), 8000),
+  } })
+  let redisFailureLogged = false
+  redis.on('error', () => {
+    if (redisFailureLogged) return
+    redisFailureLogged = true
+    console.warn(JSON.stringify({ event: 'redis_connection_unavailable' }))
+  })
+  redis.on('ready', () => {
+    redisFailureLogged = false
+    console.info(JSON.stringify({ event: 'redis_connection_ready' }))
+  })
+  void redis.connect().catch(() => { /* Readiness remains unavailable until connected. */ })
 
   let lastHealth: string | undefined
   async function readiness() {

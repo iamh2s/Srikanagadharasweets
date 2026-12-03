@@ -6,6 +6,7 @@ import express, {
 } from 'express'
 
 import helmet from 'helmet'
+import { isDependencyUnavailable } from './infrastructure/dependencyUnavailable.js'
 import { rateLimit, type Store } from 'express-rate-limit'
 import { randomUUID } from 'node:crypto'
 
@@ -114,6 +115,17 @@ export function createApp(
   app.set('trust proxy', rateLimits?.trustedProxies ?? false)
 
   app.set('query parser', 'simple')
+  app.use((req, _res, next) => {
+    // Express uses X-Forwarded-For from explicitly trusted hops only.
+    delete req.headers.forwarded
+    const trust = app.get('trust proxy fn') as (address: string, hop: number) => boolean
+    if (!req.socket.remoteAddress || !trust(req.socket.remoteAddress, 0)) {
+      delete req.headers['x-forwarded-for']
+      delete req.headers['x-forwarded-host']
+      delete req.headers['x-forwarded-proto']
+    }
+    next()
+  })
 
   app.use(
     helmet({
@@ -680,6 +692,13 @@ export function createApp(
     res,
     _next,
   ) => {
+    if (isDependencyUnavailable(error)) {
+      console.warn(JSON.stringify({ event: 'request_dependency_unavailable', requestId: res.locals.requestId }))
+      res.set('Retry-After', '3').set('Cache-Control', 'no-store')
+      respondError(res, 503, 'DEPENDENCY_UNAVAILABLE', 'The service is temporarily unavailable. Please try again.')
+      return
+    }
+
     if (error instanceof URIError) {
       respondError(
         res,

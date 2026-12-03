@@ -43,7 +43,10 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   const server = web.listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(async () => {
-    await new Promise(resolve => server.close(resolve))
+    await new Promise(resolve => {
+      server.close(resolve)
+      server.closeAllConnections()
+    })
     catalog.close()
     await db.$disconnect()
   })
@@ -112,12 +115,21 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   const replies = new Map()
   ws.onmessage = ({ data }) => {
     const message = JSON.parse(data)
-    if (replies.has(message.id)) { replies.get(message.id)(message.result); replies.delete(message.id) }
+    const reply = replies.get(message.id)
+    if (!reply) return
+    replies.delete(message.id)
+    clearTimeout(reply.timeout)
+    if (message.error) reply.reject(new Error(message.error.message))
+    else reply.resolve(message.result)
   }
   let id = 0
-  const send = (method, params = {}) => new Promise(resolve => {
+  const send = (method, params = {}) => new Promise((resolve, reject) => {
     const next = ++id
-    replies.set(next, resolve)
+    const timeout = setTimeout(() => {
+      replies.delete(next)
+      reject(new Error('Chrome command timed out: ' + method + ' ' + (params.expression ?? '')))
+    }, 5000)
+    replies.set(next, { resolve, reject, timeout })
     ws.send(JSON.stringify({ id: next, method, params }))
   })
   async function run(expression) {
@@ -128,6 +140,14 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   async function wait(expression) {
     for (let i = 0; i < 120; i++) { if (await run(expression)) return; await pause() }
     throw new Error('Expected browser state: ' + expression)
+  }
+  const evaluateResponse = ws.onmessage
+  ws.onmessage = event => {
+    const message = JSON.parse(event.data)
+    if (message.method === 'Page.javascriptDialogOpening' && message.params.type === 'confirm') {
+      void send('Page.handleJavaScriptDialog', { accept: true })
+    }
+    evaluateResponse(event)
   }
   const click = label => run(`Array.from(document.querySelectorAll('button')).find(button=>button.textContent.trim()===${JSON.stringify(label)}).click()`)
   const signIn = (idToken, intent) => run(`fetch('/api/v1/auth/session',{method:'POST',headers:{'Content-Type':'application/json','X-SKS-Auth':'1'},body:${JSON.stringify(JSON.stringify({ idToken, intent }))}}).then(r=>r.status)`)
@@ -143,22 +163,24 @@ test('configured checkout and the admin review queue work in Chrome using dispos
       }}
     }` })
   await send('Page.navigate', { url: origin + '/account/addresses' })
-  await wait("document.body.innerText.includes('Delivery details can be saved to your account')")
+  await wait("document.body?.innerText.includes('Delivery details can be saved to your account')")
   assert.equal(await run(`(() => {
     localStorage.setItem('kanagadhara.demo.addresses.v1', JSON.stringify([{name:'Private Fixture',street:'12 Old Lane',city:'Chennai',state:'Tamil Nadu',pin:'600001'}]));
     return !!document.querySelector('.customer-commerce form');
   })()`), false)
   await send('Page.reload')
-  await wait("document.body.innerText.includes('Delivery details can be saved to your account')")
-  assert.equal(await run("document.body.innerText.includes('Private Fixture')"), false)
+  await wait("document.body?.innerText.includes('Delivery details can be saved to your account')")
+  assert.equal(await run("document.body?.innerText.includes('Private Fixture')"), false)
   await send('Page.navigate', { url: origin + '/checkout' })
-  await wait("document.body.innerText.includes('Sign in before payment')")
+  await wait("document.body?.innerText.includes('Sign in before payment')")
   assert.equal(await run("document.querySelector('a[href=\"/account?next=checkout\"]') !== null"), true)
   await wait("Boolean(document.querySelector('.store-welcome a[href*=account]'))")
+  await click('Continue as guest')
+  await wait("Boolean(document.querySelector('.store-welcome a[href*=privacy]'))")
   assert.equal(await run("document.querySelector('.store-welcome a[href*=privacy]').pathname"), '/privacy')
-  await click('Continue with essential cookies')
+  await click('Essential only')
   await run("document.querySelector('a[href*=\u0022next=checkout\u0022]').click()")
-  await wait("location.pathname === '/account' && document.body.innerText.includes('Continue with Google')")
+  await wait("location.pathname === '/account' && document.body?.innerText.includes('Continue with Google')")
   assert.equal(await signIn('browser-customer-fixture-token', 'customer'), 200)
   await send('Page.reload')
   await wait("location.pathname==='/checkout' && document.querySelector('input[name=email]')?.value==='buyer@example.invalid'")
@@ -166,7 +188,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   assert.equal(await run("document.querySelector('input[name=pincode]').value"), savedDetails.pin)
   async function reserve() {
     await click('Fill sample details')
-    await wait("document.querySelector('input[name=contact]').value==='9000000000'")
+    await wait("document.querySelector('input[name=contact]')?.value==='9000000000'")
     await run(`(() => {
       const field = document.querySelector('input[name=email]');
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,'fixture@example.invalid');
@@ -174,49 +196,55 @@ test('configured checkout and the admin review queue work in Chrome using dispos
     })()`)
     await run("Array.from(document.querySelectorAll('label')).find(el => el.textContent.includes('Save these details')).querySelector('input').click()")
     await run("document.querySelector('.customer-commerce form').requestSubmit()")
-    await wait("document.body.innerText.includes('Reserve stock and calculate total')")
+    await wait("document.body?.innerText.includes('Reserve stock and calculate total')")
     await click('Reserve stock and calculate total')
-    await wait("document.body.innerText.includes('Pay with Razorpay')")
+    await wait("document.body?.innerText.includes('Pay with Razorpay')")
   }
   await reserve()
   assert.equal((await db.customer.findUniqueOrThrow({ where: { firebaseUid: 'fixture-buyer' } })).checkoutDetails.email, 'fixture@example.invalid')
   await click('Pay with Razorpay')
-  await wait("location.pathname==='/payment/status' && document.body.innerText.includes('Payment successful')")
+  await wait("location.pathname==='/payment/status' && document.body?.innerText.includes('Payment successful')")
   await send('Page.reload')
-  await wait("document.body.innerText.includes('Payment successful')")
+  await wait("document.body?.innerText.includes('Payment successful')")
   assert.equal((await db.inventoryDay.findFirst()).stock, 1)
   await send('Page.navigate', { url: origin + '/checkout' })
-  await wait("document.body.innerText.includes('Fill sample details')")
+  await wait("document.body?.innerText.includes('Fill sample details')")
   await reserve()
   await click('Pay with Razorpay')
-  await wait("document.body.innerText.includes('Checkout closed')")
+  await wait("document.body?.innerText.includes('Checkout closed')")
   assert.equal(await signIn('browser-superadmin-fixture-token', 'admin'), 200)
   await send('Page.navigate', { url: origin + '/adminofkanagadhara' })
-  await wait("document.body.innerText.includes('Check Razorpay')")
+  await wait("document.body?.innerText.includes('Check Razorpay')")
   await click('Check Razorpay')
-  await wait("document.body.innerText.includes('Payment confirmed and stock updated.')")
+  await wait("document.body?.innerText.includes('Payment confirmed and stock updated.')")
   assert.equal((await db.inventoryDay.findFirst()).stock, 0)
   assert.equal(await db.commerceOrder.count({ where: { paymentState: 'PAID' } }), 2)
 
   await send('Page.reload')
-  await wait("document.body.innerText.includes('Signed in as the authorized Super Admin.')")
+  await wait("document.body?.innerText.includes('Signed in as the authorized Super Admin.')")
   await run(`(() => {
     const realFetch = window.fetch.bind(window)
-    window.fetch = (input, options) => String(input) === '/api/v1/auth/me'
-      ? realFetch(input).then(response => new Promise(resolve => {
-        window.releaseStaleSession = async () => {
-          const data = await response.json()
-          resolve(new Response(JSON.stringify(data)))
-          return options.signal.aborted
-        }
-      }))
-      : realFetch(input, options)
+    let holdNextSession = true
+    window.fetch = (input, options) => {
+      if (!holdNextSession || String(input) !== '/api/v1/auth/me') return realFetch(input, options)
+      holdNextSession = false
+      return realFetch(input).then(async response => {
+        const data = await response.json()
+        return new Promise(resolve => {
+          window.releaseStaleSession = () => {
+            resolve(new Response(JSON.stringify(data)))
+            return options.signal.aborted
+          }
+        })
+      })
+    }
     window.dispatchEvent(new Event('focus'))
   })()`)
   await wait("typeof window.releaseStaleSession === 'function'")
   await run("document.querySelector('.ks-admin-login .cc-stack > button.button-primary').click()")
-  await wait("document.body.innerText.includes('Continue with Google')")
+  await wait("location.pathname === '/'")
   assert.equal(await run('window.releaseStaleSession()'), true)
   assert.equal(await run("fetch('/api/v1/auth/admin').then(response => response.status)"), 403)
-  assert.equal(await run("document.body.innerText.includes('Continue with Google')"), true)
+  await send('Page.navigate', { url: origin + '/adminofkanagadhara' })
+  await wait("document.body?.innerText.includes('Continue with Google')")
 })

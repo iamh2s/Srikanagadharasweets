@@ -325,3 +325,47 @@ test('Firebase session boundary checks origins, account status, verified Google 
   ])
   for (const entry of adminEvents) assert.match(entry.requestId, /^[a-f0-9-]{36}$/)
 })
+
+test('API limiter waits for Redis, fails closed, and retries initialization', async t => {
+  const { redisRateLimitStore } = await import('./dist/server/infrastructure/redisRateLimitStore.js')
+  let commands = 0
+  let hits = 0
+  let rejectLoad = true
+  const redis = {
+    isReady: false,
+    withCommandOptions() { return this },
+    async sendCommand(args) {
+      commands++
+      if (args[0] === 'SCRIPT') {
+        if (rejectLoad) throw new Error('Simulated script load failure')
+        return 'fixture-sha'
+      }
+      assert.equal(args[0], 'EVALSHA')
+      return [++hits, 60000]
+    },
+  }
+  const app = createApp(1, undefined, false, undefined, undefined, undefined,
+    undefined, undefined, undefined, undefined, false, undefined,
+    { store: redisRateLimitStore(redis, 'fixture:') })
+  const server = app.listen(0, '127.0.0.1')
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  await once(server, 'listening')
+  const url = 'http://127.0.0.1:' + server.address().port + '/api/v1/products'
+  const request = source => fetch(url, {
+    headers: { Forwarded: 'for=' + source, 'X-Forwarded-For': source },
+  })
+  assert.equal(commands, 0)
+  const offline = await request('192.0.2.1')
+  assert.equal(offline.status, 503)
+  assert.equal((await offline.json()).error.code, 'DEPENDENCY_UNAVAILABLE')
+  assert.equal(commands, 0)
+  redis.isReady = true
+  assert.equal((await request('192.0.2.1')).status, 503)
+  rejectLoad = false
+  assert.equal((await request('192.0.2.1')).status, 200)
+  assert.equal((await request('192.0.2.2')).status, 429)
+  redis.isReady = false
+  assert.equal((await request('192.0.2.1')).status, 503)
+  redis.isReady = true
+  assert.equal((await request('192.0.2.2')).status, 429)
+})
