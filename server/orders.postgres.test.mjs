@@ -3,7 +3,7 @@ import { once } from 'node:events'
 import { createHmac, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { createClient } from 'redis'
-import { firebaseIdentity } from './dist/server/infrastructure/firebaseIdentity.js'
+import { adminMappingStatus, firebaseIdentity } from './dist/server/infrastructure/firebaseIdentity.js'
 import { PrismaPg } from '@prisma/adapter-pg'
 import { PrismaClient } from './dist/server/generated/prisma/client.js'
 import { createApp } from './dist/server/app.js'
@@ -240,4 +240,23 @@ test('identity adapter synchronizes customer records and stores sessions with ex
   assert.equal((await identity.sessions.read(next))?.role, 'customer')
   await identity.sessions.revokeAll(uid)
   assert.equal(await identity.sessions.read(next), null)
+})
+
+test('admin mapping distinguishes missing, conflicting, inactive and revoked slots', async t => {
+  const connectionString = process.env.SKS_ORDER_TEST_DATABASE_URL ?? ''
+  const url = new URL(connectionString)
+  assert.equal(url.hostname, '127.0.0.1')
+  assert.match(url.pathname, /^\/sks_order_test_[a-z0-9]+$/)
+  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString }) })
+  t.after(() => db.$disconnect())
+  const uid = 'fixture-admin-mapping'
+  assert.equal(await adminMappingStatus(db, uid, 'other'), 'admin_uid_mismatch')
+  assert.equal(await adminMappingStatus(db, uid, uid), 'administrator_missing')
+  await db.administrator.create({ data: { id: 1, firebaseUid: uid, active: false } })
+  assert.equal(await adminMappingStatus(db, 'other', 'other'), 'administrator_conflict')
+  assert.equal(await adminMappingStatus(db, uid, uid), 'administrator_inactive')
+  await db.administrator.update({ where: { id: 1 }, data: { active: true, revokedAt: new Date() } })
+  assert.equal(await adminMappingStatus(db, uid, uid), 'administrator_revoked')
+  await db.administrator.update({ where: { id: 1 }, data: { revokedAt: null } })
+  assert.equal(await adminMappingStatus(db, uid, uid), 'active')
 })

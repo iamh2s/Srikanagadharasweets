@@ -119,18 +119,24 @@ test('Firebase session boundary checks origins, account status, verified Google 
     'fixture-owner-token-valid': claims('owner', { picture: 'https://lh3.googleusercontent.com/test-avatar' }),
     'fixture-customer-token-ok': claims('customer', { picture: 'https://lh3.googleusercontent.com/customer-avatar' }),
     'fixture-admin-token-unmfa': claims('owner', { mfa: false }),
+    'fixture-admin-token-stale': claims('owner', { authTime: now - 301 }),
     'fixture-password-token-ok': claims('owner', { provider: 'password' }),
     'fixture-phone-token-ok': claims('owner', { provider: 'phone', emailVerified: false, phone: '+16505550123' }),
     'fixture-phone-no-number': claims('customer', { provider: 'phone', phone: undefined }),
     'fixture-token-unverified': claims('customer', { emailVerified: false }),
   }
   const profiles = new Map()
+  let adminMapping = 'active'
   const services = {
     checkoutProfile: async uid => profiles.get(uid) ?? {},
     saveCheckoutDetails: async (uid, details) => { profiles.set(uid, details) },
     verify: async token => tokens[token] ?? null,
     account: async uid => ({ disabled: disabled.has(uid), validAfter: revoked.has(uid) ? now + 1 : 0 }),
-    activeAdmin: async uid => uid === 'owner',
+    activeAdmin: async (uid, onDenied) => {
+      if (uid === 'owner' && adminMapping === 'active') return true
+      onDenied?.(uid !== 'owner' ? 'admin_uid_mismatch' : adminMapping)
+      return false
+    },
     activeCustomer: async () => true,
     registerCustomer: async () => true,
     recordAdminLogin: async () => {},
@@ -151,7 +157,7 @@ test('Firebase session boundary checks origins, account status, verified Google 
   const adminEvents = []
   const { router, customerOnly, adminOnly } = identityRoutes(
     services, { authOrigin: origin, secure: true, requireMfa: true },
-    (event, requestId) => adminEvents.push({ event, requestId }),
+    (event, requestId, reason) => adminEvents.push({ event, requestId, reason }),
   )
   const orderProbe = Router().post('/', customerOnly, (_req, res) => res.json({ uid: res.locals.customerUid }))
   router.use('/customer-probe', orderProbe)
@@ -199,9 +205,24 @@ test('Firebase session boundary checks origins, account status, verified Google 
   assert.equal((await login('fixture-owner-token-valid', 'admin', { Origin: 'https://foreign.invalid' })).status, 403)
   assert.equal((await login('fixture-invalid-token-value', 'customer')).status, 401)
   assert.equal((await login('fixture-token-unverified', 'customer')).status, 401)
-  assert.equal((await login('fixture-customer-token-ok', 'admin')).status, 403)
-  assert.equal((await login('fixture-admin-token-unmfa', 'admin')).status, 403)
-  assert.equal((await login('fixture-password-token-ok', 'admin')).status, 403)
+  const assertAdminDenied = async (token, reason) => {
+    const response = await login(token, 'admin')
+    assert.equal(response.status, 403)
+    assert.equal(response.headers.get('set-cookie'), null)
+    const body = await response.json()
+    assert.equal(body.error.code, 'ADMIN_ACCESS_DENIED')
+    assert.equal(Object.hasOwn(body.error, 'reason'), false)
+    assert.deepEqual(adminEvents.at(-1), { event: 'admin_sign_in_denied', requestId: body.requestId, reason })
+  }
+  await assertAdminDenied('fixture-customer-token-ok', 'admin_uid_mismatch')
+  await assertAdminDenied('fixture-admin-token-unmfa', 'mfa_required')
+  await assertAdminDenied('fixture-admin-token-stale', 'recent_sign_in_required')
+  await assertAdminDenied('fixture-password-token-ok', 'google_identity_required')
+  for (const reason of ['administrator_missing', 'administrator_inactive', 'administrator_conflict', 'administrator_revoked']) {
+    adminMapping = reason
+    await assertAdminDenied('fixture-owner-token-valid', reason)
+  }
+  adminMapping = 'active'
   const customer = await login('fixture-customer-token-ok', 'customer')
   assert.equal(customer.status, 200)
   const customerCookie = cookie(customer)

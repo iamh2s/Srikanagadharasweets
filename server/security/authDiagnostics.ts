@@ -1,3 +1,9 @@
+export type AdminMappingDenial = 'admin_uid_mismatch' | 'administrator_missing' | 'administrator_conflict'
+  | 'administrator_inactive' | 'administrator_revoked' | 'administrator_role_mismatch'
+
+export type AdminSignInDenial = AdminMappingDenial | 'administrator_not_authorized' | 'identity_rejected'
+  | 'google_identity_required' | 'mfa_required' | 'recent_sign_in_required'
+
 export type AuthSessionStage =
   | 'sign_in_rate_limit' | 'parse_request' | 'firebase_verify_token' | 'postgres_admin_lookup'
   | 'captcha_verify' | 'postgres_customer_sync' | 'redis_session_remove'

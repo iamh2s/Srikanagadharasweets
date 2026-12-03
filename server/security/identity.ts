@@ -2,7 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { Router, json, type ErrorRequestHandler, type Request, type RequestHandler, type Response } from 'express'
 import { ipKeyGenerator } from 'express-rate-limit'
 import { z } from 'zod'
-import { logAuthSessionFailure, type AuthSessionStage } from './authDiagnostics.js'
+import { logAuthSessionFailure, type AuthSessionStage, type AdminMappingDenial, type AdminSignInDenial } from './authDiagnostics.js'
 
 export type Session = { uid: string; role: 'customer' | 'superAdmin'; authTime: number; expiresAt: number; idleExpiresAt?: number; mfa: boolean; photoUrl?: string }
 export const sessionIdleMs = (role: Session['role']) => (role === 'superAdmin' ? 15 : 30) * 60_000
@@ -24,7 +24,7 @@ type Headers = {
 export type IdentityServices = {
   verify: (idToken: string) => Promise<Identity | null>
   account: (uid: string) => Promise<AccountStatus | null>
-  activeAdmin: (uid: string) => Promise<boolean>
+  activeAdmin: (uid: string, onDenied?: (reason: AdminMappingDenial) => void) => Promise<boolean>
   activeCustomer: (uid: string) => Promise<boolean>
   registerCustomer: (uid: string, email: string | undefined, phone?: string) => Promise<boolean>
   checkoutProfile: (uid: string) => Promise<Partial<CheckoutDetails>>
@@ -72,7 +72,7 @@ type AdminSecurityEvent = 'admin_sign_in_denied' | 'admin_sign_in_succeeded' | '
 export function identityRoutes(
   services: IdentityServices,
   config: Headers,
-  audit: (event: AdminSecurityEvent, requestId: string) => void = () => {},
+  audit: (event: AdminSecurityEvent, requestId: string, reason?: AdminSignInDenial) => void = () => {},
 ) {
   const router = Router()
   const cookieName = config.secure ? '__Host-sks_session' : 'sks_session_dev'
@@ -132,9 +132,10 @@ export function identityRoutes(
     markSessionStage(res, 'firebase_verify_token')
     const identity = await services.verify(input.data.idToken)
     const intent = input.data.intent
+    let mappingDenial: AdminSignInDenial = 'administrator_not_authorized'
     markSessionStage(res, 'postgres_admin_lookup')
     const authorizedAdmin = intent !== 'customer' && identity?.provider === 'google.com' &&
-      identity.emailVerified && await services.activeAdmin(identity.uid)
+      identity.emailVerified && await services.activeAdmin(identity.uid, reason => { mappingDenial = reason })
     const admin = intent === 'admin' || authorizedAdmin
     if (admin && config.captcha) {
       markSessionStage(res, 'captcha_verify')
@@ -148,13 +149,22 @@ export function identityRoutes(
       if (!verified) return fail(res, 403, 'CAPTCHA_REQUIRED', 'Please complete a new security check and try again.')
     }
     if (!identity || !verifiedCustomerIdentity(identity)) {
-      if (input.data.intent === 'admin') audit('admin_sign_in_denied', res.locals.requestId)
+      if (input.data.intent === 'admin') audit('admin_sign_in_denied', res.locals.requestId, 'identity_rejected')
       return fail(res, 401, 'IDENTITY_REJECTED', 'Sign in using a supported, verified Firebase account.')
     }
-    if (admin && (!authorizedAdmin ||
-      (config.requireMfa && !identity.mfa) || Date.now() - identity.authTime * 1000 > 5 * 60_000)) {
-      audit('admin_sign_in_denied', res.locals.requestId)
-      return fail(res, 403, 'ADMIN_ACCESS_DENIED', 'Administrator access is unavailable.')
+    if (admin) {
+      let reason: AdminSignInDenial | undefined
+      if (!authorizedAdmin) {
+        reason = identity.provider === 'google.com' && identity.emailVerified ? mappingDenial : 'google_identity_required'
+      } else if (config.requireMfa && !identity.mfa) {
+        reason = 'mfa_required'
+      } else if (Date.now() - identity.authTime * 1000 > 5 * 60_000) {
+        reason = 'recent_sign_in_required'
+      }
+      if (reason) {
+        audit('admin_sign_in_denied', res.locals.requestId, reason)
+        return fail(res, 403, 'ADMIN_ACCESS_DENIED', 'Administrator access is unavailable.')
+      }
     }
     markSessionStage(res, 'postgres_customer_sync')
     if (!admin && !await services.registerCustomer(identity.uid, identity.emailVerified ? identity.email : undefined, identity.provider === 'phone' ? identity.phone : undefined)) {

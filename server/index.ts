@@ -122,7 +122,7 @@ const identity =
             isProduction ||
             env.AUTH_REQUIRE_ADMIN_MFA === '1',
         },
-        (event, requestId) => console.info(JSON.stringify({ event, requestId })),
+        (event, requestId, reason) => console.info(JSON.stringify({ event, requestId, reason })),
       )
     : undefined
 

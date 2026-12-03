@@ -1,10 +1,12 @@
 import { constants } from 'node:fs'
 import { access } from 'node:fs/promises'
 import { getAuth } from 'firebase-admin/auth'
-import { firebaseAdminApp } from './infrastructure/firebaseIdentity.js'
+import { PrismaPg } from '@prisma/adapter-pg'
+import { PrismaClient } from './generated/prisma/client.js'
+import { adminMappingStatus, firebaseAdminApp } from './infrastructure/firebaseIdentity.js'
 import { diagnosticErrorCode } from './security/authDiagnostics.js'
 
-type Stage = 'configuration' | 'adc_file' | 'adc_initialize' | 'adc_access_token' | 'firebase_user_lookup'
+type Stage = 'configuration' | 'adc_file' | 'adc_initialize' | 'adc_access_token' | 'firebase_user_lookup' | 'firebase_totp_enrollment' | 'postgres_admin_mapping'
 let stage: Stage = 'configuration'
 
 function report(ok: boolean, code: string) {
@@ -45,7 +47,26 @@ async function check() {
     return false
   }
   report(true, 'OK')
-  return true
+  if (!process.argv.includes('--check-admin-access')) return true
+
+  stage = 'firebase_totp_enrollment'
+  const totp = owner.multiFactor?.enrolledFactors.some(factor => factor.factorId === 'totp') ?? false
+  report(totp, totp ? 'TOTP_ENROLLED' : 'TOTP_NOT_ENROLLED')
+
+  stage = 'postgres_admin_mapping'
+  const connectionString = process.env.DATABASE_URL
+  if (!connectionString) {
+    report(false, 'DATABASE_URL_MISSING')
+    return false
+  }
+  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString, connectionTimeoutMillis: 2500, query_timeout: 3500 }) })
+  try {
+    const status = await adminMappingStatus(db, ownerUid, ownerUid)
+    report(status === 'active', status === 'active' ? 'ADMINISTRATOR_ACTIVE' : status.toUpperCase())
+    return totp && status === 'active'
+  } finally {
+    await db.$disconnect()
+  }
 }
 
 const timeout = setTimeout(() => {

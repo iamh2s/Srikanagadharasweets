@@ -3,6 +3,7 @@ import { getAuth } from 'firebase-admin/auth'
 import { createHash } from 'node:crypto'
 import type { PrismaClient } from '../generated/prisma/client.js'
 import { checkoutDetails, sessionIdleMs, type IdentityServices, type Session } from '../security/identity.js'
+import type { AdminMappingDenial } from '../security/authDiagnostics.js'
 import type { createFoundation } from './foundation.js'
 
 const sessionKey = (digest: string) => 'sks:auth:session:' + digest
@@ -18,6 +19,23 @@ export function firebaseAdminApp(projectId: string) {
   const appName = 'sks-server-' + projectId
   return getApps().find(item => item.name === appName)
     ?? initializeApp({ projectId, credential: applicationDefault() }, appName)
+}
+
+export async function adminMappingStatus(
+  prisma: PrismaClient,
+  configuredUid: string,
+  uid: string,
+): Promise<'active' | AdminMappingDenial> {
+  if (uid !== configuredUid) return 'admin_uid_mismatch'
+  const row = await prisma.administrator.findUnique({
+    where: { id: 1 }, select: { firebaseUid: true, active: true, revokedAt: true, role: true },
+  })
+  if (!row) return 'administrator_missing'
+  if (row.firebaseUid !== configuredUid) return 'administrator_conflict'
+  if (row.revokedAt) return 'administrator_revoked'
+  if (!row.active) return 'administrator_inactive'
+  if (row.role !== 'SUPER_ADMIN') return 'administrator_role_mismatch'
+  return 'active'
 }
 
 export function firebaseIdentity(prisma: PrismaClient, redis: ReturnType<typeof createFoundation>['redis'], projectId: string, superAdminUid: string): IdentityServices {
@@ -44,12 +62,11 @@ export function firebaseIdentity(prisma: PrismaClient, redis: ReturnType<typeof 
         throw error
       }
     },
-    async activeAdmin(uid) {
-      if (uid !== superAdminUid) return false
-      const row = await prisma.administrator.findFirst({
-        where: { id: 1, firebaseUid: uid, active: true, revokedAt: null, role: 'SUPER_ADMIN' }, select: { id: true },
-      })
-      return Boolean(row)
+    async activeAdmin(uid, onDenied) {
+      const status = await adminMappingStatus(prisma, superAdminUid, uid)
+      if (status === 'active') return true
+      onDenied?.(status)
+      return false
     },
     async activeCustomer(uid) {
       return (await prisma.customer.findUnique({ where: { firebaseUid: uid }, select: { status: true } }))?.status === 'ACTIVE'
