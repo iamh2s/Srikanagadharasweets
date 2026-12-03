@@ -100,14 +100,22 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   } })
   const profile = await mkdtemp(join(tmpdir(), 'sks-browser-pilot-'))
   const chrome = spawn(process.env.SKS_TEST_CHROME, ['--headless=new', '--remote-debugging-port=0',
-    '--user-data-dir=' + profile, 'about:blank'], { stdio: 'ignore', windowsHide: true })
+    '--user-data-dir=' + profile, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true })
   t.after(() => { chrome.kill() })
+  let startupError
+  chrome.once('error', error => { startupError = error.code ?? error.name })
+  let startupOutput = ''
+  chrome.stderr.setEncoding('utf8').on('data', chunk => {
+    startupOutput = (startupOutput + chunk).slice(-3000)
+  })
+  const startupDeadline = Date.now() + 20_000
   let port
-  for (let i = 0; i < 60 && !port; i++) {
+  while (!port && !startupError && chrome.exitCode === null && chrome.signalCode === null && Date.now() < startupDeadline) {
     try { port = (await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).trim().split(/\s+/)[0] }
     catch { await pause() }
   }
-  assert.ok(port, 'Chrome DevTools port is available')
+  assert.ok(port, ['Chrome DevTools did not start', startupError ?? chrome.exitCode ?? chrome.signalCode ?? 'timeout',
+    startupOutput.trim()].filter(Boolean).join('\n'))
   const [page] = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json()
   const ws = new WebSocket(page.webSocketDebuggerUrl)
   t.after(() => ws.close())
