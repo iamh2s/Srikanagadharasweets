@@ -2,6 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { Router, json, type ErrorRequestHandler, type Request, type RequestHandler, type Response } from 'express'
 import { ipKeyGenerator } from 'express-rate-limit'
 import { z } from 'zod'
+import { logAuthSessionFailure, type AuthSessionStage } from './authDiagnostics.js'
 
 export type Session = { uid: string; role: 'customer' | 'superAdmin'; authTime: number; expiresAt: number; idleExpiresAt?: number; mfa: boolean; photoUrl?: string }
 export const sessionIdleMs = (role: Session['role']) => (role === 'superAdmin' ? 15 : 30) * 60_000
@@ -114,24 +115,34 @@ export function identityRoutes(
     next()
   })
   router.get('/captcha', (_req, res) => res.json({ data: { siteKey: config.captcha?.siteKey ?? null } }))
+  function markSessionStage(res: Response, stage: AuthSessionStage) {
+    res.locals.authSessionStage = stage
+  }
+
   router.post('/session', async (req, res, next) => {
+    markSessionStage(res, 'sign_in_rate_limit')
     if (!await services.allowSignIn(ipKeyGenerator(req.ip ?? req.socket.remoteAddress ?? 'unknown'))) {
       return fail(res, 429, 'RATE_LIMITED', 'Too many sign-in requests. Try again later.')
     }
+    markSessionStage(res, 'parse_request')
     next()
   }, json({ limit: '16kb', inflate: false }), async (req, res) => {
     const input = signIn.safeParse(req.body)
     if (!input.success) return fail(res, 400, 'INVALID_INPUT', 'Provide a Firebase ID token and sign-in type.')
+    markSessionStage(res, 'firebase_verify_token')
     const identity = await services.verify(input.data.idToken)
     const intent = input.data.intent
+    markSessionStage(res, 'postgres_admin_lookup')
     const authorizedAdmin = intent !== 'customer' && identity?.provider === 'google.com' &&
       identity.emailVerified && await services.activeAdmin(identity.uid)
     const admin = intent === 'admin' || authorizedAdmin
     if (admin && config.captcha) {
+      markSessionStage(res, 'captcha_verify')
       let verified = false
       try {
         if (input.data.captchaToken) verified = await config.captcha.verify(input.data.captchaToken)
-      } catch {
+      } catch (error) {
+        logAuthSessionFailure(res.locals.requestId, 'captcha_verify', 503, error)
         return fail(res, 503, 'CAPTCHA_UNAVAILABLE', 'The security check is temporarily unavailable. Please try again.')
       }
       if (!verified) return fail(res, 403, 'CAPTCHA_REQUIRED', 'Please complete a new security check and try again.')
@@ -145,19 +156,28 @@ export function identityRoutes(
       audit('admin_sign_in_denied', res.locals.requestId)
       return fail(res, 403, 'ADMIN_ACCESS_DENIED', 'Administrator access is unavailable.')
     }
+    markSessionStage(res, 'postgres_customer_sync')
     if (!admin && !await services.registerCustomer(identity.uid, identity.emailVerified ? identity.email : undefined, identity.provider === 'phone' ? identity.phone : undefined)) {
       return fail(res, 403, 'ACCOUNT_DISABLED', 'Customer access is unavailable.')
     }
     const previous = tokenHash(req)
-    if (previous) await services.sessions.remove(previous)
+    if (previous) {
+      markSessionStage(res, 'redis_session_remove')
+      await services.sessions.remove(previous)
+    }
     const token = randomBytes(32).toString('hex')
     const expiresAt = Date.now() + (admin ? adminLifetime : customerLifetime)
     const session: Session = { uid: identity.uid, role: admin ? 'superAdmin' : 'customer', expiresAt,
       authTime: identity.authTime, mfa: identity.mfa, photoUrl: identity.provider === 'google.com' ? googlePhoto(identity.picture) : undefined }
-    if (admin) await services.recordAdminLogin(identity.uid)
+    if (admin) {
+      markSessionStage(res, 'postgres_admin_login')
+      await services.recordAdminLogin(identity.uid)
+    }
     const hash = digest(token)
+    markSessionStage(res, 'redis_session_issue')
     await services.sessions.issue(hash, session)
     if (admin) audit('admin_sign_in_succeeded', res.locals.requestId)
+    markSessionStage(res, 'set_session_cookie')
     res.cookie(cookieName, token, { ...cookieOptions, maxAge: expiresAt - Date.now() })
     res.json({ data: sessionData(session, hash) })
   })

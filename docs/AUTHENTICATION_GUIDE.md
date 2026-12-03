@@ -39,3 +39,23 @@ API and Vite. Open http://127.0.0.1:5175/admin.
 Press Ctrl+C to stop the frontend and API. To stop PostgreSQL and Redis while
 preserving data, run
 `docker compose --env-file .env.foundation -f compose.foundation.yml stop`.
+
+## Diagnose a Render sign-in failure
+
+Use the API response request ID to search Render runtime logs. An unexpected sign-in failure records `auth_session_failed` with the request ID, HTTP status, a stage and an allowlisted error code. The value `UNKNOWN` means the underlying code was absent or outside the allowlist. Logs omit exception messages, stacks, identity details, credentials, and request fields. Reproduce a past failure after deploying this instrumentation to obtain a new event.
+
+| Stage | What to inspect |
+| --- | --- |
+| sign_in_rate_limit | Redis availability and permission to execute the session limiter commands |
+| firebase_verify_token | Application Default Credentials, Firebase project, token verification and revocation lookup permissions |
+| postgres_admin_lookup, postgres_admin_login | The active Super Admin row and database access |
+| captcha_verify | Turnstile service connectivity and the configured widget |
+| postgres_customer_sync | Customer schema, database permissions, and unique constraints |
+| redis_session_remove, redis_session_issue | Redis connectivity, session write permissions, and transaction support |
+| set_session_cookie | Session response serialization and cookie issuance |
+
+In Render, use `APP_MODE=foundation`, `NODE_ENV=production`, `HOST=0.0.0.0`, Render's assigned `PORT`, reachable `DATABASE_URL` and `REDIS_URL`, and the exact HTTPS storefront origin in `AUTH_ORIGIN`. Set `FIREBASE_PROJECT_ID` to the same project as the Vercel frontend's `VITE_FIREBASE_PROJECT_ID`. Set `SUPER_ADMIN_UID` to the existing authorized Google identity. Configure the matching `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY`. Keep the Firebase emulator and local-only commerce settings off.
+
+Provide the Firebase service account through Application Default Credentials. For a Render secret file named `firebase-admin.json`, set `GOOGLE_APPLICATION_CREDENTIALS=/etc/secrets/firebase-admin.json`. The service account needs Firebase Auth user lookup permission in the configured project for revocation checking, and user update permission for all-device logout. Keep the service-account file and its contents out of Git and Vercel.
+
+Once built, run `npm run auth:check-firebase` from the Render service shell. It obtains an ADC access token and reads the configured admin account without printing either. To also compare the frontend project, provide the public Vercel project ID as `VITE_FIREBASE_PROJECT_ID` for that command. It reports only a fixed stage, status, and allowlisted code. A successful check verifies the deployed runtime's credential and account lookup access. Verify token exchange separately with a browser sign-in.

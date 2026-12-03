@@ -16,6 +16,7 @@
     "db:generate": "prisma generate",
     "db:validate": "prisma validate",
     "db:migrate": "prisma migrate deploy",
+    "auth:check-firebase": "node server/dist/server/checkFirebaseAdmin.js",
     "db:provision-admin": "node server/dist/server/provisionAdmin.js",
     "db:import-catalog": "node server/dist/server/importCatalog.js",
     "start:payment-reconciler": "node server/dist/server/reconcilePayments.js",

@@ -14,11 +14,14 @@ const invalidTokenCodes = new Set([
 ])
 const errorCode = (error: unknown) => (error as { code?: string } | null)?.code ?? ''
 
-export function firebaseIdentity(prisma: PrismaClient, redis: ReturnType<typeof createFoundation>['redis'], projectId: string, superAdminUid: string): IdentityServices {
+export function firebaseAdminApp(projectId: string) {
   const appName = 'sks-server-' + projectId
-  const app = getApps().find(item => item.name === appName)
+  return getApps().find(item => item.name === appName)
     ?? initializeApp({ projectId, credential: applicationDefault() }, appName)
-  const auth = getAuth(app)
+}
+
+export function firebaseIdentity(prisma: PrismaClient, redis: ReturnType<typeof createFoundation>['redis'], projectId: string, superAdminUid: string): IdentityServices {
+  const auth = getAuth(firebaseAdminApp(projectId))
   return {
     async verify(idToken) {
       try {

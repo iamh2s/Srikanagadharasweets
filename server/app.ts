@@ -6,6 +6,7 @@ import express, {
 } from 'express'
 
 import helmet from 'helmet'
+import { diagnosticErrorCode, logAuthSessionFailure } from './security/authDiagnostics.js'
 import { isDependencyUnavailable } from './infrastructure/dependencyUnavailable.js'
 import { rateLimit, type Store } from 'express-rate-limit'
 import { randomUUID } from 'node:crypto'
@@ -690,10 +691,21 @@ export function createApp(
     error,
     _req,
     res,
-    _next,
+    next,
   ) => {
-    if (isDependencyUnavailable(error)) {
-      console.warn(JSON.stringify({ event: 'request_dependency_unavailable', requestId: res.locals.requestId }))
+    const dependencyUnavailable = isDependencyUnavailable(error)
+    const stage = res.locals.authSessionStage
+    if (stage) {
+      logAuthSessionFailure(res.locals.requestId, stage, dependencyUnavailable ? 503 : 500, error)
+    } else if (!(error instanceof URIError)) {
+      console.warn(JSON.stringify({
+        event: dependencyUnavailable ? 'request_dependency_unavailable' : 'request_failed',
+        requestId: res.locals.requestId,
+        code: diagnosticErrorCode(error),
+      }))
+    }
+    if (res.headersSent) return next(new Error('Response failed after headers were sent.'))
+    if (dependencyUnavailable) {
       res.set('Retry-After', '3').set('Cache-Control', 'no-store')
       respondError(res, 503, 'DEPENDENCY_UNAVAILABLE', 'The service is temporarily unavailable. Please try again.')
       return

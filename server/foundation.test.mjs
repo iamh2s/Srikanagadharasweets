@@ -369,3 +369,65 @@ test('API limiter waits for Redis, fails closed, and retries initialization', as
   redis.isReady = true
   assert.equal((await request('192.0.2.2')).status, 429)
 })
+
+test('sign-in failures log a safe stage and request ID without exposing credentials', async t => {
+  const consoleErrors = t.mock.method(console, 'error', () => {})
+  const sensitive = 'fixture private credential should never be reported'
+  let failingStage
+  const failAt = (stage, code) => {
+    if (failingStage === stage) throw Object.assign(new Error(sensitive), { code, cause: new Error(sensitive) })
+  }
+  const { router } = identityRoutes({
+    async allowSignIn() { failAt('sign_in_rate_limit', 'untrusted-' + sensitive); return true },
+    async verify() {
+      failAt('firebase_verify_token', 'app/invalid-credential')
+      return { uid: 'fixture', email: 'fixture@example.invalid', emailVerified: true,
+        provider: 'google.com', authTime: Math.floor(Date.now() / 1000), mfa: true }
+    },
+    async registerCustomer() { failAt('postgres_customer_sync', 'P2021'); return true },
+    async activeAdmin() { return true },
+    async recordAdminLogin() {},
+    sessions: {
+      async remove() { failAt('redis_session_remove', 'ECONNRESET') },
+      async issue() { failAt('redis_session_issue', 'ETIMEDOUT') },
+    },
+  }, {
+    authOrigin: 'https://foundation.example.invalid', secure: true, requireMfa: true,
+    captcha: { siteKey: 'fixture', async verify() { failAt('captcha_verify', 'ETIMEDOUT'); return true } },
+  })
+  const catalog = catalogDatabase(':memory:')
+  const server = createApp(undefined, catalog, false, undefined, undefined, router).listen(0, '127.0.0.1')
+  t.after(async () => { await new Promise(resolve => server.close(resolve)); catalog.close() })
+  await once(server, 'listening')
+  const endpoint = 'http://127.0.0.1:' + server.address().port + '/api/v1/auth/session'
+  const scenarios = [
+    ['sign_in_rate_limit', 500, 'UNKNOWN', 'INTERNAL_ERROR'],
+    ['firebase_verify_token', 500, 'app/invalid-credential', 'INTERNAL_ERROR'],
+    ['postgres_customer_sync', 503, 'P2021', 'DEPENDENCY_UNAVAILABLE'],
+    ['redis_session_remove', 500, 'ECONNRESET', 'INTERNAL_ERROR'],
+    ['redis_session_issue', 500, 'ETIMEDOUT', 'INTERNAL_ERROR'],
+    ['captcha_verify', 503, 'ETIMEDOUT', 'CAPTCHA_UNAVAILABLE'],
+  ]
+  for (const [stage, status, logCode, responseCode] of scenarios) {
+    failingStage = stage
+    const response = await fetch(endpoint, {
+      method: 'POST', headers: {
+        'Content-Type': 'application/json', Origin: 'https://foundation.example.invalid', 'X-SKS-Auth': '1',
+        ...(stage === 'redis_session_remove' ? { Cookie: '__Host-sks_session=' + 'a'.repeat(64) } : {}),
+      },
+      body: JSON.stringify({ idToken: sensitive, intent: stage === 'captcha_verify' ? 'admin' : 'customer', captchaToken: sensitive }),
+    })
+    assert.equal(response.status, status, stage)
+    assert.equal(response.headers.get('set-cookie'), null)
+    const body = await response.json()
+    assert.equal(body.error.code, responseCode)
+    assert.equal(body.requestId, response.headers.get('x-request-id'))
+    const [entry] = consoleErrors.mock.calls.at(-1).arguments
+    assert.deepEqual(JSON.parse(entry), {
+      event: 'auth_session_failed', requestId: body.requestId, stage, status, code: logCode,
+    })
+    assert.ok(!JSON.stringify(body).includes(sensitive))
+    assert.ok(!entry.includes(sensitive))
+  }
+  assert.equal(consoleErrors.mock.calls.length, scenarios.length)
+})

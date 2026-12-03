@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { createHmac, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
+import { createClient } from 'redis'
+import { firebaseIdentity } from './dist/server/infrastructure/firebaseIdentity.js'
 import { PrismaPg } from '@prisma/adapter-pg'
 import { PrismaClient } from './dist/server/generated/prisma/client.js'
 import { createApp } from './dist/server/app.js'
@@ -203,4 +205,39 @@ test('PostgreSQL serializes stock holds and applies verified Razorpay captures o
   assert.equal((await schedule.reconcileDue()).review, 1)
   assert.equal((await db.commercePayment.findUnique({ where: { orderId: retry.id } })).reviewReason, 'HOLD_EXPIRED')
   assert.equal((await db.inventoryDay.findFirst()).stock, 1)
+})
+
+test('identity adapter synchronizes customer records and stores sessions with expiry', {
+  skip: !process.env.SKS_RATE_LIMIT_TEST_REDIS_URL && 'requires disposable Redis',
+}, async t => {
+  const connectionString = process.env.SKS_ORDER_TEST_DATABASE_URL ?? ''
+  const url = new URL(connectionString)
+  assert.equal(url.hostname, '127.0.0.1')
+  assert.match(url.pathname, /^\/sks_order_test_[a-z0-9]+$/)
+  const redisUrl = new URL(process.env.SKS_RATE_LIMIT_TEST_REDIS_URL)
+  assert.equal(redisUrl.hostname, '127.0.0.1')
+  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString }) })
+  const redis = createClient({ url: redisUrl.href, socket: { reconnectStrategy: false } })
+  t.after(async () => { if (redis.isOpen) redis.destroy(); await db.$disconnect() })
+  await redis.connect()
+  const identity = firebaseIdentity(db, redis, 'fixture-auth-adapter', 'fixture-admin')
+  const uid = 'fixture-' + randomUUID()
+  const previous = randomUUID()
+  const next = randomUUID()
+  const session = { uid, role: 'customer', authTime: Math.floor(Date.now() / 1000),
+    expiresAt: Date.now() + 60_000, mfa: false }
+  assert.equal(await identity.allowSignIn(uid), true)
+  assert.equal(await identity.registerCustomer(uid, 'fixture@example.invalid'), true)
+  assert.equal(await identity.registerCustomer(uid, 'fixture@example.invalid'), true)
+  assert.equal(await db.customer.count({ where: { firebaseUid: uid } }), 1)
+  assert.equal(await identity.activeCustomer(uid), true)
+  await identity.sessions.issue(previous, session)
+  const restored = await identity.sessions.read(previous, false)
+  assert.equal(restored?.uid, uid)
+  assert.ok(restored.idleExpiresAt > Date.now() && restored.idleExpiresAt <= session.expiresAt)
+  await identity.sessions.issue(next, session)
+  assert.equal(await identity.sessions.read(previous), null)
+  assert.equal((await identity.sessions.read(next))?.role, 'customer')
+  await identity.sessions.revokeAll(uid)
+  assert.equal(await identity.sessions.read(next), null)
 })
