@@ -75,4 +75,6 @@ temp/
 
 # Old Git reference backup
 .git-old-worktree-backup
-    
+
+# Independent local repository
+/Sri-Kanagadhara-sweets/
