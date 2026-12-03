@@ -64,7 +64,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
     street: '42 Example Road', city: 'Chennai', state: 'Tamil Nadu', pin: '600001' }
   const identity = identityRoutes({
     verify: async token => users[token] ? { uid: users[token], provider: 'google.com', emailVerified: true,
-      authTime: Math.floor(Date.now() / 1000), mfa: true } : null,
+      authTime: Math.floor(Date.now() / 1000), mfa: false } : null,
     account: async () => ({ disabled: false, validAfter: 0 }),
     activeAdmin: async uid => uid === 'fixture-admin',
     activeCustomer: async uid => uid === 'fixture-buyer',
@@ -75,7 +75,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
       issue: async (key, payload) => { sessions.set(key, payload) }, read: async key => sessions.get(key) ?? null,
       remove: async key => { sessions.delete(key) }, revokeAll: async () => {},
     },
-  }, { authOrigin: origin, secure: false, requireMfa: true })
+  }, { authOrigin: origin, secure: false, captcha: { siteKey: 'fixture', verify: async token => token === 'fixture-captcha' } })
   const secret = randomUUID()
   const created = new Map()
   function capture(id) {
@@ -164,7 +164,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
     evaluateResponse(event)
   }
   const click = label => run(`Array.from(document.querySelectorAll('button')).find(button=>button.textContent.trim()===${JSON.stringify(label)}).click()`)
-  const signIn = (idToken, intent) => run(`fetch('/api/v1/auth/session',{method:'POST',headers:{'Content-Type':'application/json','X-SKS-Auth':'1'},body:${JSON.stringify(JSON.stringify({ idToken, intent }))}}).then(r=>r.status)`)
+  const signIn = (idToken, intent) => run(`fetch('/api/v1/auth/session',{method:'POST',headers:{'Content-Type':'application/json','X-SKS-Auth':'1'},body:${JSON.stringify(JSON.stringify({ idToken, intent, captchaToken: 'fixture-captcha' }))}}).then(r=>r.status)`)
   await send('Page.enable')
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
   const signature = createHmac('sha256', secret).update('order_fixture1|pay_fixture1').digest('hex')

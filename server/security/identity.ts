@@ -1,11 +1,10 @@
-import type { adminEmailOtp } from './adminEmailOtp.js'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { Router, json, type ErrorRequestHandler, type Request, type RequestHandler, type Response } from 'express'
 import { ipKeyGenerator } from 'express-rate-limit'
 import { z } from 'zod'
 import { logAuthSessionFailure, type AuthSessionStage, type AdminMappingDenial, type AdminSignInDenial } from './authDiagnostics.js'
 
-export type Session = { uid: string; role: 'customer' | 'superAdmin'; authTime: number; expiresAt: number; idleExpiresAt?: number; mfa: boolean; emailOtp?: boolean; photoUrl?: string }
+export type Session = { uid: string; role: 'customer' | 'superAdmin'; authTime: number; expiresAt: number; idleExpiresAt?: number; mfa: boolean; photoUrl?: string }
 export const sessionIdleMs = (role: Session['role']) => (role === 'superAdmin' ? 15 : 30) * 60_000
 type Identity = { uid: string; provider: string; phone?: string; email?: string; emailVerified: boolean; authTime: number; mfa: boolean; picture?: string }
 export const checkoutDetails = z.strictObject({
@@ -19,8 +18,7 @@ type AccountStatus = { disabled: boolean; validAfter: number; photoUrl?: string 
 type Headers = {
   authOrigin: string
   secure: boolean
-  requireMfa: boolean
-  otp?: ReturnType<typeof adminEmailOtp>
+  requireMfa?: boolean
   captcha?: { siteKey: string; verify: (token: string) => Promise<boolean> }
 }
 export type IdentityServices = {
@@ -46,7 +44,6 @@ const signIn = z.strictObject({
   idToken: z.string().min(16).max(8192),
   intent: z.enum(['customer', 'admin', 'auto']),
   captchaToken: z.string().min(1).max(2048).optional(),
-  otp: z.union([z.literal('resend'), z.string().regex(/^\d{6}$/)]).optional(),
 })
 const digest = (text: string) => createHash('sha256').update(text).digest('hex')
 const customerLifetime = 12 * 60 * 60_000
@@ -79,7 +76,6 @@ export function identityRoutes(
 ) {
   const router = Router()
   const cookieName = config.secure ? '__Host-sks_session' : 'sks_session_dev'
-  const pendingName = config.secure ? '__Host-sks_admin_pending' : 'sks_admin_pending_dev'
   const cookieOptions = { httpOnly: true, secure: config.secure, sameSite: 'lax' as const, path: '/' }
   const fail = (res: Response, status: number, code: string, message: string) =>
     res.status(status).json({ error: { code, message }, requestId: res.locals.requestId })
@@ -109,8 +105,7 @@ export function identityRoutes(
     const identity = await services.account(session.uid)
     if (!identity || identity.disabled || session.authTime < identity.validAfter) return null
     const active = session.role === 'superAdmin'
-      ? (config.otp ? config.otp.available && session.emailOtp === true
-        : (!config.requireMfa || session.mfa)) && await services.activeAdmin(session.uid)
+      ? (!config.requireMfa || session.mfa) && await services.activeAdmin(session.uid)
       : await services.activeCustomer(session.uid)
     return active ? { ...session, photoUrl: googlePhoto(identity.photoUrl) ?? session.photoUrl } : null
   }
@@ -119,7 +114,7 @@ export function identityRoutes(
     if (req.method === 'POST' && !sameOrigin(req)) return fail(res, 403, 'ORIGIN_DENIED', 'Request unavailable.')
     next()
   })
-  router.get('/captcha', (_req, res) => res.json({ data: { siteKey: config.captcha?.siteKey ?? null, ...(config.otp && { emailOtp: config.otp.available }) } }))
+  router.get('/captcha', (_req, res) => res.json({ data: { siteKey: config.captcha?.siteKey ?? null } }))
   function markSessionStage(res: Response, stage: AuthSessionStage) {
     res.locals.authSessionStage = stage
   }
@@ -142,9 +137,8 @@ export function identityRoutes(
     const authorizedAdmin = intent !== 'customer' && identity?.provider === 'google.com' &&
       identity.emailVerified && await services.activeAdmin(identity.uid, reason => { mappingDenial = reason })
     const admin = intent === 'admin' || authorizedAdmin
-    const otp = input.data.otp
-    const finishing = config.otp && otp !== undefined
-    if (admin && config.captcha && !finishing) {
+    if (admin) {
+      if (!config.captcha) return fail(res, 503, 'CAPTCHA_UNAVAILABLE', 'The security check is temporarily unavailable. Please try again.')
       markSessionStage(res, 'captcha_verify')
       let verified = false
       try {
@@ -159,46 +153,19 @@ export function identityRoutes(
       if (input.data.intent === 'admin') audit('admin_sign_in_denied', res.locals.requestId, 'identity_rejected')
       return fail(res, 401, 'IDENTITY_REJECTED', 'Sign in using a supported, verified Firebase account.')
     }
-    let emailOtp: boolean | undefined
     if (admin) {
       let reason: AdminSignInDenial | undefined
       if (!authorizedAdmin) {
         reason = identity.provider === 'google.com' && identity.emailVerified ? mappingDenial : 'google_identity_required'
-      } else if (!config.otp && config.requireMfa && !identity.mfa) {
+      } else if (config.requireMfa && !identity.mfa) {
         reason = 'mfa_required'
-      } else if (!finishing && Date.now() - identity.authTime * 1000 > 5 * 60_000) {
+      } else if (Date.now() - identity.authTime * 1000 > 5 * 60_000) {
         reason = 'recent_sign_in_required'
       }
       if (reason) {
         audit('admin_sign_in_denied', res.locals.requestId, reason)
         return fail(res, 403, 'ADMIN_ACCESS_DENIED', 'Administrator access is unavailable.')
       }
-    }
-    if (admin && config.otp) {
-      const pending = req.headers.cookie?.split(';').map(value => value.trim())
-        .find(value => value.startsWith(pendingName + '='))?.slice(pendingName.length + 1)
-      if (!config.otp.available || !config.captcha) return fail(res, 503, 'OTP_UNAVAILABLE', 'Administrator verification is temporarily unavailable.')
-      if (finishing && (!pending || !/^[a-f0-9]{64}$/.test(pending))) return fail(res, 403, 'OTP_REJECTED', 'Start a new administrator sign-in.')
-      markSessionStage(res, 'admin_email_otp')
-      try {
-        if (otp === undefined || otp === 'resend') {
-          const result = await config.otp.deliver(identity.uid, input.data.idToken,
-            ipKeyGenerator(req.ip ?? req.socket.remoteAddress ?? 'unknown'), otp === 'resend' ? pending : undefined)
-          if (result.status === 'limited') return fail(res, 429, 'OTP_LIMITED', 'Wait before requesting another code.')
-          if (result.status === 'invalid') return fail(res, 403, 'OTP_REJECTED', 'Start a new administrator sign-in.')
-          if (result.status !== 'sent') return fail(res, 503, 'OTP_UNAVAILABLE', 'Administrator verification is temporarily unavailable.')
-          if (otp === undefined) res.cookie(pendingName, result.sid, { ...cookieOptions, maxAge: 900_000 })
-          return res.json({ data: { maskedEmail: result.maskedEmail, expiresAt: result.expiresAt, resendAt: result.resendAt } })
-        }
-        if (!await config.otp.verify(identity.uid, input.data.idToken, pending!, otp)) {
-          return fail(res, 403, 'OTP_REJECTED', 'The code is incorrect, expired, or exhausted.')
-        }
-      } catch (error) {
-        logAuthSessionFailure(res.locals.requestId, 'admin_email_otp', 503, error)
-        return fail(res, 503, 'OTP_UNAVAILABLE', 'Administrator verification is temporarily unavailable.')
-      }
-      res.clearCookie(pendingName, cookieOptions)
-      emailOtp = true
     }
     markSessionStage(res, 'postgres_customer_sync')
     if (!admin && !await services.registerCustomer(identity.uid, identity.emailVerified ? identity.email : undefined, identity.provider === 'phone' ? identity.phone : undefined)) {
@@ -212,7 +179,7 @@ export function identityRoutes(
     const token = randomBytes(32).toString('hex')
     const expiresAt = Date.now() + (admin ? adminLifetime : customerLifetime)
     const session: Session = { uid: identity.uid, role: admin ? 'superAdmin' : 'customer', expiresAt,
-      authTime: identity.authTime, mfa: identity.mfa, emailOtp, photoUrl: identity.provider === 'google.com' ? googlePhoto(identity.picture) : undefined }
+      authTime: identity.authTime, mfa: identity.mfa, photoUrl: identity.provider === 'google.com' ? googlePhoto(identity.picture) : undefined }
     if (admin) {
       markSessionStage(res, 'postgres_admin_login')
       await services.recordAdminLogin(identity.uid)

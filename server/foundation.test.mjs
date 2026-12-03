@@ -33,7 +33,7 @@ test('production Firebase sign-in requires both CAPTCHA keys', () => {
   assert.equal(readEnvironment({ ...production, TURNSTILE_SITE_KEY: 'fixture-site', TURNSTILE_SECRET_KEY: 'fixture-secret' }).TURNSTILE_SITE_KEY, 'fixture-site')
 })
 
-test('CAPTCHA protects admin elevation while customer sign-in stays available', async t => {
+test('verified Google administrators can sign in with CAPTCHA alone while customer access stays available', async t => {
   const origin = 'https://store.example.invalid'
   let captchaRequests = 0
   const captcha = turnstile('fixture-site', 'fixture-secret', new URL(origin).hostname, async (url, init) => {
@@ -51,12 +51,12 @@ test('CAPTCHA protects admin elevation while customer sign-in stays available', 
   const { router } = identityRoutes({
     allowSignIn: async () => true,
     verify: async token => ({ uid: token, provider: 'google.com', emailVerified: true,
-      authTime: Math.floor(Date.now() / 1000), mfa: true }),
+      authTime: Math.floor(Date.now() / 1000), mfa: false }),
     activeAdmin: async uid => uid === 'fixture-admin-identity',
     registerCustomer: async () => true,
     recordAdminLogin: async () => {},
     sessions: { issue: async () => {} },
-  }, { authOrigin: origin, secure: true, requireMfa: true, captcha })
+  }, { authOrigin: origin, secure: true, captcha })
   const server = createApp(undefined, undefined, false, undefined, undefined, router).listen(0, '127.0.0.1')
   t.after(() => new Promise(resolve => server.close(resolve)))
   await once(server, 'listening')
@@ -73,6 +73,9 @@ test('CAPTCHA protects admin elevation while customer sign-in stays available', 
     }
     assert.equal((await login(intent, 'outage')).status, 503)
   }
+  const denied = await login('admin', 'valid', 'fixture-customer-identity')
+  assert.equal(denied.status, 403)
+  assert.equal(denied.headers.get('set-cookie'), null)
   const prior = captchaRequests
   for (const response of [await login('customer'), await login('auto', undefined, 'fixture-customer-identity')]) {
     assert.equal(response.status, 200)
@@ -156,7 +159,10 @@ test('Firebase session boundary checks origins, account status, verified Google 
   const catalog = catalogDatabase(':memory:')
   const adminEvents = []
   const { router, customerOnly, adminOnly } = identityRoutes(
-    services, { authOrigin: origin, secure: true, requireMfa: true },
+    services, {
+      authOrigin: origin, secure: true, requireMfa: true,
+      captcha: { siteKey: 'fixture', verify: async token => token === 'fixture-captcha' },
+    },
     (event, requestId, reason) => adminEvents.push({ event, requestId, reason }),
   )
   const orderProbe = Router().post('/', customerOnly, (_req, res) => res.json({ uid: res.locals.customerUid }))
@@ -198,7 +204,7 @@ test('Firebase session boundary checks origins, account status, verified Google 
   const base = 'http://127.0.0.1:' + server.address().port + '/api/v1/auth'
   const headers = { Origin: origin, 'X-SKS-Auth': '1', 'Content-Type': 'application/json' }
   const login = (idToken, intent, extra = {}) => fetch(base + '/session', {
-    method: 'POST', headers: { ...headers, ...extra }, body: JSON.stringify({ idToken, intent }),
+    method: 'POST', headers: { ...headers, ...extra }, body: JSON.stringify({ idToken, intent, captchaToken: 'fixture-captcha' }),
   })
   const cookie = response => response.headers.get('set-cookie').split(';')[0]
   const admin = value => fetch(base + '/admin', { headers: { Cookie: value } })

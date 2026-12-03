@@ -10,7 +10,6 @@ import { readEnvironment } from './config/environment.js'
 import { createFoundation } from './infrastructure/foundation.js'
 import { foundationSpecialOfferStore } from './infrastructure/foundationSpecialOffers.js'
 import { firebaseIdentity } from './infrastructure/firebaseIdentity.js'
-import { adminEmailOtp } from './security/adminEmailOtp.js'
 import { identityRoutes } from './security/identity.js'
 import { turnstile } from './security/turnstile.js'
 import { postgresCatalog } from './infrastructure/postgresCatalog.js'
@@ -116,15 +115,7 @@ const identity =
         {
           authOrigin: env.AUTH_ORIGIN,
           captcha,
-          otp: adminEmailOtp(foundation.redis,
-            env.ADMIN_OTP_EMAIL && env.ADMIN_OTP_SENDER && env.ADMIN_OTP_BREVO_API_KEY && env.ADMIN_OTP_HMAC_KEY
-              ? { email: env.ADMIN_OTP_EMAIL, sender: env.ADMIN_OTP_SENDER, apiKey: env.ADMIN_OTP_BREVO_API_KEY, secret: env.ADMIN_OTP_HMAC_KEY }
-              : undefined),
           secure: isProduction,
-
-          requireMfa:
-            isProduction ||
-            env.AUTH_REQUIRE_ADMIN_MFA === '1',
         },
         (event, requestId, reason) => console.info(JSON.stringify({ event, requestId, reason })),
       )

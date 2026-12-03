@@ -56,7 +56,7 @@ export default function FirebaseAccount({ admin = false, renderAdmin }: {
   const sessionCheck = useRef<AbortController>()
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
-  const [captcha, setCaptcha] = useState<{ siteKey: string | null; emailOtp?: boolean } | null>(null)
+  const [captcha, setCaptcha] = useState<{ siteKey: string | null } | null>(null)
   const [captchaUnavailable, setCaptchaUnavailable] = useState(false)
   const [captchaAttempt, setCaptchaAttempt] = useState(0)
   const [captchaReady, setCaptchaReady] = useState(false)
@@ -106,22 +106,11 @@ export default function FirebaseAccount({ admin = false, renderAdmin }: {
   useEffect(() => {
     if (!admin) return
     const pending = new AbortController()
-    request<{ siteKey: string | null; emailOtp?: boolean }>('/captcha', { signal: pending.signal }).then(value => {
+    request<{ siteKey: string | null }>('/captcha', { signal: pending.signal }).then(value => {
       if (!pending.signal.aborted) setCaptcha(value)
     }).catch(() => { if (!pending.signal.aborted) setCaptchaUnavailable(true) })
     return () => pending.abort()
   }, [admin])
-
-  type PendingOtp = { maskedEmail: string; expiresAt: number; resendAt: number }
-  const [pendingOtp, setPendingOtp] = useState<PendingOtp | null>(null)
-  const [now, setNow] = useState(Date.now)
-  const otpIdentity = useRef('')
-  useEffect(() => {
-    if (!pendingOtp) return
-    setNow(Date.now())
-    const timer = window.setInterval(() => setNow(Date.now()), 1000)
-    return () => window.clearInterval(timer)
-  }, [pendingOtp])
 
   async function establish(user: User) {
     const idToken = await user.getIdToken()
@@ -129,12 +118,6 @@ export default function FirebaseAccount({ admin = false, renderAdmin }: {
     if (admin && captcha?.siteKey && !token) throw new Error('Please complete the security check and try again.')
     try {
       const payload = { idToken, intent: admin ? 'admin' : 'customer', captchaToken: token || undefined }
-      if (admin) {
-        if (!captcha?.emailOtp) throw new Error('Administrator verification is temporarily unavailable.')
-        setPendingOtp(await request<PendingOtp>('/session', mutation(payload)))
-        otpIdentity.current = idToken
-        return
-      }
       setSession(await request<AccountSession>('/session', mutation(payload)))
     } finally {
       if (admin && captcha?.siteKey) {
@@ -191,29 +174,6 @@ export default function FirebaseAccount({ admin = false, renderAdmin }: {
     }
   }
 
-  function resetOtp() {
-    otpIdentity.current = ''
-    setPendingOtp(null)
-    setError('')
-  }
-
-  async function submitOtp(otp: string) {
-    if (!otpIdentity.current || !beginMutation()) return
-    setError('')
-    const payload = mutation({ idToken: otpIdentity.current, intent: 'admin', otp })
-    try {
-      if (otp === 'resend') {
-        setPendingOtp(await request<PendingOtp>('/session', payload))
-      } else {
-        setSession(await request<AccountSession>('/session', payload))
-        resetOtp()
-        window.dispatchEvent(new Event('sks-account-verified'))
-      }
-    } catch (err) {
-      reportError(err instanceof Error ? err.message : 'Administrator verification failed. Try again.')
-    } finally { endMutation() }
-  }
-
   function confirmMfa(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!mfa || !canSignIn) return
@@ -250,7 +210,7 @@ export default function FirebaseAccount({ admin = false, renderAdmin }: {
     return <Navigate to="/account/orders" replace />
   }
   const signedIn = session?.role === (admin ? 'superAdmin' : 'customer')
-  const canSignIn = !admin || (captcha !== null && captcha.emailOtp === true && Boolean(captcha.siteKey && captchaReady))
+  const canSignIn = !admin || Boolean(captcha?.siteKey && captchaReady)
   if (!checking && admin && signedIn && session && renderAdmin) {
     return renderAdmin({ csrfToken: session.csrfToken, signOut: () => void logout(false), busy, photoUrl: session.photoUrl })
   }
@@ -259,8 +219,8 @@ export default function FirebaseAccount({ admin = false, renderAdmin }: {
       <h2>{admin ? 'Super Admin' : checking ? 'Account access' : signedIn ? 'Account settings' : mfa ? 'Verify your identity' : 'Sign in'}</h2>
       {customerCheckout && !checking && session?.role === 'superAdmin' && <p>Sign in as a customer to check out. This will replace your admin session in this browser.</p>}
       {customerOrders && !checking && session?.role === 'superAdmin' && <p>Sign in as a customer to view orders. This will replace your admin session in this browser.</p>}
-      {admin && !checking && !signedIn && !pendingOtp && captcha?.siteKey && <LoginCaptcha key={captchaAttempt} siteKey={captcha.siteKey} onToken={updateCaptcha} />}
-      {admin && !checking && !signedIn && (captchaUnavailable || captcha?.emailOtp === false) && <p role="alert">The sign-in security check is unavailable. Reload the page to try again.</p>}
+      {admin && !checking && !signedIn && captcha?.siteKey && <LoginCaptcha key={captchaAttempt} siteKey={captcha.siteKey} onToken={updateCaptcha} />}
+      {admin && !checking && !signedIn && (captchaUnavailable || (captcha !== null && !captcha.siteKey)) && <p role="alert">The sign-in security check is unavailable. Reload the page to try again.</p>}
       {checking ? <p role="status">Checking your session…</p> : signedIn ? <div className="cc-stack">
         <AdminAvatar photoUrl={session?.photoUrl} size={40}><UserRound size={32} aria-hidden="true" /></AdminAvatar>
         <p>{admin ? 'Signed in as the authorized Super Admin.' : 'You are signed in.'}</p>
@@ -268,17 +228,7 @@ export default function FirebaseAccount({ admin = false, renderAdmin }: {
         <button type="button" className="cc-link" disabled={busy} onClick={() => void logout(true)}>Sign out all sessions</button>
         {admin && postgresCheckoutEnabled && session && <PaymentReview csrfToken={session.csrfToken} />}
         {!admin && <Link className="cc-link" to="/account/orders">View order history</Link>}
-      </div> : pendingOtp ? <form className="cc-stack" onSubmit={event => {
-        event.preventDefault()
-        void submitOtp(String(new FormData(event.currentTarget).get('otp') ?? ''))
-      }}>
-        <p>Enter the six-digit code sent to {pendingOtp.maskedEmail}.</p>
-        <p>{now < pendingOtp.expiresAt ? 'Code expires in ' + Math.ceil((pendingOtp.expiresAt - now) / 1000) + ' seconds.' : 'The code has expired.'}</p>
-        <label>Verification code<input name="otp" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required /></label>
-        <button className="button button-primary" disabled={busy || now >= pendingOtp.expiresAt}>{busy ? 'Please wait?' : 'Verify code'}</button>
-        <button type="button" className="cc-link" disabled={busy || now < pendingOtp.resendAt} onClick={() => void submitOtp('resend')}>Resend code</button>
-        <button type="button" className="cc-link" disabled={busy} onClick={resetOtp}>Start over</button>
-      </form> : mfa ? <form onSubmit={confirmMfa}>
+      </div> : mfa ? <form onSubmit={confirmMfa}>
         <label>Authenticator<select name="factor">{mfa.hints.filter(hint => hint.factorId === TotpMultiFactorGenerator.FACTOR_ID).map(hint =>
           <option key={hint.uid} value={hint.uid}>{hint.displayName ?? 'Authenticator app'}</option>)}</select></label>
         <label>Authenticator code<input name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required /></label>

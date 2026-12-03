@@ -6,7 +6,7 @@ import { PrismaClient } from './generated/prisma/client.js'
 import { adminMappingStatus, firebaseAdminApp } from './infrastructure/firebaseIdentity.js'
 import { diagnosticErrorCode } from './security/authDiagnostics.js'
 
-type Stage = 'configuration' | 'adc_file' | 'adc_initialize' | 'adc_access_token' | 'firebase_user_lookup' | 'admin_otp_configuration' | 'postgres_admin_mapping'
+type Stage = 'configuration' | 'adc_file' | 'adc_initialize' | 'adc_access_token' | 'firebase_user_lookup' | 'postgres_admin_mapping'
 let stage: Stage = 'configuration'
 
 function report(ok: boolean, code: string) {
@@ -49,11 +49,6 @@ async function check() {
   report(true, 'OK')
   if (!process.argv.includes('--check-admin-access')) return true
 
-  stage = 'admin_otp_configuration'
-  const otp = Boolean(process.env.ADMIN_OTP_EMAIL && process.env.ADMIN_OTP_SENDER &&
-    process.env.ADMIN_OTP_BREVO_API_KEY && process.env.ADMIN_OTP_HMAC_KEY)
-  report(otp, otp ? 'OTP_SETTINGS_PRESENT' : 'OTP_SETTINGS_MISSING')
-
   stage = 'postgres_admin_mapping'
   const connectionString = process.env.DATABASE_URL
   if (!connectionString) {
@@ -64,7 +59,7 @@ async function check() {
   try {
     const status = await adminMappingStatus(db, ownerUid, ownerUid)
     report(status === 'active', status === 'active' ? 'ADMINISTRATOR_ACTIVE' : status.toUpperCase())
-    return otp && status === 'active'
+    return status === 'active'
   } finally {
     await db.$disconnect()
   }

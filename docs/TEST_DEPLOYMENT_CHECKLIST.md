@@ -30,7 +30,7 @@ If pre-deploy commands are unavailable for the service, run the migration from a
 - [ ] Use the repository root, the Vite preset, install command `npm ci --include=dev`, build command `npm run build`, and output directory `dist`.
 - [ ] Set `VITE_SITE_URL` to the storefront origin. Configure `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, and `VITE_FIREBASE_APP_ID` from the same Firebase project as Render. Keep private backend credentials in Render.
 - [ ] Check that the `/api/(.*)` route in `vercel.json` points to the matching Render service. Keep `VITE_LOCAL_FIREBASE_ADMIN` and `VITE_POSTGRES_CHECKOUT` off.
-- [ ] Enable Google in Firebase Authentication and add the storefront hostname to Authorized domains. Verify the Super Admin is the intended verified Google user, provisioned in PostgreSQL, with the required authenticator factor enrolled.
+- [ ] Enable Google in Firebase Authentication and add the storefront hostname to Authorized domains. Verify the Super Admin is the intended verified Google user, provisioned in PostgreSQL.
 - [ ] Allow the storefront hostname in the Cloudflare Turnstile widget configured on Render.
 
 ## After deployment approval and release
@@ -38,6 +38,6 @@ If pre-deploy commands are unavailable for the service, run the migration from a
 - [ ] Check Render `/health/ready` for HTTP 200 and both PostgreSQL and Redis ready in the runtime logs.
 - [ ] From the Vercel origin, check `/api/v1/products`, `/api/v1/special-offers`, and anonymous `/api/v1/auth/me`.
 - [ ] Complete a real customer Google sign-in. Reload and confirm the session persists, then sign out and confirm it clears.
-- [ ] At `/adminofkanagadhara`, verify Turnstile, Google sign-in, the authenticator factor and the Super Admin role. Verify an ordinary customer is denied admin access.
+- [ ] At `/adminofkanagadhara`, verify Turnstile, Google sign-in and the Super Admin role. Verify an ordinary customer is denied admin access.
 - [ ] Treat hosted admin management, enquiries and payments as separate feature gates. The local browser checkout fixture does not establish that those hosted routes are available.
 - [ ] If the release fails, redeploy the previous known-good Render and Vercel revisions. Keep existing database records and migration history intact.
