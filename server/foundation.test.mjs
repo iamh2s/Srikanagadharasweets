@@ -452,3 +452,60 @@ test('sign-in failures log a safe stage and request ID without exposing credenti
   }
   assert.equal(consoleErrors.mock.calls.length, scenarios.length)
 })
+
+test('administrator session is issued only after CAPTCHA and a verified passkey', async t => {
+  const origin = 'https://store.example.invalid'
+  const owner = 'owner-google-fixture'
+  const ceremony = 'a'.repeat(64)
+  let challenge = false
+  let revoked = false
+  let storedSession
+  const { router } = identityRoutes({
+    allowSignIn: async () => true,
+    verify: async uid => ({ uid, provider: 'google.com', emailVerified: true, authTime: Math.floor(Date.now() / 1000), mfa: false }),
+    account: async () => ({ disabled: false, validAfter: 0 }),
+    activeAdmin: async uid => uid === owner,
+    activeCustomer: async () => true,
+    recordAdminLogin: async () => {},
+    registerCustomer: async () => true,
+    sessions: { issue: async (_key, session) => { storedSession = session }, read: async () => storedSession },
+  }, {
+    authOrigin: origin, secure: true, requireMfa: true,
+    captcha: { siteKey: 'fixture', verify: async value => value === 'approved' },
+    passkeys: {
+      begin: async () => { challenge = true; return { ceremony, registration: false, options: {} } },
+      finish: async (_uid, _token, key, response) => {
+        const valid = challenge && key === ceremony && response.id === 'fixture-passkey'
+        challenge = false
+        return valid ? { credentialId: response.id } : null
+      },
+      active: async (_uid, key) => !revoked && key === 'fixture-passkey',
+    },
+  })
+  const server = createApp(undefined, undefined, false, undefined, undefined, router).listen(0, '127.0.0.1')
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  await once(server, 'listening')
+  const auth = 'http://127.0.0.1:' + server.address().port + '/api/v1/auth'
+  const post = payload => fetch(auth + '/session', {
+    method: 'POST', headers: { Origin: origin, 'X-SKS-Auth': '1', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ idToken: owner, intent: 'admin', ...payload }),
+  })
+  const begin = { passkey: { begin: true } }
+  const finish = { passkey: { ceremony, response: { id: 'fixture-passkey' } } }
+  assert.equal((await post(finish)).status, 403)
+  assert.equal((await post(begin)).status, 403)
+  assert.equal((await post({ ...begin, idToken: 'different-google-fixture', captchaToken: 'approved' })).status, 403)
+  assert.equal((await post({ captchaToken: 'approved' })).status, 403)
+  const started = await post({ ...begin, captchaToken: 'approved' })
+  assert.equal(started.status, 200)
+  assert.equal(started.headers.has('set-cookie'), false)
+  assert.equal(storedSession, undefined)
+  const allowed = await post(finish)
+  assert.equal(allowed.status, 200)
+  assert.equal(storedSession.role, 'superAdmin')
+  const cookie = allowed.headers.get('set-cookie').split(';')[0]
+  assert.equal((await fetch(auth + '/admin', { headers: { Cookie: cookie } })).status, 200)
+  assert.equal((await post(finish)).status, 403)
+  revoked = true
+  assert.equal((await fetch(auth + '/admin', { headers: { Cookie: cookie } })).status, 403)
+})

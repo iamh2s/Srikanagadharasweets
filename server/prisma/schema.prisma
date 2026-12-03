@@ -29,6 +29,8 @@ model Customer {
 }
 
 model Administrator {
+  passkeys AdminPasskey[]
+  passkeyEpoch Int @default(0)
   // The migration constrains this ID to 1, enforcing a single administrator.
   id          Int       @id @default(1)
   firebaseUid String   @unique @db.VarChar(128)
@@ -244,4 +246,15 @@ model SpecialOfferMedia {
   mime      String   @db.VarChar(32)
   bytes     Bytes    @db.ByteA
   createdAt DateTime @default(now()) @db.Timestamptz(3)
+}
+
+model AdminPasskey {
+  id           String @id
+  adminUid     String @db.VarChar(128)
+  admin        Administrator @relation(fields: [adminUid], references: [firebaseUid], onDelete: Restrict)
+  publicKey    Bytes
+  counter      BigInt
+  revokedAt    DateTime? @db.Timestamptz(3)
+  createdAt    DateTime @default(now()) @db.Timestamptz(3)
+  @@index([adminUid, revokedAt])
 }

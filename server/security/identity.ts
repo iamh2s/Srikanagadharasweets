@@ -1,10 +1,11 @@
+import type { adminPasskeys } from './adminPasskeys.js'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { Router, json, type ErrorRequestHandler, type Request, type RequestHandler, type Response } from 'express'
 import { ipKeyGenerator } from 'express-rate-limit'
 import { z } from 'zod'
 import { logAuthSessionFailure, type AuthSessionStage, type AdminMappingDenial, type AdminSignInDenial } from './authDiagnostics.js'
 
-export type Session = { uid: string; role: 'customer' | 'superAdmin'; authTime: number; expiresAt: number; idleExpiresAt?: number; mfa: boolean; photoUrl?: string }
+export type Session = { uid: string; role: 'customer' | 'superAdmin'; authTime: number; expiresAt: number; idleExpiresAt?: number; mfa: boolean; credentialId?: string; photoUrl?: string }
 export const sessionIdleMs = (role: Session['role']) => (role === 'superAdmin' ? 15 : 30) * 60_000
 type Identity = { uid: string; provider: string; phone?: string; email?: string; emailVerified: boolean; authTime: number; mfa: boolean; picture?: string }
 export const checkoutDetails = z.strictObject({
@@ -19,6 +20,7 @@ type Headers = {
   authOrigin: string
   secure: boolean
   requireMfa: boolean
+  passkeys?: ReturnType<typeof adminPasskeys>
   captcha?: { siteKey: string; verify: (token: string) => Promise<boolean> }
 }
 export type IdentityServices = {
@@ -44,6 +46,10 @@ const signIn = z.strictObject({
   idToken: z.string().min(16).max(8192),
   intent: z.enum(['customer', 'admin', 'auto']),
   captchaToken: z.string().min(1).max(2048).optional(),
+  passkey: z.union([
+    z.strictObject({ begin: z.literal(true), grant: z.string().regex(/^[a-f0-9]{64}$/).optional() }),
+    z.strictObject({ ceremony: z.string().regex(/^[a-f0-9]{64}$/), response: z.record(z.string(), z.unknown()) }),
+  ]).optional(),
 })
 const digest = (text: string) => createHash('sha256').update(text).digest('hex')
 const customerLifetime = 12 * 60 * 60_000
@@ -105,7 +111,8 @@ export function identityRoutes(
     const identity = await services.account(session.uid)
     if (!identity || identity.disabled || session.authTime < identity.validAfter) return null
     const active = session.role === 'superAdmin'
-      ? (!config.requireMfa || session.mfa) && await services.activeAdmin(session.uid)
+      ? (config.passkeys ? Boolean(session.credentialId && await config.passkeys.active(session.uid, session.credentialId))
+        : (!config.requireMfa || session.mfa)) && await services.activeAdmin(session.uid)
       : await services.activeCustomer(session.uid)
     return active ? { ...session, photoUrl: googlePhoto(identity.photoUrl) ?? session.photoUrl } : null
   }
@@ -114,7 +121,7 @@ export function identityRoutes(
     if (req.method === 'POST' && !sameOrigin(req)) return fail(res, 403, 'ORIGIN_DENIED', 'Request unavailable.')
     next()
   })
-  router.get('/captcha', (_req, res) => res.json({ data: { siteKey: config.captcha?.siteKey ?? null } }))
+  router.get('/captcha', (_req, res) => res.json({ data: { siteKey: config.captcha?.siteKey ?? null, ...(config.passkeys && { passkeys: true }) } }))
   function markSessionStage(res: Response, stage: AuthSessionStage) {
     res.locals.authSessionStage = stage
   }
@@ -137,7 +144,9 @@ export function identityRoutes(
     const authorizedAdmin = intent !== 'customer' && identity?.provider === 'google.com' &&
       identity.emailVerified && await services.activeAdmin(identity.uid, reason => { mappingDenial = reason })
     const admin = intent === 'admin' || authorizedAdmin
-    if (admin && config.captcha) {
+    const passkey = input.data.passkey
+    const finishing = config.passkeys && passkey && 'ceremony' in passkey
+    if (admin && config.captcha && !finishing) {
       markSessionStage(res, 'captcha_verify')
       let verified = false
       try {
@@ -152,11 +161,12 @@ export function identityRoutes(
       if (input.data.intent === 'admin') audit('admin_sign_in_denied', res.locals.requestId, 'identity_rejected')
       return fail(res, 401, 'IDENTITY_REJECTED', 'Sign in using a supported, verified Firebase account.')
     }
+    let credentialId: string | undefined
     if (admin) {
       let reason: AdminSignInDenial | undefined
       if (!authorizedAdmin) {
         reason = identity.provider === 'google.com' && identity.emailVerified ? mappingDenial : 'google_identity_required'
-      } else if (config.requireMfa && !identity.mfa) {
+      } else if (!config.passkeys && config.requireMfa && !identity.mfa) {
         reason = 'mfa_required'
       } else if (Date.now() - identity.authTime * 1000 > 5 * 60_000) {
         reason = 'recent_sign_in_required'
@@ -165,6 +175,18 @@ export function identityRoutes(
         audit('admin_sign_in_denied', res.locals.requestId, reason)
         return fail(res, 403, 'ADMIN_ACCESS_DENIED', 'Administrator access is unavailable.')
       }
+    }
+    if (admin && config.passkeys) {
+      if (!passkey) return fail(res, 403, 'PASSKEY_REQUIRED', 'Verify your administrator passkey.')
+      if ('begin' in passkey) {
+        const challenge = await config.passkeys.begin(identity.uid, input.data.idToken, passkey.grant)
+        if (!challenge) return fail(res, 403, 'PASSKEY_UNAVAILABLE', 'No eligible passkey or enrollment approval.')
+        return res.json({ data: challenge })
+      }
+      const verified = await config.passkeys.finish(identity.uid, input.data.idToken, passkey.ceremony, passkey.response)
+      if (!verified) return fail(res, 403, 'PASSKEY_REJECTED', 'Passkey verification failed. Start again.')
+      if ('enrolled' in verified) return res.json({ data: verified })
+      credentialId = verified.credentialId
     }
     markSessionStage(res, 'postgres_customer_sync')
     if (!admin && !await services.registerCustomer(identity.uid, identity.emailVerified ? identity.email : undefined, identity.provider === 'phone' ? identity.phone : undefined)) {
@@ -178,7 +200,7 @@ export function identityRoutes(
     const token = randomBytes(32).toString('hex')
     const expiresAt = Date.now() + (admin ? adminLifetime : customerLifetime)
     const session: Session = { uid: identity.uid, role: admin ? 'superAdmin' : 'customer', expiresAt,
-      authTime: identity.authTime, mfa: identity.mfa, photoUrl: identity.provider === 'google.com' ? googlePhoto(identity.picture) : undefined }
+      authTime: identity.authTime, mfa: identity.mfa, credentialId, photoUrl: identity.provider === 'google.com' ? googlePhoto(identity.picture) : undefined }
     if (admin) {
       markSessionStage(res, 'postgres_admin_login')
       await services.recordAdminLogin(identity.uid)

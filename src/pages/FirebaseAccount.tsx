@@ -56,7 +56,7 @@ export default function FirebaseAccount({ admin = false, renderAdmin }: {
   const sessionCheck = useRef<AbortController>()
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
-  const [captcha, setCaptcha] = useState<{ siteKey: string | null } | null>(null)
+  const [captcha, setCaptcha] = useState<{ siteKey: string | null; passkeys?: boolean } | null>(null)
   const [captchaUnavailable, setCaptchaUnavailable] = useState(false)
   const [captchaAttempt, setCaptchaAttempt] = useState(0)
   const [captchaReady, setCaptchaReady] = useState(false)
@@ -106,20 +106,37 @@ export default function FirebaseAccount({ admin = false, renderAdmin }: {
   useEffect(() => {
     if (!admin) return
     const pending = new AbortController()
-    request<{ siteKey: string | null }>('/captcha', { signal: pending.signal }).then(value => {
+    request<{ siteKey: string | null; passkeys?: boolean }>('/captcha', { signal: pending.signal }).then(value => {
       if (!pending.signal.aborted) setCaptcha(value)
     }).catch(() => { if (!pending.signal.aborted) setCaptchaUnavailable(true) })
     return () => pending.abort()
   }, [admin])
+
+  const [enrollmentCode, setEnrollmentCode] = useState('')
 
   async function establish(user: User) {
     const idToken = await user.getIdToken()
     const token = admin ? captchaToken.current : ''
     if (admin && captcha?.siteKey && !token) throw new Error('Please complete the security check and try again.')
     try {
-      setSession(await request<AccountSession>('/session', mutation({
-        idToken, intent: admin ? 'admin' : 'customer', captchaToken: token || undefined,
-      })))
+      const payload = { idToken, intent: admin ? 'admin' : 'customer', captchaToken: token || undefined }
+      if (admin && captcha?.passkeys) {
+        const { startAuthentication, startRegistration } = await import('@simplewebauthn/browser')
+        type Options = Parameters<typeof startAuthentication>[0]['optionsJSON'] | Parameters<typeof startRegistration>[0]['optionsJSON']
+        const step = await request<{ ceremony: string; registration: boolean; options: Options }>('/session',
+          mutation({ ...payload, passkey: { begin: true, grant: enrollmentCode.trim() || undefined } }))
+        setEnrollmentCode('')
+        if (step.registration) {
+          const response = await startRegistration({ optionsJSON: step.options as Parameters<typeof startRegistration>[0]['optionsJSON'] })
+          await request<{ enrolled: true }>('/session', mutation({ idToken, intent: 'admin', passkey: { ceremony: step.ceremony, response } }))
+          setNotice('Passkey enrolled. Complete a new security check and sign in with your passkey.')
+          return
+        }
+        const response = await startAuthentication({ optionsJSON: step.options as Parameters<typeof startAuthentication>[0]['optionsJSON'] })
+        setSession(await request<AccountSession>('/session', mutation({ idToken, intent: 'admin', passkey: { ceremony: step.ceremony, response } })))
+      } else {
+        setSession(await request<AccountSession>('/session', mutation(payload)))
+      }
     } finally {
       if (admin && captcha?.siteKey) {
         updateCaptcha('')
@@ -221,6 +238,11 @@ export default function FirebaseAccount({ admin = false, renderAdmin }: {
       {customerCheckout && !checking && session?.role === 'superAdmin' && <p>Sign in as a customer to check out. This will replace your admin session in this browser.</p>}
       {customerOrders && !checking && session?.role === 'superAdmin' && <p>Sign in as a customer to view orders. This will replace your admin session in this browser.</p>}
       {admin && !checking && !signedIn && captcha?.siteKey && <LoginCaptcha key={captchaAttempt} siteKey={captcha.siteKey} onToken={updateCaptcha} />}
+      {admin && !checking && !signedIn && captcha?.passkeys && <details>
+        <summary>Enroll a passkey</summary>
+        <label>One-time enrollment approval<input type="password" autoComplete="off" value={enrollmentCode}
+          onChange={event => setEnrollmentCode(event.target.value)} maxLength={64} /></label>
+      </details>}
       {admin && !checking && !signedIn && captchaUnavailable && <p role="alert">The sign-in security check is unavailable. Reload the page to try again.</p>}
       {checking ? <p role="status">Checking your session…</p> : signedIn ? <div className="cc-stack">
         <AdminAvatar photoUrl={session?.photoUrl} size={40}><UserRound size={32} aria-hidden="true" /></AdminAvatar>

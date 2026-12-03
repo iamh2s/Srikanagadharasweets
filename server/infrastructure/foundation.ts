@@ -31,7 +31,7 @@ export function createFoundation(databaseUrl: string, redisUrl: string) {
   let lastHealth: string | undefined
   async function readiness() {
     const [postgres, cache] = await Promise.allSettled([
-      prisma.administrator.findFirst({ select: { id: true } }),
+      prisma.administrator.findFirst({ select: { id: true, passkeyEpoch: true } }),
       redis.isReady
         ? redis.withCommandOptions({ abortSignal: AbortSignal.timeout(1500) }).ping()
         : Promise.reject(new Error('Redis unavailable')),

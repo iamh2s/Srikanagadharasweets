@@ -1,0 +1,1 @@
+ALTER TABLE "Administrator" ADD COLUMN "passkeyEpoch" INTEGER NOT NULL DEFAULT 0;
