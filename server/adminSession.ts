@@ -8,6 +8,7 @@ import { z } from 'zod'
 import type { testPaymentStore } from './razorpayTest.js'
 import { reportingDays } from './adminReporting.js'
 import { parseSpecialOffer } from './specialOffers.js'
+import { sendMedia } from './mediaResponse.js'
 import { uploadAdminMedia } from './cloudinary.js'
 
 const lifetime = 4 * 60 * 60 * 1000
@@ -207,6 +208,13 @@ export function adminManagement(
       res.json({ data: updated })
     })
   }
+  router.get('/offer-media/:id', requireSession, async (req, res) => {
+    res.set('Cache-Control', 'private, no-store')
+    const id = req.params.id
+    const media = typeof id === 'string' && await catalog.specialOffers().media(id, true)
+    if (!media) return fail(res, 404, 'NOT_FOUND', 'Offer media unavailable.')
+    return sendMedia(req, res, media, 'private, no-store')
+  })
   router.get('/offers', requireSession, async (_req, res) => {
     res.json({ data: await catalog.specialOffers().list(true) })
   })
@@ -215,7 +223,7 @@ export function adminManagement(
     if (!fields) return fail(res, 400, 'INVALID_INPUT', 'Check the offer details and upload a valid image or video.')
     if (fields.published && !fields.imageData) return fail(res, 400, 'IMAGE_REQUIRED', 'Upload a cover image before publishing this offer.')
     if (sessionStillValid && !sessionStillValid(req)) return fail(res, 401, 'SIGN_IN_REQUIRED', 'Please sign in.')
-    if (!await storeUploads(res, fields.imageData, fields.videoData)) return
+    if (fields.published && !await storeUploads(res, fields.imageData, fields.videoData)) return
     const offer = await catalog.specialOffers().create(fields, actor)
     if (!offer) return fail(res, 400, 'INVALID_INPUT', 'This offer cannot be published without a cover image.')
     res.status(201).json({ data: offer })
@@ -231,7 +239,17 @@ export function adminManagement(
     const hasImage = fields.imageData === undefined ? Boolean(previous.imageUrl) : fields.imageData !== null
     if (fields.published && !hasImage) return fail(res, 400, 'IMAGE_REQUIRED', 'Upload a cover image before publishing this offer.')
     if (sessionStillValid && !sessionStillValid(req)) return fail(res, 401, 'SIGN_IN_REQUIRED', 'Please sign in.')
-    if (!await storeUploads(res, fields.imageData, fields.videoData)) return
+    if (fields.published) {
+      const retained = async (path: string | null) => {
+        const id = path?.match(/^\/api\/v1\/admin\/offer-media\/([a-f0-9]{64})$/)?.[1]
+        if (!id || catalog.cloudMedia(id)) return
+        const media = await store.media(id, true)
+        return media && { mime: media.mime, bytes: Buffer.from(media.bytes) }
+      }
+      const image = fields.imageData === undefined ? await retained(previous.imageUrl) : fields.imageData
+      const video = fields.videoData === undefined ? await retained(previous.videoUrl) : fields.videoData
+      if (!await storeUploads(res, image, video)) return
+    }
     const offer = await store.update(id, fields, actor)
     if (!offer) return fail(res, 404, 'NOT_FOUND', 'Offer unavailable.')
     res.json({ data: offer })

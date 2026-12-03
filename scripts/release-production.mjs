@@ -1,5 +1,8 @@
 ﻿import { execFile, execFileSync } from 'node:child_process'
-import { promisify } from 'node:util'
+import { mkdtemp, readFile, rmdir, unlink, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { parseEnv, promisify } from 'node:util'
 import { setTimeout as sleep } from 'node:timers/promises'
 
 const execute = promisify(execFile)
@@ -122,6 +125,7 @@ async function main() {
     console.log('Render live commit and foundation readiness verified (PostgreSQL and Redis): ' + expectedSha)
   }
   const cliEnv = { ...env, VERCEL_TELEMETRY_DISABLED: '1', CI: '1' }
+  delete cliEnv.RELEASE_GITHUB_TOKEN
   delete cliEnv.RENDER_API_KEY
   delete cliEnv.RENDER_SERVICE_ID
   delete cliEnv.VERCEL_TOKEN
@@ -133,7 +137,7 @@ async function main() {
       return result.stdout.trim()
     } catch { throw new ReleaseError('Vercel CLI ' + command + ' failed. Review the project deployment event in Vercel.') }
   }
-  const mainHead = () => read('https://api.github.com/repos/' + repository + '/git/ref/heads/main', { label: 'GitHub main lookup' })
+  const mainHead = () => read('https://api.github.com/repos/' + repository + '/git/ref/heads/main', { label: 'GitHub main lookup', token: env.RELEASE_GITHUB_TOKEN })
   if ((await mainHead()).object?.sha !== sha) {
     console.log('A newer push is on main. Skipping this older release.')
     return
@@ -159,11 +163,30 @@ async function main() {
 
   if (priorVercel.meta?.releaseSha !== sha && !existing) {
     await cli('pull', '--yes', '--environment=production')
+    const settings = parseEnv(await readFile('.vercel/.env.production.local', 'utf8'))
+    const publicFirebaseKey = settings.VITE_FIREBASE_API_KEY
+    requireCondition(/^AIza[0-9A-Za-z_-]{35}$/.test(publicFirebaseKey ?? '') &&
+      ['VITE_FIREBASE_AUTH_DOMAIN', 'VITE_FIREBASE_PROJECT_ID', 'VITE_FIREBASE_APP_ID'].every(name => settings[name]),
+      'Vercel production Firebase web configuration is incomplete')
     await cli('build', '--prod')
+    const scanDir = await mkdtemp(join(tmpdir(), 'sks-production-scan-'))
+    const scanConfig = join(scanDir, 'gitleaks.toml')
     try {
+      const policy = [
+        '[extend]', 'useDefault = true', '[[rules]]', 'id = "gcp-api-key"',
+        '[[rules.allowlists]]', 'condition = "AND"', 'regexTarget = "secret"',
+        'paths = ["(^|/)static/.*[.]js$"]', 'regexes = ["^' + publicFirebaseKey + '$"]',
+      ].join('\n')
+      await writeFile(scanConfig, policy, { mode: 0o600 })
       await execute('docker', ['run', '--rm', '-v', process.cwd() + '/.vercel/output:/build:ro',
-        'ghcr.io/gitleaks/gitleaks:v8.24.3', 'dir', '--redact=100', '/build'], { env: cliEnv, timeout: 120_000 })
-    } catch { throw new ReleaseError('Vercel production output did not pass secret scanning') }
+        '-v', scanConfig + ':/scan-config.toml:ro', 'ghcr.io/gitleaks/gitleaks:v8.24.3',
+        'dir', '--config=/scan-config.toml', '--redact=100', '/build'], { env: cliEnv, timeout: 120_000 })
+    } catch {
+      throw new ReleaseError('Vercel production output did not pass secret scanning')
+    } finally {
+      await unlink(scanConfig).catch(() => {})
+      await rmdir(scanDir).catch(() => {})
+    }
     console.log('Vercel production build prepared from the tested checkout')
   }
 

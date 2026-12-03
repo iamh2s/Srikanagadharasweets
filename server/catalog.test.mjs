@@ -63,6 +63,33 @@ test('returns bounded validation errors or missing resources with a request ID',
   }
 })
 
+test('production request logs include duration and route templates and omit user-controlled values', async t => {
+  const mode = process.env.NODE_ENV
+  process.env.NODE_ENV = 'production'
+  t.after(() => { if (mode === undefined) delete process.env.NODE_ENV; else process.env.NODE_ENV = mode })
+  const logger = t.mock.method(console, 'warn', () => {})
+  const marker = 'private-fixture-slug'
+  const result = await fetch(api + '/products/' + marker + '?q=' + marker)
+  await result.text()
+  const record = JSON.parse(logger.mock.calls.find(call => call.arguments[0].includes(result.headers.get('x-request-id'))).arguments[0])
+  assert.equal(record.route, '/api/v1/products/:slug')
+  assert.equal(record.status, 400)
+  assert.equal(record.level, 'WARN')
+  assert.ok(record.durationMs >= 0)
+  assert.ok(!JSON.stringify(record).includes(marker))
+})
+
+test('location errors return their response request ID and successful location lists still work', async () => {
+  for (const [url, status] of [['countries?bad=1', 400], ['unavailable', 404]]) {
+    const response = await fetch(api + '/locations/' + url)
+    assert.equal(response.status, status)
+    assert.equal((await response.json()).requestId, response.headers.get('x-request-id'))
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+  }
+  const countries = await fetch(api + '/locations/countries')
+  assert.ok((await countries.json()).data.some(item => item.code === 'IN'))
+})
+
 test('limits rapid requests with consistent errors', async () => {
   const limited = createApp(1).listen(0, '127.0.0.1')
   try {

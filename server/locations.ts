@@ -37,7 +37,9 @@ export function locationRoutes() {
   const router = Router()
   router.get('/:level', async (req, res) => {
     const parsed = query.safeParse(req.query)
-    if (!parsed.success) return res.status(400).json({ error: { code: 'INVALID_QUERY', message: 'Invalid location filter.' } })
+    if (!parsed.success) return res.set('Cache-Control', 'no-store').status(400).json({
+      error: { code: 'INVALID_QUERY', message: 'Invalid location filter.' }, requestId: res.locals.requestId,
+    })
     const { country, state, city, prefix } = parsed.data
     res.set('Cache-Control', 'public, max-age=3600')
     if (req.params.level === 'countries') {
@@ -57,7 +59,9 @@ export function locationRoutes() {
         : row.locality_name?.toLowerCase().includes(term ?? ''))
       return res.json({ data: [...new Set(codes.map(row => row.code))].sort().slice(0, 100) })
     }
-    return res.status(404).json({ error: { code: 'NOT_FOUND', message: 'Location list unavailable.' } })
+    return res.set('Cache-Control', 'no-store').status(404).json({
+      error: { code: 'NOT_FOUND', message: 'Location list unavailable.' }, requestId: res.locals.requestId,
+    })
   })
   return router
 }

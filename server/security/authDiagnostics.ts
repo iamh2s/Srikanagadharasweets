@@ -1,3 +1,5 @@
+import { isRedisTimeout } from '../infrastructure/dependencyUnavailable.js'
+
 export type AdminMappingDenial = 'admin_uid_mismatch' | 'administrator_missing' | 'administrator_conflict'
   | 'administrator_inactive' | 'administrator_revoked' | 'administrator_role_mismatch'
 
@@ -23,6 +25,7 @@ const safeErrorNames = new Set([
 ])
 
 export function diagnosticErrorCode(error: unknown): string {
+  if (isRedisTimeout(error)) return 'REDIS_TIMEOUT'
   if (error instanceof Error) {
     if ('code' in error && typeof error.code === 'string' && safeCodes.has(error.code)) return error.code
     if (safeErrorNames.has(error.constructor.name)) return error.constructor.name

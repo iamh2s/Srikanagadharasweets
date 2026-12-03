@@ -6,6 +6,8 @@ import express, {
 } from 'express'
 
 import helmet from 'helmet'
+import { sendMedia } from './mediaResponse.js'
+import { logRequest } from './security/requestLog.js'
 import { diagnosticErrorCode, logAuthSessionFailure } from './security/authDiagnostics.js'
 import { isDependencyUnavailable } from './infrastructure/dependencyUnavailable.js'
 import { rateLimit, type Store } from 'express-rate-limit'
@@ -141,8 +143,9 @@ export function createApp(
   // REQUEST IDENTIFICATION
   // ====================================================
 
-  app.use((_req, res, next) => {
+  app.use((req, res, next) => {
     res.locals.requestId = randomUUID()
+    if (process.env.NODE_ENV === 'production') logRequest(req, res)
 
     res.set(
       'X-Request-Id',
@@ -580,39 +583,22 @@ export function createApp(
     if (!validQuery(req, []) || !/^[1-9]\d*$/.test(req.params.id)) {
       return respondError(res, 400, 'INVALID_QUERY', 'Use a valid offer reference.')
     }
-    const offer = (await catalog.specialOffers().list()).find(item => item.id === Number(req.params.id))
-    if (!offer) return respondError(res, 404, 'NOT_FOUND', 'Offer unavailable.')
+    const id = Number(req.params.id)
+    const offer = Number.isSafeInteger(id) && id <= 2_147_483_647 ? await catalog.specialOffers().get(id) : undefined
+    if (!offer?.published) return respondError(res, 404, 'NOT_FOUND', 'Offer unavailable.')
     res.set('Cache-Control', 'no-store').json({ data: offer })
   })
 
-  app.get(['/api/v1/special-offer-media/:id', '/api/v1/catalog-images/:id', '/api/v1/catalog-videos/:id'], (req, res, next) => {
-    const url = typeof req.params.id === 'string' && imageIdPattern.test(req.params.id) && catalog.cloudMedia(req.params.id)
-    if (url) return res.redirect(302, url)
-    next()
-  })
-
   app.get('/api/v1/special-offer-media/:id', async (req, res) => {
-    const media = await catalog.specialOffers().media(req.params.id)
-    if (!media) return respondError(res, 404, 'NOT_FOUND', 'Offer media unavailable.')
-    const bytes = Buffer.from(media.bytes)
-    const range = req.get('Range')
-    res.set({
-      'Accept-Ranges': 'bytes',
-      'Cache-Control': 'public, max-age=31536000, immutable',
-      'Content-Type': media.mime,
-      'X-Content-Type-Options': 'nosniff',
-    })
-    if (!range) return res.set('Content-Length', String(bytes.length)).send(bytes)
-    const match = /^bytes=(\d*)-(\d*)$/.exec(range)
-    const start = match?.[1] ? Number(match[1]) : match?.[2] ? Math.max(0, bytes.length - Number(match[2])) : 0
-    const end = match?.[1] && match?.[2] ? Math.min(Number(match[2]), bytes.length - 1) : bytes.length - 1
-    if (!match || (!match[1] && !match[2]) || start > end || start >= bytes.length) {
-      return res.set('Content-Range', `bytes */${bytes.length}`).sendStatus(416)
+    const store = catalog.specialOffers()
+    const url = imageIdPattern.test(req.params.id) && catalog.cloudMedia(req.params.id)
+    if (url) {
+      if (!await store.hasPublishedMedia(req.params.id)) return respondError(res, 404, 'NOT_FOUND', 'Offer media unavailable.')
+      return res.set('Cache-Control', 'no-store').redirect(302, url)
     }
-    return res.status(206).set({
-      'Content-Length': String(end - start + 1),
-      'Content-Range': `bytes ${start}-${end}/${bytes.length}`,
-    }).send(bytes.subarray(start, end + 1))
+    const media = await store.media(req.params.id)
+    if (!media) return respondError(res, 404, 'NOT_FOUND', 'Offer media unavailable.')
+    return sendMedia(req, res, media, 'public, no-cache')
   })
 
   // ====================================================
@@ -620,6 +606,8 @@ export function createApp(
   // ====================================================
 
   app.get('/api/v1/catalog-images/:id', (req, res) => {
+    const url = imageIdPattern.test(req.params.id) && catalog.cloudMedia(req.params.id)
+    if (url && catalog.hasProductMedia(req.params.id, 'image')) return res.redirect(302, url)
     const image = imageIdPattern.test(req.params.id)
       ? catalog.image(req.params.id)
       : undefined
@@ -644,30 +632,14 @@ export function createApp(
   })
 
   app.get('/api/v1/catalog-videos/:id', (req, res) => {
+    const url = imageIdPattern.test(req.params.id) && catalog.cloudMedia(req.params.id)
+    if (url && catalog.hasProductMedia(req.params.id, 'video')) return res.redirect(302, url)
     const video = imageIdPattern.test(req.params.id)
       ? catalog.video(req.params.id)
       : undefined
     if (!video) return respondError(res, 404, 'NOT_FOUND', 'Product video unavailable.')
 
-    const bytes = Buffer.from(video.bytes)
-    const range = req.get('Range')
-    res.set({
-      'Accept-Ranges': 'bytes',
-      'Cache-Control': 'public, max-age=31536000, immutable',
-      'Content-Type': video.mime,
-      'X-Content-Type-Options': 'nosniff',
-    })
-    if (!range) return res.set('Content-Length', String(bytes.length)).send(bytes)
-    const match = /^bytes=(\d*)-(\d*)$/.exec(range)
-    const start = match?.[1] ? Number(match[1]) : match?.[2] ? Math.max(0, bytes.length - Number(match[2])) : 0
-    const end = match?.[1] && match?.[2] ? Math.min(Number(match[2]), bytes.length - 1) : bytes.length - 1
-    if (!match || (!match[1] && !match[2]) || start > end || start >= bytes.length) {
-      return res.set('Content-Range', `bytes */${bytes.length}`).sendStatus(416)
-    }
-    return res.status(206).set({
-      'Content-Length': String(end - start + 1),
-      'Content-Range': `bytes ${start}-${end}/${bytes.length}`,
-    }).send(bytes.subarray(start, end + 1))
+    return sendMedia(req, res, video, 'public, max-age=31536000, immutable')
   })
 
   // ====================================================

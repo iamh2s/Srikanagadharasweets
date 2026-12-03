@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { test } from 'node:test'
 import { Router } from 'express'
+import { TimeoutError } from 'redis'
 import { adminManagement } from './dist/server/adminSession.js'
 import { createApp } from './dist/server/app.js'
 import { catalogDatabase } from './dist/server/catalogDatabase.js'
@@ -402,6 +403,7 @@ test('sign-in failures log a safe stage and request ID without exposing credenti
   const sensitive = 'fixture private credential should never be reported'
   let failingStage
   const failAt = (stage, code) => {
+    if (failingStage === stage && stage === 'redis_session_issue') throw new TimeoutError()
     if (failingStage === stage) throw Object.assign(new Error(sensitive), { code, cause: new Error(sensitive) })
   }
   const { router } = identityRoutes({
@@ -431,8 +433,8 @@ test('sign-in failures log a safe stage and request ID without exposing credenti
     ['sign_in_rate_limit', 500, 'UNKNOWN', 'INTERNAL_ERROR'],
     ['firebase_verify_token', 500, 'app/invalid-credential', 'INTERNAL_ERROR'],
     ['postgres_customer_sync', 503, 'P2021', 'DEPENDENCY_UNAVAILABLE'],
-    ['redis_session_remove', 500, 'ECONNRESET', 'INTERNAL_ERROR'],
-    ['redis_session_issue', 500, 'ETIMEDOUT', 'INTERNAL_ERROR'],
+    ['redis_session_remove', 503, 'ECONNRESET', 'DEPENDENCY_UNAVAILABLE'],
+    ['redis_session_issue', 503, 'REDIS_TIMEOUT', 'DEPENDENCY_UNAVAILABLE'],
     ['captcha_verify', 503, 'ETIMEDOUT', 'CAPTCHA_UNAVAILABLE'],
   ]
   for (const [stage, status, logCode, responseCode] of scenarios) {

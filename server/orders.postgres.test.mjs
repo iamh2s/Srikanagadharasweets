@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
+import { createServer } from 'node:net'
+import { createFoundation } from './dist/server/infrastructure/foundation.js'
 import { createHmac, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { createClient } from 'redis'
@@ -41,7 +43,16 @@ test('PostgreSQL serializes stock holds and applies verified Razorpay captures o
   const gatewayPayments = new Map()
   const failingProvider = new Set()
   let attemptsCreated = 0
+  let refundRequests = 0
+  let pendingRefund
   const provider = async (url, init) => {
+    if (url.endsWith('/refund')) {
+      refundRequests++
+      const { amount, receipt } = JSON.parse(init.body)
+      pendingRefund = { id: 'rfnd_fixture', payment_id: 'pay_fixture1', amount, receipt, currency: 'INR', status: 'pending' }
+      return Response.json(pendingRefund)
+    }
+    if (url.endsWith('/refunds/rfnd_fixture')) return Response.json({ ...pendingRefund, status: 'processed' })
     if (url.endsWith('/orders')) return Response.json({ ...JSON.parse(init.body), id: 'order_fixture' + ++attemptsCreated })
     if (url.endsWith('/payments')) {
       const orderId = url.split('/').at(-2)
@@ -52,7 +63,11 @@ test('PostgreSQL serializes stock holds and applies verified Razorpay captures o
   }
   const orders = customerOrderRoutes(db, fixtureCustomer, () => now)
   const payments = commercePaymentRoutes(db, fixtureCustomer, { keyId: 'rzp_test_fixture', keySecret: secret, webhookSecret }, provider, () => now,
-    (req, res, next) => req.get('X-Order-Test-Admin') === 'fixture-admin' ? next() : res.sendStatus(403))
+    (req, res, next) => {
+      if (req.get('X-Order-Test-Admin') !== 'fixture-admin') return res.sendStatus(403)
+      res.locals.adminUid = 'fixture-admin'
+      next()
+    })
   const catalog = catalogDatabase(':memory:')
   const server = createApp(undefined, catalog, false, undefined, async () => true, undefined, undefined, orders, payments)
     .listen(0, '127.0.0.1')
@@ -170,6 +185,22 @@ test('PostgreSQL serializes stock holds and applies verified Razorpay captures o
   const reviewUrl = api + '/admin/payment-review'
   assert.equal((await fetch(reviewUrl)).status, 403)
   const adminHeaders = { 'X-Order-Test-Admin': 'fixture-admin' }
+  const refundUrl = api + '/admin/refunds'
+  const requestRefund = (key, amountPaise) => fetch(refundUrl, { method: 'POST', headers: {
+    ...adminHeaders, 'Content-Type': 'application/json', 'Idempotency-Key': key,
+  }, body: JSON.stringify({ orderId: selected.id, amountPaise, reason: 'CUSTOMER_REQUEST' }) })
+  assert.equal((await fetch(refundUrl)).status, 403)
+  const refundKey = randomUUID()
+  const requests = await Promise.all([requestRefund(refundKey, 16000), requestRefund(refundKey, 16000)])
+  assert.deepEqual(requests.map(result => result.status).sort(), [200, 201])
+  const refund = (await requests[0].json()).data
+  assert.equal(refundRequests, 1)
+  assert.equal((await requestRefund(randomUUID(), 10000)).status, 409)
+  const checked = await fetch(refundUrl + '/' + refund.id + '/check', { method: 'POST', headers: adminHeaders })
+  assert.equal((await checked.json()).data.state, 'PROCESSED')
+  const balances = (await (await fetch(refundUrl, { headers: adminHeaders })).json()).data
+  assert.equal(balances.find(item => item.orderId === selected.id).remainingPaise, 7000)
+
   const review = (await (await fetch(reviewUrl, { headers: adminHeaders })).json()).data
   assert.ok(review.some(row => row.orderId === late.id && row.reviewReason === 'HOLD_EXPIRED'))
   assert.ok(review.some(row => row.orderId === wrong.id && row.reviewReason === 'AMOUNT_OR_CURRENCY'))
@@ -240,6 +271,47 @@ test('identity adapter synchronizes customer records and stores sessions with ex
   assert.equal((await identity.sessions.read(next))?.role, 'customer')
   await identity.sessions.revokeAll(uid)
   assert.equal(await identity.sessions.read(next), null)
+})
+
+test('foundation readiness tracks PostgreSQL and Redis outages while liveness stays up', { skip: !process.env.SKS_RATE_LIMIT_TEST_REDIS_URL && 'requires disposable Redis' }, async t => {
+  const database = new URL(process.env.SKS_ORDER_TEST_DATABASE_URL)
+  const redis = new URL(process.env.SKS_RATE_LIMIT_TEST_REDIS_URL)
+  assert.equal(database.hostname, '127.0.0.1')
+  assert.match(database.pathname, /^\/sks_order_test_[a-z0-9]+$/)
+  assert.equal(redis.hostname, '127.0.0.1')
+  // A local server that closes new sockets simulates an unavailable database.
+  const unavailable = createServer(socket => socket.destroy()).listen(0, '127.0.0.1')
+  await once(unavailable, 'listening')
+  t.after(() => new Promise(resolve => unavailable.close(resolve)))
+  for (const healthyDatabase of [true, false]) {
+    const url = new URL(database)
+    if (!healthyDatabase) url.port = String(unavailable.address().port)
+    const stores = createFoundation(url.href, redis.href)
+    const catalog = catalogDatabase()
+    const app = createApp(100, catalog, false, undefined, stores.readiness).listen(0, '127.0.0.1')
+    try {
+      await once(app, 'listening')
+      if (!stores.redis.isReady) await once(stores.redis, 'ready', { signal: AbortSignal.timeout(10000) })
+      const probe = async path => {
+        const response = await fetch('http://127.0.0.1:' + app.address().port + '/health/' + path)
+        await response.arrayBuffer()
+        return response.status
+      }
+      assert.equal(await probe('live'), 200)
+      assert.equal(await probe('ready'), healthyDatabase ? 200 : 503)
+      if (healthyDatabase) {
+        stores.redis.destroy()
+        assert.equal(await probe('ready'), 503)
+        assert.equal(await probe('live'), 200)
+        await stores.redis.connect()
+        assert.equal(await probe('ready'), 200)
+      }
+    } finally {
+      await new Promise(resolve => app.close(resolve))
+      await stores.close()
+      catalog.close()
+    }
+  }
 })
 
 test('admin mapping distinguishes missing, conflicting, inactive and revoked slots', async t => {

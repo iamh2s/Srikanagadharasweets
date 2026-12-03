@@ -52,7 +52,8 @@ export type SpecialOfferStore = {
   create(fields: SpecialOfferInput, actor: string): SpecialOffer | undefined | Promise<SpecialOffer | undefined>
   update(id: number, fields: SpecialOfferInput, actor: string): SpecialOffer | undefined | Promise<SpecialOffer | undefined>
   archive(id: number, actor: string): boolean | Promise<boolean>
-  media(id: string): { mime: string; bytes: Uint8Array } | undefined | Promise<{ mime: string; bytes: Uint8Array } | undefined>
+  hasPublishedMedia(id: string): boolean | Promise<boolean>
+  media(id: string, includeDrafts?: boolean): { mime: string; bytes: Uint8Array } | undefined | Promise<{ mime: string; bytes: Uint8Array } | undefined>
 }
 
 const offerFields = new Set([
@@ -60,8 +61,8 @@ const offerFields = new Set([
   'discountPercent', 'published', 'imageData', 'videoData',
 ])
 const imageIdPattern = /^[a-f0-9]{64}$/
-const mediaUrl = (id: string | null) =>
-  id && imageIdPattern.test(id) ? `/api/v1/special-offer-media/${id}` : null
+const mediaUrl = (id: string | null, published: boolean) =>
+  id && imageIdPattern.test(id) ? `/api/v1/${published ? 'special-offer-media' : 'admin/offer-media'}/${id}` : null
 
 async function parseImage(value: unknown): Promise<OfferMedia | null | undefined> {
   if (value === null) return null
@@ -155,8 +156,9 @@ export function specialOfferStore(db: DatabaseSync) {
   const publicList = db.prepare(`SELECT ${columns} FROM special_offers WHERE archived = 0 AND published = 1 ORDER BY kind, id`)
   const byId = db.prepare(`SELECT ${columns} FROM special_offers WHERE id = ? AND archived = 0`)
   const insertMedia = db.prepare('INSERT OR IGNORE INTO special_offer_media (id, mime, bytes) VALUES (?, ?, ?)')
+  const publishedMedia = db.prepare('SELECT 1 FROM special_offers WHERE archived = 0 AND published = 1 AND (image_id = ? OR video_id = ?) LIMIT 1')
   const findMedia = db.prepare(`SELECT mime, bytes FROM special_offer_media WHERE id = ? AND EXISTS (
-    SELECT 1 FROM special_offers WHERE archived = 0 AND (image_id = ? OR video_id = ?)
+    SELECT 1 FROM special_offers WHERE archived = 0 AND (published = 1 OR ? = 1) AND (image_id = ? OR video_id = ?)
   )`)
   const seed = db.prepare(`INSERT INTO special_offers
     (seed_key, kind, title, description, details, base_price_paise, discount_percent, image_path, published)
@@ -216,8 +218,8 @@ export function specialOfferStore(db: DatabaseSync) {
       discountPercent,
       offerPricePaise,
       discountPaise: basePricePaise === null ? 0 : basePricePaise - offerPricePaise!,
-      imageUrl: mediaUrl(row.imageId) ?? row.imagePath,
-      videoUrl: mediaUrl(row.videoId),
+      imageUrl: mediaUrl(row.imageId, Boolean(row.published)) ?? row.imagePath,
+      videoUrl: mediaUrl(row.videoId, Boolean(row.published)),
       published: row.published === 1,
     }
   }
@@ -293,10 +295,12 @@ export function specialOfferStore(db: DatabaseSync) {
       .run(actor, id).changes === 1
   }
 
-  function media(id: string) {
+  function media(id: string, includeDrafts = false) {
     if (!imageIdPattern.test(id)) return
-    return findMedia.get(id, id, id) as { mime: string; bytes: Uint8Array } | undefined
+    return findMedia.get(id, Number(includeDrafts), id, id) as { mime: string; bytes: Uint8Array } | undefined
   }
 
-  return { list, get, create, update, archive, media }
+  return { list, get, create, update, archive, media,
+    hasPublishedMedia: (id: string) => imageIdPattern.test(id) && Boolean(publishedMedia.get(id, id)),
+  }
 }

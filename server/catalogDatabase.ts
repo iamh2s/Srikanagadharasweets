@@ -194,6 +194,8 @@ export function catalogDatabase(path = ':memory:', offerStore?: SpecialOfferStor
 
   const publicColumns = 'id, slug, name, category, description, image, prices, best_seller, in_stock, video_id'
   const all = db.prepare(`SELECT ${publicColumns} FROM catalog_products WHERE archived = 0 ORDER BY id`)
+  const hasImage = db.prepare('SELECT 1 FROM catalog_images WHERE id = ?')
+  const hasVideo = db.prepare('SELECT 1 FROM catalog_products WHERE archived = 0 AND video_id = ? LIMIT 1')
   const getImage = db.prepare('SELECT mime, bytes FROM catalog_images WHERE id = ?')
   const getVideo = db.prepare('SELECT mime, bytes FROM catalog_videos WHERE id = ? AND EXISTS (SELECT 1 FROM catalog_products WHERE archived = 0 AND video_id = ?)')
   const storeImage = db.prepare('INSERT OR IGNORE INTO catalog_images VALUES (?, ?, ?)')
@@ -246,6 +248,7 @@ export function catalogDatabase(path = ':memory:', offerStore?: SpecialOfferStor
   return {
     guestCarts: () => guestCartStore(db),
     setCloudMedia: (id: string, url: string) => setCloudMedia.run(id, url),
+    hasProductMedia: (id: string, kind: 'image' | 'video') => Boolean((kind === 'image' ? hasImage : hasVideo).get(id)),
     cloudMedia: (id: string) => getCloudMedia.get(id)?.url as string | undefined,
     testPayments: () => testPaymentStore(db),
     inquiries: () => inquiryStore(db),

@@ -108,6 +108,19 @@ test('publishes and edits combo offers with calculated discounts and uploaded me
   assert.equal(videoResponse.headers.get('content-range'), `bytes 4-11/${video.length}`)
   assert.equal((await videoResponse.arrayBuffer()).byteLength, 8)
 
+  const unpublished = await fetch(adminPath + '/' + draft.id, {
+    method: 'PATCH', headers: authHeaders, body: JSON.stringify(draftFields),
+  })
+  const privateOffer = (await unpublished.json()).data
+  assert.match(privateOffer.imageUrl, /^\/api\/v1\/admin\/offer-media\//)
+  catalog.setCloudMedia(published.imageUrl.split('/').at(-1), 'https://example.invalid/former-cover')
+  assert.equal((await fetch(origin + published.imageUrl, { redirect: 'manual' })).status, 404)
+  assert.equal((await fetch(origin + privateOffer.imageUrl)).status, 401)
+  const preview = await fetch(origin + privateOffer.imageUrl, { headers: authHeaders })
+  assert.equal(preview.status, 200)
+  assert.match(preview.headers.get('cache-control'), /no-store/)
+  assert.equal((await fetch(origin + privateOffer.videoUrl, { headers: { ...authHeaders, Range: 'bytes=4-11' } })).status, 206)
+
   const invalidDiscount = await fetch(adminPath + '/' + draft.id, {
     method: 'PATCH',
     headers: authHeaders,

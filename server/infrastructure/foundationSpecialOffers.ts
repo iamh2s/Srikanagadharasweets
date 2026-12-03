@@ -4,8 +4,8 @@ import { defaultOfferImages, signatureSweetsOffer, starterComboOffers } from '..
 import type { SpecialOffer, SpecialOfferInput, SpecialOfferStore } from '../specialOffers.js'
 
 const imageIdPattern = /^[a-f0-9]{64}$/
-const mediaUrl = (id: string | null) =>
-  id && imageIdPattern.test(id) ? `/api/v1/special-offer-media/${id}` : null
+const mediaUrl = (id: string | null, published: boolean) =>
+  id && imageIdPattern.test(id) ? `/api/v1/${published ? 'special-offer-media' : 'admin/offer-media'}/${id}` : null
 const mediaId = (bytes?: Uint8Array | null) =>
   bytes ? createHash('sha256').update(bytes).digest('hex') : null
 
@@ -51,8 +51,8 @@ function mapOffer(row: OfferRow): SpecialOffer {
     discountPercent: row.discountPercent,
     offerPricePaise,
     discountPaise: row.basePricePaise === null ? 0 : row.basePricePaise - offerPricePaise!,
-    imageUrl: mediaUrl(row.imageId) ?? row.imagePath,
-    videoUrl: mediaUrl(row.videoId),
+    imageUrl: mediaUrl(row.imageId, Boolean(row.published)) ?? row.imagePath,
+    videoUrl: mediaUrl(row.videoId, Boolean(row.published)),
     published: row.published,
   }
 }
@@ -125,7 +125,17 @@ export function foundationSpecialOfferStore(prisma: PrismaClient): SpecialOfferS
     }
   }
 
+  async function mediaReferenced(id: string, includeDrafts: boolean) {
+    if (!imageIdPattern.test(id)) return false
+    await ensureSeeds()
+    return Boolean(await prisma.specialOffer.findFirst({
+      where: { archived: false, ...(includeDrafts ? {} : { published: true }), OR: [{ imageId: id }, { videoId: id }] },
+      select: { id: true },
+    }))
+  }
+
   return {
+    hasPublishedMedia: id => mediaReferenced(id, false),
     async list(includeDrafts = false) {
       await ensureSeeds()
       const rows = await prisma.specialOffer.findMany({
@@ -207,14 +217,8 @@ export function foundationSpecialOfferStore(prisma: PrismaClient): SpecialOfferS
       })
       return result.count === 1
     },
-    async media(id) {
-      if (!imageIdPattern.test(id)) return
-      await ensureSeeds()
-      const referenced = await prisma.specialOffer.findFirst({
-        where: { archived: false, OR: [{ imageId: id }, { videoId: id }] },
-        select: { id: true },
-      })
-      if (!referenced) return
+    async media(id, includeDrafts = false) {
+      if (!await mediaReferenced(id, includeDrafts)) return
       const item = await prisma.specialOfferMedia.findUnique({
         where: { id },
         select: { mime: true, bytes: true },
