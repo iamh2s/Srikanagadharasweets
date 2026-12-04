@@ -40,3 +40,40 @@ if (match) {
     externalConnectionAvailable: Boolean(connections?.externalConnectionString ?? connections?.externalConnectionUrl),
     earliestRecoveryTimeAvailable: Boolean(db?.earliestRecoveryTime) }))
 }
+
+const approved = '2e242b374bea081424a4d2b3a5f80902bf65c0b0'
+const baseline = '9d2b86b120b9f5cee7b399f664aab95c5a0dd359'
+if (process.env.INSPECT_SHA !== approved || !process.env.RELEASE_GITHUB_TOKEN || live?.commit?.id !== baseline ||
+    !database || !match || !env.get('REDIS_URL') || (env.get('CATALOG_SOURCE') ?? 'bundled') !== 'bundled' ||
+    env.get('LOCAL_FIREBASE_ADMIN') === '1' || env.get('ORDER_TEST_DATA') === '1' || env.get('PAYMENT_TEST_DATA') === '1' ||
+    !(service.autoDeployTrigger === 'off' || (service.autoDeployTrigger === undefined && service.autoDeploy === 'no')) ||
+    !commands.some(command => /prisma migrate deploy|npm (?:run )?db:migrate/.test(command ?? ''))) {
+  throw Error('Render release preconditions changed')
+}
+const repo = 'https://api.github.com/repos/iamh2s/Srikanagadharasweets'
+async function head(branch) {
+  const response = await fetch(repo + '/git/ref/heads/' + branch, { redirect: 'error', signal: AbortSignal.timeout(15000),
+    headers: { Authorization: 'Bearer ' + process.env.RELEASE_GITHUB_TOKEN } })
+  if (!response.ok) throw Error('GitHub release check HTTP ' + response.status)
+  return (await response.json()).object?.sha
+}
+if (await head('main') !== baseline || await head('codex/production-admin-workspace') !== approved) {
+  throw Error('GitHub approved revision changed')
+}
+const pending = (await render('/services/' + serviceId + '/deploys?limit=10')).map(entry => entry.deploy)
+  .some(item => ['created','queued','build_in_progress','pre_deploy_in_progress','update_in_progress'].includes(item.status))
+if (pending) throw Error('Render already has a deployment in progress')
+if (env.get('POSTGRES_ADMIN_ENABLED') !== '1') {
+  const update = await fetch(origin + '/v1/services/' + serviceId + '/env-vars/POSTGRES_ADMIN_ENABLED', {
+    method: 'PUT', redirect: 'error', signal: AbortSignal.timeout(15000),
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ value: '1' }),
+  })
+  if (!update.ok) throw Error('Render dashboard configuration HTTP ' + update.status)
+  await update.body?.cancel()
+}
+const verified = await render('/services/' + serviceId + '/env-vars?limit=100')
+if (!verified.some(item => item.envVar.key === 'POSTGRES_ADMIN_ENABLED' && item.envVar.value === '1')) {
+  throw Error('Render dashboard flag could not be verified')
+}
+console.log('Render dashboard flag verified for the next deployment')
