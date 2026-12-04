@@ -234,6 +234,8 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   await click('Pay with Razorpay')
   await wait("document.body?.innerText.includes('Checkout closed')")
   assert.equal(await signIn('browser-superadmin-fixture-token', 'admin'), 200)
+  assert.equal(await run("fetch('/api/v1/auth/me').then(async response => (await response.json()).data.role)"), 'customer')
+  assert.equal(await run("fetch('/api/v1/auth/me?intent=admin').then(async response => (await response.json()).data.role)"), 'superAdmin')
   await send('Page.navigate', { url: origin + '/adminofkanagadhara' })
   await wait("document.body?.innerText.includes('Check Razorpay')")
   await click('Check Razorpay')
@@ -267,7 +269,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
     const realFetch = window.fetch.bind(window)
     let holdNextSession = true
     window.fetch = (input, options) => {
-      if (!holdNextSession || String(input) !== '/api/v1/auth/me') return realFetch(input, options)
+      if (!holdNextSession || String(input) !== '/api/v1/auth/me?intent=admin') return realFetch(input, options)
       holdNextSession = false
       return realFetch(input).then(async response => {
         const data = await response.json()
@@ -283,9 +285,10 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   })()`)
   await wait("typeof window.releaseStaleSession === 'function'")
   await run("document.querySelector('button[aria-label=\"Sign out\"]').click()")
-  await wait("location.pathname === '/'")
+  await wait("document.body?.innerText.includes('Continue with Google')")
   assert.equal(await run('window.releaseStaleSession()'), true)
   assert.equal(await run("fetch('/api/v1/auth/admin').then(response => response.status)"), 403)
+  assert.equal(await run("fetch('/api/v1/auth/me').then(async response => (await response.json()).data.role)"), 'customer')
   await send('Page.navigate', { url: origin + '/adminofkanagadhara' })
   await wait("document.body?.innerText.includes('Continue with Google')")
 })

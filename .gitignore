@@ -44,6 +44,10 @@ firebase-debug.log
 firestore-debug.log
 ui-debug.log
 .runtimeconfig.json
+.secrets/
+firebase-admin.json
+*firebase-adminsdk*.json
+service-account*.json
 
 # ==========================================
 # Git worktrees

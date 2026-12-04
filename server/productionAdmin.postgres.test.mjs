@@ -55,7 +55,6 @@ test('persistent admin enforces production identity and edits only PostgreSQL re
   t.after(() => { if (priorCloud === undefined) delete process.env.CLOUDINARY_CLOUD_NAME; else process.env.CLOUDINARY_CLOUD_NAME = priorCloud })
   await redis.connect()
   await db.administrator.create({ data: { firebaseUid: owner } })
-  await db.category.create({ data: { name: 'Fixture sweets', slug: 'fixture-sweets' } })
   const origin = 'https://store.example.invalid'
   const services = firebaseIdentity(db, redis, 'fixture-admin', owner, true)
   const session = identityRoutes({ ...services,
@@ -90,7 +89,7 @@ test('persistent admin enforces production identity and edits only PostgreSQL re
       body: JSON.stringify({ intent, idToken: 'known-' + intent + '-token-fixture', captchaToken: 'fixture' }) })
     assert.equal(r.status, 200)
     const cookie = r.headers.get('set-cookie')
-    assert.match(cookie, /HttpOnly; Secure; SameSite=Lax/)
+    assert.match(cookie, intent === 'admin' ? /HttpOnly; Secure; SameSite=Strict/ : /HttpOnly; Secure; SameSite=Lax/)
     return { Cookie: cookie.split(';')[0], 'X-CSRF-Token': (await r.json()).data.csrfToken, Origin: origin, 'X-SKS-Auth': '1' }
   }
   const customer = await signIn('customer')
@@ -108,11 +107,15 @@ test('persistent admin enforces production identity and edits only PostgreSQL re
   assert.equal(await db.adminAuditEvent.count({ where: { actor: shopper } }), 0)
   assert.equal(await db.adminAuditEvent.count({ where: { action: 'Signed in', actor: owner } }), 1)
   const extraSession = await signIn('admin')
-  assert.equal((await change('POST', '/auth/logout', undefined, { ...extraSession, 'X-CSRF-Token': 'bad' })).status, 403)
+  assert.equal((await change('POST', '/auth/logout?intent=admin', undefined, { ...extraSession, 'X-CSRF-Token': 'bad' })).status, 403)
   assert.equal(await db.adminAuditEvent.count({ where: { action: 'Signed out' } }), 0)
-  assert.equal((await change('POST', '/auth/logout', undefined, extraSession)).status, 204)
+  assert.equal((await change('POST', '/auth/logout?intent=admin', undefined, extraSession)).status, 204)
   assert.equal(await db.adminAuditEvent.count({ where: { action: 'Signed out', actor: owner } }), 1)
   Object.assign(staff, await signIn('admin'))
+  const category = { name: 'Fixture sweets' }
+  assert.equal((await change('POST', '/admin/categories', category, customer)).status, 403)
+  assert.equal((await change('POST', '/admin/categories', category)).status, 201)
+  assert.equal((await change('POST', '/admin/categories', { name: 'fixture sweets' })).status, 409)
   const product = { name: 'Fixture Laddu', category: 'Fixture sweets', description: 'Fixture only', bestSeller: true, inStock: true,
     pricePaise: { '250g': 18000, '500g': 35000, '1kg': 65000 }, image: 'https://res.cloudinary.com/fixture/image/upload/logo.webp' }
   assert.equal((await change('POST', '/admin/products', product, { ...staff, 'X-CSRF-Token': 'invalid' })).status, 403)
@@ -172,6 +175,19 @@ test('persistent admin enforces production identity and edits only PostgreSQL re
   assert.equal((await data(await get('/admin/inquiries')))[0].id, inquiryId)
   assert.equal((await change('PATCH', '/admin/inquiries/' + inquiryId, { status: 'Resolved' })).status, 200)
   assert.equal(await db.customerEnquiry.count(), 1)
+  assert.equal((await change('POST', '/admin/inquiries', enquiry, customer)).status, 403)
+  const manualHeaders = { ...staff, 'Idempotency-Key': randomUUID() }
+  const manual = await change('POST', '/admin/inquiries', enquiry, manualHeaders)
+  assert.equal(manual.status, 201)
+  const { id: manualId } = await data(manual)
+  assert.equal((await data(await change('POST', '/admin/inquiries', enquiry, manualHeaders))).id, manualId)
+  assert.equal((await change('POST', '/admin/inquiries', { ...enquiry, subject: 'Changed fixture' }, manualHeaders)).status, 409)
+  const manualPath = '/admin/inquiries/' + manualId
+  assert.equal((await data(await change('PATCH', manualPath, { ...enquiry, message: 'Updated fixture' }))).message, 'Updated fixture')
+  assert.equal((await change('DELETE', manualPath)).status, 200)
+  assert.equal((await data(await get('/admin/inquiries?archived=1')))[0].id, manualId)
+  assert.equal((await change('POST', manualPath + '/restore', undefined, customer)).status, 403)
+  assert.equal((await change('POST', manualPath + '/restore')).status, 204)
   const list = await get('/admin/orders')
   assert.deepEqual(await data(list), [])
   assert.match(list.headers.get('cache-control'), /no-store/)
@@ -186,18 +202,33 @@ test('persistent admin enforces production identity and edits only PostgreSQL re
   } })
   assert.equal((await change('PUT', '/admin/inventory/' + variant, { date: '2026-12-04', stock: 1 })).status, 409)
   assert.equal((await data(await get('/admin/orders?state=UNPAID&q=600001')))[0].reference, order.id)
-  assert.equal((await data(await get('/admin/orders/' + order.id))).quote.lines[0].quantity, 2)
+  const orderPath = '/admin/orders/' + order.id
+  const stockPath = '/admin/inventory/' + variant + '?date=2026-12-04'
+  assert.equal((await change('DELETE', stockPath, undefined, customer)).status, 403)
+  assert.equal((await change('DELETE', stockPath)).status, 409)
+  assert.equal((await data(await get(orderPath))).quote.lines[0].quantity, 2)
+  assert.equal((await change('PATCH', orderPath, { note: 'Fixture internal note', paymentState: 'PAID' })).status, 400)
+  assert.equal((await change('PATCH', orderPath, { note: 'Fixture internal note' }, customer)).status, 403)
+  assert.equal((await change('PATCH', orderPath, { note: 'Fixture internal note' })).status, 200)
+  assert.equal((await data(await get(orderPath))).adminNote, 'Fixture internal note')
   assert.equal((await data(await change('DELETE', '/admin/orders/' + order.id))).archived, 1)
   assert.equal((await get('/admin/orders/' + order.id)).status, 404)
   assert.equal(await db.commerceOrder.count({ where: { id: order.id } }), 1)
+  assert.equal((await data(await get('/admin/orders?archived=1')))[0].reference, order.id)
+  assert.equal((await change('POST', orderPath + '/restore')).status, 204)
+  await db.commerceOrder.update({ where: { id: order.id }, data: { heldUntil: new Date(Date.now() - 1000) } })
+  assert.equal((await change('DELETE', stockPath)).status, 204)
+  assert.equal((await data(await get('/admin/inventory?date=2026-12-04'))).find(item => item.id === variant).stock, null)
   const report = await data(await get('/admin/analytics'))
   assert.equal(report.sales, null)
   assert.equal(report.activeProducts, 1)
-  assert.equal(report.openEnquiries, 0)
+  assert.equal(report.openEnquiries, 1)
   const entries = (await data(await get('/admin/audit'))).events
   assert.ok(entries.some(item => item.action === 'Offer edited' && item.actor === owner && item.requestId))
   assert.ok(entries.some(item => item.action === 'Inventory edited'))
   assert.ok(!JSON.stringify(entries).includes(enquiry.email))
+  assert.ok(!JSON.stringify(entries).includes('Fixture internal note'))
+  assert.ok(entries.some(item => item.action === 'Order note saved' && item.reference === order.id))
   const cookie = staff.Cookie.split('=')[1]
   const hash = createHash('sha256').update(cookie).digest('hex')
   await redis.pExpire('sks:auth:session:' + hash, 1)

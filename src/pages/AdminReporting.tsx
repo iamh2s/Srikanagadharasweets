@@ -11,7 +11,7 @@ type Report = { sales: Sales | null; activeProducts?: number; archivedProducts?:
 type Audit = { events: { id: string; occurredAt: string; actor: string; action: string; reference: string | null; detail: string | null }[]; nextOffset: number | null }
 const periods = [7, 30, 90, 365]
 const actions = ['Signed in', 'Signed out', 'Sessions revoked', 'Product created', 'Product edited', 'Product archived', 'Bestseller changed', 'Stock status changed',
-  'Order archived', 'Enquiry archived', 'Enquiry status saved', 'Product restored', 'Category edited', 'Offer created', 'Offer edited', 'Offer archived', 'Inventory edited']
+  'Order archived', 'Enquiry archived', 'Enquiry status saved', 'Product restored', 'Category edited', 'Offer created', 'Offer edited', 'Offer archived', 'Inventory edited', 'Inventory removed', 'Category created', 'Enquiry created', 'Enquiry edited', 'Order restored', 'Enquiry restored', 'Order note saved']
 const rupees = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' })
 const money = (paise: number) => rupees.format(paise / 100)
 

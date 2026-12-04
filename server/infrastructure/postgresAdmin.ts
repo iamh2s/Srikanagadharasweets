@@ -1,14 +1,17 @@
+import { isDeepStrictEqual } from 'node:util'
 import { Router, json, type ErrorRequestHandler, type RequestHandler } from 'express'
 import { z } from 'zod'
 import { reportingDays } from '../adminReporting.js'
 import { sendMedia } from '../mediaResponse.js'
-import { inquiryStatus } from '../inquiries.js'
+import { enquiryInput, inquiryStatus } from '../inquiries.js'
 import { parseSpecialOffer, type SpecialOfferInput, type SpecialOfferStore } from '../specialOffers.js'
 import { type Prisma, type PrismaClient } from '../generated/prisma/client.js'
 import { adminCatalog, adminFailure, identifier, managementJson, noStore, recheckAdmin, recordAction, strongId } from './adminCatalog.js'
 import { AdminMediaError, adminMedia } from './adminMedia.js'
 
 const day = z.iso.date()
+const adminEnquiryInput = enquiryInput.omit({ location: true })
+const archiveFilter = z.enum(['0', '1']).optional()
 const paymentState = z.enum(['UNPAID', 'PAID', 'PAYMENT_REVIEW'])
 const orderData = {
   lines: { orderBy: { variantId: 'asc' } },
@@ -29,7 +32,7 @@ function asOrder(row: Prisma.CommerceOrderGetPayload<{ include: typeof orderData
   return {
     reference: row.id, amountPaise: row.totalPaise, createdAt: row.createdAt,
     providerOrderId: row.payment?.providerOrderId, providerPaymentId: row.payment?.providerPaymentId,
-    paymentState: row.paymentState, gatewayState: row.payment?.state ?? null,
+    adminNote: row.adminNote, paymentState: row.paymentState, gatewayState: row.payment?.state ?? null,
     orderStatus: row.paymentState === 'PAID' ? 'Paid' : row.paymentState === 'PAYMENT_REVIEW' ? 'Payment review'
       : row.expiresAt.getTime() <= Date.now() ? 'Expired' : 'Awaiting payment',
     quote: { pincode: address.pincode ?? '', slot: { startsAt: start ? date + 'T' + start : date, endsAt: end ? date + 'T' + end : date },
@@ -108,15 +111,15 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
   router.get('/orders', async (req, res) => {
     const filters = z.strictObject({
       cursor: identifier.optional(), state: paymentState.optional(), q: z.string().trim().max(100).optional(),
-      from: day.optional(), to: day.optional(),
+      from: day.optional(), to: day.optional(), archived: archiveFilter,
     }).safeParse(req.query)
     if (!filters.success || (filters.data.from && filters.data.to && filters.data.from > filters.data.to)) {
       return adminFailure(res, 400, 'INVALID_QUERY', 'Check order filters.')
     }
-    const { cursor, state, q, from, to } = filters.data
+    const { cursor, state, q, from, to, archived } = filters.data
     const text = q?.replace(/[\\%_]/g, '\\$&')
     const where: Prisma.CommerceOrderWhereInput = {
-      adminArchivedAt: null, ...(state && { paymentState: state }),
+      adminArchivedAt: archived === '1' ? { not: null } : null, ...(state && { paymentState: state }),
       ...(from || to ? { createdAt: { gte: from ? new Date(from + 'T00:00:00+05:30') : undefined,
         lte: to ? new Date(to + 'T23:59:59.999+05:30') : undefined } } : {}),
       ...(q && text && { OR: [
@@ -144,6 +147,20 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
     const order = await db.commerceOrder.findUnique({ where: { id: id.data, adminArchivedAt: null }, include: orderData })
     if (!order) return adminFailure(res, 404, 'NOT_FOUND', 'Order unavailable.')
     res.json({ data: asOrder(order) })
+  })
+
+  router.patch('/orders/:id', json({ limit: '4kb', inflate: false }), async (req, res) => {
+    const id = identifier.safeParse(req.params.id)
+    const input = z.strictObject({ note: z.string().trim().max(500) }).safeParse(req.body)
+    if (!id.success || !input.success) return adminFailure(res, 400, 'INVALID_INPUT', 'Use an order note of up to 500 characters.')
+    const note = input.data.note || null
+    const changed = await db.$transaction(async tx => {
+      const result = await tx.commerceOrder.updateMany({ where: { id: id.data, adminArchivedAt: null }, data: { adminNote: note } })
+      if (result.count) await recordAction(tx, res, 'Order note saved', id.data)
+      return result.count
+    })
+    if (!changed) return adminFailure(res, 404, 'NOT_FOUND', 'Order unavailable.')
+    res.json({ data: { adminNote: note } })
   })
 
   router.get('/inventory', async (req, res) => {
@@ -191,19 +208,67 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
     res.json({ data: { stock } })
   })
 
-  router.get('/inquiries', async (_req, res) => {
-    const data = await db.customerEnquiry.findMany({ where: { archivedAt: null }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 100 })
-    res.json({ data })
+  router.delete('/inventory/:id', async (req, res) => {
+    const variant = strongId.safeParse(req.params.id)
+    const query = z.strictObject({ date: day }).safeParse(req.query)
+    if (!variant.success || !query.success) return adminFailure(res, 400, 'INVALID_INPUT', 'Choose a variant and dispatch date.')
+    const variantId = variant.data
+    const dispatchDate = new Date(query.data.date)
+    const result = await db.$transaction(async tx => {
+      const locked = await tx.$queryRaw<unknown[]>`SELECT stock FROM "InventoryDay" WHERE "variantId" = ${variantId}
+        AND "dispatchDate" = ${dispatchDate}::date FOR UPDATE`
+      if (!locked.length) return 'missing'
+      const held = await tx.commerceOrderLine.findFirst({ select: { orderId: true },
+        where: { variantId, order: { dispatchDate, paymentState: { not: 'PAID' }, heldUntil: { gt: new Date() } } } })
+      if (held) return 'reserved'
+      await tx.inventoryDay.delete({ where: { variantId_dispatchDate: { variantId, dispatchDate } } })
+      await recordAction(tx, res, 'Inventory removed', String(variantId), query.data.date)
+      return 'removed'
+    })
+    if (result === 'missing') return adminFailure(res, 404, 'NOT_FOUND', 'Inventory unavailable.')
+    if (result === 'reserved') return adminFailure(res, 409, 'STOCK_RESERVED', 'This stock has active reservations.')
+    res.sendStatus(204)
   })
-  router.patch('/inquiries/:id', json({ limit: '1kb', inflate: false }), async (req, res) => {
+
+  router.get('/inquiries', async (req, res) => {
+    const query = z.strictObject({ archived: archiveFilter, cursor: identifier.optional() }).safeParse(req.query)
+    if (!query.success) return adminFailure(res, 400, 'INVALID_QUERY', 'Check the enquiry filters.')
+    const { archived, cursor } = query.data
+    const where: Prisma.CustomerEnquiryWhereInput = { archivedAt: archived === '1' ? { not: null } : null }
+    const anchor = cursor ? await db.customerEnquiry.findFirst({ where: { ...where, id: cursor }, select: { id: true, createdAt: true } }) : null
+    if (cursor && !anchor) return adminFailure(res, 404, 'NOT_FOUND', 'Enquiry page unavailable. Refresh to continue.')
+    const data = await db.customerEnquiry.findMany({
+      where: { ...where, ...(anchor && { OR: [{ createdAt: { lt: anchor.createdAt } }, { createdAt: anchor.createdAt, id: { lt: anchor.id } }] }) },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 101,
+    })
+    res.json({ data: data.slice(0, 100), nextCursor: data.length > 100 ? data[99].id : null })
+  })
+  router.post('/inquiries', json({ limit: '8kb', inflate: false }), async (req, res) => {
+    const input = adminEnquiryInput.safeParse(req.body)
+    const id = identifier.safeParse(req.get('Idempotency-Key'))
+    if (!input.success || !id.success) return adminFailure(res, 400, 'INVALID_INPUT', 'Check the contact details, topic and message.')
+    const fields = { ...input.data, phone: input.data.phone ?? null }
+    const result = await db.$transaction(async tx => {
+      const created = await tx.customerEnquiry.createMany({ data: { id: id.data, ...fields }, skipDuplicates: true })
+      if (created.count) await recordAction(tx, res, 'Enquiry created', id.data)
+      const data = await tx.customerEnquiry.findUniqueOrThrow({ where: { id: id.data } })
+      const persisted = { name: data.name, email: data.email, phone: data.phone, subject: data.subject, message: data.message }
+      return { created: created.count > 0, data, matches: !data.archivedAt && isDeepStrictEqual(persisted, fields) }
+    })
+    if (!result.matches) return adminFailure(res, 409, 'ENQUIRY_CHANGED', 'The enquiry changed. Open a new form to create another.')
+    res.status(result.created ? 201 : 200).json({ data: result.data })
+  })
+  router.patch('/inquiries/:id', json({ limit: '8kb', inflate: false }), async (req, res) => {
     const id = identifier.safeParse(req.params.id)
-    const input = z.strictObject({ status: inquiryStatus }).safeParse(req.body)
-    if (!id.success || !input.success) return adminFailure(res, 400, 'INVALID_INPUT', 'Choose a valid enquiry status.')
+    const input = z.union([z.strictObject({ status: inquiryStatus }), adminEnquiryInput]).safeParse(req.body)
+    if (!id.success || !input.success) return adminFailure(res, 400, 'INVALID_INPUT', 'Check the enquiry details or status.')
+    const fields = input.data
+    const statusEdit = 'status' in fields
     const data = await db.$transaction(async tx => {
       const where = { id: id.data, archivedAt: null }
-      const changed = await tx.customerEnquiry.updateMany({ where, data: input.data })
+      const changed = await tx.customerEnquiry.updateMany({ where, data: statusEdit ? fields : { ...fields, phone: fields.phone ?? null } })
       if (!changed.count) return
-      await recordAction(tx, res, 'Enquiry status saved', id.data, input.data.status)
+      await recordAction(tx, res, statusEdit ? 'Enquiry status saved' : 'Enquiry edited', id.data, statusEdit ? fields.status : undefined)
       return tx.customerEnquiry.findUniqueOrThrow({ where })
     })
     if (!data) return adminFailure(res, 404, 'NOT_FOUND', 'Enquiry unavailable.')
@@ -231,6 +296,24 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
   router.delete('/orders/:id', archive('orders'))
   router.delete('/inquiries', archive('inquiries'))
   router.delete('/inquiries/:id', archive('inquiries'))
+
+  function restore(kind: 'orders' | 'inquiries'): RequestHandler {
+    return async (req, res) => {
+      const id = identifier.safeParse(req.params.id)
+      if (!id.success) return adminFailure(res, 400, 'INVALID_INPUT', 'Use a valid record ID.')
+      const restored = await db.$transaction(async tx => {
+        const changed = kind === 'orders'
+          ? await tx.commerceOrder.updateMany({ where: { id: id.data, adminArchivedAt: { not: null } }, data: { adminArchivedAt: null } })
+          : await tx.customerEnquiry.updateMany({ where: { id: id.data, archivedAt: { not: null } }, data: { archivedAt: null } })
+        if (changed.count) await recordAction(tx, res, kind === 'orders' ? 'Order restored' : 'Enquiry restored', id.data)
+        return changed.count > 0
+      })
+      if (!restored) return adminFailure(res, 404, 'NOT_FOUND', 'Archived record unavailable.')
+      res.sendStatus(204)
+    }
+  }
+  router.post('/orders/:id/restore', restore('orders'))
+  router.post('/inquiries/:id/restore', restore('inquiries'))
 
   const days = z.enum(['7', '30', '90', '365']).optional()
   router.get('/audit', async (req, res) => {

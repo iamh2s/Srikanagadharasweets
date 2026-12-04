@@ -68,12 +68,10 @@ test('verified Google administrators can sign in with CAPTCHA alone while custom
     method: 'POST', headers: { Origin: origin, 'X-SKS-Auth': '1', 'Content-Type': 'application/json' },
     body: JSON.stringify({ idToken, intent, captchaToken }),
   })
-  for (const intent of ['admin', 'auto']) {
-    for (const token of [undefined, 'duplicate', 'wrong-host', 'wrong-action']) {
-      assert.equal((await login(intent, token)).status, 403)
-    }
-    assert.equal((await login(intent, 'outage')).status, 503)
+  for (const token of [undefined, 'duplicate', 'wrong-host', 'wrong-action']) {
+    assert.equal((await login('admin', token)).status, 403)
   }
+  assert.equal((await login('admin', 'outage')).status, 503)
   const denied = await login('admin', 'valid', 'fixture-customer-identity')
   assert.equal(denied.status, 403)
   assert.equal(denied.headers.get('set-cookie'), null)
@@ -83,11 +81,9 @@ test('verified Google administrators can sign in with CAPTCHA alone while custom
     assert.equal((await response.json()).data.role, 'customer')
   }
   assert.equal(captchaRequests, prior)
-  for (const intent of ['admin', 'auto']) {
-    const response = await login(intent, 'valid')
-    assert.equal(response.status, 200)
-    assert.equal((await response.json()).data.role, 'superAdmin')
-  }
+  const response = await login('admin', 'valid')
+  assert.equal(response.status, 200)
+  assert.equal((await response.json()).data.role, 'superAdmin')
 })
 
 test('foundation readiness fails closed and the preview admin and payments stay unmounted', async t => {
@@ -253,19 +249,29 @@ test('Firebase session boundary checks origins, account status, verified Google 
   assert.equal(automaticCustomer.status, 200)
   assert.equal((await automaticCustomer.json()).data.role, 'customer')
   assert.equal((await admin(cookie(automaticCustomer))).status, 403)
-  assert.equal((await login('fixture-admin-token-unmfa', 'auto')).status, 403)
-  const owner = await login('fixture-owner-token-valid', 'auto')
+  const ownerAsCustomer = await login('fixture-owner-token-valid', 'auto')
+  assert.equal(ownerAsCustomer.status, 200)
+  assert.equal((await ownerAsCustomer.clone().json()).data.role, 'customer')
+  assert.equal((await admin(cookie(ownerAsCustomer))).status, 403)
+  const owner = await login('fixture-owner-token-valid', 'admin', { Cookie: customerCookie })
   assert.equal(owner.status, 200)
   const { data: ownerSession } = await owner.json()
   assert.equal(ownerSession.role, 'superAdmin')
   assert.ok(Date.parse(ownerSession.idleExpiresAt) <= Date.now() + 15 * 60_000)
   assert.equal(ownerSession.photoUrl, 'https://lh3.googleusercontent.com/test-avatar')
   const rawCookie = owner.headers.get('set-cookie')
-  assert.match(rawCookie, /^__Host-sks_session=/)
+  assert.match(rawCookie, /^__Host-sks_admin_session=/)
   assert.match(rawCookie, /HttpOnly/)
   assert.match(rawCookie, /Secure/)
+  assert.match(rawCookie, /SameSite=Strict/)
   assert.equal((await admin(cookie(owner))).status, 200)
-  const restored = await fetch(base + '/me', { headers: { Cookie: cookie(owner) } })
+  const dualCookie = customerCookie + '; ' + cookie(owner)
+  const sessionFor = async (path, Cookie) => (await (await fetch(base + path, { headers: { Cookie } })).json()).data
+  assert.equal((await sessionFor('/me', dualCookie)).role, 'customer')
+  assert.equal(await sessionFor('/me', cookie(owner)), null)
+  assert.equal(await sessionFor('/me?intent=admin', customerCookie), null)
+  assert.equal(await sessionFor('/me?intent=admin', customerCookie.replace('sks_session=', 'sks_admin_session=')), null)
+  const restored = await fetch(base + '/me?intent=admin', { headers: { Cookie: dualCookie } })
   assert.equal(sessionReads.at(-1), false)
   assert.equal((await restored.json()).data.photoUrl, 'https://lh3.googleusercontent.com/test-avatar')
   disabled.add('owner')
@@ -339,7 +345,7 @@ test('Firebase session boundary checks origins, account status, verified Google 
   const productPath = '/products/' + product.id
   assert.equal((await update(productPath, 'PATCH', csrf, { ...fields, bestSeller: true })).status, 200)
   assert.equal((await update(productPath, 'DELETE', csrf)).status, 204)
-  const revoke = extra => fetch(base + '/session/revoke', { method: 'POST', headers: { ...headers, Cookie: rotatedCookie, ...extra } })
+  const revoke = extra => fetch(base + '/session/revoke?intent=admin', { method: 'POST', headers: { ...headers, Cookie: rotatedCookie, ...extra } })
   assert.equal((await revoke({})).status, 403)
   assert.equal((await revoke({ 'X-CSRF-Token': csrfToken })).status, 204)
   assert.equal((await admin(cookie(rotated))).status, 403)

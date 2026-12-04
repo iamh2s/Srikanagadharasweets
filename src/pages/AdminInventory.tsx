@@ -29,16 +29,16 @@ export function AdminInventory({ csrfToken }: { csrfToken: string }) {
     return () => request.abort()
   }, [date, cursor, reload])
 
-  async function save(event: FormEvent<HTMLFormElement>, item: InventoryItem) {
-    event.preventDefault()
+  async function changeStock(item: InventoryItem, stock?: number) {
     if (pending !== null) return
-    const stock = Number(new FormData(event.currentTarget).get('stock'))
+    if (stock === undefined && !window.confirm('Remove stock for ' + item.sku + ' on ' + date + '?')) return
     setPending(item.id)
     setError('')
     try {
-      const response = await fetch('/api/v1/admin/inventory/' + item.id, {
-        method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-SKS-Auth': '1', 'X-CSRF-Token': csrfToken },
-        body: JSON.stringify({ date, stock }),
+      const response = await fetch('/api/v1/admin/inventory/' + item.id + (stock === undefined ? '?' + new URLSearchParams({ date }) : ''), {
+        method: stock === undefined ? 'DELETE' : 'PUT',
+        headers: { 'Content-Type': 'application/json', 'X-SKS-Auth': '1', 'X-CSRF-Token': csrfToken },
+        body: stock === undefined ? undefined : JSON.stringify({ date, stock }),
       })
       if (!response.ok) {
         const body = await response.json().catch(() => null)
@@ -47,6 +47,11 @@ export function AdminInventory({ csrfToken }: { csrfToken: string }) {
       setReload(value => value + 1)
     } catch (error) { setError(error instanceof Error ? error.message : 'Inventory could not be saved.') }
     finally { setPending(null) }
+  }
+
+  function save(event: FormEvent<HTMLFormElement>, item: InventoryItem) {
+    event.preventDefault()
+    void changeStock(item, Number(new FormData(event.currentTarget).get('stock')))
   }
 
   return <section className="ks-admin-panel">
@@ -63,7 +68,9 @@ export function AdminInventory({ csrfToken }: { csrfToken: string }) {
       <form className="ks-admin-tools" onSubmit={event => void save(event, item)}>
         <label>Stock<input name="stock" type="number" min={item.reserved} max={100000} step="1"
           required aria-label={'Stock for ' + item.sku} defaultValue={item.stock ?? undefined} /></label>
-        <button type="submit" className="ks-admin-edit" disabled={pending !== null}>Save</button>
+        <button type="submit" className="ks-admin-edit" disabled={pending !== null}>{item.stock === null ? 'Set stock' : 'Save stock'}</button>
+        {item.stock !== null && <button type="button" className="ks-admin-edit ks-admin-remove" disabled={pending !== null || item.reserved > 0}
+          onClick={() => void changeStock(item)}>Remove stock</button>}
       </form>
     </article>)}
     {date && items && <div className="ks-admin-tools">
