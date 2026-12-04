@@ -250,6 +250,10 @@ test('configured checkout and the admin review queue work in Chrome using dispos
 
   await send('Page.reload')
   await wait("document.body?.innerText.includes('Store overview') && document.body?.innerText.includes('Razorpay Test Mode is enabled')")
+  assert.equal(await run("document.querySelector('.ks-admin-tag').textContent"), 'PostgreSQL workspace')
+  const storefrontCount = await run("fetch('/api/v1/products?limit=50').then(async response => (await response.json()).data.length)")
+  assert.ok(storefrontCount > 0)
+  await wait(`Array.from(document.querySelectorAll('.ks-admin-metrics a')).some(link => link.innerText.includes('Storefront products') && link.querySelector('strong')?.textContent === '${storefrontCount}')`)
   await send('Page.navigate', { url: origin + '/products/fixture-mysore-pak' })
   await wait("document.querySelector('main h1')?.textContent.includes('Fixture Mysore Pak')")
   const status = await run(`(async () => {
