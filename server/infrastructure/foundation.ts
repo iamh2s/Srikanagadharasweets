@@ -2,7 +2,7 @@ import { PrismaPg } from '@prisma/adapter-pg'
 import { createClient } from 'redis'
 import { PrismaClient } from '../generated/prisma/client.js'
 
-export function createFoundation(databaseUrl: string, redisUrl: string) {
+export function createFoundation(databaseUrl: string, redisUrl: string, verifyAdminSchema = false) {
   const prisma = new PrismaClient({
     adapter: new PrismaPg({
       connectionString: databaseUrl,
@@ -31,7 +31,11 @@ export function createFoundation(databaseUrl: string, redisUrl: string) {
   let lastHealth: string | undefined
   async function readiness() {
     const [postgres, cache] = await Promise.allSettled([
-      prisma.administrator.findFirst({ select: { id: true, passkeyEpoch: true } }),
+      verifyAdminSchema ? prisma.$queryRaw`
+        SELECT a."passkeyEpoch", p."inStock", p."videoObjectKey", o."adminArchivedAt", m."cloudUrl", e.id, l.id
+        FROM "Administrator" a, "Product" p, "CommerceOrder" o, "SpecialOfferMedia" m, "CustomerEnquiry" e, "AdminAuditEvent" l
+        LIMIT 0`
+        : prisma.administrator.findFirst({ select: { id: true, passkeyEpoch: true } }),
       redis.isReady
         ? redis.withCommandOptions({ abortSignal: AbortSignal.timeout(1500) }).ping()
         : Promise.reject(new Error('Redis unavailable')),

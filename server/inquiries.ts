@@ -6,7 +6,7 @@ import { z } from 'zod'
 import { locationInput } from './locations.js'
 import { referenceNotifications } from './referenceNotifications.js'
 
-const input = z.strictObject({
+export const enquiryInput = z.strictObject({
   name: z.string().trim().min(1).max(100),
   email: z.string().trim().max(254).pipe(z.email()),
   phone: z.string().trim().regex(/^\+[1-9]\d{7,14}$/).optional(),
@@ -59,7 +59,7 @@ export function inquiryStore(db: DatabaseSync) {
     ...row, location: typeof row.location === 'string' ? JSON.parse(row.location) : null,
   })
   return {
-    create(id: string, fields: z.infer<typeof input>) {
+    create(id: string, fields: z.infer<typeof enquiryInput>) {
       const instant = new Date().toISOString()
       const location = fields.location && Object.keys(fields.location).length ? JSON.stringify(fields.location) : null
       const phone = fields.phone ?? null
@@ -76,22 +76,23 @@ export function inquiryStore(db: DatabaseSync) {
   }
 }
 
-export function inquiryRoutes(store: ReturnType<typeof inquiryStore>, fail: (res: Response, status: number, code: string, message: string) => void,
-  captcha?: ReturnType<typeof turnstile>, rateStore?: Store) {
+export function inquiryRoutes(store: { create: (id: string, fields: z.infer<typeof enquiryInput>) =>
+  'created' | 'repeat' | 'conflict' | Promise<'created' | 'repeat' | 'conflict'> }, fail: (res: Response, status: number, code: string, message: string) => void,
+  captcha?: ReturnType<typeof turnstile>, rateStore?: Store, exactOrigin?: string) {
   const router = Router()
   router.get('/captcha', (_req, res) => res.set('Cache-Control', 'no-store').json({ data: { siteKey: captcha?.siteKey ?? null } }))
   router.post('/', (req, res, next) => {
     res.set('Cache-Control', 'no-store')
     const origin = req.get('Origin')
     if (req.get('X-Inquiry-Request') !== '1' || req.get('Sec-Fetch-Site') === 'cross-site' ||
-      (origin && origin !== `${req.protocol}://${req.get('host')}`)) {
+      (exactOrigin ? origin !== exactOrigin : origin && origin !== `${req.protocol}://${req.get('host')}`)) {
       return fail(res, 403, 'ORIGIN_DENIED', 'Request unavailable.')
     }
     next()
   }, rateLimit({ windowMs: 15 * 60_000, limit: 10, store: rateStore, standardHeaders: 'draft-8', legacyHeaders: false,
     handler: (_req, res) => fail(res, 429, 'RATE_LIMITED', 'Please wait before sending another enquiry.'),
   }), json({ limit: '8kb', inflate: false }), async (req, res) => {
-    const fields = input.safeParse(req.body)
+    const fields = enquiryInput.safeParse(req.body)
     const id = z.uuid().safeParse(req.get('Idempotency-Key'))
     if (!fields.success || !id.success) return fail(res, 400, 'INVALID_INPUT', 'Provide your name, email, topic and message.')
     if (captcha) {
@@ -102,7 +103,7 @@ export function inquiryRoutes(store: ReturnType<typeof inquiryStore>, fail: (res
       catch { return fail(res, 503, 'CAPTCHA_UNAVAILABLE', 'The security check is unavailable. Please try again.') }
       if (!valid) return fail(res, 403, 'CAPTCHA_REQUIRED', 'Please complete a new security check.')
     }
-    const result = store.create(id.data, fields.data)
+    const result = await store.create(id.data, fields.data)
     if (result === 'conflict') return fail(res, 409, 'INQUIRY_CHANGED', 'The enquiry changed. Please try again.')
     res.status(result === 'created' ? 201 : 200).json({ data: { reference: id.data } })
   })

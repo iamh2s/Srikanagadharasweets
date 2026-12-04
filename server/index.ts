@@ -12,6 +12,8 @@ import { foundationSpecialOfferStore } from './infrastructure/foundationSpecialO
 import { firebaseIdentity } from './infrastructure/firebaseIdentity.js'
 import { identityRoutes } from './security/identity.js'
 import { turnstile } from './security/turnstile.js'
+import { postgresAdminRoutes } from './infrastructure/postgresAdmin.js'
+import { postgresEnquiries } from './infrastructure/postgresEnquiries.js'
 import { postgresCatalog } from './infrastructure/postgresCatalog.js'
 import { customerOrderRoutes } from './infrastructure/customerOrders.js'
 import { commercePaymentRoutes } from './infrastructure/commercePayments.js'
@@ -53,6 +55,7 @@ const foundation = isFoundation
   ? createFoundation(
       env.DATABASE_URL!,
       env.REDIS_URL!,
+      env.POSTGRES_ADMIN_ENABLED === '1',
     )
   : undefined
 
@@ -205,6 +208,11 @@ const rateLimitStore = (prefix: string) => isProduction && foundation
   ? redisRateLimitStore(foundation.redis, prefix)
   : undefined
 
+const persistentManagement = foundation && identity && env.POSTGRES_ADMIN_ENABLED === '1' && env.AUTH_ORIGIN
+  ? { admin: postgresAdminRoutes(foundation.prisma, catalog.specialOffers(), identity.adminOnly),
+      enquiries: postgresEnquiries(foundation.prisma), origin: env.AUTH_ORIGIN }
+  : undefined
+
 const app = createApp(
   undefined,
   catalog,
@@ -221,6 +229,7 @@ const app = createApp(
   { store: rateLimitStore('sks:rate:api:'), trustedProxies },
   enableTestOrders,
   { captcha, store: rateLimitStore('sks:rate:inquiries:') },
+  persistentManagement,
 )
 
 // ======================================================

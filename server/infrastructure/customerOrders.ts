@@ -66,7 +66,7 @@ export function customerOrderRoutes(
       if (prior) return prior.intentHash === hash ? { order: prior, created: false } as const : { error: 'ORDER_CHANGED' } as const
 
       const available = await tx.productVariant.findMany({
-        where: { sku: { in: items.map(item => item.sku) }, active: true, product: { active: true, category: { active: true } } },
+        where: { sku: { in: items.map(item => item.sku) }, active: true, product: { active: true, inStock: true, category: { active: true } } },
         include: { product: { select: { name: true } } }, orderBy: { id: 'asc' },
       })
       if (available.length !== items.length) return { error: 'STOCK_UNAVAILABLE' } as const

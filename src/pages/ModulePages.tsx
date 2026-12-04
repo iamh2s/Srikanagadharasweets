@@ -11,6 +11,7 @@ export type Weight = '250g' | '500g' | '1kg'
 export type Product = {
   id: number
   slug?: string
+  categorySlug?: string
   bestSeller?: boolean
   inStock?: boolean
   name: string

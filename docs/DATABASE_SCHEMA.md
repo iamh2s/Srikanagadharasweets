@@ -28,5 +28,5 @@ The PostgreSQL schema starts empty. SQLite import is an explicit command. It pre
    node --env-file=.env.foundation server/dist/server/importCatalog.js --source "path/to/catalog-copy.sqlite" --apply
    ```
 
-   The command only accepts PostgreSQL at `127.0.0.1:55432/sks_foundation` for apply. When needed, pass the same `--media-map` to apply.
+   The command only accepts PostgreSQL at `127.0.0.1:55433/sks_foundation` for apply. When needed, pass the same `--media-map` to apply.
 5. Set `CATALOG_SOURCE=postgres` in foundation mode. Verify public categories, listings, product details, prices and archived exclusions before planning any production cutover.

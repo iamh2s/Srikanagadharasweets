@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
-import type { PrismaClient } from '../generated/prisma/client.js'
+import type { Prisma, PrismaClient } from '../generated/prisma/client.js'
 import { defaultOfferImages, signatureSweetsOffer, starterComboOffers } from '../../shared/catalog.js'
-import type { SpecialOffer, SpecialOfferInput, SpecialOfferStore } from '../specialOffers.js'
+import type { OfferAudit, SpecialOffer, SpecialOfferInput, SpecialOfferStore } from '../specialOffers.js'
 
 const imageIdPattern = /^[a-f0-9]{64}$/
 const mediaUrl = (id: string | null, published: boolean) =>
@@ -106,21 +106,17 @@ export function foundationSpecialOfferStore(prisma: PrismaClient): SpecialOfferS
     return seeds
   }
 
-  async function saveMedia(tx: Pick<PrismaClient, 'specialOfferMedia'>, image?: Uint8Array | null, imageMime?: string, video?: Uint8Array | null, videoMime?: string) {
-    if (image && imageMime) {
-      const id = mediaId(image)!
+  async function log(tx: Prisma.TransactionClient, audit: OfferAudit | undefined, action: string, actor: string, id: number) {
+    if (audit) await tx.adminAuditEvent.create({ data: { ...audit, action, actor, reference: String(id) } })
+  }
+
+  async function saveMedia(tx: Pick<PrismaClient, 'specialOfferMedia'>, ...files: SpecialOfferInput['imageData'][]) {
+    for (const file of files) {
+      if (!file) continue
+      const id = mediaId(file.bytes)!
       await tx.specialOfferMedia.upsert({
-        where: { id },
-        create: { id, mime: imageMime, bytes: Buffer.from(image) },
-        update: {},
-      })
-    }
-    if (video && videoMime) {
-      const id = mediaId(video)!
-      await tx.specialOfferMedia.upsert({
-        where: { id },
-        create: { id, mime: videoMime, bytes: Buffer.from(video) },
-        update: {},
+        where: { id }, create: { id, mime: file.mime, bytes: file.bytes, cloudUrl: file.cloudUrl },
+        update: { cloudUrl: file.cloudUrl },
       })
     }
   }
@@ -135,6 +131,10 @@ export function foundationSpecialOfferStore(prisma: PrismaClient): SpecialOfferS
   }
 
   return {
+    async publishedCloudUrl(id) {
+      if (!await mediaReferenced(id, false)) return
+      return (await prisma.specialOfferMedia.findUnique({ where: { id }, select: { cloudUrl: true } }))?.cloudUrl ?? undefined
+    },
     hasPublishedMedia: id => mediaReferenced(id, false),
     async list(includeDrafts = false) {
       await ensureSeeds()
@@ -153,11 +153,11 @@ export function foundationSpecialOfferStore(prisma: PrismaClient): SpecialOfferS
       })
       return row ? mapOffer(row as OfferRow) : undefined
     },
-    async create(fields: SpecialOfferInput, actor) {
+    async create(fields: SpecialOfferInput, actor, audit) {
       await ensureSeeds()
       if (fields.published && !fields.imageData) return
       return prisma.$transaction(async tx => {
-        await saveMedia(tx, fields.imageData?.bytes, fields.imageData?.mime, fields.videoData?.bytes, fields.videoData?.mime)
+        await saveMedia(tx, fields.imageData, fields.videoData)
         const row = await tx.specialOffer.create({
           data: {
             kind: fields.kind,
@@ -173,12 +173,14 @@ export function foundationSpecialOfferStore(prisma: PrismaClient): SpecialOfferS
           },
           select: selectOffer,
         })
+        await log(tx, audit, 'Offer created', actor, row.id)
         return mapOffer(row as OfferRow)
       })
     },
-    async update(id, fields, actor) {
+    async update(id, fields, actor, audit) {
       await ensureSeeds()
       return prisma.$transaction(async tx => {
+        await tx.$queryRaw`SELECT id FROM "SpecialOffer" WHERE id = ${id} FOR UPDATE`
         const previous = await tx.specialOffer.findFirst({
           where: { id, archived: false },
           select: { imageId: true, imagePath: true, videoId: true },
@@ -188,7 +190,7 @@ export function foundationSpecialOfferStore(prisma: PrismaClient): SpecialOfferS
         const imagePath = fields.imageData === undefined ? previous.imagePath : null
         const videoId = fields.videoData === undefined ? previous.videoId : mediaId(fields.videoData?.bytes)
         if (fields.published && !imageId && !imagePath) return
-        await saveMedia(tx, fields.imageData?.bytes, fields.imageData?.mime, fields.videoData?.bytes, fields.videoData?.mime)
+        await saveMedia(tx, fields.imageData, fields.videoData)
         const row = await tx.specialOffer.update({
           where: { id },
           data: {
@@ -206,16 +208,20 @@ export function foundationSpecialOfferStore(prisma: PrismaClient): SpecialOfferS
           },
           select: selectOffer,
         })
+        await log(tx, audit, 'Offer edited', actor, row.id)
         return mapOffer(row as OfferRow)
       })
     },
-    async archive(id, actor) {
+    async archive(id, actor, audit) {
       await ensureSeeds()
-      const result = await prisma.specialOffer.updateMany({
-        where: { id, archived: false },
-        data: { archived: true, published: false, editedBy: actor },
+      return prisma.$transaction(async tx => {
+        const result = await tx.specialOffer.updateMany({
+          where: { id, archived: false },
+          data: { archived: true, published: false, editedBy: actor },
+        })
+        if (result.count) await log(tx, audit, 'Offer archived', actor, id)
+        return result.count === 1
       })
-      return result.count === 1
     },
     async media(id, includeDrafts = false) {
       if (!await mediaReferenced(id, includeDrafts)) return

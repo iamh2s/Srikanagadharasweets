@@ -1,0 +1,52 @@
+# Production administrator workspace
+
+## Status
+
+The deployed sign-in reached the authorized Super Admin confirmation card because the workspace callback required the local-only Vite flag. The management router also required the loopback-only API flag. The new frontend requests the workspace capability after restoring a verified Super Admin session. The backend uses the existing Firebase, Redis, PostgreSQL administrator, exact-origin and CSRF checks. New management requests use PostgreSQL and the existing API rate limiter.
+
+The previous CI/CD repair finished and deployed `9d2b86b` to both hosts. Deploying this dashboard candidate, applying its production migration, importing catalog data and changing production flags require explicit approval. [Previous successful release](https://github.com/iamh2s/Srikanagadharasweets/actions/runs/47264836911)
+
+## Runtime configuration
+
+| Location | Setting | Approved release proposal |
+| --- | --- | --- |
+| Render | `APP_MODE`, `POSTGRES_ADMIN_ENABLED`, `LOCAL_FIREBASE_ADMIN` | `foundation`, `1`, `0` |
+| Render | `CATALOG_SOURCE` | Keep `bundled` through dashboard deployment and catalog review. Switch to `postgres` only at the approved cutover. |
+| Render | `DATABASE_URL`, existing Prisma migration connection, `REDIS_URL` | Existing production connections. Obtain a verified pre-change backup or recovery point. |
+| Render | `FIREBASE_PROJECT_ID`, `SUPER_ADMIN_UID`, Firebase Admin credentials, `AUTH_ORIGIN`, Turnstile keys | Keep the verified production configuration. |
+| Render | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | Existing private settings. Verify uploads with an approved asset after release. |
+| Render and Vercel | Checkout test flags | Keep test checkout disabled. |
+| Vercel | Firebase web configuration, `VITE_LOCAL_FIREBASE_ADMIN`, `VITE_CATALOG_API_ENABLED` | Keep existing Firebase settings, leave the local admin flag off, and verify `VITE_CATALOG_API_ENABLED=1` for catalog cutover. The dashboard always uses protected API reads. |
+| Operator terminal | `CATALOG_RECONCILE_DATABASE_URL`, `CLOUDINARY_CLOUD_NAME` | Separate session settings for the catalog tool. Use a read-only database account for production inspection and a reviewed write-capable connection for the separately approved catalog import. |
+
+The new migration adds inventory visibility and a video reference to products, an administrator-only order archival timestamp, an optional Cloudinary URL on offer media, and tables for enquiries and administrator audit events. Existing order, payment, catalogue, identity and offer records are preserved. The new readiness probe verifies those columns and tables when the management flag is on. Existing storefront and identity API contracts stay compatible with the previous frontend.
+
+## Catalog baseline and cutover
+
+The [public catalog snapshot](catalog/production-baseline-2026-12-04.json) was captured from the production API after the previous rollout. Its SHA-256 is `af57d6fbd2c281786bf66a79113adde16a474ecfbf8319b62b602de9bea24be6`. The verified snapshot contains 5 categories, 16 products, 48 stable SKUs and variant prices, bestseller settings and manifest-resolved product images. No product video URLs were present in that API snapshot. A fresh disposable database dry-run proposed 16 inserts. After the test import, a second comparison matched 16 of 16 products and all 48 variant values, with zero missing rows or conflicts.
+
+1. Record the currently deployed frontend and backend revisions and confirm the PostgreSQL recovery point. Review its restoration procedure separately from an application rollback.
+2. Recapture the catalog into a new file with `node server/dist/server/reconcileCatalog.js --capture <new-snapshot.json>`. Review differences against the dated baseline and approve the intended inputs.
+3. After separate migration approval, apply the additive schema before using the new Prisma client. Run `node server/dist/server/reconcileCatalog.js --snapshot <reviewed-snapshot.json>` using the intended database for read-only comparison. Review every conflict and any additional existing product or category. The tool stops on discrepancies and lists affected IDs and fields. This dry run has been exercised on disposable PostgreSQL. Hosted parity is still pending.
+4. After catalog import approval, use `--snapshot <reviewed-snapshot.json> --confirm-sha256 <approved-sha256>` for catalog initialization. The tool inserts missing records inside a single transaction and refuses conflicting records. Secure the operator connection and run the dry-run comparison again before enabling PostgreSQL as the public source.
+5. Verify product IDs, routes, media, bestseller placement and all 48 prices after cutover. If a release check fails, return `CATALOG_SOURCE` to `bundled` and verify the previous public catalog. Preserve the additive schema and any operator edits.
+
+## Implementation and evidence
+
+- Frontend workspace, inventory, reporting and API adapters live in `src/pages/AdminPage.tsx`, `src/pages/FirebaseAccount.tsx`, `src/pages/AdminInventory.tsx`, `src/pages/AdminReporting.tsx`, `src/pages/ModulePages.tsx`, `src/App.tsx` and `src/data/catalogClient.ts`.
+- The new services are `server/infrastructure/adminCatalog.ts`, `server/infrastructure/adminMedia.ts`, `server/infrastructure/postgresAdmin.ts` and `server/infrastructure/postgresEnquiries.ts`. The Express bootstrap, Prisma model and existing offer, catalog, inquiry and readiness services integrate those routes.
+- `server/reconcileCatalog.ts` owns the reviewed snapshot workflow. The local importer, example configuration and database guide retain the owner's 55433 port fix.
+- `server/productionAdmin.postgres.test.mjs`, `server/checkout.browser.test.mjs` and `.github/workflows/security.yml` add end-to-end admin coverage. The independent review checked route middleware, media DNS and TLS restrictions, partial catalog rows and revocation during uploads.
+- In a local production-mode startup with the feature enabled, readiness, products and CAPTCHA configuration returned HTTP 200, unauthenticated admin workspace returned HTTP 403, and test pincode and payment endpoints returned HTTP 404.
+
+The final local run passed all 47 tests with zero failures or skips. This includes the Chrome dashboard and simulated checkout, the disposable PostgreSQL and Redis sessions and migrations, production builds, SEO checks and release-script regressions. TypeScript, actionlint, artifact scanning and the dependency audit passed. The `pg` adapter emitted a nonblocking query deprecation warning in the disposable integration run.
+
+## Operations and rollback
+
+Use the existing controlled release workflow after approval. Verify Render migration and HTTP readiness first, then promote the matching Vercel frontend. Open the production administrator page and complete Turnstile and Google sign-in as the provisioned owner. Confirm Products, Categories, Offers, Orders, Inventory, Inquiries, Analytics and Audit log. Check that a customer gets HTTP 403 for the management capability. Verify one authorized media upload with an approved image before using the production workflow. The existing manifest assets are reused and never re-uploaded by catalog reconciliation.
+
+If the dashboard release needs rollback, restore the last healthy Vercel frontend and Render service. The current release script pauses automatic Render rollback when migration files differ. The operator must review compatibility before selecting the previous deployment. Turn `POSTGRES_ADMIN_ENABLED` off and leave the additive migration in place. If catalog cutover occurred, restore `CATALOG_SOURCE=bundled`. Verify readiness, authorization and the public catalog. Use database recovery only for an approved incident that requires data recovery.
+
+Product image URLs support an existing approved Cloudinary reference or a bounded download from a public HTTPS source. The media downloader pins a public IPv4 address after DNS validation, rejects redirects and validates bytes before sending normalized WebP to Cloudinary. File inputs retain the existing 2 MB image and 16 MB video limits. Published offer assets persist their Cloudinary reference, and draft media is served only through the authenticated dashboard. Equal bytes use a deterministic Cloudinary public ID. If an upload succeeds before the database transaction fails, the same content can reuse that asset. Clean up unused Cloudinary assets only after verifying product, offer, manifest and historical references and receiving separate approval.
+
+Orders expose the existing payment and derived order state. Archive actions affect administrator visibility and retain order and payment history. The existing schema has no fulfillment workflow or live-payment provenance. The dashboard reports persistent counts and enquiry demand and does not count simulated, unpaid or unclassified payments as revenue. Interactive live Cloudinary uploads and the newly deployed dashboard are pending approval and production verification.

@@ -41,8 +41,9 @@ const mutation = (body?: unknown, csrfToken?: string): RequestInit => ({
   body: body === undefined ? undefined : JSON.stringify(body),
 })
 
-export default function FirebaseAccount({ admin = false, renderAdmin }: {
+export default function FirebaseAccount({ admin = false, renderAdmin, wrapSignIn }: {
   admin?: boolean
+  wrapSignIn?: (panel: ReactNode) => ReactNode
   renderAdmin?: (controls: { csrfToken: string; signOut: () => void; busy: boolean; photoUrl?: string }) => ReactNode
 }) {
   const [params] = useSearchParams()
@@ -214,7 +215,7 @@ export default function FirebaseAccount({ admin = false, renderAdmin }: {
   if (!checking && admin && signedIn && session && renderAdmin) {
     return renderAdmin({ csrfToken: session.csrfToken, signOut: () => void logout(false), busy, photoUrl: session.photoUrl })
   }
-  return <section className={admin ? 'ks-admin-login' : 'cc-account-card'} aria-label={admin ? 'Administrator sign-in' : 'Customer sign-in'}>
+  const panel = <section className={admin ? 'ks-admin-login' : 'cc-account-card'} aria-label={admin ? 'Administrator sign-in' : 'Customer sign-in'}>
     <section>
       <h2>{admin ? 'Super Admin' : checking ? 'Account access' : signedIn ? 'Account settings' : mfa ? 'Verify your identity' : 'Sign in'}</h2>
       {customerCheckout && !checking && session?.role === 'superAdmin' && <p>Sign in as a customer to check out. This will replace your admin session in this browser.</p>}
@@ -246,4 +247,5 @@ export default function FirebaseAccount({ admin = false, renderAdmin }: {
       {error && <p role="alert">{error}</p>}
     </section>
   </section>
+  return wrapSignIn ? wrapSignIn(panel) : panel
 }

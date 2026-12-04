@@ -6,11 +6,12 @@ type Sales = {
   products: { id: string; label: string; count: number; paise: number }[]
   cities: { label: string; count: number }[]
 }
-type Report = { sales: Sales | null; inquiryTopics: { label: string; count: number }[] }
+type Report = { sales: Sales | null; activeProducts?: number; archivedProducts?: number; openEnquiries?: number; activeOffers?: number;
+  orderStatuses?: { label: string; count: number }[]; inquiryTopics: { label: string; count: number }[] }
 type Audit = { events: { id: string; occurredAt: string; actor: string; action: string; reference: string | null; detail: string | null }[]; nextOffset: number | null }
 const periods = [7, 30, 90, 365]
 const actions = ['Signed in', 'Signed out', 'Product created', 'Product edited', 'Product archived', 'Bestseller changed', 'Stock status changed',
-  'Order archived', 'Enquiry archived', 'Enquiry status saved']
+  'Order archived', 'Enquiry archived', 'Enquiry status saved', 'Product restored', 'Category edited', 'Offer created', 'Offer edited', 'Offer archived', 'Inventory edited']
 const rupees = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' })
 const money = (paise: number) => rupees.format(paise / 100)
 
@@ -35,23 +36,30 @@ function Period({ days, setDays }: { days: number; setDays: (days: number) => vo
   </select></label>
 }
 
-export function AdminAnalytics({ overview = false }: { overview?: boolean }) {
+export function AdminAnalytics({ overview = false, persistent = false }: { overview?: boolean; persistent?: boolean }) {
   const [days, setDays] = useState(30)
   const [rank, setRank] = useState('units')
   const { data: report, retry } = useReport<Report>('analytics?days=' + days + '&rank=' + rank)
   const sales = report?.sales
   const peak = Math.max(1, ...(sales?.trend.map(entry => entry.paise) ?? []))
   return <section className="ks-admin-panel ks-admin-report">
-    <div className="ks-admin-panel-title"><h2>{overview ? 'Revenue · Last 30 days' : 'Revenue and demand'}</h2></div>
+    <div className="ks-admin-panel-title"><h2>{persistent ? 'Store activity' : overview ? 'Revenue · Last 30 days' : 'Revenue and demand'}</h2></div>
     {!overview && <div className="ks-admin-tools"><Period days={days} setDays={setDays} />
       <label>Rank products by<select name="report-ranking" value={rank} onChange={event => setRank(event.target.value)}>
         <option value="units">Units sold</option><option value="revenue">Item revenue</option>
       </select></label>
     </div>}
-    <p>Verified Razorpay test payments in INR. Totals include delivery fees and archived orders, grouped by order date in IST.</p>
+    <p>{persistent ? 'Sales totals appear only when live payments can be verified.' : 'Verified Razorpay test payments in INR. Totals include delivery fees and archived orders, grouped by order date in IST.'}</p>
+    {persistent && report && <dl className="ks-admin-report-metrics">
+      <div><dt>Active products</dt><dd>{report.activeProducts}</dd></div>
+      <div><dt>Archived products</dt><dd>{report.archivedProducts}</dd></div>
+      <div><dt>Open enquiries</dt><dd>{report.openEnquiries}</dd></div>
+      <div><dt>Active offers</dt><dd>{report.activeOffers}</dd></div>
+      {report.orderStatuses?.map(item => <div key={item.label}><dt>{item.label.replace(/_/g, ' ').toLowerCase()} orders</dt><dd>{item.count}</dd></div>)}
+    </dl>}
     {report === null && <button type="button" className="ks-admin-edit" onClick={retry}>Retry analytics</button>}
     {report === undefined && <p role="status">Loading analytics…</p>}
-    {report && !sales && <p>Test payment reporting is unavailable.</p>}
+    {report && !sales && !persistent && <p>Test payment reporting is unavailable.</p>}
     {sales && <dl className="ks-admin-report-metrics">
       <div><dt>Gross test revenue</dt><dd>{money(sales.revenuePaise)}</dd></div>
       <div><dt>Verified orders</dt><dd>{sales.orderCount}</dd></div>

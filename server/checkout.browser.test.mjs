@@ -12,6 +12,9 @@ import { PrismaClient } from './dist/server/generated/prisma/client.js'
 import { createApp } from './dist/server/app.js'
 import { catalogDatabase } from './dist/server/catalogDatabase.js'
 import { commercePaymentRoutes } from './dist/server/infrastructure/commercePayments.js'
+import { postgresAdminRoutes } from './dist/server/infrastructure/postgresAdmin.js'
+import { postgresEnquiries } from './dist/server/infrastructure/postgresEnquiries.js'
+import { foundationSpecialOfferStore } from './dist/server/infrastructure/foundationSpecialOffers.js'
 import { customerOrderRoutes } from './dist/server/infrastructure/customerOrders.js'
 import { firebaseIdentity } from './dist/server/infrastructure/firebaseIdentity.js'
 import { identityRoutes } from './dist/server/security/identity.js'
@@ -94,7 +97,9 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   const orders = customerOrderRoutes(db, identity.customerOnly)
   const payments = commercePaymentRoutes(db, identity.customerOnly, { keyId: 'rzp_test_fixture', keySecret: secret },
     provider, Date.now, identity.adminOnly)
-  api = createApp(undefined, catalog, false, undefined, async () => true, identity.router, undefined, orders, payments)
+  const admin = postgresAdminRoutes(db, foundationSpecialOfferStore(db), identity.adminOnly)
+  api = createApp(undefined, catalog, false, undefined, async () => true, identity.router, undefined, orders, payments,
+    undefined, false, undefined, undefined, true, undefined, { admin, enquiries: postgresEnquiries(db), origin })
   assert.equal(await db.commerceOrder.count(), 0)
   await db.customer.create({ data: { firebaseUid: 'fixture-buyer', checkoutDetails: savedDetails } })
   const { data: delivery } = await (await fetch(origin + '/api/v1/pincodes/600001')).json()
@@ -235,7 +240,20 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   assert.equal(await db.commerceOrder.count({ where: { paymentState: 'PAID' } }), 2)
 
   await send('Page.reload')
-  await wait("document.body?.innerText.includes('Signed in as the authorized Super Admin.')")
+  await wait("document.body?.innerText.includes('Store overview')")
+  for (const [route, content] of [
+    ['products', 'Add product'], ['offers', 'Create offer'], ['orders', 'Search orders'],
+    ['inventory', 'Dispatch inventory'], ['inquiries', 'Customer enquiries'], ['analytics', 'Store activity'], ['audit', 'Audit log'],
+  ]) {
+    await send('Page.navigate', { url: origin + '/adminofkanagadhara/' + route })
+    await wait(`document.body?.innerText.includes(${JSON.stringify(content)})`)
+  }
+  await send('Page.navigate', { url: origin + '/adminofkanagadhara/products' })
+  await wait("document.body?.innerText.includes('Add product')")
+  await wait("[...document.querySelectorAll('button')].some(button => button.textContent.trim() === 'Add product' && !button.disabled)")
+  await click('Add product')
+  await wait("Boolean(document.querySelector('dialog[open] input[name=image]') && document.querySelector('dialog[open] input[name=imageFile]'))")
+  await run("document.querySelector('dialog[open] button[aria-label=\"Close editor\"]').click()")
   await run(`(() => {
     const realFetch = window.fetch.bind(window)
     let holdNextSession = true
@@ -255,7 +273,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
     window.dispatchEvent(new Event('focus'))
   })()`)
   await wait("typeof window.releaseStaleSession === 'function'")
-  await run("document.querySelector('.ks-admin-login .cc-stack > button.button-primary').click()")
+  await run("document.querySelector('button[aria-label=\"Sign out\"]').click()")
   await wait("location.pathname === '/'")
   assert.equal(await run('window.releaseStaleSession()'), true)
   assert.equal(await run("fetch('/api/v1/auth/admin').then(response => response.status)"), 403)

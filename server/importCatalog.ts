@@ -107,7 +107,7 @@ async function main() {
   const destination = new URL(connectionString)
   if (process.env.NODE_ENV === 'production' || !['postgresql:', 'postgres:'].includes(destination.protocol) ||
       destination.hostname !== '127.0.0.1' || destination.pathname !== '/sks_foundation' ||
-      destination.port !== '55432' || destination.search || destination.hash) {
+      destination.port !== '55433' || destination.search || destination.hash) {
     throw new Error('Apply is restricted to the disposable loopback foundation database.')
   }
   const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString, connectionTimeoutMillis: 2000 }) })

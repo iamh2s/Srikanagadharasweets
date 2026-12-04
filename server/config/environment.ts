@@ -8,6 +8,7 @@ const settings = z.object({
   APP_MODE: z.enum(['preview', 'foundation']).default('preview'),
   CATALOG_SOURCE: z.enum(['bundled', 'postgres']).default('bundled'),
   LOCAL_FIREBASE_ADMIN: z.enum(['0', '1']).default('0'),
+  POSTGRES_ADMIN_ENABLED: z.enum(['0', '1']).default('0'),
   ORDER_TEST_DATA: z.enum(['0', '1']).default('0'),
   PAYMENT_TEST_DATA: z.enum(['0', '1']).default('0'),
   RAZORPAY_KEY_ID: z.string().optional(),
@@ -34,6 +35,10 @@ const settings = z.object({
   if (value.LOCAL_FIREBASE_ADMIN === '1' && (value.APP_MODE !== 'foundation' || value.NODE_ENV !== 'development' ||
       value.HOST !== '127.0.0.1' || value.CATALOG_SOURCE !== 'bundled' || !value.FIREBASE_PROJECT_ID || value.ORDER_TEST_DATA === '1')) {
     ctx.addIssue({ code: 'custom', path: ['LOCAL_FIREBASE_ADMIN'], message: 'The local Firebase workspace requires loopback development and the local store catalog.' })
+  }
+  if (value.POSTGRES_ADMIN_ENABLED === '1' && (value.APP_MODE !== 'foundation' || value.LOCAL_FIREBASE_ADMIN === '1' ||
+      !value.FIREBASE_PROJECT_ID || !value.SUPER_ADMIN_UID || !value.AUTH_ORIGIN || !value.TURNSTILE_SITE_KEY || !value.TURNSTILE_SECRET_KEY)) {
+    ctx.addIssue({ code: 'custom', path: ['POSTGRES_ADMIN_ENABLED'], message: 'Persistent administrator management requires Firebase and CAPTCHA in foundation mode.' })
   }
   if (value.ORDER_TEST_DATA === '1' && (value.APP_MODE !== 'foundation' || value.CATALOG_SOURCE !== 'postgres' ||
       value.NODE_ENV === 'production' || value.HOST !== '127.0.0.1' || !value.FIREBASE_PROJECT_ID)) {

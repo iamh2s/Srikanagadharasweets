@@ -1,0 +1,491 @@
+{
+  "source": "https://srikanagadharasweets.vercel.app",
+  "categories": [
+    {
+      "name": "Traditional Sweets",
+      "slug": "traditional-sweets"
+    },
+    {
+      "name": "Milk Sweets",
+      "slug": "milk-sweets"
+    },
+    {
+      "name": "Ghee Sweets",
+      "slug": "ghee-sweets"
+    },
+    {
+      "name": "Dry Fruit Sweets",
+      "slug": "dry-fruit-sweets"
+    },
+    {
+      "name": "Gift Boxes",
+      "slug": "gift-boxes"
+    }
+  ],
+  "products": [
+    {
+      "id": 1,
+      "slug": "mysore-pak",
+      "name": "Mysore Pak",
+      "category": "Traditional Sweets",
+      "categorySlug": "traditional-sweets",
+      "description": "A traditional South Indian sweet with a rich, melt-in-your-mouth texture.",
+      "image": "/products/mysore-pak.webp",
+      "videoUrl": null,
+      "bestSeller": true,
+      "inStock": true,
+      "variants": [
+        {
+          "sku": "KS-1-250g",
+          "weight": "250g",
+          "pricePaise": 18000
+        },
+        {
+          "sku": "KS-1-500g",
+          "weight": "500g",
+          "pricePaise": 35000
+        },
+        {
+          "sku": "KS-1-1kg",
+          "weight": "1kg",
+          "pricePaise": 68000
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "slug": "kaju-katli",
+      "name": "Kaju Katli",
+      "category": "Dry Fruit Sweets",
+      "categorySlug": "dry-fruit-sweets",
+      "description": "Smooth and delicate cashew sweets, perfect for every celebration.",
+      "image": "/products/kaju-katli.webp",
+      "videoUrl": null,
+      "bestSeller": true,
+      "inStock": true,
+      "variants": [
+        {
+          "sku": "KS-2-250g",
+          "weight": "250g",
+          "pricePaise": 26000
+        },
+        {
+          "sku": "KS-2-500g",
+          "weight": "500g",
+          "pricePaise": 51000
+        },
+        {
+          "sku": "KS-2-1kg",
+          "weight": "1kg",
+          "pricePaise": 99000
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "slug": "laddu",
+      "name": "Laddu",
+      "category": "Traditional Sweets",
+      "categorySlug": "traditional-sweets",
+      "description": "Traditional golden laddus made for sweet celebrations.",
+      "image": "/products/laddu.webp",
+      "videoUrl": null,
+      "bestSeller": true,
+      "inStock": true,
+      "variants": [
+        {
+          "sku": "KS-3-250g",
+          "weight": "250g",
+          "pricePaise": 16000
+        },
+        {
+          "sku": "KS-3-500g",
+          "weight": "500g",
+          "pricePaise": 31000
+        },
+        {
+          "sku": "KS-3-1kg",
+          "weight": "1kg",
+          "pricePaise": 60000
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "slug": "baatusha",
+      "name": "Baatusha",
+      "category": "Traditional Sweets",
+      "categorySlug": "traditional-sweets",
+      "description": "A classic Indian sweet with delicate flaky layers and a delicious sugar glaze.",
+      "image": "/products/badusha.webp",
+      "videoUrl": null,
+      "bestSeller": true,
+      "inStock": true,
+      "variants": [
+        {
+          "sku": "KS-4-250g",
+          "weight": "250g",
+          "pricePaise": 15000
+        },
+        {
+          "sku": "KS-4-500g",
+          "weight": "500g",
+          "pricePaise": 29000
+        },
+        {
+          "sku": "KS-4-1kg",
+          "weight": "1kg",
+          "pricePaise": 56000
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "slug": "chandrakala",
+      "name": "Chandrakala",
+      "category": "Traditional Sweets",
+      "categorySlug": "traditional-sweets",
+      "description": "A traditional festive sweet with a rich and delicious filling.",
+      "image": "/products/chandrakala.webp",
+      "videoUrl": null,
+      "bestSeller": false,
+      "inStock": true,
+      "variants": [
+        {
+          "sku": "KS-5-250g",
+          "weight": "250g",
+          "pricePaise": 18000
+        },
+        {
+          "sku": "KS-5-500g",
+          "weight": "500g",
+          "pricePaise": 35000
+        },
+        {
+          "sku": "KS-5-1kg",
+          "weight": "1kg",
+          "pricePaise": 68000
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "slug": "suryakala",
+      "name": "Suryakala",
+      "category": "Traditional Sweets",
+      "categorySlug": "traditional-sweets",
+      "description": "A beautifully crafted traditional sweet for special occasions.",
+      "image": "/products/suryakala.webp",
+      "videoUrl": null,
+      "bestSeller": false,
+      "inStock": true,
+      "variants": [
+        {
+          "sku": "KS-6-250g",
+          "weight": "250g",
+          "pricePaise": 18000
+        },
+        {
+          "sku": "KS-6-500g",
+          "weight": "500g",
+          "pricePaise": 35000
+        },
+        {
+          "sku": "KS-6-1kg",
+          "weight": "1kg",
+          "pricePaise": 68000
+        }
+      ]
+    },
+    {
+      "id": 7,
+      "slug": "khoya-samosa",
+      "name": "Khoya Samosa",
+      "category": "Milk Sweets",
+      "categorySlug": "milk-sweets",
+      "description": "A traditional sweet pastry with a delicious khoya filling.",
+      "image": "/products/khoya-samosa.webp",
+      "videoUrl": null,
+      "bestSeller": false,
+      "inStock": true,
+      "variants": [
+        {
+          "sku": "KS-7-250g",
+          "weight": "250g",
+          "pricePaise": 20000
+        },
+        {
+          "sku": "KS-7-500g",
+          "weight": "500g",
+          "pricePaise": 39000
+        },
+        {
+          "sku": "KS-7-1kg",
+          "weight": "1kg",
+          "pricePaise": 76000
+        }
+      ]
+    },
+    {
+      "id": 8,
+      "slug": "milk-cake",
+      "name": "Milk Cake",
+      "category": "Milk Sweets",
+      "categorySlug": "milk-sweets",
+      "description": "A rich and delicious traditional milk-based sweet.",
+      "image": "/products/milk-cake.webp",
+      "videoUrl": null,
+      "bestSeller": false,
+      "inStock": true,
+      "variants": [
+        {
+          "sku": "KS-8-250g",
+          "weight": "250g",
+          "pricePaise": 19000
+        },
+        {
+          "sku": "KS-8-500g",
+          "weight": "500g",
+          "pricePaise": 37000
+        },
+        {
+          "sku": "KS-8-1kg",
+          "weight": "1kg",
+          "pricePaise": 72000
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "slug": "kalakand",
+      "name": "Kalakand",
+      "category": "Milk Sweets",
+      "categorySlug": "milk-sweets",
+      "description": "A soft, delicately textured milk sweet for every occasion.",
+      "image": "/products/kalakand.webp",
+      "videoUrl": null,
+      "bestSeller": false,
+      "inStock": true,
+      "variants": [
+        {
+          "sku": "KS-9-250g",
+          "weight": "250g",
+          "pricePaise": 21000
+        },
+        {
+          "sku": "KS-9-500g",
+          "weight": "500g",
+          "pricePaise": 41000
+        },
+        {
+          "sku": "KS-9-1kg",
+          "weight": "1kg",
+          "pricePaise": 80000
+        }
+      ]
+    },
+    {
+      "id": 10,
+      "slug": "halwa",
+      "name": "Halwa",
+      "category": "Traditional Sweets",
+      "categorySlug": "traditional-sweets",
+      "description": "A rich and comforting traditional Indian sweet.",
+      "image": "/products/halwa.webp",
+      "videoUrl": null,
+      "bestSeller": false,
+      "inStock": true,
+      "variants": [
+        {
+          "sku": "KS-10-250g",
+          "weight": "250g",
+          "pricePaise": 16000
+        },
+        {
+          "sku": "KS-10-500g",
+          "weight": "500g",
+          "pricePaise": 31000
+        },
+        {
+          "sku": "KS-10-1kg",
+          "weight": "1kg",
+          "pricePaise": 60000
+        }
+      ]
+    },
+    {
+      "id": 11,
+      "slug": "kaju-roll",
+      "name": "Kaju Roll",
+      "category": "Dry Fruit Sweets",
+      "categorySlug": "dry-fruit-sweets",
+      "description": "An elegant cashew-based sweet with a deliciously smooth texture.",
+      "image": "/products/kaju-roll.webp",
+      "videoUrl": null,
+      "bestSeller": false,
+      "inStock": true,
+      "variants": [
+        {
+          "sku": "KS-11-250g",
+          "weight": "250g",
+          "pricePaise": 28000
+        },
+        {
+          "sku": "KS-11-500g",
+          "weight": "500g",
+          "pricePaise": 55000
+        },
+        {
+          "sku": "KS-11-1kg",
+          "weight": "1kg",
+          "pricePaise": 108000
+        }
+      ]
+    },
+    {
+      "id": 12,
+      "slug": "makhan-bada",
+      "name": "Makhan Bada",
+      "category": "Traditional Sweets",
+      "categorySlug": "traditional-sweets",
+      "description": "A delightful traditional sweet with a rich, flaky texture.",
+      "image": "/products/makhan-bada.webp",
+      "videoUrl": null,
+      "bestSeller": false,
+      "inStock": true,
+      "variants": [
+        {
+          "sku": "KS-12-250g",
+          "weight": "250g",
+          "pricePaise": 17000
+        },
+        {
+          "sku": "KS-12-500g",
+          "weight": "500g",
+          "pricePaise": 33000
+        },
+        {
+          "sku": "KS-12-1kg",
+          "weight": "1kg",
+          "pricePaise": 64000
+        }
+      ]
+    },
+    {
+      "id": 13,
+      "slug": "sonpapdi",
+      "name": "Sonpapdi",
+      "category": "Traditional Sweets",
+      "categorySlug": "traditional-sweets",
+      "description": "A light and delicate flaky Indian sweet that melts in your mouth.",
+      "image": "/products/sonpapdi.webp",
+      "videoUrl": null,
+      "bestSeller": false,
+      "inStock": true,
+      "variants": [
+        {
+          "sku": "KS-13-250g",
+          "weight": "250g",
+          "pricePaise": 14000
+        },
+        {
+          "sku": "KS-13-500g",
+          "weight": "500g",
+          "pricePaise": 27000
+        },
+        {
+          "sku": "KS-13-1kg",
+          "weight": "1kg",
+          "pricePaise": 52000
+        }
+      ]
+    },
+    {
+      "id": 14,
+      "slug": "special-laddoo",
+      "name": "Special Laddoo",
+      "category": "Traditional Sweets",
+      "categorySlug": "traditional-sweets",
+      "description": "A premium laddoo crafted for memorable celebrations.",
+      "image": "/products/special-laddoo.webp",
+      "videoUrl": null,
+      "bestSeller": false,
+      "inStock": true,
+      "variants": [
+        {
+          "sku": "KS-14-250g",
+          "weight": "250g",
+          "pricePaise": 22000
+        },
+        {
+          "sku": "KS-14-500g",
+          "weight": "500g",
+          "pricePaise": 43000
+        },
+        {
+          "sku": "KS-14-1kg",
+          "weight": "1kg",
+          "pricePaise": 84000
+        }
+      ]
+    },
+    {
+      "id": 15,
+      "slug": "dry-fruit-halwa",
+      "name": "Dry Fruit Halwa",
+      "category": "Dry Fruit Sweets",
+      "categorySlug": "dry-fruit-sweets",
+      "description": "A premium halwa enriched with delicious dry fruits.",
+      "image": "/products/dry-fruit-halwa.webp",
+      "videoUrl": null,
+      "bestSeller": false,
+      "inStock": true,
+      "variants": [
+        {
+          "sku": "KS-15-250g",
+          "weight": "250g",
+          "pricePaise": 29000
+        },
+        {
+          "sku": "KS-15-500g",
+          "weight": "500g",
+          "pricePaise": 57000
+        },
+        {
+          "sku": "KS-15-1kg",
+          "weight": "1kg",
+          "pricePaise": 112000
+        }
+      ]
+    },
+    {
+      "id": 16,
+      "slug": "ghee-mysore-pak",
+      "name": "Ghee Mysore Pak",
+      "category": "Ghee Sweets",
+      "categorySlug": "ghee-sweets",
+      "description": "Rich and aromatic Mysore Pak with a melt-in-your-mouth texture.",
+      "image": "/products/ghee-mysore-pak.webp",
+      "videoUrl": null,
+      "bestSeller": false,
+      "inStock": true,
+      "variants": [
+        {
+          "sku": "KS-16-250g",
+          "weight": "250g",
+          "pricePaise": 24000
+        },
+        {
+          "sku": "KS-16-500g",
+          "weight": "500g",
+          "pricePaise": 47000
+        },
+        {
+          "sku": "KS-16-1kg",
+          "weight": "1kg",
+          "pricePaise": 92000
+        }
+      ]
+    }
+  ]
+}

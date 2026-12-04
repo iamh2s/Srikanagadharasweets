@@ -21,7 +21,7 @@ function asPublic(row: Product) {
     id: row.id, slug: row.slug, name: row.name, description: row.description,
     category: row.category.name, categorySlug: row.category.slug,
     image: row.media[0]?.objectKey ?? '/brand/indian-sweets-hero.webp',
-    bestSeller: row.featured, currency: 'INR',
+    bestSeller: row.featured, inStock: row.inStock, videoUrl: row.featured ? row.videoObjectKey : null, currency: 'INR',
     variants: row.variants.map(item => ({ sku: item.sku, weight: weight.get(item.weightGrams), pricePaise: item.pricePaise })),
   }
 }

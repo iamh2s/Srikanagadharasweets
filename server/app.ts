@@ -19,6 +19,8 @@ import { catalogDatabase, imageIdPattern } from './catalogDatabase.js'
 import { deliveryRoutes } from './delivery.js'
 import { guestCartRoutes } from './guestCart.js'
 import { razorpayTestPayments } from './razorpayTest.js'
+import type { postgresAdminRoutes } from './infrastructure/postgresAdmin.js'
+import type { postgresEnquiries } from './infrastructure/postgresEnquiries.js'
 import type { postgresCatalog } from './infrastructure/postgresCatalog.js'
 import { inquiryRoutes } from './inquiries.js'
 import { locationRoutes } from './locations.js'
@@ -107,6 +109,7 @@ export function createApp(
   rateLimits?: { store?: Store; trustedProxies?: string[] },
   orderCheckoutEnabled = true,
   inquiryProtection?: { captcha?: Parameters<typeof inquiryRoutes>[2]; store?: Store },
+  persistentManagement?: { admin: ReturnType<typeof postgresAdminRoutes>; enquiries: ReturnType<typeof postgresEnquiries>; origin: string },
 ) {
   const app = express()
 
@@ -272,6 +275,12 @@ export function createApp(
   // FIREBASE LOCAL ADMIN
   // ====================================================
 
+  if (persistentManagement) {
+    app.use('/api/v1/admin', persistentManagement.admin)
+    app.use('/api/v1/inquiries', inquiryRoutes(
+      persistentManagement.enquiries, respondError, inquiryProtection?.captcha, inquiryProtection?.store, persistentManagement.origin,
+    ))
+  }
   if (localAdmin) {
     app.use(
       '/api/v1/admin',
@@ -591,6 +600,8 @@ export function createApp(
 
   app.get('/api/v1/special-offer-media/:id', async (req, res) => {
     const store = catalog.specialOffers()
+    const cloudUrl = await store.publishedCloudUrl?.(req.params.id)
+    if (cloudUrl) return res.set('Cache-Control', 'no-store').redirect(302, cloudUrl)
     const url = imageIdPattern.test(req.params.id) && catalog.cloudMedia(req.params.id)
     if (url) {
       if (!await store.hasPublishedMedia(req.params.id)) return respondError(res, 404, 'NOT_FOUND', 'Offer media unavailable.')

@@ -213,7 +213,7 @@ function App() {
     const slug = productSlug(product)
     const original = bundledProducts.find(item => item.id === product.id)
     return currentRoute === `products/${slug}` ||
-      currentRoute === `sweets/${catalogSlug(product.category)}/${slug}` ||
+      currentRoute === `sweets/${product.categorySlug ?? catalogSlug(product.category)}/${slug}` ||
       (original && currentRoute === `sweets/${catalogSlug(original.category)}/${slug}`)
   })
 
@@ -611,7 +611,7 @@ function App() {
                 category
                   ? products.filter(
                       item =>
-                        item.category === category.name,
+                        (item.categorySlug ?? catalogSlug(item.category)) === catalogSlug(category.name),
                     )
                   : products
               }

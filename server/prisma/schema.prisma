@@ -75,6 +75,8 @@ model Product {
   description String
   active      Boolean          @default(true)
   featured    Boolean          @default(false)
+  inStock     Boolean          @default(true)
+  videoObjectKey String?       @db.VarChar(512)
   createdAt   DateTime         @default(now()) @db.Timestamptz(3)
   updatedAt   DateTime         @updatedAt @db.Timestamptz(3)
   variants    ProductVariant[]
@@ -121,6 +123,7 @@ model CommerceOrder {
   heldUntil      DateTime            @db.Timestamptz(3)
   expiresAt      DateTime            @db.Timestamptz(3)
   createdAt      DateTime            @default(now()) @db.Timestamptz(3)
+  adminArchivedAt DateTime?         @db.Timestamptz(3)
   paymentState   OrderPaymentState   @default(UNPAID)
   paidAt         DateTime?           @db.Timestamptz(3)
   payment        CommercePayment?
@@ -244,8 +247,37 @@ model SpecialOffer {
 model SpecialOfferMedia {
   id        String   @id @db.Char(64)
   mime      String   @db.VarChar(32)
+  cloudUrl  String?  @db.VarChar(512)
   bytes     Bytes    @db.ByteA
   createdAt DateTime @default(now()) @db.Timestamptz(3)
+}
+
+model AdminAuditEvent {
+  id         String   @id @default(uuid()) @db.Uuid
+  actor      String   @db.VarChar(128)
+  action     String   @db.VarChar(80)
+  reference  String?  @db.VarChar(80)
+  detail     String?  @db.VarChar(200)
+  requestId  String   @db.Uuid
+  occurredAt DateTime @default(now()) @db.Timestamptz(3)
+
+  @@index([occurredAt, id])
+  @@index([action, occurredAt, id])
+}
+
+model CustomerEnquiry {
+  id         String    @id @db.Uuid
+  name       String    @db.VarChar(100)
+  email      String    @db.VarChar(254)
+  phone      String?   @db.VarChar(20)
+  subject    String    @db.VarChar(100)
+  message    String
+  location   Json?
+  status     String    @default("New") @db.VarChar(16)
+  createdAt  DateTime  @default(now()) @db.Timestamptz(3)
+  archivedAt DateTime? @db.Timestamptz(3)
+
+  @@index([archivedAt, createdAt, id])
 }
 
 model AdminPasskey {

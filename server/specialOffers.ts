@@ -4,7 +4,7 @@ import sharp from 'sharp'
 import { defaultOfferImages, signatureSweetsOffer, starterComboOffers } from '../shared/catalog.js'
 
 type OfferKind = 'special' | 'combo'
-type OfferMedia = { mime: string; bytes: Buffer }
+type OfferMedia = { mime: string; bytes: Buffer; cloudUrl?: string }
 type OfferRow = {
   id: number
   kind: OfferKind
@@ -46,12 +46,15 @@ export type SpecialOfferInput = {
   videoData?: OfferMedia | null
 }
 
+export type OfferAudit = { requestId: string }
+
 export type SpecialOfferStore = {
   list(includeDrafts?: boolean): SpecialOffer[] | Promise<SpecialOffer[]>
   get(id: number): SpecialOffer | undefined | Promise<SpecialOffer | undefined>
-  create(fields: SpecialOfferInput, actor: string): SpecialOffer | undefined | Promise<SpecialOffer | undefined>
-  update(id: number, fields: SpecialOfferInput, actor: string): SpecialOffer | undefined | Promise<SpecialOffer | undefined>
-  archive(id: number, actor: string): boolean | Promise<boolean>
+  create(fields: SpecialOfferInput, actor: string, audit?: OfferAudit): SpecialOffer | undefined | Promise<SpecialOffer | undefined>
+  update(id: number, fields: SpecialOfferInput, actor: string, audit?: OfferAudit): SpecialOffer | undefined | Promise<SpecialOffer | undefined>
+  archive(id: number, actor: string, audit?: OfferAudit): boolean | Promise<boolean>
+  publishedCloudUrl?(id: string): Promise<string | undefined>
   hasPublishedMedia(id: string): boolean | Promise<boolean>
   media(id: string, includeDrafts?: boolean): { mime: string; bytes: Uint8Array } | undefined | Promise<{ mime: string; bytes: Uint8Array } | undefined>
 }

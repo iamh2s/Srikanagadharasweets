@@ -52,10 +52,15 @@ async function productImage(value: unknown): Promise<ProductImage | undefined> {
   const [, mime, encoded] = parsed
   const bytes = Buffer.from(encoded, 'base64')
   if (bytes.length < 16 || bytes.length > 2 * 1024 * 1024 || bytes.toString('base64') !== encoded) return
+  return normalizeProductImage(bytes, mime)
+}
+
+export async function normalizeProductImage(bytes: Buffer, mime?: string): Promise<ProductImage | undefined> {
+  if (bytes.length < 16 || bytes.length > 2 * 1024 * 1024) return
   try {
     const image = sharp(bytes, { limitInputPixels: 20_000_000, failOn: 'warning' })
     const { format, pages } = await image.metadata()
-    if ('image/' + format !== mime || (pages ?? 1) > 1) return
+    if (!format || !['jpeg', 'png', 'webp'].includes(format) || (mime && 'image/' + format !== mime) || (pages ?? 1) > 1) return
     const normalized = await image.autoOrient().resize({
       width: 1600, height: 1600, fit: 'inside', withoutEnlargement: true,
     }).webp({ quality: 86 }).toBuffer()
@@ -74,11 +79,11 @@ function validImageUrl(value: string) {
   } catch { return false }
 }
 
-export async function productFields(body: unknown): Promise<ProductFields | undefined> {
+export async function productFields(body: unknown, isCategory = (name: string) => categories.some(item => item.name === name && item.route !== 'gift-boxes')): Promise<ProductFields | undefined> {
   if (!body || typeof body !== 'object' || Array.isArray(body) || !Object.keys(body).every(key => fieldNames.has(key))) return
   const { name, category, pricePaise, description, image, imageData, bestSeller, inStock, videoData } = body as Record<string, unknown>
   if (typeof name !== 'string' || !name.trim() || name.trim().length > 80 || /[\u0000-\u001f\u007f]/.test(name)) return
-  if (typeof category !== 'string' || !categories.some(item => item.name === category && item.route !== 'gift-boxes')) return
+  if (typeof category !== 'string' || category.length > 120 || !isCategory(category)) return
   if (!pricePaise || typeof pricePaise !== 'object' || Object.keys(pricePaise).length !== weights.length) return
   const prices = pricePaise as Prices
   if (!weights.every(weight => Number.isSafeInteger(prices[weight]) && prices[weight] >= 100 && prices[weight] <= 99_999_900)) return
@@ -254,7 +259,7 @@ export function catalogDatabase(path = ':memory:', offerStore?: SpecialOfferStor
     inquiries: () => inquiryStore(db),
     referenceNotifications: () => referenceNotifications(db),
     audit: () => auditStore(db),
-    specialOffers: () => offers,
+    specialOffers: (): SpecialOfferStore => offers,
     list: () => all.all().map(row => publicProduct(row)!),
     image: (id: string) => getImage.get(id) as { mime: string; bytes: Uint8Array } | undefined,
     video: (id: string) => getVideo.get(id, id) as { mime: string; bytes: Uint8Array } | undefined,

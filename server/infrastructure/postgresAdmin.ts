@@ -1,0 +1,269 @@
+import { Router, json, type ErrorRequestHandler, type RequestHandler } from 'express'
+import { z } from 'zod'
+import { reportingDays } from '../adminReporting.js'
+import { sendMedia } from '../mediaResponse.js'
+import { inquiryStatus } from '../inquiries.js'
+import { parseSpecialOffer, type SpecialOfferInput, type SpecialOfferStore } from '../specialOffers.js'
+import { type Prisma, type PrismaClient } from '../generated/prisma/client.js'
+import { adminCatalog, adminFailure, identifier, managementJson, noStore, recheckAdmin, recordAction, strongId } from './adminCatalog.js'
+import { AdminMediaError, adminMedia } from './adminMedia.js'
+
+const day = z.iso.date()
+const paymentState = z.enum(['UNPAID', 'PAID', 'PAYMENT_REVIEW'])
+const orderData = {
+  lines: { orderBy: { variantId: 'asc' } },
+  payment: { select: { providerOrderId: true, providerPaymentId: true, state: true } },
+  customer: { select: { name: true, email: true, phone: true } },
+} satisfies Prisma.CommerceOrderInclude
+const addressInput = z.object({
+  recipient: z.string().optional(), contact: z.string().optional(), email: z.string().optional(),
+  street: z.string().optional(), city: z.string().optional(), state: z.string().optional(),
+  pincode: z.string().optional(), country: z.string().optional(), giftMessage: z.string().optional(),
+})
+
+function asOrder(row: Prisma.CommerceOrderGetPayload<{ include: typeof orderData }>) {
+  const date = row.dispatchDate.toISOString().slice(0, 10)
+  const [start, end] = row.deliverySlot === 'morning' ? ['09:00', '12:00']
+    : row.deliverySlot === 'afternoon' ? ['14:00', '18:00'] : ['', '']
+  const address = addressInput.safeParse(row.deliveryAddress).data ?? {}
+  return {
+    reference: row.id, amountPaise: row.totalPaise, createdAt: row.createdAt,
+    providerOrderId: row.payment?.providerOrderId, providerPaymentId: row.payment?.providerPaymentId,
+    paymentState: row.paymentState, gatewayState: row.payment?.state ?? null,
+    orderStatus: row.paymentState === 'PAID' ? 'Paid' : row.paymentState === 'PAYMENT_REVIEW' ? 'Payment review'
+      : row.expiresAt.getTime() <= Date.now() ? 'Expired' : 'Awaiting payment',
+    quote: { pincode: address.pincode ?? '', slot: { startsAt: start ? date + 'T' + start : date, endsAt: end ? date + 'T' + end : date },
+      subtotalPaise: row.subtotalPaise, deliveryPaise: row.deliveryPaise,
+      lines: row.lines.map(line => ({ sku: line.sku, name: line.productName, weight: line.weightGrams === 1000 ? '1kg' : line.weightGrams + 'g',
+        quantity: line.quantity, totalPaise: line.lineTotalPaise })),
+      customer: { ...address, recipient: address.recipient ?? row.customer.name,
+        contact: address.contact ?? row.customer.phone, email: address.email ?? row.customer.email } },
+  }
+}
+
+export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore, adminOnly: RequestHandler, media = adminMedia()) {
+  const router = Router()
+  router.use(noStore, adminOnly)
+  router.get('/workspace', (_req, res) => res.json({ data: { source: 'postgres' } }))
+  router.use(adminCatalog(db, media, adminOnly))
+
+  router.get('/offers', async (_req, res) => res.json({ data: await offers.list(true) }))
+  router.get('/offer-media/:id', async (req, res) => {
+    const file = await offers.media(req.params.id, true)
+    if (!file) return adminFailure(res, 404, 'NOT_FOUND', 'Offer media unavailable.')
+    return sendMedia(req, res, file, 'private, no-store')
+  })
+  async function prepareOffer(fields: SpecialOfferInput, previous?: { imageUrl: string | null; videoUrl: string | null }) {
+    if (!fields.published) return
+    async function upload(file: SpecialOfferInput['imageData'], path: string | null | undefined) {
+      if (file === null) return null
+      const id = /\/([a-f0-9]{64})$/.exec(path ?? '')?.[1]
+      if (!file && (!id || await offers.publishedCloudUrl?.(id))) return
+      const stored = !file && id ? await offers.media(id, true) : undefined
+      const next = file ?? (stored && { ...stored, bytes: Buffer.from(stored.bytes) })
+      return next && { ...next, cloudUrl: await media.save(next) }
+    }
+    fields.imageData = await upload(fields.imageData, previous?.imageUrl)
+    fields.videoData = await upload(fields.videoData, previous?.videoUrl)
+  }
+  router.post('/offers', managementJson, async (req, res) => {
+    const fields = await parseSpecialOffer(req.body)
+    if (!fields || (fields.published && !fields.imageData)) return adminFailure(res, 400, 'INVALID_INPUT', 'Check the offer and cover image.')
+    await prepareOffer(fields)
+    if (fields.published && !await recheckAdmin(adminOnly, req, res)) return
+    const offer = await offers.create(fields, res.locals.adminUid, { requestId: res.locals.requestId })
+    res.status(201).json({ data: offer })
+  })
+  router.patch('/offers/:id', managementJson, async (req, res) => {
+    const id = strongId.safeParse(req.params.id)
+    const fields = await parseSpecialOffer(req.body)
+    if (!id.success || !fields) return adminFailure(res, 400, 'INVALID_INPUT', 'Check the offer and cover image.')
+    const previous = await offers.get(id.data)
+    if (!previous) return adminFailure(res, 404, 'NOT_FOUND', 'Offer unavailable.')
+    if (fields.published && (fields.imageData === null || (!fields.imageData && !previous.imageUrl))) {
+      return adminFailure(res, 400, 'IMAGE_REQUIRED', 'A published offer needs a cover image.')
+    }
+    await prepareOffer(fields, previous)
+    if (fields.published && !await recheckAdmin(adminOnly, req, res)) return
+    const offer = await offers.update(id.data, fields, res.locals.adminUid, { requestId: res.locals.requestId })
+    if (!offer) return adminFailure(res, 409, 'OFFER_CHANGED', 'Reload this offer before saving again.')
+    res.json({ data: offer })
+  })
+  router.delete('/offers/:id', async (req, res) => {
+    const id = strongId.safeParse(req.params.id)
+    if (!id.success) return adminFailure(res, 400, 'INVALID_INPUT', 'Use a valid offer ID.')
+    if (!await offers.archive(id.data, res.locals.adminUid, { requestId: res.locals.requestId })) {
+      return adminFailure(res, 404, 'NOT_FOUND', 'Offer unavailable.')
+    }
+    res.sendStatus(204)
+  })
+
+  router.get('/orders', async (req, res) => {
+    const filters = z.strictObject({
+      cursor: identifier.optional(), state: paymentState.optional(), q: z.string().trim().max(100).optional(),
+      from: day.optional(), to: day.optional(),
+    }).safeParse(req.query)
+    if (!filters.success || (filters.data.from && filters.data.to && filters.data.from > filters.data.to)) {
+      return adminFailure(res, 400, 'INVALID_QUERY', 'Check order filters.')
+    }
+    const { cursor, state, q, from, to } = filters.data
+    const text = q?.replace(/[\\%_]/g, '\\$&')
+    const where: Prisma.CommerceOrderWhereInput = {
+      adminArchivedAt: null, ...(state && { paymentState: state }),
+      ...(from || to ? { createdAt: { gte: from ? new Date(from + 'T00:00:00+05:30') : undefined,
+        lte: to ? new Date(to + 'T23:59:59.999+05:30') : undefined } } : {}),
+      ...(q && text && { OR: [
+        ...(identifier.safeParse(q).success ? [{ id: q }] : []),
+        { payment: { providerOrderId: { contains: text } } }, { payment: { providerPaymentId: { contains: text } } },
+        { customer: { OR: [{ email: { contains: text, mode: 'insensitive' } },
+          { name: { contains: text, mode: 'insensitive' } }, { phone: { contains: text } }] } },
+        { deliveryAddress: { path: ['recipient'], string_contains: text, mode: 'insensitive' } },
+        { deliveryAddress: { path: ['pincode'], string_contains: text } },
+        { deliveryAddress: { path: ['contact'], string_contains: text } },
+        { deliveryAddress: { path: ['email'], string_contains: text, mode: 'insensitive' } },
+      ] }),
+    }
+    const anchor = cursor ? await db.commerceOrder.findFirst({ where: { ...where, id: cursor }, select: { id: true, createdAt: true } }) : null
+    if (cursor && !anchor) return adminFailure(res, 404, 'NOT_FOUND', 'Order page unavailable. Refresh to continue.')
+    const rows = await db.commerceOrder.findMany({
+      where: { AND: [where, ...(anchor ? [{ OR: [{ createdAt: { lt: anchor.createdAt } }, { createdAt: anchor.createdAt, id: { lt: anchor.id } }] }] : [])] },
+      include: orderData, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 21,
+    })
+    res.json({ data: rows.slice(0, 20).map(asOrder), nextCursor: rows.length > 20 ? rows[19].id : null })
+  })
+  router.get('/orders/:id', async (req, res) => {
+    const id = identifier.safeParse(req.params.id)
+    if (!id.success) return adminFailure(res, 400, 'INVALID_INPUT', 'Use a valid order ID.')
+    const order = await db.commerceOrder.findUnique({ where: { id: id.data, adminArchivedAt: null }, include: orderData })
+    if (!order) return adminFailure(res, 404, 'NOT_FOUND', 'Order unavailable.')
+    res.json({ data: asOrder(order) })
+  })
+
+  router.get('/inventory', async (req, res) => {
+    const date = day.safeParse(req.query.date)
+    const cursor = strongId.optional().safeParse(req.query.cursor)
+    if (!date.success || !cursor.success || Object.keys(req.query).some(key => key !== 'date' && key !== 'cursor')) {
+      return adminFailure(res, 400, 'INVALID_QUERY', 'Choose a dispatch date.')
+    }
+    const dispatchDate = new Date(date.data)
+    const rows = await db.productVariant.findMany({
+      where: { active: true, product: { active: true }, ...(cursor.data && { id: { gt: cursor.data } }) },
+      orderBy: { id: 'asc' }, take: 51, include: {
+        product: { select: { name: true } }, inventory: { where: { dispatchDate }, select: { stock: true } },
+      },
+    })
+    const held = await db.commerceOrderLine.groupBy({ by: ['variantId'], _sum: { quantity: true },
+      where: { variantId: { in: rows.map(row => row.id) }, order: { dispatchDate, heldUntil: { gt: new Date() }, paymentState: { not: 'PAID' } } },
+    })
+    const data = rows.slice(0, 50).map(row => ({ id: row.id, sku: row.sku, name: row.product.name,
+      stock: row.inventory[0]?.stock ?? null, reserved: held.find(item => item.variantId === row.id)?._sum.quantity ?? 0 }))
+    res.json({ data, nextCursor: rows.length > 50 ? String(rows[49].id) : null })
+  })
+  router.put('/inventory/:id', json({ limit: '1kb', inflate: false }), async (req, res) => {
+    const id = strongId.safeParse(req.params.id)
+    const body = z.strictObject({ date: day, stock: z.number().int().min(0).max(100_000) }).safeParse(req.body)
+    if (!id.success || !body.success) return adminFailure(res, 400, 'INVALID_INPUT', 'Enter a dispatch date and valid stock count.')
+    const variantId = id.data
+    const dispatchDate = new Date(body.data.date)
+    const stock = body.data.stock
+    const result = await db.$transaction(async tx => {
+      if (!await tx.productVariant.findFirst({ where: { id: variantId, active: true, product: { active: true } } })) return 'missing'
+      await tx.$executeRaw`INSERT INTO "InventoryDay" ("variantId", "dispatchDate", stock)
+        VALUES (${variantId}, ${dispatchDate}::date, 0) ON CONFLICT ("variantId", "dispatchDate") DO NOTHING`
+      await tx.$queryRaw`SELECT stock FROM "InventoryDay" WHERE "variantId" = ${variantId}
+        AND "dispatchDate" = ${dispatchDate}::date FOR UPDATE`
+      const held = await tx.commerceOrderLine.aggregate({ _sum: { quantity: true },
+        where: { variantId, order: { dispatchDate, paymentState: { not: 'PAID' }, heldUntil: { gt: new Date() } } } })
+      if (stock < (held._sum.quantity ?? 0)) return 'reserved'
+      await tx.inventoryDay.update({ where: { variantId_dispatchDate: { variantId, dispatchDate } }, data: { stock } })
+      await recordAction(tx, res, 'Inventory edited', String(variantId), body.data.date + ' stock set to ' + stock)
+      return 'updated'
+    })
+    if (result === 'missing') return adminFailure(res, 404, 'NOT_FOUND', 'Variant unavailable.')
+    if (result === 'reserved') return adminFailure(res, 409, 'STOCK_RESERVED', 'The stock count is below active reservations.')
+    res.json({ data: { stock } })
+  })
+
+  router.get('/inquiries', async (_req, res) => {
+    const data = await db.customerEnquiry.findMany({ where: { archivedAt: null }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 100 })
+    res.json({ data })
+  })
+  router.patch('/inquiries/:id', json({ limit: '1kb', inflate: false }), async (req, res) => {
+    const id = identifier.safeParse(req.params.id)
+    const input = z.strictObject({ status: inquiryStatus }).safeParse(req.body)
+    if (!id.success || !input.success) return adminFailure(res, 400, 'INVALID_INPUT', 'Choose a valid enquiry status.')
+    const data = await db.$transaction(async tx => {
+      const where = { id: id.data, archivedAt: null }
+      const changed = await tx.customerEnquiry.updateMany({ where, data: input.data })
+      if (!changed.count) return
+      await recordAction(tx, res, 'Enquiry status saved', id.data, input.data.status)
+      return tx.customerEnquiry.findUniqueOrThrow({ where })
+    })
+    if (!data) return adminFailure(res, 404, 'NOT_FOUND', 'Enquiry unavailable.')
+    res.json({ data })
+  })
+
+  function archive(kind: 'orders' | 'inquiries'): RequestHandler {
+    return async (req, res) => {
+      const id = identifier.optional().safeParse(req.params.id)
+      if (!id.success || (!id.data && req.get('X-Admin-Confirm') !== 'archive-all') || Object.keys(req.query).length) {
+        return adminFailure(res, 400, 'INVALID_INPUT', 'Confirm the archive operation.')
+      }
+      const when = new Date()
+      const result = await db.$transaction(async tx => {
+        const changed = kind === 'orders'
+          ? await tx.commerceOrder.updateMany({ where: { id: id.data, adminArchivedAt: null }, data: { adminArchivedAt: when } })
+          : await tx.customerEnquiry.updateMany({ where: { id: id.data, archivedAt: null }, data: { archivedAt: when } })
+        if (changed.count) await recordAction(tx, res, kind === 'orders' ? 'Order archived' : 'Enquiry archived', id.data, String(changed.count) + ' archived')
+        return changed.count
+      })
+      res.json({ data: { archived: result } })
+    }
+  }
+  router.delete('/orders', archive('orders'))
+  router.delete('/orders/:id', archive('orders'))
+  router.delete('/inquiries', archive('inquiries'))
+  router.delete('/inquiries/:id', archive('inquiries'))
+
+  const days = z.enum(['7', '30', '90', '365']).optional()
+  router.get('/audit', async (req, res) => {
+    const input = z.strictObject({ days, action: z.string().max(80).optional(),
+      offset: z.string().regex(/^\d{1,5}$/).default('0') }).safeParse(req.query)
+    if (!input.success) return adminFailure(res, 400, 'INVALID_QUERY', 'Check the audit filters.')
+    const offset = Number(input.data.offset)
+    const events = await db.adminAuditEvent.findMany({
+      where: { action: input.data.action || undefined, occurredAt: { gte: new Date(reportingDays(Number(input.data.days ?? 30)).start) } },
+      orderBy: [{ occurredAt: 'desc' }, { id: 'desc' }], take: 51, skip: offset,
+    })
+    res.json({ data: { events: events.slice(0, 50), nextOffset: events.length > 50 && offset < 99950 ? offset + 50 : null } })
+  })
+  router.get('/analytics', async (req, res) => {
+    const input = z.strictObject({ days, rank: z.enum(['units', 'revenue']).optional() }).safeParse(req.query)
+    if (!input.success) return adminFailure(res, 400, 'INVALID_QUERY', 'Check the report filters.')
+    const start = new Date(reportingDays(Number(input.data.days ?? 30)).start)
+    const [activeProducts, archivedProducts, orderStatuses, openEnquiries, activeOffers, topics] = await Promise.all([
+      db.product.count({ where: { active: true } }), db.product.count({ where: { active: false } }),
+      db.commerceOrder.groupBy({ by: ['paymentState'], where: { createdAt: { gte: start } }, _count: true }),
+      db.customerEnquiry.count({ where: { archivedAt: null, status: { not: 'Resolved' } } }),
+      db.specialOffer.count({ where: { archived: false, published: true } }),
+      db.customerEnquiry.groupBy({ by: ['subject'], where: { createdAt: { gte: start } },
+        _count: { subject: true }, orderBy: [{ _count: { subject: 'desc' } }, { subject: 'asc' }], take: 10 }),
+    ])
+    // Existing payment rows have no provenance marker for live transactions. Do not derive revenue from them.
+    res.json({ data: { sales: null, activeProducts, archivedProducts, openEnquiries, activeOffers,
+      orderStatuses: orderStatuses.map(row => ({ label: row.paymentState, count: row._count })),
+      inquiryTopics: topics.map(row => ({ label: row.subject, count: row._count.subject })) } })
+  })
+
+  const handleError: ErrorRequestHandler = (error: unknown, _req, res, next) => {
+    if (error instanceof AdminMediaError) {
+      return error.kind === 'invalid' ? adminFailure(res, 400, 'INVALID_MEDIA', 'Use an approved image or a downloadable JPEG, PNG or WebP up to 2 MB.')
+        : adminFailure(res, 502, 'MEDIA_UNAVAILABLE', 'Cloudinary upload could not be completed.')
+    }
+    const status = (error as { status?: number })?.status
+    if (status === 400 || status === 413 || status === 415) return adminFailure(res, status, 'INVALID_BODY', 'Check the request body and size.')
+    next(error)
+  }
+  router.use(handleError)
+  return router
+}
