@@ -85,7 +85,7 @@ type Bag = Pick<Props, 'cart' | 'cartTotal'>
 
 function CheckoutUnavailable() {
   return <Panel title="Online checkout is unavailable">
-    <p>Your items are still in your bag. The website is currently unable to accept orders or payments.</p>
+    <p>You can keep items in your bag for later. The website is currently unable to accept orders or payments.</p>
     <div className="cc-stack">
       <Link className="button button-primary" to="/contact">Contact the shop</Link>
       <Link className="cc-link" to="/cart">Return to your bag</Link>
