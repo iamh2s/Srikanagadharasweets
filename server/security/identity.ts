@@ -21,6 +21,8 @@ type Headers = {
   requireMfa?: boolean
   captcha?: { siteKey: string; verify: (token: string) => Promise<boolean> }
 }
+type AdminActivity = 'Signed in' | 'Signed out' | 'Sessions revoked'
+
 export type IdentityServices = {
   verify: (idToken: string) => Promise<Identity | null>
   account: (uid: string) => Promise<AccountStatus | null>
@@ -31,6 +33,7 @@ export type IdentityServices = {
   checkoutProfile: (uid: string) => Promise<Partial<CheckoutDetails>>
   saveCheckoutDetails: (uid: string, details: CheckoutDetails) => Promise<void>
   recordAdminLogin: (uid: string, authTime: number) => Promise<number | null | void>
+  recordAdminActivity?: (uid: string, requestId: string, action: AdminActivity) => Promise<void>
   revokeFirebase: (uid: string) => Promise<void>
   allowSignIn: (network: string) => Promise<boolean>
   sessions: {
@@ -81,6 +84,13 @@ export function identityRoutes(
   audit: (event: AdminSecurityEvent, requestId: string, reason?: AdminSignInDenial) => void = () => {},
 ) {
   const router = Router()
+  async function adminActivity(uid: string, requestId: string, action: AdminActivity) {
+    try {
+      await services.recordAdminActivity?.(uid, requestId, action)
+    } catch {
+      console.warn(JSON.stringify({ event: 'admin_activity_not_persisted', requestId, action }))
+    }
+  }
   const cookieName = config.secure ? '__Host-sks_session' : 'sks_session_dev'
   const cookieOptions = { httpOnly: true, secure: config.secure, sameSite: 'lax' as const, path: '/' }
   const fail = (res: Response, status: number, code: string, message: string) =>
@@ -200,7 +210,10 @@ export function identityRoutes(
     const hash = digest(token)
     markSessionStage(res, 'redis_session_issue')
     await services.sessions.issue(hash, session)
-    if (admin) audit('admin_sign_in_succeeded', res.locals.requestId)
+    if (admin) {
+      audit('admin_sign_in_succeeded', res.locals.requestId)
+      await adminActivity(identity.uid, res.locals.requestId, 'Signed in')
+    }
     markSessionStage(res, 'set_session_cookie')
     res.cookie(cookieName, token, { ...cookieOptions, maxAge: expiresAt - Date.now() })
     res.json({ data: sessionData(session, hash) })
@@ -217,7 +230,9 @@ export function identityRoutes(
   router.post('/logout', async (req, res) => {
     const hash = tokenHash(req)
     if (hash && !validCsrf(req, hash)) return fail(res, 403, 'CSRF_DENIED', 'Request unavailable.')
+    const session = hash && services.recordAdminActivity ? await services.sessions.read(hash, false).catch(() => null) : null
     if (hash) await services.sessions.remove(hash)
+    if (session?.role === 'superAdmin') await adminActivity(session.uid, res.locals.requestId, 'Signed out')
     res.clearCookie(cookieName, cookieOptions)
     res.sendStatus(204)
   })
@@ -228,6 +243,7 @@ export function identityRoutes(
     await services.sessions.revokeAll(session.uid)
     if (session.role === 'superAdmin') audit('admin_sessions_revoked', res.locals.requestId)
     await services.revokeFirebase(session.uid)
+    if (session.role === 'superAdmin') await adminActivity(session.uid, res.locals.requestId, 'Sessions revoked')
     res.clearCookie(cookieName, cookieOptions)
     res.sendStatus(204)
   })

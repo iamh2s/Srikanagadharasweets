@@ -10,7 +10,7 @@ type Report = { sales: Sales | null; activeProducts?: number; archivedProducts?:
   orderStatuses?: { label: string; count: number }[]; inquiryTopics: { label: string; count: number }[] }
 type Audit = { events: { id: string; occurredAt: string; actor: string; action: string; reference: string | null; detail: string | null }[]; nextOffset: number | null }
 const periods = [7, 30, 90, 365]
-const actions = ['Signed in', 'Signed out', 'Product created', 'Product edited', 'Product archived', 'Bestseller changed', 'Stock status changed',
+const actions = ['Signed in', 'Signed out', 'Sessions revoked', 'Product created', 'Product edited', 'Product archived', 'Bestseller changed', 'Stock status changed',
   'Order archived', 'Enquiry archived', 'Enquiry status saved', 'Product restored', 'Category edited', 'Offer created', 'Offer edited', 'Offer archived', 'Inventory edited']
 const rupees = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' })
 const money = (paise: number) => rupees.format(paise / 100)
@@ -107,7 +107,7 @@ export function AdminAudit() {
         <td>{event.actor}</td><td>{event.action}</td><td>{event.reference ?? '—'}</td><td>{event.detail ?? '—'}</td>
       </tr>)}</tbody>
     </table></div>
-    {!audit.events.length && <p>No audit entries match these filters.</p>}
+    {!audit.events.length && <p>{action || offset ? 'No audit entries match these filters.' : 'No activity has been recorded in this period. Administrator sign-ins and changes appear here.'}</p>}
     <div className="ks-admin-tools">
       <button className="ks-admin-edit" type="button" disabled={offset === 0} onClick={() => setOffset(Math.max(0, offset - 50))}>Previous</button>
       {audit.nextOffset !== null && <button className="ks-admin-edit" type="button" onClick={() => setOffset(audit.nextOffset!)}>Next</button>}

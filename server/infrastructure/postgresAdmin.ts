@@ -42,10 +42,17 @@ function asOrder(row: Prisma.CommerceOrderGetPayload<{ include: typeof orderData
   }
 }
 
-export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore, adminOnly: RequestHandler, media = adminMedia(), directory?: GoogleDirectory) {
+type WorkspaceStatus = {
+  catalogSource: 'bundled' | 'postgres'
+  checkoutMode: 'disabled' | 'razorpay_test'
+}
+
+export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore, adminOnly: RequestHandler, media = adminMedia(),
+  directory?: GoogleDirectory, status: WorkspaceStatus = { catalogSource: 'bundled', checkoutMode: 'disabled' },
+) {
   const router = Router()
   router.use(noStore, adminOnly)
-  router.get('/workspace', (_req, res) => res.json({ data: { source: 'postgres', ...(directory && { administratorManagement: true }) } }))
+  router.get('/workspace', (_req, res) => res.json({ data: { source: 'postgres', ...(directory && { administratorManagement: true }), ...status } }))
   router.use(adminCatalog(db, media, adminOnly))
   if (directory) router.use(superAdminRoutes(db, directory))
 

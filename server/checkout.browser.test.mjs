@@ -100,7 +100,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
     provider, Date.now, identity.adminOnly)
   await db.administrator.create({ data: { firebaseUid: 'fixture-admin', isOwner: true, email: 'browser.owner@gmail.com' } })
   const admin = postgresAdminRoutes(db, foundationSpecialOfferStore(db), identity.adminOnly, undefined,
-    { byEmail: async () => null, byUid: async () => null })
+    { byEmail: async () => null, byUid: async () => null }, { catalogSource: 'bundled', checkoutMode: 'razorpay_test' })
   api = createApp(undefined, catalog, false, undefined, async () => true, identity.router, postgresCatalog(db), orders, payments,
     undefined, false, undefined, undefined, true, undefined, { admin, enquiries: postgresEnquiries(db), origin })
   assert.equal(await db.commerceOrder.count(), 0)
@@ -249,7 +249,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   assert.equal(await db.commerceOrder.count({ where: { paymentState: 'PAID' } }), 2)
 
   await send('Page.reload')
-  await wait("document.body?.innerText.includes('Store overview')")
+  await wait("document.body?.innerText.includes('Store overview') && document.body?.innerText.includes('Razorpay Test Mode is enabled')")
   await send('Page.navigate', { url: origin + '/products/fixture-mysore-pak' })
   await wait("document.querySelector('main h1')?.textContent.includes('Fixture Mysore Pak')")
   const status = await run(`(async () => {
@@ -289,7 +289,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   assert.equal(await db.adminInvitation.count({ where: { email: 'browser.new@gmail.com' } }), 1)
   await send('Emulation.clearDeviceMetricsOverride')
   await send('Page.navigate', { url: origin + '/adminofkanagadhara/products' })
-  await wait("document.body?.innerText.includes('Add product')")
+  await wait("document.body?.innerText.includes('Add product') && document.body?.innerText.includes('The public storefront uses its bundled catalog')")
   await wait("[...document.querySelectorAll('button')].some(button => button.textContent.trim() === 'Add product' && !button.disabled)")
   await click('Add product')
   await wait("Boolean(document.querySelector('dialog[open] input[name=image]') && document.querySelector('dialog[open] input[name=imageFile]'))")
