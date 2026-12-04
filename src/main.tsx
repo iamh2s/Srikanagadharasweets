@@ -1,5 +1,5 @@
 import { isAdminPath } from './data/adminRoute'
-import React from 'react'
+import React, { useLayoutEffect } from 'react'
 import ReactDOM from 'react-dom/client'
 import 'aos/dist/aos.css'
 import { createBrowserRouter, RouterProvider } from 'react-router-dom'
@@ -19,9 +19,16 @@ router.getBlocker('admin-exit', ({ currentLocation, nextLocation }) =>
 )
 if (import.meta.hot) import.meta.hot.dispose(() => router.dispose())
 
+function Storefront() {
+  useLayoutEffect(() => {
+    document.getElementById('store-startup')?.remove()
+  }, [])
+  return <RouterProvider router={router} />
+}
+
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
-    <RouterProvider router={router} />
+    <Storefront />
   </React.StrictMode>,
 )
 

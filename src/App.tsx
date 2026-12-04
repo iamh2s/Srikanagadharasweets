@@ -17,6 +17,7 @@ import { AnnouncementBar } from './components/AnnouncementBar'
 import { ContactShortcut } from './components/ContactShortcut'
 import { FeatherCursor } from './components/FeatherCursor'
 import TraditionalLoader from './components/TraditionalLoader'
+import StoreLoading from './components/StoreLoading'
 import { usePageMetadata } from './usePageMetadata'
 
 import {
@@ -491,7 +492,7 @@ function App() {
 
   if (page === 'admin') {
     return (
-      <Suspense fallback={null}>
+      <Suspense fallback={<StoreLoading />}>
         <AdminPage />
       </Suspense>
     )
@@ -556,7 +557,7 @@ function App() {
               }}>Dismiss</button>
             </aside>
           )}
-          <Suspense fallback={<p role="status">Loading page…</p>}>
+          <Suspense fallback={<StoreLoading inline />}>
           <RouteScroll />
           {detailProduct ? (
             <ProductDetailPage

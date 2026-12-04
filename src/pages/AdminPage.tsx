@@ -1,4 +1,5 @@
 import { adminPath } from '../data/adminRoute'
+import StoreLoading from '../components/StoreLoading'
 import { lazy, Suspense, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { ArrowRight, Boxes, ChartNoAxesColumnIncreasing, ClipboardList, History, LayoutDashboard, Mail, Package, Percent, Pencil, Search, X } from 'lucide-react'
@@ -416,7 +417,7 @@ const FirebaseAccount = lazy(() => import('./FirebaseAccount'))
 type AdminControls = { signOut: () => void; busy: boolean; csrfToken: string; photoUrl?: string }
 export default function AdminPage() {
   return firebaseSignInEnabled
-    ? <Suspense fallback={<p role="status">Loading administrator sign-in…</p>}>
+    ? <Suspense fallback={<StoreLoading />}>
       <FirebaseAccount admin renderAdmin={controls => <VerifiedWorkspace {...controls} />}
         wrapSignIn={firebaseWorkspaceEnabled ? undefined : panel => <GlassySurface><div className="gd-foundation">{panel}</div></GlassySurface>} />
     </Suspense>

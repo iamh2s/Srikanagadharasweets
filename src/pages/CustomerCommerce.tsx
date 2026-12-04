@@ -8,6 +8,7 @@ import TestPayment, { readCheckout } from './TestPayment'
 import { firebaseSignInEnabled } from '../data/firebaseConfig'
 import { PostgresCheckoutPayment, postgresCheckoutEnabled, authWrite } from './PostgresCheckoutPayment'
 import { LocationFields } from '../components/LocationFields'
+import StoreLoading from '../components/StoreLoading'
 import './CustomerCommerce.css'
 
 const FirebaseAccount = lazy(() => import('./FirebaseAccount'))
@@ -392,7 +393,7 @@ export function CustomerCommerce({ page, cart, cartTotal }: Props) {
   return <div className="customer-commerce module-content-wrap" data-account-page={page === 'account' && firebaseSignInEnabled || undefined}><header><Link className="cc-link" to={page.startsWith('account/') ? '/account' : '/shop-all#catalog'}>{page.startsWith('account/') ? 'Back to account' : 'Back to shop'}</Link>
     <h1>{titles[page]}</h1></header>
     {page === 'checkout' && <Checkout cart={cart} cartTotal={cartTotal} />}
-    {page === 'account' && (firebaseSignInEnabled ? <Suspense fallback={null}><FirebaseAccount /></Suspense> : <>
+    {page === 'account' && (firebaseSignInEnabled ? <Suspense fallback={<StoreLoading inline />}><FirebaseAccount /></Suspense> : <>
       <p className="cc-account-intro">Your demo orders, addresses and favourites are saved in this browser.</p>
       <nav aria-label="Account tools" className="cc-hub">
         {accountTools.filter(tool => demoAddressesEnabled || tool.to !== '/account/addresses').map(({ to, label, description, icon: Icon }) => (

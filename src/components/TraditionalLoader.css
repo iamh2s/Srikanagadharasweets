@@ -43,6 +43,38 @@
     visibility 500ms ease;
 }
 
+#store-startup + #root {
+  visibility: hidden;
+}
+
+.tl--waiting {
+  flex-direction: column;
+  gap: 20px;
+  z-index: 100000;
+}
+
+.tl--inline {
+  position: relative;
+  height: auto;
+  min-height: min(52vh, 22rem);
+  z-index: auto;
+}
+
+.tl--waiting .tl__medallion::after {
+  border-color: var(--gold) transparent var(--sage) transparent;
+  animation: tl-lotus-rotate 2s linear infinite;
+}
+
+.tl__retry {
+  color: var(--sage-deep);
+  visibility: hidden;
+  animation: tl-retry-visible 0s 20s forwards;
+}
+
+@keyframes tl-retry-visible {
+  to { visibility: visible; }
+}
+
 /* =========================================
    2. OPENING DOORS
 ========================================= */

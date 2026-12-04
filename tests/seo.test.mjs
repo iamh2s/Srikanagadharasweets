@@ -54,3 +54,15 @@ test('aliases point to their preferred URL and private pages stay outside the si
   }
   assert.doesNotMatch(await artifact('sitemap.xml'), /\/(?:account|checkout|admin|about|search|cart)(?:\/|<)/)
 })
+
+test('the startup screen is present in public and private HTML before the React entrypoint', async () => {
+  for (const path of ['index.html', 'products/mysore-pak/index.html', 'private.html']) {
+    const html = await artifact(path)
+    assert.match(html, /<noscript>\s*<style>[\s\S]*body #store-startup \+ #root \{ visibility: visible; \}[\s\S]*<\/noscript>/)
+    assert.match(html, /id="store-startup" class="tl tl--waiting"/)
+    assert.ok(html.indexOf('id="store-startup"') < html.indexOf('id="root"'), path)
+    const styles = [...html.matchAll(/href="\/(assets\/[^"]+\.css)"/g)].map(match => match[1])
+    const css = (await Promise.all(styles.map(artifact))).join('\n')
+    assert.match(css, /#store-startup\s*\+\s*#root\s*\{\s*visibility:\s*hidden/)
+  }
+})
