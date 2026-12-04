@@ -5,12 +5,36 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      inspect_sha:
+        description: 'Optional full release SHA for a read-only staged deployment check'
+        type: string
 
 permissions:
   contents: read
 
 jobs:
+  inspect-stage:
+    if: github.event_name == 'workflow_dispatch' && inputs.inspect_sha != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+      - name: Inspect the staged deployment
+        env:
+          INSPECT_SHA: ${{ inputs.inspect_sha }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        run: node scripts/inspect-vercel-stage.mjs
+
   verify:
+    if: github.event_name != 'workflow_dispatch' || inputs.inspect_sha == ''
     runs-on: ubuntu-24.04
     services:
       redis:
