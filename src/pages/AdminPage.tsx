@@ -462,27 +462,38 @@ function VerifiedWorkspace(controls: AdminControls) {
   </section></main></GlassySurface>
 }
 
-function StorefrontCatalogPreview() {
+function useStorefrontCatalog(enabled: boolean) {
   const [products, setProducts] = useState<CatalogProduct[] | null>(null)
   const [failed, setFailed] = useState(false)
   const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
+    if (!enabled) return
     const request = new AbortController()
     fetchCatalog(request.signal).then(items => {
-      if (!request.signal.aborted) setProducts(items)
+      if (!request.signal.aborted) {
+        setProducts(items)
+        setFailed(false)
+      }
     }).catch(() => {
       if (!request.signal.aborted) setFailed(true)
     })
     return () => request.abort()
-  }, [attempt])
+  }, [attempt, enabled])
 
+  return {
+    products, failed,
+    retry() { setFailed(false); setAttempt(value => value + 1) },
+  }
+}
+
+function StorefrontCatalogPreview({ products, failed, retry }: ReturnType<typeof useStorefrontCatalog>) {
   return <section className="ks-admin-panel" aria-labelledby="admin-storefront-catalog">
     <div className="ks-admin-panel-title">
       <h2 id="admin-storefront-catalog">Live storefront catalog</h2>
       <span>Read only</span>
     </div>
-    {failed && <button type="button" className="ks-admin-edit" onClick={() => { setFailed(false); setAttempt(value => value + 1) }}>Retry storefront catalog</button>}
+    {failed && <button type="button" className="ks-admin-edit" onClick={retry}>Retry storefront catalog</button>}
     {!failed && products === null && <p role="status">Loading storefront products…</p>}
     {products?.length === 0 && <p className="ks-admin-empty">The storefront catalog has no published products.</p>}
     {products?.map(product => <article className="ks-admin-row" key={product.id}>
@@ -501,6 +512,8 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, operat
 }) {
   const path = useLocation().pathname.replace(/\/+$/, '')
   const section = navigation.find((item) => item.path === path)?.name
+  const bundledCatalog = operating.catalogSource === 'bundled'
+  const storefront = useStorefrontCatalog(bundledCatalog && (section === 'Overview' || section === 'Products'))
   const [catalog, setCatalog] = useState<CatalogProduct[]>([])
   const [archived, setArchived] = useState(false)
   const [catalogReload, setCatalogReload] = useState(0)
@@ -726,7 +739,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, operat
     setNotice('Category updated in this preview.')
   }
   return <GlassyDashboard routes={persistent ? navigation : navigation.filter(item => item.name !== 'Inventory')} currentPath={path} title={section === 'Overview' ? 'Store overview' : section ?? 'Page unavailable'}
-    onSignOut={signOut} busy={busy} photoUrl={photoUrl}>
+    onSignOut={signOut} busy={busy} photoUrl={photoUrl} workspaceLabel={persistent ? 'PostgreSQL workspace' : 'Local preview'}>
       <p className="ks-admin-status" role="status">{notice}</p>
       {section === 'Overview' && postgresCheckoutEnabled && <PaymentReview csrfToken={csrfToken} />}
       {section === 'Overview' && <>
@@ -734,12 +747,17 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, operat
           <div className="ks-admin-panel-title"><h2>Checkout and payments</h2><Link to={adminPath + '/orders'}>View orders <ArrowRight size={14} /></Link></div>
           <p>{checkoutStatus}</p>
         </section>}
-        <AdminAnalytics overview persistent={persistent} />
         <div className="ks-admin-metrics">{[
-          { title: persistent ? 'Managed products' : 'Catalog products', value: catalog.length, to: 'products', icon: Package },
-          { title: persistent ? 'Recent orders' : 'Active test orders', value: orders.length, to: 'orders', icon: ClipboardList },
-          { title: 'Open inquiries', value: inquiries.filter((i) => i.status !== 'Resolved').length, to: 'inquiries', icon: Mail },
+          {
+            title: bundledCatalog ? 'Storefront products' : persistent ? 'Managed products' : 'Catalog products',
+            value: bundledCatalog ? storefront.products?.length ?? (storefront.failed ? 'Unavailable' : 'Loading…')
+              : catalogStatus === 'ready' ? catalog.length : catalogStatus === 'failed' ? 'Unavailable' : 'Loading…',
+            to: 'products', icon: Package,
+          },
+          { title: persistent ? 'Recent orders' : 'Active test orders', value: orderStatus === 'ready' ? orders.length : orderStatus === 'failed' ? 'Unavailable' : 'Loading?', to: 'orders', icon: ClipboardList },
+          { title: 'Open inquiries', value: inquiryStatus === 'ready' ? inquiries.filter((i) => i.status !== 'Resolved').length : inquiryStatus === 'failed' ? 'Unavailable' : 'Loading?', to: 'inquiries', icon: Mail },
         ].map(({ title, value, to, icon: Icon }) => <Link key={to} to={adminPath + '/' + to}><Icon size={22} /><span>{title}</span><strong>{value}</strong><ArrowRight className="ks-admin-metric-arrow" size={16} /></Link>)}</div>
+        <AdminAnalytics overview persistent={persistent} />
         <section className="ks-admin-panel"><div className="ks-admin-panel-title"><h2>Recent orders</h2><Link to={adminPath + '/orders'}>Manage orders <ArrowRight size={14} /></Link></div>
           {orderRows(orders.slice(0, 5))}
         </section>
@@ -762,7 +780,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, operat
         {catalogStatus === 'loading' && <p role="status">Loading catalog…</p>}
         {catalogStatus === 'ready' && !visibleProducts.length && <p className="ks-admin-empty">{catalogEmpty}</p>}
       </section>}
-      {section === 'Products' && operating.catalogSource === 'bundled' && <StorefrontCatalogPreview />}
+      {section === 'Products' && bundledCatalog && <StorefrontCatalogPreview {...storefront} />}
       {section === 'Categories' && <section className="ks-admin-panel"><div className="ks-admin-panel-title"><h2>Catalog categories</h2><span>{categoryRows.length} categories</span></div>
         {categoryError && <p role="status">Categories are unavailable.</p>}
         {categoryRows.map((c) => <article key={c.name} className="ks-admin-row"><div><h3>{categoryNames[c.name]}</h3><p>{catalog.filter((p) => p.category === c.name).length} products</p></div><button className="ks-admin-edit" onClick={() => setCategoryEdit(c.name)} aria-label={`Edit ${categoryNames[c.name]}`}><Pencil size={14} /> Edit</button></article>)}

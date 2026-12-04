@@ -51,8 +51,8 @@ export function AdminAnalytics({ overview = false, persistent = false }: { overv
     </div>}
     <p>{persistent ? 'Sales totals appear only when live payments can be verified.' : 'Verified Razorpay test payments in INR. Totals include delivery fees and archived orders, grouped by order date in IST.'}</p>
     {persistent && report && <dl className="ks-admin-report-metrics">
-      <div><dt>Active products</dt><dd>{report.activeProducts}</dd></div>
-      <div><dt>Archived products</dt><dd>{report.archivedProducts}</dd></div>
+      <div><dt>Active managed products</dt><dd>{report.activeProducts}</dd></div>
+      <div><dt>Archived managed products</dt><dd>{report.archivedProducts}</dd></div>
       <div><dt>Open enquiries</dt><dd>{report.openEnquiries}</dd></div>
       <div><dt>Active offers</dt><dd>{report.activeOffers}</dd></div>
       {report.orderStatuses?.map(item => <div key={item.label}><dt>{item.label.replace(/_/g, ' ').toLowerCase()} orders</dt><dd>{item.count}</dd></div>)}
