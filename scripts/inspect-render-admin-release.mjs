@@ -34,7 +34,9 @@ if (match) {
   let db = await render('/postgres/' + databaseId, true)
   if (!db && databaseId !== match[1]) db = await render('/postgres/' + match[1], true)
   const connections = db && await render('/postgres/' + db.id + '/connection-info', true)
-  console.log(JSON.stringify({ databaseMatched: Boolean(db), plan: ['free','starter','standard','pro','proPlus','basic-256mb','basic-1gb'].includes(db?.plan) ? db.plan : 'other',
+  const url = URL.parse(connections?.externalConnectionString ?? connections?.externalConnectionUrl ?? '')
+  const region = ['frankfurt', 'oregon', 'ohio', 'singapore', 'virginia'].find(value => url?.hostname === host + '.' + value + '-postgres.render.com')
+  console.log(JSON.stringify({ externalRegion: region ?? null, databaseMatched: Boolean(db), plan: ['free','starter','standard','pro','proPlus','basic-256mb','basic-1gb'].includes(db?.plan) ? db.plan : 'other',
     externalConnectionAvailable: Boolean(connections?.externalConnectionString ?? connections?.externalConnectionUrl),
     earliestRecoveryTimeAvailable: Boolean(db?.earliestRecoveryTime) }))
 }
