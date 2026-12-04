@@ -1,0 +1,38 @@
+
+const { RENDER_API_KEY: token, RENDER_SERVICE_ID: serviceId } = process.env
+if (!token || !/^srv-[a-z0-9-]+$/.test(serviceId ?? '')) throw Error('Render credentials unavailable')
+const origin = 'https://api.render.com'
+async function render(path, optional = false) {
+  const r = await fetch(origin + '/v1' + path, { redirect: 'error', signal: AbortSignal.timeout(15000),
+    headers: { Authorization: 'Bearer ' + token, Accept: 'application/json' } })
+  if (r.status === 404 && optional) return null
+  if (!r.ok) throw Error('Render preflight HTTP ' + r.status)
+  return r.json()
+}
+const service = await render('/services/' + serviceId)
+if (service.branch !== 'main' || service.serviceDetails?.url?.replace(/\/$/, '') !== 'https://srikanagadharasweets.onrender.com' ||
+  service.repo?.replace(/\.git$/, '').toLowerCase() !== 'https://github.com/iamh2s/srikanagadharasweets') throw Error('Render service mismatch')
+const details = service.serviceDetails
+const commands = [details.envSpecificDetails?.buildCommand, details.envSpecificDetails?.startCommand,
+  details.envSpecificDetails?.preDeployCommand, details.preDeployCommand, details.buildCommand, details.startCommand]
+const config = await render('/services/' + serviceId + '/env-vars?limit=100')
+const env = new Map(config.map(row => [row.envVar.key, row.envVar.value]))
+const database = URL.parse(env.get('DATABASE_URL') ?? '')
+const direct = URL.parse(env.get('DIRECT_URL') ?? '')
+const host = database?.hostname ?? ''
+const match = /^(dpg-[a-z0-9]+)(?:-[a-z0-9]+)?(?:\.|$)/.exec(host)
+const live = (await render('/services/' + serviceId + '/deploys?limit=10')).map(entry => entry.deploy).find(entry => entry.status === 'live')
+console.log(JSON.stringify({ sourceBundled: !env.get('CATALOG_SOURCE') || env.get('CATALOG_SOURCE') === 'bundled',
+  adminEnabled: env.get('POSTGRES_ADMIN_ENABLED') === '1', redisConfigured: Boolean(env.get('REDIS_URL')),
+  databaseConfigured: Boolean(database), managedPostgres: Boolean(match), externalHost: host.includes('.'),
+  separateDirect: Boolean(direct && (direct.hostname !== database?.hostname || direct.pathname !== database?.pathname)),
+  migrationCommandConfigured: commands.some(command => /prisma migrate deploy|npm (?:run )?db:migrate/.test(command ?? '')),
+  supportedPlan: ['free','starter','standard','pro','proPlus'].includes(details.plan) ? details.plan : 'other',
+  backendSha: /^[a-f0-9]{40}$/.test(live?.commit?.id ?? '') ? live.commit.id : null }))
+if (match) {
+  const db = await render('/postgres/' + match[1], true)
+  const connections = db && await render('/postgres/' + match[1] + '/connection-info', true)
+  console.log(JSON.stringify({ databaseMatched: Boolean(db), plan: ['free','starter','standard','pro','proPlus','basic-256mb','basic-1gb'].includes(db?.plan) ? db.plan : 'other',
+    externalConnectionAvailable: Boolean(connections?.externalConnectionString),
+    earliestRecoveryTimeAvailable: Boolean(db?.earliestRecoveryTime) }))
+}
