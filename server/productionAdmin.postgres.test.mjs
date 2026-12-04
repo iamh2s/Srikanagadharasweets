@@ -216,7 +216,10 @@ test('persistent admin enforces production identity and edits only PostgreSQL re
   assert.equal(await db.commerceOrder.count({ where: { id: order.id } }), 1)
   assert.equal((await data(await get('/admin/orders?archived=1')))[0].reference, order.id)
   assert.equal((await change('POST', orderPath + '/restore')).status, 204)
-  await db.commerceOrder.update({ where: { id: order.id }, data: { heldUntil: new Date(Date.now() - 1000) } })
+  const past = Date.now()
+  await db.commerceOrder.update({ where: { id: order.id }, data: {
+    createdAt: new Date(past - 2000), heldUntil: new Date(past - 1000),
+  } })
   assert.equal((await change('DELETE', stockPath)).status, 204)
   assert.equal((await data(await get('/admin/inventory?date=2026-12-04'))).find(item => item.id === variant).stock, null)
   const report = await data(await get('/admin/analytics'))
