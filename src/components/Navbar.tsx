@@ -10,7 +10,8 @@ import {
 } from 'lucide-react'
 import { useLocation } from 'react-router-dom'
 import { contactLinks } from '../data/storeContact'
-import { enquirySweets, shopLinks } from '../data/storefront'
+import { enquirySweets, getShopLinks } from '../data/storefront'
+import type { CatalogCategory } from '../data/catalogClient'
 import type { Product } from '../pages/ModulePages'
 import { ProductSearch } from './ProductSearch'
 import { firebaseSignInEnabled } from '../data/firebaseConfig'
@@ -28,6 +29,7 @@ type NavItem = {
 export type NavbarProps = {
   page: string
   products: Product[]
+  categories: CatalogCategory[]
   cartCount: number
   wishlistCount: number
   wishlistOnly: boolean
@@ -57,7 +59,6 @@ const aboutLinks: NavItem[] = [
   { label: 'Gifting traditions', route: 'our-story#gifting-traditions', href: '/our-story#gifting-traditions' },
 ]
 const dropdownLinks: Partial<Record<string, NavItem[]>> = {
-  'shop-all': shopLinks,
   'our-story': aboutLinks,
   contact: contactLinks,
 }
@@ -189,17 +190,19 @@ function NavLink({
   active,
   mobile = false,
   onDropdownOpen,
+  catalogueLinks,
   expandedId,
   onSelect,
 }: {
   item: NavItem
   active: boolean
   mobile?: boolean
+  catalogueLinks: NavItem[]
   expandedId: string | null
   onDropdownOpen: (id: string) => void
   onSelect: (item: NavItem) => void
 }) {
-  const links = dropdownLinks[item.route]
+  const links = item.route === 'shop-all' ? catalogueLinks : dropdownLinks[item.route]
   if (links) return (
     <NavDropdown label={item.label} links={links} expandedId={expandedId} active={active}
       mobile={mobile} onSelect={onSelect} onOpen={onDropdownOpen} />
@@ -223,6 +226,7 @@ function NavLink({
 export function Navbar({
   page,
   products,
+  categories,
   cartCount,
   wishlistCount,
   wishlistOnly,
@@ -234,6 +238,7 @@ export function Navbar({
   onWishlistToggle,
   onCartOpen,
 }: NavbarProps) {
+  const catalogueLinks = getShopLinks(categories)
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const openDropdown = (id: string) => {
     if (searchOpen) onSearchToggle()
@@ -377,6 +382,7 @@ export function Navbar({
                   <NavLink
                     key={item.route}
                     item={item}
+                    catalogueLinks={catalogueLinks}
                     active={item.route === page || (item.route === 'contact' && contactLinks.some(link => link.route === page))}
                     expandedId={expandedId}
                     onDropdownOpen={openDropdown}
@@ -454,6 +460,7 @@ export function Navbar({
               <NavLink
                 key={item.route}
                 item={item}
+                catalogueLinks={catalogueLinks}
                 active={item.route === page || (item.route === 'contact' && contactLinks.some(link => link.route === page))}
                 mobile
                 expandedId={expandedId}

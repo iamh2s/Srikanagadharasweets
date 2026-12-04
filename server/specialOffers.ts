@@ -7,6 +7,7 @@ type OfferKind = 'special' | 'combo'
 type OfferMedia = { mime: string; bytes: Buffer; cloudUrl?: string }
 type OfferRow = {
   id: number
+  seed_key: string | null
   kind: OfferKind
   title: string
   description: string
@@ -21,6 +22,7 @@ type OfferRow = {
 
 export type SpecialOffer = {
   id: number
+  signature: boolean
   kind: OfferKind
   title: string
   description: string
@@ -152,7 +154,7 @@ export function specialOfferStore(db: DatabaseSync) {
       edited_by TEXT
     ) STRICT;
   `)
-  const columns = 'id, kind, title, description, details, base_price_paise AS basePricePaise, ' +
+  const columns = 'id, seed_key, kind, title, description, details, base_price_paise AS basePricePaise, ' +
     'discount_percent AS discountPercent, image_id AS imageId, image_path AS imagePath, ' +
     'video_id AS videoId, published'
   const adminList = db.prepare(`SELECT ${columns} FROM special_offers WHERE archived = 0 ORDER BY kind, id`)
@@ -213,6 +215,7 @@ export function specialOfferStore(db: DatabaseSync) {
       : Math.round(basePricePaise * (100 - discountPercent) / 100)
     return {
       id: Number(row.id),
+      signature: row.seed_key === 'signature-sweets',
       kind: row.kind,
       title: row.title,
       description: row.description,

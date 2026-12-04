@@ -1,5 +1,4 @@
-import { catalogSlug } from '../../shared/catalogSlug'
-import { productSlug } from '../data/catalogClient'
+import { categoryShopPath, productSlug, type CatalogCategory } from '../data/catalogClient'
 import { formatOfferPrice, type StorefrontOffers } from '../data/specialOfferClient'
 import { usePrefersReducedMotion } from '../components/usePrefersReducedMotion'
 import './HomePage.css'
@@ -25,11 +24,10 @@ import type { Collection, Product, Weight } from './ModulePages'
 import { optimizedCloudinaryImage } from '../../shared/cloudinaryMedia'
 import PolaroidLineCarousel from "@/components/ui/PolaroidLineCarousel";
 
-type Category = { name: string; image: string; route: string }
 type CartAdd = (product: Product, weight: Weight) => void
 
 type HomePageProps = {
-  categories: Category[]
+  categories: CatalogCategory[]
   offerFeed: StorefrontOffers
   collections: Collection[]
   products: Product[]
@@ -218,10 +216,10 @@ export function HomePage({
   <div data-aos="fade-up" data-aos-delay="80" style={{ maxWidth: '780px', margin: '0 auto' }}>
     <CardCarousel
       images={categories.map(
-        ({ image: src, name: title, route }) => ({
-          src,
-          title,
-          route: route === 'gift-boxes' ? route : `sweets/${catalogSlug(title)}`,
+        category => ({
+          src: category.image,
+          title: category.name,
+          route: categoryShopPath(category),
         })
       )}
       onSelect={navigate}

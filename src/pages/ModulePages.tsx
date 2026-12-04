@@ -4,6 +4,7 @@ import { GiftBoxesPage } from './GiftBoxesPage'
 import { ProductPage } from './ProductPage'
 import { StoryPage } from './StoryPage'
 import { SpecialOffersPage } from './SpecialOffersPage'
+import type { CatalogCategory } from '../data/catalogClient'
 import type { StorefrontOffers } from '../data/specialOfferClient'
 
 export type Weight = '250g' | '500g' | '1kg'
@@ -33,6 +34,7 @@ export type Collection = {
 
 export type ModulePagesProps = {
   page: string
+  categories: CatalogCategory[]
   offerFeed: StorefrontOffers
   products: Product[]
   collections: Collection[]
@@ -72,6 +74,7 @@ export function ModulePages(props: ModulePagesProps) {
       {/* 03 — Gift Boxes */}
       {page === 'gift-boxes' && (
         <GiftBoxesPage
+          offerFeed={props.offerFeed}
           collections={collections}
           onNavigate={onNavigate}
         />

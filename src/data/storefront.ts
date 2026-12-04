@@ -2,17 +2,19 @@ import type { Collection, Product } from '../pages/ModulePages'
 
 import { categories, catalogProducts } from '../../shared/catalog'
 
-import { catalogSlug } from '../../shared/catalogSlug'
+import { categoryShopPath, type CatalogCategory } from './catalogClient'
 
 export { categories }
 
-export const shopLinks = [
-  { label: 'Shop all', route: 'shop-all#catalog', href: '/shop-all#catalog' },
-  ...categories.map(({ name, route }) => {
-    const path = route === 'gift-boxes' ? route : `sweets/${catalogSlug(name)}#catalog`
-    return { label: name, route: path, href: `/${path}` }
-  }),
-]
+export function getShopLinks(catalogCategories: CatalogCategory[]) {
+  return [
+    { label: 'Shop all', route: 'shop-all#catalog', href: '/shop-all#catalog' },
+    ...catalogCategories.map(category => {
+      const route = categoryShopPath(category) + (category.route === 'gift-boxes' ? '' : '#catalog')
+      return { label: category.name, route, href: '/' + route }
+    }),
+  ]
+}
 export const products: Product[] = catalogProducts
 
 export const enquirySweets = [

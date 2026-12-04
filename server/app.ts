@@ -397,7 +397,7 @@ export function createApp(
       )
     }
 
-    res.json({
+    res.set('Cache-Control', 'no-store').json({
       data: publicCatalog
         ? await publicCatalog.categories()
         : categoryList,
@@ -504,7 +504,7 @@ export function createApp(
     // PostgreSQL product catalogue
 
     if (publicCatalog) {
-      return res.json(
+      return res.set('Cache-Control', 'no-store').json(
         await publicCatalog.page(
           query,
           category,
@@ -533,7 +533,7 @@ export function createApp(
       Number(limit),
     )
 
-    res.json({
+    res.set('Cache-Control', 'no-store').json({
       data,
 
       nextCursor:
@@ -572,7 +572,7 @@ export function createApp(
       )
     }
 
-    res.json({
+    res.set('Cache-Control', 'no-store').json({
       data: product,
     })
   })

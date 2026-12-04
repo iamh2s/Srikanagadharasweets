@@ -1,11 +1,21 @@
 import { useEffect } from 'react'
 import { getSeoPage } from '../shared/seo'
+import { categoryShopPath, productSlug, type CatalogCategory } from './data/catalogClient'
+import type { Product } from './pages/ModulePages'
 import { defaultSiteOrigin, getHeadFields } from '../shared/seoHead'
 
-export function usePageMetadata(pathname: string, search: string) {
+export function usePageMetadata(pathname: string, search: string, product?: Product, category?: CatalogCategory) {
   useEffect(() => {
-    const page = getSeoPage(pathname, search)
-    const { canonical, meta, schema } = getHeadFields(page, import.meta.env.VITE_SITE_URL || defaultSiteOrigin)
+    const page = { ...getSeoPage(pathname, search) }
+    const filtered = ['q', 'sort', 'wishlist'].some(key => new URLSearchParams(search).has(key))
+    if (product) {
+      Object.assign(page, { path: '/products/' + productSlug(product), title: product.name + ' | Sri Kanagadhara Sweets',
+        heading: product.name, description: product.description, image: product.image, indexable: !filtered })
+    } else if (category && category.route !== 'gift-boxes') {
+      Object.assign(page, { path: '/' + categoryShopPath(category), title: category.name + ' | Sri Kanagadhara Sweets',
+        heading: category.name, description: 'Explore the ' + category.name + ' collection at Sri Kanagadhara Sweets.', image: category.image, indexable: !filtered })
+    }
+    const { canonical, meta, schema } = getHeadFields(page, import.meta.env.VITE_SITE_URL || defaultSiteOrigin, Boolean(product || (category && category.route !== 'gift-boxes')))
     document.title = page.title
 
     let link = document.head.querySelector<HTMLLinkElement>('link[rel="canonical"]')
@@ -47,5 +57,5 @@ export function usePageMetadata(pathname: string, search: string) {
     } else {
       script?.remove()
     }
-  }, [pathname, search])
+  }, [pathname, search, product, category])
 }

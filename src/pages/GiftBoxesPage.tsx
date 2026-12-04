@@ -1,6 +1,7 @@
 ﻿import type { MouseEvent } from 'react'
 import { ArrowRight, ShoppingBag } from 'lucide-react'
 import type { ModulePagesProps } from './ModulePages'
+import { formatOfferPrice } from '../data/specialOfferClient'
 import { prebookingPhone, prebookingPhoneHref } from '../data/storeContact'
 import { optimizedCloudinaryImage } from '../../shared/cloudinaryMedia'
 import './GiftBoxesPage.css'
@@ -29,10 +30,8 @@ const giftOptions = [
   },
 ]
 
-const signatureSweets = ['Chandrakala', 'Suryakala', 'Khoya Samosa', 'Mysore Pak', 'Milk Cake', 'Kalakand',
-  'Halwa', 'Kaju Katli', 'Kaju Roll', 'Laddu', 'Makhan Bada', 'Sonpapdi']
-
-export function GiftBoxesPage({ collections, onNavigate }: Pick<ModulePagesProps, 'collections' | 'onNavigate'>) {
+export function GiftBoxesPage({ collections, offerFeed, onNavigate }: Pick<ModulePagesProps, 'collections' | 'offerFeed' | 'onNavigate'>) {
+  const signature = offerFeed.items.find(offer => offer.signature && offer.published)
   const giftImage = collections.find(collection => collection.link === 'Gift Boxes')?.image
 
   function follow(event: MouseEvent<HTMLAnchorElement>, route: string) {
@@ -43,12 +42,12 @@ export function GiftBoxesPage({ collections, onNavigate }: Pick<ModulePagesProps
 
   return (
     <div id="module-content" className="gift-guide module-content-wrap">
-      <section id="signature-sweets" className="signature-offer" aria-labelledby="signature-offer-title" tabIndex={-1}>
-        <header className="gift-guide-heading"><h2 id="signature-offer-title">Our signature sweets</h2></header>
-        <ol>{signatureSweets.map(name => <li key={name}>{name}</li>)}</ol>
-        <p><strong>₹375</strong> · Call to pre-book and confirm availability.</p>
+      {signature && <section id="signature-sweets" className="signature-offer" aria-labelledby="signature-offer-title" tabIndex={-1}>
+        <header className="gift-guide-heading"><h2 id="signature-offer-title">{signature.title}</h2></header>
+        <ol>{signature.details.split('\n').filter(Boolean).map((name, index) => <li key={index}>{name}</li>)}</ol>
+        <p>{signature.offerPricePaise === null ? null : <><strong>{formatOfferPrice(signature.offerPricePaise)}</strong> · </>}Call to pre-book and confirm availability.</p>
         <a className="button button-primary" href={prebookingPhoneHref}>Pre-book · {prebookingPhone}</a>
-      </section>
+      </section>}
       <section aria-labelledby="gift-guide-heading">
         <header className="gift-guide-heading">
           <h2 id="gift-guide-heading">Choose a gift for <em>the occasion.</em></h2>

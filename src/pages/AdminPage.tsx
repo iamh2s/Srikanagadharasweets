@@ -373,11 +373,13 @@ function SpecialOffersAdmin({ csrfToken }: { csrfToken: string }) {
         setOffers(items => editing ? items.map(item => item.id === next.id ? next : item) : [...items, next])
         setEditing(undefined)
         setNotice(media ? `${media} uploaded successfully. Offer saved.` : 'Offer saved.')
+        notifyCatalogChanged()
       }}
       remove={id => {
         setOffers(items => items.filter(item => item.id !== id))
         setEditing(undefined)
         setNotice('Offer removed from the storefront.')
+        notifyCatalogChanged()
       }} />}
   </section>
 }

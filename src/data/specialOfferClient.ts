@@ -3,6 +3,7 @@ import { cloudinaryMedia } from '../../shared/cloudinaryMedia'
 
 export type SpecialOffer = {
   id: number
+  signature?: boolean
   kind: 'special' | 'combo'
   title: string
   description: string

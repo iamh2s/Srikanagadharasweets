@@ -11,6 +11,7 @@ const mediaId = (bytes?: Uint8Array | null) =>
 
 type OfferRow = {
   id: number
+  seedKey: string | null
   kind: string
   title: string
   description: string
@@ -25,6 +26,7 @@ type OfferRow = {
 
 const selectOffer = {
   id: true,
+  seedKey: true,
   kind: true,
   title: true,
   description: true,
@@ -43,6 +45,7 @@ function mapOffer(row: OfferRow): SpecialOffer {
     : Math.round(row.basePricePaise * (100 - row.discountPercent) / 100)
   return {
     id: row.id,
+    signature: row.seedKey === 'signature-sweets',
     kind: row.kind as SpecialOffer['kind'],
     title: row.title,
     description: row.description,

@@ -1,8 +1,45 @@
 import { catalogSlug } from '../../shared/catalogSlug'
 import { cloudinaryMedia } from '../../shared/cloudinaryMedia'
+import { categories as bundledCategories } from '../../shared/catalog'
 import type { Product, Weight } from '../pages/ModulePages'
 
-export const catalogChangeKey = 'kanagadhara.catalog.changed'
+const catalogChangeKey = 'kanagadhara.catalog.changed'
+export type CatalogCategory = { name: string; slug: string; route: string; image: string }
+export const defaultCatalogCategories = bundledCategories.map(item => ({ ...item, slug: catalogSlug(item.name) }))
+
+export function categoryShopPath(item: CatalogCategory) {
+  return item.route === 'gift-boxes' ? 'gift-boxes' : 'sweets/' + item.slug
+}
+
+export async function fetchCatalogCategories(signal: AbortSignal): Promise<CatalogCategory[]> {
+  const response = await fetch('/api/v1/categories', { cache: 'no-store', signal, headers: { Accept: 'application/json' } })
+  if (!response.ok) throw new Error('Categories unavailable.')
+  const { data } = await response.json()
+  if (!Array.isArray(data)) throw new Error('Invalid catalog categories.')
+  return data.map(item => {
+    if (typeof item?.name !== 'string' || typeof item.image !== 'string' ||
+        typeof item.slug !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(item.slug)) throw new Error('Invalid catalog category.')
+    return { name: item.name, slug: item.slug, image: cloudinaryMedia(item.image),
+      route: item.route === 'gift-boxes' ? 'gift-boxes' : 'sweets/' + item.slug }
+  })
+}
+
+export function watchStorefront(refresh: () => void) {
+  const onStorage = (event: StorageEvent) => { if (event.key === catalogChangeKey) refresh() }
+  const whenVisible = () => { if (document.visibilityState === 'visible') refresh() }
+  window.addEventListener('focus', refresh)
+  window.addEventListener('storage', onStorage)
+  window.addEventListener(catalogChangeKey, refresh)
+  document.addEventListener('visibilitychange', whenVisible)
+  const timer = window.setInterval(whenVisible, 30_000)
+  return () => {
+    window.clearInterval(timer)
+    window.removeEventListener('focus', refresh)
+    window.removeEventListener('storage', onStorage)
+    window.removeEventListener(catalogChangeKey, refresh)
+    document.removeEventListener('visibilitychange', whenVisible)
+  }
+}
 const weights: Weight[] = ['250g', '500g', '1kg']
 type ApiProduct = Omit<Product, 'prices'> & { variants: { weight: Weight; pricePaise: number }[] }
 

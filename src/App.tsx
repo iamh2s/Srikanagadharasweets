@@ -29,13 +29,14 @@ import { StoreWelcome } from './components/StoreWelcome'
 import { SiteFooter } from './components/SiteFooter'
 import { catalogSlug } from '../shared/catalogSlug'
 import { fetchSpecialOffers, offerCartProduct, type StorefrontOffers } from './data/specialOfferClient'
-import { catalogChangeKey, fetchCatalog, productSlug } from './data/catalogClient'
+import {
+  categoryShopPath, defaultCatalogCategories, fetchCatalog, fetchCatalogCategories, notifyCatalogChanged, productSlug, watchStorefront,
+} from './data/catalogClient'
 import { ServicePage } from './pages/ServicePage'
 import { HomePage } from './pages/HomePage'
 
 import {
   announcementMessages,
-  categories,
   collections,
   products as bundledProducts,
 } from './data/storefront'
@@ -148,6 +149,8 @@ function RouteScroll() {
   return null
 }
 
+const useCatalogApi = import.meta.env.VITE_CATALOG_API_ENABLED !== '0'
+
 function App() {
   const location = useLocation()
   const routerNavigate = useRouterNavigate()
@@ -155,22 +158,23 @@ function App() {
   const currentRoute = location.pathname.replace(/^\/+|\/+$/g, '')
   const isAdminRoute = isAdminPath(location.pathname)
 
-  const [products, setProducts] = useState(bundledProducts)
-  const hasLiveCatalog = useRef(false)
+  const [products, setProducts] = useState(useCatalogApi ? [] : bundledProducts)
+  const [categories, setCategories] = useState(defaultCatalogCategories)
+  const [catalogStatus, setCatalogStatus] = useState<'loading' | 'ready' | 'failed'>(useCatalogApi ? 'loading' : 'ready')
+  const hasLiveCatalog = useRef(!useCatalogApi)
 
   useEffect(() => {
-    if (isAdminRoute || (import.meta.env.VITE_CATALOG_API_ENABLED !== '1' &&
-        !['localhost', '127.0.0.1'].includes(window.location.hostname))) return
+    if (isAdminRoute || !useCatalogApi) return
     let request: AbortController | undefined
     const refresh = () => {
       request?.abort()
       const pending = new AbortController()
       request = pending
-      fetchCatalog(pending.signal).then(items => {
+      Promise.all([fetchCatalog(pending.signal), fetchCatalogCategories(pending.signal)]).then(([items, nextCategories]) => {
         if (pending.signal.aborted) return
         const firstLoad = !hasLiveCatalog.current
         hasLiveCatalog.current = true
-        const stored = firstLoad ? loadCart(items).filter(line => !bundledProducts.some(product => product.id === line.product.id)) : []
+        const stored = firstLoad ? loadCart(items) : []
         const live = new Map(items.map(product => [product.id, product]))
         setCart(current => [
           ...current.flatMap(line => {
@@ -182,22 +186,16 @@ function App() {
         ])
         setWishlist(current => current.filter(id => live.has(id)))
         setProducts(items)
-      }).catch(() => { /* Keep the last usable catalog while the API is unavailable. */ })
-    }
-    const onStorage = (event: StorageEvent) => {
-      if (event.key === catalogChangeKey) refresh()
+        setCategories(nextCategories)
+        setCatalogStatus('ready')
+      }).catch(() => {
+        if (!pending.signal.aborted && !hasLiveCatalog.current) setCatalogStatus('failed')
+      })
     }
     refresh()
-    window.addEventListener('focus', refresh)
-    window.addEventListener('storage', onStorage)
-    window.addEventListener(catalogChangeKey, refresh)
-    return () => {
-      request?.abort()
-      window.removeEventListener('focus', refresh)
-      window.removeEventListener('storage', onStorage)
-      window.removeEventListener(catalogChangeKey, refresh)
-    }
-  }, [isAdminRoute])
+    const stop = watchStorefront(refresh)
+    return () => { request?.abort(); stop() }
+  }, [isAdminRoute, location.pathname])
 
   // =====================================
   // TRADITIONAL PAGE LOADING SYSTEM
@@ -217,10 +215,8 @@ function App() {
       (original && currentRoute === `sweets/${catalogSlug(original.category)}/${slug}`)
   })
 
-  const category = categories.find(
-    item =>
-      currentRoute ===
-      `sweets/${catalogSlug(item.name)}`,
+  const category = categories.find(item =>
+    currentRoute === categoryShopPath(item) || currentRoute === 'sweets/' + item.slug,
   )
 
   let page = aliases.get(currentRoute) ?? currentRoute
@@ -301,7 +297,7 @@ function App() {
   // SEO AND DOCUMENT TITLE
   // =====================================
 
-  usePageMetadata(location.pathname, location.search)
+  usePageMetadata(location.pathname, location.search, detailProduct, category)
 
   // =====================================
   // LOCAL STORAGE
@@ -309,7 +305,6 @@ function App() {
 
   const offersLoaded = useRef(false)
   const [offerFeed, setOfferFeed] = useState<StorefrontOffers>({ items: [], status: 'loading' })
-  const offerPage = page === 'home' || page === 'special-offers' ? page : null
   useEffect(() => {
     if (isAdminRoute) return
     let request: AbortController | undefined
@@ -342,9 +337,9 @@ function App() {
       })
     }
     refreshOffers()
-    window.addEventListener('focus', refreshOffers)
-    return () => { request?.abort(); window.removeEventListener('focus', refreshOffers) }
-  }, [isAdminRoute, offerPage])
+    const stop = watchStorefront(refreshOffers)
+    return () => { request?.abort(); stop() }
+  }, [isAdminRoute, location.pathname])
   useEffect(() => saveCart(cart, !hasLiveCatalog.current, !offersLoaded.current), [cart])
   useEffect(() => saveWishlist(wishlist), [wishlist])
 
@@ -410,7 +405,10 @@ function App() {
     product: Product,
     weight: Weight,
   ) => {
-    if ((products.find(item => item.id === product.id) ?? product).inStock === false) return
+    const currentProduct = product.id < 0
+      ? offerFeed.items.flatMap(offer => offerCartProduct(offer) ?? []).find(item => item.id === product.id)
+      : products.find(item => item.id === product.id)
+    if (!currentProduct || currentProduct.inStock === false) return
     setCart(current => {
       const existing = current.find(
         line =>
@@ -432,7 +430,7 @@ function App() {
       return [
         ...current,
         {
-          product,
+          product: currentProduct,
           weight,
           quantity: 1,
         },
@@ -516,6 +514,7 @@ function App() {
         <Navbar
           page={page}
           products={products}
+          categories={categories}
           cartCount={cartCount}
           wishlistCount={wishlist.length}
           wishlistOnly={wishlistOnly}
@@ -558,7 +557,18 @@ function App() {
           )}
           <Suspense fallback={<p role="status">Loading page…</p>}>
           <RouteScroll />
-          {detailProduct ? (
+          {catalogStatus !== 'ready' && (currentRoute.startsWith('products/') || currentRoute.startsWith('sweets/') ||
+            ['shop-all', 'sweets', 'savouries', 'cart', 'checkout', 'account/wishlist'].includes(page)) ? (
+            catalogStatus === 'loading' ? <TraditionalLoader isReady={false} duration={0} /> :
+              <section className="module-content-wrap">
+                <h1>Catalog unavailable</h1>
+                <p>Current products and prices could not be loaded.</p>
+                <button className="button button-primary" type="button" onClick={() => {
+                  setCatalogStatus('loading')
+                  notifyCatalogChanged()
+                }}>Try again</button>
+              </section>
+          ) : detailProduct ? (
             <ProductDetailPage
               product={detailProduct}
               weight={
@@ -607,11 +617,12 @@ function App() {
             <ModulePages
               page={page}
               offerFeed={offerFeed}
+              categories={categories}
               products={
                 category
                   ? products.filter(
                       item =>
-                        (item.categorySlug ?? catalogSlug(item.category)) === catalogSlug(category.name),
+                        (item.categorySlug ?? catalogSlug(item.category)) === category.slug,
                     )
                   : products
               }
@@ -662,7 +673,7 @@ function App() {
           onClose={() => setCartOpen(false)}
           onUpdateQuantity={updateQuantity}
           onBrowse={() => showCatalog()}
-          activeProduct={activeProduct && (products.find(item => item.id === activeProduct.id) ?? activeProduct)}
+          activeProduct={activeProduct ? products.find(item => item.id === activeProduct.id) ?? null : null}
           weights={weights}
           onCloseProduct={() =>
             setActiveProduct(null)

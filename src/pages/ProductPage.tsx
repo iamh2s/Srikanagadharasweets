@@ -6,12 +6,11 @@ import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { matchesProduct, ProductSearch } from '../components/ProductSearch'
 import { catalogSlug } from '../../shared/catalogSlug'
 import { optimizedCloudinaryImage } from '../../shared/cloudinaryMedia'
-import { productSlug } from '../data/catalogClient'
+import { categoryShopPath, productSlug } from '../data/catalogClient'
 import {
-  categories,
   enquirySweets,
   formatPrice,
-  shopLinks,
+  getShopLinks,
 } from '../data/storefront'
 
 import type { ModulePagesProps, Product, Weight } from './ModulePages'
@@ -214,6 +213,7 @@ const ProductTile = memo(function ProductTile({
 export function ProductPage({
   page,
   products,
+  categories,
   weights,
   onWeightChange,
   onAddToCart,
@@ -264,7 +264,7 @@ export function ProductPage({
 
   const activeCategory = categories.find(
     (item) =>
-      currentPath === `/sweets/${catalogSlug(item.name)}`,
+      currentPath === '/' + categoryShopPath(item),
   )
 
   /*
@@ -277,17 +277,18 @@ export function ProductPage({
    */
   const wishlistSet = useMemo(() => new Set(wishlist), [wishlist])
   const collectionProducts = useMemo(() => products.filter((product) => {
+    const category = product.categorySlug ?? catalogSlug(product.category)
     const matchesPage =
       page === 'shop-all' ||
       (
         page === 'sweets' &&
-        product.category.toLowerCase().includes('sweet')
+        category.includes('sweet')
       ) ||
       (
         page === 'savouries' &&
         (
-          product.category === 'Savouries' ||
-          product.category === 'Traditional Snacks'
+          category === 'savouries' ||
+          category === 'traditional-snacks'
         )
       )
 
@@ -384,7 +385,7 @@ export function ProductPage({
         className="shop-collections module-content-wrap"
         aria-label="Shop categories"
       >
-        {shopLinks.map((link) => (
+        {getShopLinks(categories).map((link) => (
           <Link
             key={link.href}
             to={link.href}

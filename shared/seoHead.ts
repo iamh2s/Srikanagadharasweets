@@ -6,10 +6,10 @@ export const defaultSiteOrigin = 'https://srikanagadharasweets.vercel.app'
 const businessName = 'Sri Kanagadhara Sweets'
 const canonicalPaths = new Set(publicPages.map(page => page.path))
 
-export function getHeadFields(page: SeoPage, siteUrl: string) {
+export function getHeadFields(page: SeoPage, siteUrl: string, liveCatalogPage = false) {
   const site = new URL(siteUrl || defaultSiteOrigin)
   if (!['https:', 'http:'].includes(site.protocol)) throw new Error('VITE_SITE_URL must be an HTTP or HTTPS origin')
-  const canonical = canonicalPaths.has(page.path) ? new URL(page.path, site.origin).href : ''
+  const canonical = (canonicalPaths.has(page.path) || liveCatalogPage) ? new URL(page.path, site.origin).href : ''
   const image = new URL(cloudinaryMedia(page.image || '/brand/sri-kanagadhara-logo.webp'), site.origin).href
   const product = page.path.startsWith('/products/')
   const meta = {

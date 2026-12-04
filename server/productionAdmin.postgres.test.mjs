@@ -120,13 +120,29 @@ test('persistent admin enforces production identity and edits only PostgreSQL re
   assert.equal(uploaded.status, 200)
   assert.equal(uploads[0].mime, 'image/webp')
   assert.equal((await data(uploaded)).variants[0].sku, row.variants[0].sku)
+  const repriced = await data(await get('/products/' + row.slug, {}))
+  assert.equal(repriced.variants[0].pricePaise, 19500)
+  assert.equal(repriced.bestSeller, true)
   const imported = await change('PATCH', '/admin/products/' + row.id, { ...product, image: 'https://images.example.invalid/product.png' })
   assert.equal(imported.status, 200)
   assert.equal(uploads.length, 2)
   assert.equal((await change('PATCH', '/admin/products/' + row.id, {
     ...product, image: undefined, imageData: 'data:image/png;base64,AAAAAAAAAAAAAAAAAAAAAAAAAAAA',
   })).status, 400)
-  assert.equal((await data(await get('/products/' + row.slug))).id, row.id)
+  const publicDetail = await get('/products/' + row.slug, {})
+  assert.equal(publicDetail.headers.get('cache-control'), 'no-store')
+  assert.equal((await data(publicDetail)).id, row.id)
+  const categoryChange = await change('PATCH', '/admin/categories/fixture-sweets', { name: 'Updated fixture sweets' })
+  assert.equal(categoryChange.status, 200)
+  const nextCategory = (await data(await get('/categories', {}))).find(item => item.slug === 'fixture-sweets')
+  assert.equal(nextCategory.name, 'Updated fixture sweets')
+  product.category = nextCategory.name
+  const publicProducts = await get('/products?category=fixture-sweets', {})
+  assert.equal(publicProducts.headers.get('cache-control'), 'no-store')
+  const [publicProduct] = await data(publicProducts)
+  assert.equal(publicProduct.category, nextCategory.name)
+  assert.equal(publicProduct.categorySlug, nextCategory.slug)
+  assert.equal(publicProduct.variants[0].pricePaise, 18000)
   cloudOffline = true
   assert.equal((await change('PATCH', '/admin/products/' + row.id, {
     ...product, image: undefined, imageData: 'data:image/png;base64,' + fixtureImage.toString('base64'),

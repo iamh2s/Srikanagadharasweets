@@ -13,6 +13,7 @@ import { createApp } from './dist/server/app.js'
 import { catalogDatabase } from './dist/server/catalogDatabase.js'
 import { commercePaymentRoutes } from './dist/server/infrastructure/commercePayments.js'
 import { postgresAdminRoutes } from './dist/server/infrastructure/postgresAdmin.js'
+import { postgresCatalog } from './dist/server/infrastructure/postgresCatalog.js'
 import { postgresEnquiries } from './dist/server/infrastructure/postgresEnquiries.js'
 import { foundationSpecialOfferStore } from './dist/server/infrastructure/foundationSpecialOffers.js'
 import { customerOrderRoutes } from './dist/server/infrastructure/customerOrders.js'
@@ -98,16 +99,20 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   const payments = commercePaymentRoutes(db, identity.customerOnly, { keyId: 'rzp_test_fixture', keySecret: secret },
     provider, Date.now, identity.adminOnly)
   const admin = postgresAdminRoutes(db, foundationSpecialOfferStore(db), identity.adminOnly)
-  api = createApp(undefined, catalog, false, undefined, async () => true, identity.router, undefined, orders, payments,
+  api = createApp(undefined, catalog, false, undefined, async () => true, identity.router, postgresCatalog(db), orders, payments,
     undefined, false, undefined, undefined, true, undefined, { admin, enquiries: postgresEnquiries(db), origin })
   assert.equal(await db.commerceOrder.count(), 0)
   await db.customer.create({ data: { firebaseUid: 'fixture-buyer', checkoutDetails: savedDetails } })
   const { data: delivery } = await (await fetch(origin + '/api/v1/pincodes/600001')).json()
-  await db.product.create({ data: {
+  const fixtureProduct = await db.product.create({ data: {
     name: 'Fixture Mysore Pak', slug: 'fixture-mysore-pak', description: 'Browser fixture',
     category: { create: { name: 'Fixture', slug: 'fixture' } },
-    variants: { create: { sku: 'KS-1-250g', weightGrams: 250, pricePaise: 18000,
-      inventory: { create: { dispatchDate: new Date(delivery.earliestDate + 'T00:00:00Z'), stock: 2 } } } },
+    variants: { create: [
+      { sku: 'KS-1-250g', weightGrams: 250, pricePaise: 18000,
+        inventory: { create: { dispatchDate: new Date(delivery.earliestDate + 'T00:00:00Z'), stock: 2 } } },
+      { sku: 'KS-1-500g', weightGrams: 500, pricePaise: 35000 },
+      { sku: 'KS-1-1kg', weightGrams: 1000, pricePaise: 64000 },
+    ] },
   } })
   const profile = await mkdtemp(join(tmpdir(), 'sks-browser-pilot-'))
   const chrome = spawn(process.env.SKS_TEST_CHROME, ['--headless=new', '--remote-debugging-port=0',
@@ -241,6 +246,21 @@ test('configured checkout and the admin review queue work in Chrome using dispos
 
   await send('Page.reload')
   await wait("document.body?.innerText.includes('Store overview')")
+  await send('Page.navigate', { url: origin + '/products/fixture-mysore-pak' })
+  await wait("document.querySelector('main h1')?.textContent.includes('Fixture Mysore Pak')")
+  const status = await run(`(async () => {
+    const { data } = await fetch('/api/v1/auth/me').then(result => result.json());
+    return (await fetch('/api/v1/admin/categories/fixture', {
+      method:'PATCH', headers:{'Content-Type':'application/json','X-SKS-Auth':'1','X-CSRF-Token':data.csrfToken},
+      body:JSON.stringify({name:'Updated fixture category'}),
+    })).status;
+  })()`)
+  assert.equal(status, 200)
+  await db.productVariant.updateMany({ where: { productId: fixtureProduct.id, weightGrams: 250 }, data: { pricePaise: 21400 } })
+  await run("window.dispatchEvent(new StorageEvent('storage', { key: 'kanagadhara.catalog.changed' }))")
+  await wait("document.body?.innerText.includes('Updated fixture category') && document.body?.innerText.includes('214')")
+  await send('Page.navigate', { url: origin + '/sweets/fixture' })
+  await wait("document.body?.innerText.includes('Updated fixture category') && document.body?.innerText.includes('Fixture Mysore Pak')")
   for (const [route, content] of [
     ['products', 'Add product'], ['offers', 'Create offer'], ['orders', 'Search orders'],
     ['inventory', 'Dispatch inventory'], ['inquiries', 'Customer enquiries'], ['analytics', 'Store activity'], ['audit', 'Audit log'],
