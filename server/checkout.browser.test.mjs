@@ -258,9 +258,9 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   assert.equal(status, 200)
   await db.productVariant.updateMany({ where: { productId: fixtureProduct.id, weightGrams: 250 }, data: { pricePaise: 21400 } })
   await run("window.dispatchEvent(new StorageEvent('storage', { key: 'kanagadhara.catalog.changed' }))")
-  await wait("document.body?.innerText.includes('Updated fixture category') && document.body?.innerText.includes('214')")
+  await wait("document.querySelector('.product-detail-page .product-category')?.textContent.includes('Updated fixture category') && document.querySelector('.pd-price-row strong')?.textContent.includes('214')")
   await send('Page.navigate', { url: origin + '/sweets/fixture' })
-  await wait("document.body?.innerText.includes('Updated fixture category') && document.body?.innerText.includes('Fixture Mysore Pak')")
+  await wait("document.body?.textContent.toLowerCase().includes('updated fixture category') && document.querySelector('.module-product-name')?.textContent.includes('Fixture Mysore Pak')")
   for (const [route, content] of [
     ['products', 'Add product'], ['offers', 'Create offer'], ['orders', 'Search orders'],
     ['inventory', 'Dispatch inventory'], ['inquiries', 'Customer enquiries'], ['analytics', 'Store activity'], ['audit', 'Audit log'],
