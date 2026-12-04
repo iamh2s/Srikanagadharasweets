@@ -86,12 +86,12 @@ jobs:
           export DATABASE_URL=postgresql://postgres:local-ci-fixture@127.0.0.1:5432/sks_offer_test_ci
           npm run db:migrate
           SKS_OFFER_TEST_DATABASE_URL="$DATABASE_URL" npm run test:offers:postgres
-          docker exec "$POSTGRES_CONTAINER" createdb -U postgres sks_order_test_admin_ci
-          export DATABASE_URL=postgresql://postgres:local-ci-fixture@127.0.0.1:5432/sks_order_test_admin_ci
+          docker exec "$POSTGRES_CONTAINER" createdb -U postgres sks_order_test_adminci
+          export DATABASE_URL=postgresql://postgres:local-ci-fixture@127.0.0.1:5432/sks_order_test_adminci
           npm run db:migrate
           export SKS_ORDER_TEST_DATABASE_URL="$DATABASE_URL"
-          docker exec "$POSTGRES_CONTAINER" createdb -U postgres sks_order_test_parity_ci
-          export DATABASE_URL=postgresql://postgres:local-ci-fixture@127.0.0.1:5432/sks_order_test_parity_ci
+          docker exec "$POSTGRES_CONTAINER" createdb -U postgres sks_order_test_parityci
+          export DATABASE_URL=postgresql://postgres:local-ci-fixture@127.0.0.1:5432/sks_order_test_parityci
           npm run db:migrate
           SKS_CATALOG_PARITY_TEST_DATABASE_URL="$DATABASE_URL" node --test server/productionAdmin.postgres.test.mjs
       - run: npm audit --package-lock-only --audit-level=high
