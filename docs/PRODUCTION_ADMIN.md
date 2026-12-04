@@ -45,7 +45,7 @@ The final local run passed all 47 tests with zero failures or skips. This includ
 
 On the initial production release, PostgreSQL contained no products, categories, orders, payment attempts or audit events. The bundled public catalog is separate from the managed catalog. The reviewed snapshot importer can initialize the database after approval. Enabling the PostgreSQL public catalog is a separate cutover.
 
-The workspace reports the active storefront catalog source and checkout mode. Order and payment panels reflect actual persisted records. Successful administrator sign-in, logout and session revocation append audit events after the corresponding security action. Earlier sessions do not generate historical entries.
+The workspace reports the active storefront catalog source and checkout mode. When the storefront uses the bundled source, Products also shows a read-only list of the current public products and their three variant prices. The managed list continues to represent PostgreSQL records. Order and payment panels reflect actual persisted records. Successful administrator sign-in, logout and session revocation append audit events after the corresponding security action. Earlier sessions do not generate historical entries.
 
 The local Razorpay Test Mode credentials returned HTTP 200 from the provider order-list API. Automated checkout and payment verification use disposable databases and simulated captures. Production payment and order creation routes remain gated. Accepting real payments requires the separate checkout launch decision and a verified production payment configuration.
 
