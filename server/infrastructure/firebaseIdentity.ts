@@ -38,7 +38,7 @@ export async function adminMappingStatus(
   return 'active'
 }
 
-export function firebaseIdentity(prisma: PrismaClient, redis: ReturnType<typeof createFoundation>['redis'], projectId: string, superAdminUid: string): IdentityServices {
+export function firebaseIdentity(prisma: PrismaClient, redis: ReturnType<typeof createFoundation>['redis'], projectId: string, superAdminUid: string, persistAdminActivity = false): IdentityServices {
   const auth = getAuth(firebaseAdminApp(projectId))
   return {
     async verify(idToken) {
@@ -99,6 +99,11 @@ export function firebaseIdentity(prisma: PrismaClient, redis: ReturnType<typeof 
     async saveCheckoutDetails(uid, details) {
       await prisma.customer.update({ where: { firebaseUid: uid }, data: { checkoutDetails: details } })
     },
+    ...(persistAdminActivity && {
+      async recordAdminActivity(uid: string, requestId: string, action: string) {
+        await prisma.adminAuditEvent.create({ data: { actor: uid, requestId, action } })
+      },
+    }),
     async recordAdminLogin(uid) {
       const changed = await prisma.administrator.updateMany({
         where: { id: 1, firebaseUid: uid, active: true, revokedAt: null, role: 'SUPER_ADMIN' }, data: { lastLoginAt: new Date() },

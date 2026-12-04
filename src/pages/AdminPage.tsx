@@ -414,6 +414,7 @@ function Queue({ items, stages, update, remove, pending }: {
 const firebaseWorkspaceEnabled = import.meta.env.VITE_LOCAL_FIREBASE_ADMIN === '1'
 const FirebaseAccount = lazy(() => import('./FirebaseAccount'))
 type AdminControls = { signOut: () => void; busy: boolean; csrfToken: string; photoUrl?: string }
+type OperatingStatus = { catalogSource?: 'bundled' | 'postgres'; checkoutMode?: 'disabled' | 'razorpay_test' }
 export default function AdminPage() {
   return firebaseSignInEnabled
     ? <Suspense fallback={<p role="status">Loading administrator sign-in…</p>}>
@@ -430,6 +431,7 @@ export default function AdminPage() {
 function VerifiedWorkspace(controls: AdminControls) {
   const [state, setState] = useState<'checking' | 'postgres' | 'local' | 'pilot' | 'denied' | 'unavailable'>('checking')
   const [retry, setRetry] = useState(0)
+  const [operating, setOperating] = useState<OperatingStatus>({})
   useEffect(() => {
     const pending = new AbortController()
     fetch('/api/v1/admin/workspace', { cache: 'no-store', signal: pending.signal }).then(async response => {
@@ -438,11 +440,17 @@ function VerifiedWorkspace(controls: AdminControls) {
       if (response.status === 404 && firebaseWorkspaceEnabled) return setState('local')
       if (response.status === 404 && postgresCheckoutEnabled) return setState('pilot')
       const { data } = response.ok ? await response.json() : {}
-      if (!pending.signal.aborted) setState(data?.source === 'postgres' ? 'postgres' : 'unavailable')
+      if (pending.signal.aborted) return
+      if (data?.source !== 'postgres') return setState('unavailable')
+      setOperating({
+        catalogSource: data.catalogSource === 'bundled' || data.catalogSource === 'postgres' ? data.catalogSource : undefined,
+        checkoutMode: data.checkoutMode === 'disabled' || data.checkoutMode === 'razorpay_test' ? data.checkoutMode : undefined,
+      })
+      setState('postgres')
     }).catch(() => { if (!pending.signal.aborted) setState('unavailable') })
     return () => pending.abort()
   }, [retry, controls.csrfToken])
-  if (state === 'postgres' || state === 'local') return <AdminWorkspace {...controls} persistent={state === 'postgres'} />
+  if (state === 'postgres' || state === 'local') return <AdminWorkspace {...controls} persistent={state === 'postgres'} operating={operating} />
   return <GlassySurface><main className="ks-admin-login"><section>
     <h1>Super Admin</h1>
     {state === 'pilot' && <PaymentReview csrfToken={controls.csrfToken} />}
@@ -454,7 +462,9 @@ function VerifiedWorkspace(controls: AdminControls) {
   </section></main></GlassySurface>
 }
 
-function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent }: AdminControls & { persistent: boolean }) {
+function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, operating }: AdminControls & {
+  persistent: boolean; operating: OperatingStatus
+}) {
   const path = useLocation().pathname.replace(/\/+$/, '')
   const section = navigation.find((item) => item.path === path)?.name
   const [catalog, setCatalog] = useState<CatalogProduct[]>([])
@@ -622,9 +632,13 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent }: Admi
       [order.reference, order.providerPaymentId, order.providerOrderId, customer?.recipient, customer?.contact,
         customer?.email, customer?.city, order.quote?.pincode].some(value => value?.toLowerCase().includes(orderTerm))
   })
+  const hasOrderFilters = section === 'Orders' && Boolean(orderQuery.trim() || orderFrom || orderTo || orderPayment)
+  const catalogEmpty = catalog.length ? 'No products match these filters.' : archived ? 'No archived products.' : 'The managed catalog has no products yet.'
+  const checkoutStatus = operating.checkoutMode === 'disabled' ? 'Online checkout is disabled in this environment.'
+    : operating.checkoutMode === 'razorpay_test' ? 'Razorpay Test Mode is enabled. Orders in this environment use test payments.' : undefined
   const orderRows = (data: StoreOrder[]) => <>
     {orderStatus === 'loading' && <p role="status">Loading orders…</p>}
-    {orderStatus === 'ready' && !data.length && <p className="ks-admin-empty">{orders.length ? 'No orders match these filters.' : persistent ? 'No orders found.' : 'No active verified test orders.'}</p>}
+    {orderStatus === 'ready' && !data.length && <p className="ks-admin-empty">{hasOrderFilters || orders.length ? 'No orders match these filters.' : persistent ? 'No orders have been recorded yet.' : 'No active verified test orders.'}</p>}
     {data.map(order => <article className="ks-admin-row" key={order.reference}>
       <div><small>{order.reference}</small><h3>{formatPrice(order.amountPaise / 100)}</h3>
         <p>{new Date(order.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST</p>
@@ -682,6 +696,10 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent }: Admi
       <p className="ks-admin-status" role="status">{notice}</p>
       {section === 'Overview' && postgresCheckoutEnabled && <PaymentReview csrfToken={csrfToken} />}
       {section === 'Overview' && <>
+        {checkoutStatus && <section className="ks-admin-panel">
+          <div className="ks-admin-panel-title"><h2>Checkout and payments</h2><Link to={adminPath + '/orders'}>View orders <ArrowRight size={14} /></Link></div>
+          <p>{checkoutStatus}</p>
+        </section>}
         <AdminAnalytics overview persistent={persistent} />
         <div className="ks-admin-metrics">{[
           { title: 'Catalog products', value: catalog.length, to: 'products', icon: Package },
@@ -697,7 +715,9 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent }: Admi
       {section === 'Audit log' && <AdminAudit />}
       {section === 'Offers' && <SpecialOffersAdmin csrfToken={csrfToken} />}
       {section === 'Products' && <section className="ks-admin-panel">
-        <div className="ks-admin-panel-title"><h2>Storefront catalog</h2>{!archived && <button className="ks-admin-primary" type="button" disabled={persistent && !categoryRows.length} onClick={() => setProductEdit(null)}>Add product</button>}</div>
+        <div className="ks-admin-panel-title"><h2>{persistent ? 'Managed catalog' : 'Storefront catalog'}</h2>{!archived && <button className="ks-admin-primary" type="button" disabled={persistent && !categoryRows.length} onClick={() => setProductEdit(null)}>Add product</button>}</div>
+        {operating.catalogSource === 'bundled' && <p>The public storefront uses its bundled catalog. Changes here take effect on the storefront after the PostgreSQL catalog switch.</p>}
+        {persistent && catalogStatus === 'ready' && !categoryRows.length && !categoryError && <p>Catalog setup requires at least one category before products can be added.</p>}
         <div className="ks-admin-tools"><label>Find a product<span className="ks-admin-search"><Search size={16} /><input name="product-search" type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search by name" /></span></label>
           <label>Category<select name="product-category-filter" value={category} onChange={(e) => setCategory(e.target.value)}><option value="">All categories</option>{categoryRows.map((c) => <option key={c.name} value={c.name}>{categoryNames[c.name]}</option>)}</select></label>
           <label className="ks-admin-checkbox"><input name="bestsellers-only" type="checkbox" checked={bestsellersOnly} onChange={event => setBestsellersOnly(event.target.checked)} /> Bestsellers only</label>
@@ -706,7 +726,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent }: Admi
         {visibleProducts.map((p) => <article className="ks-admin-row" key={p.id}><div><small>{categoryNames[p.category]}{p.bestSeller && ' · Bestseller'}</small><h3>{p.name}</h3><p>250g · {Number.isFinite(p.prices['250g']) ? formatPrice(p.prices['250g']) : 'Price missing'} · {p.inStock === false ? 'Out of stock' : 'In stock'}</p></div>{persistent && archived ? <button className="ks-admin-edit" onClick={() => void restoreProduct(p.id)}>Restore</button> : <button className="ks-admin-edit" onClick={() => setProductEdit(p)} aria-label={`Edit ${p.name}`}><Pencil size={14} /> Edit</button>}</article>)}
         {catalogStatus === 'failed' && <button type="button" className="ks-admin-edit" onClick={() => setCatalogReload(value => value + 1)}>Retry catalog</button>}
         {catalogStatus === 'loading' && <p role="status">Loading catalog…</p>}
-        {catalogStatus === 'ready' && !visibleProducts.length && <p className="ks-admin-empty">No products match these filters.</p>}
+        {catalogStatus === 'ready' && !visibleProducts.length && <p className="ks-admin-empty">{catalogEmpty}</p>}
       </section>}
       {section === 'Categories' && <section className="ks-admin-panel"><div className="ks-admin-panel-title"><h2>Catalog categories</h2><span>{categoryRows.length} categories</span></div>
         {categoryError && <p role="status">Categories are unavailable.</p>}
@@ -718,6 +738,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent }: Admi
           <button type="button" className="ks-admin-edit ks-admin-remove" disabled={removing || orderStatus !== 'ready' || !orders.length}
             onClick={() => void removeRecords('orders')}>Remove all orders</button>
         </div></div>
+        {checkoutStatus && <p>{checkoutStatus}</p>}
         <div className="ks-admin-tools">
           <label>Search orders<input name="order-search" type="search" value={orderQuery} onChange={event => { setOrderCursor(null); setOrderQuery(event.target.value) }} placeholder="Reference, customer or PIN" /></label>
           <label>From (IST)<input name="order-from" type="date" value={orderFrom} max={orderTo || undefined} onChange={event => { setOrderCursor(null); setOrderFrom(event.target.value) }} /></label>

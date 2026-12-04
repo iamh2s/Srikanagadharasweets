@@ -57,7 +57,7 @@ test('persistent admin enforces production identity and edits only PostgreSQL re
   await db.administrator.create({ data: { firebaseUid: owner } })
   await db.category.create({ data: { name: 'Fixture sweets', slug: 'fixture-sweets' } })
   const origin = 'https://store.example.invalid'
-  const services = firebaseIdentity(db, redis, 'fixture-admin', owner)
+  const services = firebaseIdentity(db, redis, 'fixture-admin', owner, true)
   const session = identityRoutes({ ...services,
     async verify(token) {
       const uid = token === 'known-admin-token-fixture' ? owner : token === 'known-customer-token-fixture' ? shopper : null
@@ -102,7 +102,17 @@ test('persistent admin enforces production identity and edits only PostgreSQL re
   const data = async r => (await r.json()).data
   assert.equal((await get('/admin/products', {})).status, 403)
   assert.equal((await get('/admin/workspace', customer)).status, 403)
-  assert.deepEqual(await data(await get('/admin/workspace')), { source: 'postgres' })
+  assert.deepEqual(await data(await get('/admin/workspace')), {
+    source: 'postgres', catalogSource: 'bundled', checkoutMode: 'disabled',
+  })
+  assert.equal(await db.adminAuditEvent.count({ where: { actor: shopper } }), 0)
+  assert.equal(await db.adminAuditEvent.count({ where: { action: 'Signed in', actor: owner } }), 1)
+  const extraSession = await signIn('admin')
+  assert.equal((await change('POST', '/auth/logout', undefined, { ...extraSession, 'X-CSRF-Token': 'bad' })).status, 403)
+  assert.equal(await db.adminAuditEvent.count({ where: { action: 'Signed out' } }), 0)
+  assert.equal((await change('POST', '/auth/logout', undefined, extraSession)).status, 204)
+  assert.equal(await db.adminAuditEvent.count({ where: { action: 'Signed out', actor: owner } }), 1)
+  Object.assign(staff, await signIn('admin'))
   const product = { name: 'Fixture Laddu', category: 'Fixture sweets', description: 'Fixture only', bestSeller: true, inStock: true,
     pricePaise: { '250g': 18000, '500g': 35000, '1kg': 65000 }, image: 'https://res.cloudinary.com/fixture/image/upload/logo.webp' }
   assert.equal((await change('POST', '/admin/products', product, { ...staff, 'X-CSRF-Token': 'invalid' })).status, 403)
