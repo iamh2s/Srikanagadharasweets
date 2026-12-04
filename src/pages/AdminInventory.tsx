@@ -30,31 +30,42 @@ export function AdminInventory({ csrfToken }: { csrfToken: string }) {
     return () => request.abort()
   }, [date, cursor, reload])
 
-  async function save(event: FormEvent<HTMLFormElement>, item: InventoryItem) {
-    event.preventDefault()
+  /** Set stock with a number, or remove the day's stock record when stock is undefined. */
+  async function changeStock(item: InventoryItem, stock?: number) {
     if (!date || pending !== null) return
-    const form = event.currentTarget
-    const input = form.elements.namedItem('stock')
-    if (!(input instanceof HTMLInputElement) || !form.reportValidity()) return
-    const stock = input.valueAsNumber
+    if (stock === undefined && !window.confirm('Remove stock for ' + item.sku + ' on ' + date + '?')) return
     setPending(item.id)
     setError('')
     setNotice('')
     try {
-      const response = await fetch('/api/v1/admin/inventory/' + item.id, {
-        method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-SKS-Auth': '1', 'X-CSRF-Token': csrfToken },
-        body: JSON.stringify({ date, stock }),
+      const response = await fetch('/api/v1/admin/inventory/' + item.id + (stock === undefined ? '?' + new URLSearchParams({ date }) : ''), {
+        method: stock === undefined ? 'DELETE' : 'PUT',
+        headers: { 'Content-Type': 'application/json', 'X-SKS-Auth': '1', 'X-CSRF-Token': csrfToken },
+        body: stock === undefined ? undefined : JSON.stringify({ date, stock }),
       })
       if (!response.ok) {
         const body = await response.json().catch(() => null)
         throw new Error(body?.error?.message ?? 'Inventory could not be saved.')
       }
-      const { data } = await response.json()
-      if (data?.stock !== stock) throw new Error('Inventory update could not be confirmed.')
-      setNotice('Stock saved for ' + item.sku + '.')
+      if (stock === undefined) {
+        if (response.status !== 204) throw new Error('Inventory removal could not be confirmed.')
+        setNotice('Stock removed for ' + item.sku + '.')
+      } else {
+        const { data } = await response.json()
+        if (data?.stock !== stock) throw new Error('Inventory update could not be confirmed.')
+        setNotice('Stock saved for ' + item.sku + '.')
+      }
       setReload(value => value + 1)
     } catch (error) { setError(error instanceof Error ? error.message : 'Inventory could not be saved.') }
     finally { setPending(null) }
+  }
+
+  function save(event: FormEvent<HTMLFormElement>, item: InventoryItem) {
+    event.preventDefault()
+    const form = event.currentTarget
+    const input = form.elements.namedItem('stock')
+    if (!(input instanceof HTMLInputElement) || !form.reportValidity()) return
+    void changeStock(item, input.valueAsNumber)
   }
 
   return <section className="ks-admin-panel">
@@ -72,7 +83,9 @@ export function AdminInventory({ csrfToken }: { csrfToken: string }) {
       <form className="ks-admin-tools" onSubmit={event => void save(event, item)}>
         <label>Stock<input name="stock" type="number" min={item.reserved} max={100000} step="1"
           required aria-label={'Stock for ' + item.sku} defaultValue={item.stock ?? undefined} /></label>
-        <button type="submit" className="ks-admin-edit" disabled={pending !== null}>Save</button>
+        <button type="submit" className="ks-admin-edit" disabled={pending !== null}>{item.stock === null ? 'Set stock' : 'Save stock'}</button>
+        {item.stock !== null && <button type="button" className="ks-admin-edit ks-admin-remove" disabled={pending !== null || item.reserved > 0}
+          onClick={() => void changeStock(item)}>Remove stock</button>}
       </form>
     </article>)}
     {date && items && <div className="ks-admin-tools">

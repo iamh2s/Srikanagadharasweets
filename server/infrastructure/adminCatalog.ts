@@ -5,6 +5,7 @@ import { productFields } from '../catalogDatabase.js'
 import { type Prisma, type PrismaClient } from '../generated/prisma/client.js'
 import { adminMedia } from './adminMedia.js'
 
+const categoryInput = z.strictObject({ name: z.string().trim().min(1).max(80).regex(/^[^\x00-\x1f\x7f]+$/) })
 const stages = [['250g', 250], ['500g', 500], ['1kg', 1000]] as const
 const shape = {
   category: { select: { name: true, slug: true } },
@@ -74,8 +75,24 @@ export function adminCatalog(db: PrismaClient, media: ReturnType<typeof adminMed
     }) })
   })
 
+  router.post('/categories', json({ limit: '1kb', inflate: false }), async (req, res) => {
+    const body = categoryInput.safeParse(req.body)
+    const slug = body.success ? catalogSlug(body.data.name) : ''
+    if (!body.success || !slug) return adminFailure(res, 400, 'INVALID_INPUT', 'Use a valid category name.')
+    const { name } = body.data
+    const data = await db.$transaction(async tx => {
+      await tx.$executeRaw`LOCK TABLE "Category" IN SHARE ROW EXCLUSIVE MODE`
+      if (await tx.category.findFirst({ where: { OR: [{ slug }, { name: { equals: name, mode: 'insensitive' } }] } })) return
+      await tx.category.create({ data: { name, slug } })
+      await recordAction(tx, res, 'Category created', slug)
+      return { name, slug }
+    })
+    if (!data) return adminFailure(res, 409, 'CATEGORY_EXISTS', 'Choose a different category name.')
+    res.status(201).json({ data })
+  })
+
   router.patch('/categories/:slug', json({ limit: '1kb', inflate: false }), async (req, res) => {
-    const body = z.strictObject({ name: z.string().trim().min(1).max(80).regex(/^[^\x00-\x1f\x7f]+$/) }).safeParse(req.body)
+    const body = categoryInput.safeParse(req.body)
     if (!body.success || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(req.params.slug) || req.params.slug.length > 120) {
       return adminFailure(res, 400, 'INVALID_INPUT', 'Use a valid category and name.')
     }

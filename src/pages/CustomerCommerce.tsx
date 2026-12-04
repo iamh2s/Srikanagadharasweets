@@ -18,7 +18,8 @@ type Address = { name: string; street: string; city: string; state: string; pin:
 type OrderItem = { name: string; weight: string; quantity: number; total: number }
 type Order = { ref: string; date: string; items: OrderItem[]; subtotal: number; gift: boolean }
 const ordersKey = 'kanagadhara.demo.orders.v1'
-const demoAddressesEnabled = import.meta.env.DEV && ['localhost', '127.0.0.1'].includes(window.location.hostname)
+const localCheckout = ['localhost', '127.0.0.1'].includes(window.location.hostname)
+const demoAddressesEnabled = import.meta.env.DEV && localCheckout
 const addressesKey = 'kanagadhara.demo.addresses.v1'
 const blankAddress: Address = { name: '', street: '', city: '', state: '', pin: '' }
 const sampleAddress: Address = { name: 'Sample Guest', street: '12 Example Street', city: 'Chennai', state: 'Tamil Nadu', pin: '600001' }
@@ -81,6 +82,16 @@ function Items({ items, subtotal }: { items: OrderItem[]; subtotal: number }) {
 }
 type CheckoutProfile = { details: Partial<Address & { contact: string; email: string }>; csrfToken: string }
 type Bag = Pick<Props, 'cart' | 'cartTotal'>
+
+function CheckoutUnavailable() {
+  return <Panel title="Online checkout is unavailable">
+    <p>Your items are still in your bag. The website is currently unable to accept orders or payments.</p>
+    <div className="cc-stack">
+      <Link className="button button-primary" to="/contact">Contact the shop</Link>
+      <Link className="cc-link" to="/cart">Return to your bag</Link>
+    </div>
+  </Panel>
+}
 
 function Checkout(bag: Bag) {
   const [profile, setProfile] = useState<CheckoutProfile | null>()
@@ -146,7 +157,6 @@ function CustomerCheckout({ cart, cartTotal, profile }: Bag & { profile: Checkou
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [detailsSaved, setDetailsSaved] = useState(false)
-  const testCheckout = ['localhost', '127.0.0.1'].includes(window.location.hostname)
   const items = cart.map(({ product, weight, quantity }) => ({ name: product.name, weight: product.id < 0 ? 'Offer' : weight, quantity, total: product.prices[weight] * quantity }))
   const customer = {
     recipient: address.name, contact: '+91' + contact, email: email.trim() || undefined,
@@ -156,7 +166,7 @@ function CustomerCheckout({ cart, cartTotal, profile }: Bag & { profile: Checkou
 
   async function review(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (busy || !testCheckout) return
+    if (busy || !localCheckout) return
     if (!validFormEmail(email.trim())) return reportFieldError(event.currentTarget, 'email', 'Enter a valid email address.')
     setBusy(true)
     setError('')
@@ -183,11 +193,6 @@ function CustomerCheckout({ cart, cartTotal, profile }: Bag & { profile: Checkou
       setBusy(false)
     }
   }
-
-  if (!testCheckout) return <Panel title="Online checkout is unavailable">
-    <p>You can continue browsing the catalog while online ordering is being prepared.</p>
-    <Link className="cc-link" to="/cart">Return to your bag</Link>
-  </Panel>
 
   return <div className="cc-grid"><div className="cc-stack">
     <p className="cc-notice">Test checkout. Use sample details and Razorpay test payment methods.</p>
@@ -398,7 +403,8 @@ export function CustomerCommerce({ page, cart, cartTotal }: Props) {
   const accountOrderId = /^\/account\/orders\/([a-f0-9-]{36})\/?$/i.exec(pathname)?.[1]
   return <div className="customer-commerce module-content-wrap" data-account-page={page === 'account' && firebaseSignInEnabled || undefined}><header><Link className="cc-link" to={page.startsWith('account/') ? '/account' : '/shop-all#catalog'}>{page.startsWith('account/') ? 'Back to account' : 'Back to shop'}</Link>
     <h1>{titles[page]}</h1></header>
-    {page === 'checkout' && <Checkout cart={cart} cartTotal={cartTotal} />}
+    {page === 'checkout' && (localCheckout
+      ? <Checkout cart={cart} cartTotal={cartTotal} /> : <CheckoutUnavailable />)}
     {page === 'account' && (firebaseSignInEnabled ? <Suspense fallback={<StoreLoading inline />}><FirebaseAccount /></Suspense> : <>
       <p className="cc-account-intro">Your demo orders, addresses and favourites are saved in this browser.</p>
       <nav aria-label="Account tools" className="cc-hub">
