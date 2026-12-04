@@ -62,6 +62,10 @@ All 41 checks passed for `a8ab867`. Render served that commit and passed readine
 
 [Read-only diagnostic](https://github.com/iamh2s/Srikanagadharasweets/actions/runs/47263041284) · [Rollback evidence](https://github.com/iamh2s/Srikanagadharasweets/actions/runs/47149148736)
 
+The next run passed all 43 tests and verified Render readiness on `bdfcfc8`. The staged redirect was recognized. The separate Vercel CLI promotion failed. An authenticated project read with `rollbackInfo=true` then showed no recorded promotion and confirmed the production domain still pointed at `f5a0b01`. The release now requests promotion through Vercel's project-scoped promotion endpoint after the same verified CLI upload and staging checks. It distinguishes explicit provider rejection from an uncertain network outcome, then independently checks the production alias and storefront APIs.
+
+[Promotion-state evidence](https://github.com/iamh2s/Srikanagadharasweets/actions/runs/47264581333) · [Vercel promotion API](https://vercel.com/docs/rest-api/reference/endpoints/projects/points-all-production-domains-for-a-project-to-the-given-deploy)
+
 ## Rollback
 
 Use the release logs to identify the previous live frontend and backend deployment IDs. Restore the previous Vercel production deployment, then the previous Render deployment after checking migration compatibility. Verify Render readiness and same-origin storefront API responses. The workflow checks for an unexpected or in-progress deployment before attempting recovery. Preserve the database and Redis contents. The operator should check both dashboards before manually intervening after an ambiguous promotion.

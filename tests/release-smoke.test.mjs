@@ -1,11 +1,28 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { smoke } from '../scripts/release-production.mjs'
+import { requestPromotion, smoke } from '../scripts/release-production.mjs'
 
 const origin = 'https://fixture.vercel.app'
 const admin = origin + '/adminofkanagadhara'
 const signIn = new URL('https://vercel.com/sso-api')
 signIn.searchParams.set('url', admin)
+
+test('promotion accepts the Vercel API acknowledgement and reports redacted rejection or ambiguous failure', async t => {
+  let reply = new Response(null, { status: 202 })
+  const url = new URL('https://api.vercel.com/v10/projects/prj_fixture/promote/dpl_fixture')
+  t.mock.method(globalThis, 'fetch', async (target, options) => {
+    assert.equal(target.href, url.href)
+    assert.equal(options.method, 'POST')
+    assert.equal(options.redirect, 'error')
+    if (!reply) throw new Error('private diagnostic fixture')
+    return reply
+  })
+  await requestPromotion(url, 'fixture')
+  reply = Response.json({ error: { code: 'forbidden', message: 'private diagnostic fixture' } }, { status: 403 })
+  await assert.rejects(requestPromotion(url, 'fixture'), { message: 'Vercel promotion HTTP 403 (forbidden).' })
+  reply = null
+  await assert.rejects(requestPromotion(url, 'fixture'), { message: 'Vercel promotion request outcome is unknown' })
+})
 
 test('recognizes the Vercel authentication redirect only on the verified staging path', async t => {
   let location = signIn.href

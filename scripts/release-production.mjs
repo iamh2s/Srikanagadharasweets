@@ -15,6 +15,31 @@ const vercelPending = new Set(['QUEUED', 'INITIALIZING', 'BUILDING'])
 const secretNames = ['RENDER_API_KEY', 'RENDER_SERVICE_ID', 'VERCEL_TOKEN', 'VERCEL_ORG_ID', 'VERCEL_PROJECT_ID']
 
 class ReleaseError extends Error {}
+class PromotionRejected extends ReleaseError {}
+
+export async function requestPromotion(url, token) {
+  let response
+  try {
+    response = await fetch(url, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(20000),
+      headers: { Authorization: 'Bearer ' + token, Accept: 'application/json' } })
+  } catch { throw new ReleaseError('Vercel promotion request outcome is unknown') }
+  if ([201, 202].includes(response.status)) {
+    await response.body?.cancel()
+    return
+  }
+  const body = await response.json().catch(() => null)
+  const decisions = ['forbidden', 'unauthorized', 'not_found', 'invalid_request', 'conflict', 'deployment_not_ready',
+    'deployment_already_promoted', 'plan_not_supported', 'payment_required', 'missing_permission']
+  const code = decisions.includes(body?.error?.code) ? ' (' + body.error.code + ')' : ''
+  const providerText = String(body?.error?.message ?? '')
+  const reason = /upgrade|paid plan|pro plan/i.test(providerText) ? ' Plan restriction.'
+    : /permission|not authorized|access denied/i.test(providerText) ? ' Provider permission denied.'
+    : /auto.assign|auto.promot/i.test(providerText) ? ' Review production domain assignment settings.' : ''
+  const message = 'Vercel promotion HTTP ' + response.status + code + '.' + reason
+  if ([400, 401, 402, 403, 404, 410, 422].includes(response.status)) throw new PromotionRejected(message)
+  throw new ReleaseError(message)
+}
+
 const requireCondition = (condition, message) => { if (!condition) throw new ReleaseError(message) }
 const describe = error => error instanceof ReleaseError ? error.message : 'Unexpected release error. Inspect the failed step.'
 const fullSha = value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value)
@@ -109,12 +134,13 @@ async function main() {
     label: 'Render ' + method + (path.startsWith('/deploys') ? ' deploy' : path === '/rollback' ? ' rollback' : ' service'),
     token: env.RENDER_API_KEY, method, body,
   })
-  const vercel = (path, query = {}) => {
+  const vercelUrl = (path, query = {}) => {
     const url = new URL(path, 'https://api.vercel.com')
     if (env.VERCEL_ORG_ID.startsWith('team_')) url.searchParams.set('teamId', env.VERCEL_ORG_ID)
     for (const [key, value] of Object.entries(query)) url.searchParams.set(key, value)
-    return read(url, { label: 'Vercel deployment lookup', token: env.VERCEL_TOKEN })
+    return url
   }
+  const vercel = (path, query) => read(vercelUrl(path, query), { label: 'Vercel deployment lookup', token: env.VERCEL_TOKEN })
   const vercelDeployment = async key => {
     const deploy = await vercel('/v13/deployments/' + encodeURIComponent(key))
     requireCondition(deploy.projectId === env.VERCEL_PROJECT_ID && /^dpl_[a-z0-9]+$/i.test(deploymentId(deploy)), 'Vercel deployment belongs to a different project')
@@ -168,6 +194,10 @@ async function main() {
     (renderSettings.autoDeployTrigger === undefined && renderSettings.autoDeploy === 'no'), 'Render independent deploys are still enabled')
   console.log('Independent Render Git deployments are disabled')
 
+  const project = await vercel('/v9/projects/' + env.VERCEL_PROJECT_ID, { rollbackInfo: 'true' })
+  requireCondition(project.id === env.VERCEL_PROJECT_ID &&
+    (!project.lastAliasRequest || ['failed', 'skipped', 'succeeded'].includes(project.lastAliasRequest.jobStatus)),
+    'Vercel promotion or rollback is already in progress')
   const priorVercel = await vercelDeployment(storefrontHost)
   requireCondition(priorVercel.readyState === 'READY', 'Existing Vercel production deployment is not ready')
   const deployments = await vercel('/v6/deployments', { projectId: env.VERCEL_PROJECT_ID, target: 'production', limit: '30' })
@@ -262,12 +292,13 @@ async function main() {
       'Vercel production changed before promotion')
     requireCondition((await renderDeployments()).find(d => d.status === 'live')?.commit?.id === sha, 'Render changed before frontend promotion')
     promotionMayBePending = true
-    await cli('promote', deploymentId(candidate), '--yes')
+    await requestPromotion(vercelUrl('/v10/projects/' + env.VERCEL_PROJECT_ID + '/promote/' + deploymentId(candidate)), env.VERCEL_TOKEN)
     await until('Vercel production alias', 120_000, async () => deploymentId(await vercelDeployment(storefrontHost)) === deploymentId(candidate))
     promotionMayBePending = false
     await smoke(storefront)
     console.log('Vercel production commit and storefront API connectivity verified: ' + sha)
   } catch (error) {
+    if (error instanceof PromotionRejected) promotionMayBePending = false
     console.error('Release failed: ' + describe(error))
     try {
       const liveFrontend = await vercelDeployment(storefrontHost)
