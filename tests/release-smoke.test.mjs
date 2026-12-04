@@ -1,0 +1,45 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { smoke } from '../scripts/release-production.mjs'
+
+const origin = 'https://fixture.vercel.app'
+const admin = origin + '/adminofkanagadhara'
+const signIn = new URL('https://vercel.com/sso-api')
+signIn.searchParams.set('url', admin)
+
+test('recognizes the Vercel authentication redirect only on the verified staging path', async t => {
+  let location = signIn.href
+  const requests = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, admin)
+    assert.equal(options.redirect, 'manual')
+    return new Response(null, { status: 302, headers: { server: 'Vercel', location } })
+  })
+  await smoke(origin, { staged: true })
+  await assert.rejects(smoke(origin), /HTTP 302/)
+  for (const unexpected of ['https://example.invalid/login', 'https://vercel.com/login', 'https://vercel.com/sso-api?url=https://example.invalid']) {
+    location = unexpected
+    await assert.rejects(smoke(origin, { staged: true }), /HTTP 302/)
+  }
+  assert.equal(requests.mock.callCount(), 5)
+})
+
+test('requires working storefront security, catalog, offers, CAPTCHA and anonymous session on production', async t => {
+  const data = new Map([
+    ['/api/v1/products', []], ['/api/v1/special-offers', []],
+    ['/api/v1/auth/captcha', { siteKey: 'fixture' }], ['/api/v1/auth/me', null],
+  ])
+  let csp = "frame-ancestors 'none'"
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url === admin) return new Response('<html></html>', {
+      headers: { 'content-type': 'text/html', 'content-security-policy': csp },
+    })
+    const path = new URL(url).pathname
+    assert.ok(data.has(path))
+    return Response.json({ data: data.get(path) })
+  })
+  await smoke(origin)
+  data.set('/api/v1/special-offers', null)
+  await assert.rejects(smoke(origin), /Offers proxy/)
+  csp = ''
+  await assert.rejects(smoke(origin), /security policy/)
+})

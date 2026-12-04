@@ -58,24 +58,37 @@ function migrationsCompatible(previous, current) {
   } catch { return false }
 }
 
-async function smoke(origin, { staged = false } = {}) {
+function stagedProtection(page, target) {
+  if (page.headers.get('server')?.toLowerCase() !== 'vercel') return false
+  if ([401, 403].includes(page.status)) return true
+  if (page.status !== 302) return false
+  try {
+    const location = new URL(page.headers.get('location'))
+    return location.origin === 'https://vercel.com' && location.pathname === '/sso-api' &&
+      !location.username && !location.password && location.searchParams.get('url') === target
+  } catch { return false }
+}
+
+export async function smoke(origin, { staged = false } = {}) {
+  const target = origin + '/adminofkanagadhara'
   let page
-  try { page = await fetch(origin + '/adminofkanagadhara', { redirect: 'error', signal: AbortSignal.timeout(20_000) }) }
+  try { page = await fetch(target, { redirect: 'manual', signal: AbortSignal.timeout(20_000) }) }
   catch { throw new ReleaseError('Storefront admin document network request failed') }
-  if (staged && [401, 403].includes(page.status)) {
-    await page.body?.cancel()
+  await page.body?.cancel()
+  if (staged && stagedProtection(page, target)) {
     console.log('Staged Vercel URL is protected. Production smoke checks will run after promotion.')
     return
   }
-  requireCondition(page.ok && page.headers.get('content-type')?.includes('text/html'), 'Storefront admin document unavailable')
+  requireCondition(page.status === 200 && page.headers.get('content-type')?.includes('text/html'), 'Storefront admin document unavailable, HTTP ' + page.status)
   requireCondition(page.headers.get('content-security-policy')?.includes("frame-ancestors 'none'"), 'Storefront security policy missing')
-  await page.body?.cancel()
-  const [catalog, captcha, session] = await Promise.all([
+  const [catalog, offers, captcha, session] = await Promise.all([
     read(origin + '/api/v1/products', { label: 'Products proxy' }),
+    read(origin + '/api/v1/special-offers', { label: 'Offers proxy' }),
     read(origin + '/api/v1/auth/captcha', { label: 'CAPTCHA proxy' }),
     read(origin + '/api/v1/auth/me', { label: 'Guest session proxy' }),
   ])
-  requireCondition(catalog.data !== undefined, 'Products proxy did not return catalog data')
+  requireCondition(Array.isArray(catalog.data), 'Products proxy did not return catalog data')
+  requireCondition(Array.isArray(offers.data), 'Offers proxy did not return offer data')
   requireCondition(typeof captcha.data?.siteKey === 'string' && captcha.data.siteKey.length > 0, 'CAPTCHA proxy is unavailable')
   requireCondition(session.data === null, 'Guest session response was unexpected')
 }
@@ -285,4 +298,4 @@ async function main() {
   }
 }
 
-main().catch(error => { console.error(describe(error)); process.exitCode = 1 })
+if (import.meta.main) main().catch(error => { console.error(describe(error)); process.exitCode = 1 })

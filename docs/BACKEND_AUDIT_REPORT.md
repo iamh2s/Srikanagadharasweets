@@ -56,6 +56,12 @@ The original GitHub run passed its verification job. Both release attempts on th
 
 The following items require separate evidence before production sign-off: a personal Google login and interactive CAPTCHA on the deployed release, an owner-authorized hosted admin-row check if login fails, provider dashboards for exact live revisions when release API preflight fails, and a real sandbox payment/webhook for external provider integration. No production credentials, secrets or user records were used as test fixtures. PostgreSQL and Redis failover under sustained load, exhaustive payload/role/fault combinations, multi-browser sign-in and Render cold-start measurements remain unverified.
 
+## Staged deployment investigation, 4 December 2026
+
+All 41 checks passed for `a8ab867`. Render served that commit and passed readiness. The generated Vercel URL then returned HTTP 302 to Vercel's authentication endpoint, carrying the original administrator page as its return URL. The client used redirect-error mode, which classified this response as a network failure. Promotion stopped and the release restored Render to `a0c00ce`; its readiness check returned HTTP 200. A read-only Actions run verified the protected deployment and the redirect without recording its query string. The corrected gate recognizes this exact staged response. Production must serve the administrator document directly with its security policy and pass the products, offers, CAPTCHA and anonymous-session checks.
+
+[Read-only diagnostic](https://github.com/iamh2s/Srikanagadharasweets/actions/runs/47263041284) · [Rollback evidence](https://github.com/iamh2s/Srikanagadharasweets/actions/runs/47149148736)
+
 ## Rollback
 
 Use the release logs to identify the previous live frontend and backend deployment IDs. Restore the previous Vercel production deployment, then the previous Render deployment after checking migration compatibility. Verify Render readiness and same-origin storefront API responses. The workflow checks for an unexpected or in-progress deployment before attempting recovery. Preserve the database and Redis contents. The operator should check both dashboards before manually intervening after an ambiguous promotion.

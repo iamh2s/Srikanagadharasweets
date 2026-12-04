@@ -67,6 +67,7 @@ jobs:
           node-version: '24.22.1'
           cache: npm
       - run: node --check scripts/release-production.mjs
+      - run: node --test tests/release-smoke.test.mjs
       - run: npm ci
       - run: npm exec -- tsc -b
       - run: npm test
