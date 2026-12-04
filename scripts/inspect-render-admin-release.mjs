@@ -30,9 +30,11 @@ console.log(JSON.stringify({ sourceBundled: !env.get('CATALOG_SOURCE') || env.ge
   supportedPlan: ['free','starter','standard','pro','proPlus'].includes(details.plan) ? details.plan : 'other',
   backendSha: /^[a-f0-9]{40}$/.test(live?.commit?.id ?? '') ? live.commit.id : null }))
 if (match) {
-  const db = await render('/postgres/' + match[1], true)
-  const connections = db && await render('/postgres/' + match[1] + '/connection-info', true)
+  const databaseId = host.split('.')[0]
+  let db = await render('/postgres/' + databaseId, true)
+  if (!db && databaseId !== match[1]) db = await render('/postgres/' + match[1], true)
+  const connections = db && await render('/postgres/' + db.id + '/connection-info', true)
   console.log(JSON.stringify({ databaseMatched: Boolean(db), plan: ['free','starter','standard','pro','proPlus','basic-256mb','basic-1gb'].includes(db?.plan) ? db.plan : 'other',
-    externalConnectionAvailable: Boolean(connections?.externalConnectionString),
+    externalConnectionAvailable: Boolean(connections?.externalConnectionString ?? connections?.externalConnectionUrl),
     earliestRecoveryTimeAvailable: Boolean(db?.earliestRecoveryTime) }))
 }
