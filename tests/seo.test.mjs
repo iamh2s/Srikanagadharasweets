@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { spawnSync } from 'node:child_process'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
 
 const artifact = path => readFile(new URL('../dist/' + path, import.meta.url), 'utf8')
 const htmlFor = path => artifact(path.replace(/^\//, '') + (path === '/' ? '' : '/') + 'index.html')
@@ -65,5 +69,22 @@ test('built pages keep plain static copy out of the visible startup document', a
     assert.match(body, /<noscript>\s*<main><h1>[^<]+<\/h1>[\s\S]*?<\/noscript>/, file)
     assert.doesNotMatch(body.replace(/<noscript>[\s\S]*?<\/noscript>/g, ''), /<h1>|<main>/, file)
     assert.match(html, /<noscript>\s*<style>\s*#store-startup\s*\{\s*display:\s*none/, file)
+  }
+})
+
+test('production builds stop unless VITE_SITE_URL is the shop https origin', async () => {
+  const root = fileURLToPath(new URL('..', import.meta.url))
+  const outDir = await mkdtemp(join(tmpdir(), 'sks-site-url-'))
+  try {
+    // An empty value overrides any local .env file, so it behaves as unset.
+    for (const site of ['', 'http://srikanagadharasweets.shakshagroupllp.in', 'srikanagadharasweets.shakshagroupllp.in']) {
+      const build = spawnSync(process.execPath, [join(root, 'node_modules/vite/bin/vite.js'), 'build', '--outDir', outDir, '--emptyOutDir'], {
+        cwd: root, encoding: 'utf8', env: { ...process.env, VITE_SITE_URL: site },
+      })
+      assert.notEqual(build.status, 0, `build with VITE_SITE_URL="${site}" should fail`)
+      assert.match(build.stdout + build.stderr, /VITE_SITE_URL.*https origin/, `build with VITE_SITE_URL="${site}" should explain the fix`)
+    }
+  } finally {
+    await rm(outDir, { recursive: true, force: true })
   }
 })
