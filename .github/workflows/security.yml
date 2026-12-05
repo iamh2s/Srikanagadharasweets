@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   inspect-stage:
-    if: github.event_name == 'workflow_dispatch' && inputs.inspect_sha != ''
+    if: github.event_name == 'workflow_dispatch' && inputs.inspect_sha != '' && github.ref != 'refs/heads/codex/catalog-source-cutover'
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
@@ -32,6 +32,27 @@ jobs:
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
         run: node scripts/inspect-vercel-stage.mjs
+
+  catalog-source:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/catalog-source-cutover' && github.actor == github.repository_owner && startsWith(inputs.inspect_sha, 'catalog-source-')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    concurrency:
+      group: sri-kanagadhara-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+      - name: Update or verify the approved Render catalog setting
+        env:
+          CATALOG_OPERATION: ${{ inputs.inspect_sha }}
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          RENDER_SERVICE_ID: ${{ secrets.RENDER_SERVICE_ID }}
+        run: node scripts/catalog-source-cutover.mjs
 
   verify:
     if: github.event_name != 'workflow_dispatch' || inputs.inspect_sha == ''
