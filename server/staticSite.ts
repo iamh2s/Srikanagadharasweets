@@ -30,7 +30,8 @@ export function staticSite(directory: string) {
     .filter(file => file.endsWith('/index.html'))
     .map(file => '/' + file.slice(0, -'/index.html'.length)))
   const assets = join(root, 'assets') + sep
-  const send = (res: express.Response, file: string, status = 200) => res.status(status).sendFile(join(root, file))
+  // With root, send checks dotfiles only below the build, so a deploy path like /srv/.builds/shop still works.
+  const send = (res: express.Response, file: string, status = 200) => res.status(status).sendFile(file, { root })
 
   return express.Router()
     .use((req, res, next) => {
