@@ -30,6 +30,9 @@ console.log(JSON.stringify({
   migratesDuringPreDeploy: /npm run db:migrate|prisma migrate deploy/.test(commands.preDeployCommand ?? renderDetails.preDeployCommand ?? ''),
   migratesDuringStartup: /npm run db:migrate|prisma migrate deploy/.test(commands.startCommand ?? ''),
   startsApi: /npm run start:api|server\/dist\/server\/index/.test(commands.startCommand ?? ''),
+  provisionsDuringStartup: /npm run db:provision-admin/.test(commands.startCommand ?? ''),
+  checksFirebaseDuringStartup: /auth:check-firebase|checkFirebaseAdmin/.test(commands.startCommand ?? ''),
+  importsCatalogDuringStartup: /db:import-catalog/.test(commands.startCommand ?? ''),
   correctHealthPath: renderDetails.healthCheckPath === '/health/ready',
 }))
 if (!failed) process.exit(0)
@@ -55,6 +58,18 @@ const fingerprint = [
   ['out of memory or disk', /out of memory|JavaScript heap|ENOSPC|Killed\b/i],
   ['startup command launched', /Running .{0,15}npm run start:api|> kanagadhara-sweets@.+ start:api/i],
   ['invalid runtime configuration', /Invalid server configuration/],
+  ['owner provisioning failed', /Super Admin provisioning failed|Existing Super Admin cannot be replaced/i],
+  ['owner provisioning succeeded', /The original Super Admin is provisioned|Super Admin slot is provisioned/i],
+  ['owner provisioning command', /db:provision-admin|server\/dist\/server\/provisionAdmin/i],
+  ['API start command', /start:api|server\/dist\/server\/index/i],
+  ['Firebase check', /firebase_admin_check|auth:check-firebase/i],
+  ['process exited', /exited with (?:status|code)|exit status|exit code/i],
+  ['startup killed', /SIGTERM|SIGKILL|signal: terminated/i],
+  ['entrypoint missing', /MODULE_NOT_FOUND|ERR_MODULE_NOT_FOUND|Cannot find (?:module|package)/i],
+  ['runtime exception', /(?:TypeError|ReferenceError|SyntaxError|FirebaseAppError|PrismaClient(?:KnownRequest|Initialization)Error):/i],
+  ['API listening', /\blisten(?:ing)?\b|(?:\bapi\b|server) (?:online|started|running)/i],
+  ['Redis ready', /redis_connection_ready/i],
+  ['application readiness', /foundation_readiness/i],
   ['commit checkout', /Checking out commit/],
 ]
 const results = await Promise.all(['build', 'app'].map(type => read('/v1/logs', {
@@ -65,10 +80,19 @@ const results = await Promise.all(['build', 'app'].map(type => read('/v1/logs', 
 for (const [index, result] of results.entries()) {
   const lines = Array.isArray(result.logs) ? result.logs : Array.isArray(result) ? result : []
   let readiness
+  const stages = []
   for (const line of lines) {
     const message = line.message ?? line.log?.message ?? ''
     if (typeof message !== 'string') continue
-    for (const [label, pattern] of fingerprint) if (pattern.test(message)) signals.set(label, (signals.get(label) ?? 0) + 1)
+    for (const [label, pattern] of fingerprint) {
+      if (!pattern.test(message)) continue
+      signals.set(label, (signals.get(label) ?? 0) + 1)
+      const timestamp = line.timestamp ?? line.time
+      const prisma = message.match(/\bP(?:10|20|30)\d\d\b/)?.[0]
+      const code = message.match(/\b(?:EADDRINUSE|ERR_MODULE_NOT_FOUND|MODULE_NOT_FOUND|PGRST\d{3}|ERR_REQUIRE_ESM)\b/)?.[0]
+      const source = message.match(/(?:server\/dist\/server\/)([A-Za-z0-9/_-]+\.js):(\d{1,5})/)?.slice(1).join(':')
+      stages.push({ label, timestamp: /^\d{4}-\d\d-\d\dT[0-9:.Z+-]+$/.test(timestamp ?? '') ? timestamp : undefined, prisma, code, source })
+    }
     try {
       const parsed = JSON.parse(message)
       if (!readiness && parsed.event === 'foundation_readiness') {
@@ -77,6 +101,6 @@ for (const [index, result] of results.entries()) {
     } catch { }
   }
   console.log(JSON.stringify({ diagnostic: 'render_logs', source: index === 0 ? 'build' : 'app', http: result.apiStatus ?? 200,
-    count: lines.length, more: result.hasMore === true, readiness }))
+    count: lines.length, more: result.hasMore === true, readiness, stages: stages.slice(0, 40) }))
 }
 console.log(JSON.stringify({ diagnostic: 'render_signals', signals: Object.fromEntries(signals) }))
