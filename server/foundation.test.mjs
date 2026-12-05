@@ -10,6 +10,7 @@ import { catalogDatabase } from './dist/server/catalogDatabase.js'
 import { readEnvironment } from './dist/server/config/environment.js'
 import { customerOrderRoutes } from './dist/server/infrastructure/customerOrders.js'
 import { identityRoutes } from './dist/server/security/identity.js'
+import { canonicalGmail, normaliseAdminEmail } from './dist/server/infrastructure/superAdminManagement.js'
 import { turnstile } from './dist/server/security/turnstile.js'
 
 test('foundation mode requires both service URLs and redacts invalid input', () => {
@@ -22,6 +23,13 @@ test('foundation mode requires both service URLs and redacts invalid input', () 
   assert.equal(readEnvironment({
     APP_MODE: 'foundation', DATABASE_URL: 'postgresql://localhost/sks', REDIS_URL: 'redis://localhost', PORT: '3002',
   }).PORT, 3002)
+})
+
+test('Gmail respellings share one mailbox and other domains never match it', () => {
+  assert.equal(canonicalGmail('Fixture.New+alias@gmail.com'), canonicalGmail('fixturenew@gmail.com'))
+  assert.notEqual(canonicalGmail('fixture.new@example.test'), canonicalGmail('fixturenew@gmail.com'))
+  assert.equal(normaliseAdminEmail(' Fixture.New@Gmail.com '), 'fixture.new@gmail.com')
+  assert.equal(normaliseAdminEmail('+fixture@gmail.com'), undefined)
 })
 
 test('production Firebase sign-in requires both CAPTCHA keys', () => {

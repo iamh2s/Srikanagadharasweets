@@ -4,11 +4,14 @@ import type { Prisma, PrismaClient } from '../generated/prisma/client.js'
 import { recentAdminAuth } from '../security/identity.js'
 import { adminFailure, recordAction, strongId } from './adminCatalog.js'
 
-const gmail = z.string().trim().toLowerCase().pipe(z.email().max(254).refine(value => value.endsWith('@gmail.com')))
+const gmail = z.string().trim().toLowerCase().pipe(z.email().max(254).refine(value => value.endsWith('@gmail.com') && !value.startsWith('+')))
 const lifetime = 24 * 60 * 60_000
 const pendingLimit = 10
-// Gmail ignores dots and +tags, so these spellings reach the same mailbox.
-export const canonicalGmail = (email: string) => email.split('@')[0].split('+')[0].replaceAll('.', '')
+// Gmail ignores case, dots and +tags, so these spellings reach the same mailbox. The domain stays in the key (audit R-1).
+export const canonicalGmail = (email: string) => {
+  const [mailbox, domain] = email.toLowerCase().split('@')
+  return mailbox.split('+')[0].replaceAll('.', '') + '@' + domain
+}
 const invitationInput = z.strictObject({ email: gmail })
 const stateInput = z.strictObject({ action: z.enum(['revoke', 'restore']) })
 export const normaliseAdminEmail = (email?: string) => gmail.safeParse(email).data
@@ -62,8 +65,9 @@ export async function acceptAdminInvitation(db: PrismaClient, identity: GoogleAd
     if (!invite || Math.floor(invite.createdAt.getTime() / 1000) > authTime ||
         (invite.expectedUid && invite.expectedUid !== identity.uid)) return false
     const inviter = await tx.administrator.findUnique({ where: { firebaseUid: invite.invitedBy },
-      select: { active: true, revokedAt: true, role: true } })
-    if (!inviter?.active || inviter.revokedAt || inviter.role !== 'SUPER_ADMIN') return false
+      select: { active: true, revokedAt: true, role: true, isOwner: true } })
+    // Only the owner invites (audit M2-1), so a row another administrator inserted is never accepted.
+    if (!inviter?.isOwner || !inviter.active || inviter.revokedAt || inviter.role !== 'SUPER_ADMIN') return false
     const consumed = await tx.adminInvitation.updateMany({
       where: { id: invite.id, acceptedAt: null, revokedAt: null, expiresAt: { gt: now } },
       data: { acceptedAt: now, expectedUid: identity.uid },

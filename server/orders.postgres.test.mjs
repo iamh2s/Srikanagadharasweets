@@ -365,7 +365,7 @@ test('the additive administrator migration preserves the provisioned owner', asy
   ) })
   t.after(() => readonly.$disconnect())
   // The read-only session proves verifying an existing owner performs no writes.
-  await assert.rejects(readonly.$executeRaw`UPDATE "Administrator" SET "displayName" = NULL WHERE false`)
+  await assert.rejects(readonly.$executeRaw`UPDATE "Administrator" SET "displayName" = NULL WHERE false`, /read-only transaction/)
   assert.deepEqual(await provisionVerifiedOwner(readonly, ownerUid), { ok: true, code: 'OWNER_VERIFIED' })
   assert.deepEqual(await provisionVerifiedOwner(readonly, 'fixture-other-owner'), { ok: false, code: 'OWNER_UID_MISMATCH' })
   assert.deepEqual(await loadOwner(), prior)
@@ -518,7 +518,9 @@ test('administrator invitations require verified Google sign-in and revocation i
   assert.equal((await transition(pending, 'restore')).status, 204)
   assert.equal((await signIn(createToken(newcomer))).status, 200)
   // Gmail ignores dots and +tags: a respelled mailbox is a duplicate, and an invitation accepts its other spelling.
-  assert.equal((await invite('fixturenew+alias@gmail.com')).status, 409)
+  const respelled = await invite('fixturenew+alias@gmail.com')
+  assert.equal(respelled.status, 409)
+  assert.equal((await respelled.json()).error.code, 'ADMIN_ALREADY_EXISTS')
   const dotted = { uid: 'fixture-dotted-google', email: 'fixturedotted@gmail.com' }
   assert.equal((await invite('fixture.dotted@gmail.com')).status, 201)
   accountMap.set(dotted.uid, dotted)
@@ -558,7 +560,9 @@ test('administrator invitations require verified Google sign-in and revocation i
   assert.equal((await get(adminPath, adminSession)).status, 403)
   await new Promise(resolve => setTimeout(resolve, 1100))
   assert.equal((await signIn(createToken(existing))).status, 200)
-  assert.equal((await signIn(createToken(stranded))).status, 200)
+  // Only the owner's invitations can be accepted (audit M2-1), even one inserted directly by an active Super Admin.
+  assert.equal((await signIn(createToken(stranded))).status, 403)
+  assert.equal(await db.administrator.count({ where: { firebaseUid: stranded.uid } }), 0)
   assert.equal((await get('/auth/me', customer)).status, 200)
   const open = await db.adminInvitation.count({ where: { acceptedAt: null, revokedAt: null, expiresAt: { gt: new Date() } } })
   await db.adminInvitation.createMany({ data: Array.from({ length: 10 - open }, (_, index) => ({
