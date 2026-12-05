@@ -42,7 +42,8 @@ You don't need these today. Each one goes into **hPanel → the shop's website �
 | `FIREBASE_PROJECT_ID`, `SUPER_ADMIN_UID`, `VITE_FIREBASE_*` | Firebase |
 | `CLOUDINARY_*` | Cloudinary |
 | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | Razorpay. Test keys (`rzp_test_`) on staging; live keys only on production after the auditor signs off (§7.8). |
-| `PAYMENTS_LIVE=1` | Production only, on go-live day, with live keys. Never on staging. |
+| `CHECKOUT_STAGING=1` | Staging only, with test keys. |
+| `PAYMENTS_LIVE=1` | Production only, on go-live day, with live keys, after the auditor and you sign off. Never on staging. |
 | `VITE_SITE_URL`, `AUTH_ORIGIN` | Both exactly `https://<shop>.shakshagroupllp.in` |
 | `NODE_ENV=production`, `STOREFRONT_DIST=dist`, `NPM_CONFIG_IGNORE_SCRIPTS=true` | Fixed values; type them as shown |
 

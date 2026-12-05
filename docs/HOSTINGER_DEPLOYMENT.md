@@ -148,7 +148,7 @@ Use the template [`scripts/hostinger/env.template`](../scripts/hostinger/env.tem
 | Turnstile | One widget per shop, with hostname `<host>`. The staging widget has `<staging-host>`. |
 | Firebase authorized domains | Exactly `<host>`, plus `<staging-host>` where staging signs in. Never the apex domain and never Hostinger temporary hostnames (L-H2). |
 | `TRUSTED_PROXY_IPS` | The Hostinger proxy hop IPs from §16 question 6, comma-separated. Never Cloudflare ranges (D5). |
-| `ORIGIN_LOCK_SECRET` | Generate with `openssl rand -hex 32`. Unique per shop, and also entered in that shop's Cloudflare rule (§7.4). |
+| `ORIGIN_LOCK_SECRET` | Generate with `openssl rand -hex 32`. At least 32 characters; production refuses to start without it. Unique per shop, and also entered in that shop's Cloudflare rule (§7.4). |
 | `STOREFRONT_DIST` | `dist`, the Vite output that Express serves (B3). |
 
 **Separate credentials per shop** (H-3), so one leak can be revoked on its own:
@@ -331,7 +331,7 @@ Access only covers requests that come through Cloudflare. The origin lock (§7.4
 
 The owner chose Razorpay.
 1. **Keys.** The server variables are `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, and `PAYMENTS_LIVE`. Live mode needs all three of `PAYMENTS_LIVE=1`, `NODE_ENV=production` and an `rzp_live_` key; any mismatch refuses to start. Staging never sets `PAYMENTS_LIVE`. The owner types the values into hPanel personally. They never go into chat, files, commits or logs.
-2. **Staging uses `rzp_test_` keys only.** Live keys go only on the production app, and only after the auditor signs off the live switch.
+2. **Staging uses `rzp_test_` keys only, with `CHECKOUT_STAGING=1`.** That mode also needs `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `APP_MODE=foundation`, `CATALOG_SOURCE=postgres`, `FIREBASE_PROJECT_ID`, and an `AUTH_ORIGIN` whose host contains `-staging.`. Live keys go only on the production app, with `PAYMENTS_LIVE=1` and a host without `-staging.`, and only after the auditor and the owner sign off. Setting both flags, or any mismatch, refuses to start. The startup log says `payments: off`, `test` or `live`; check that it says what you expect.
 3. **Webhook.** The owner sets it in the Razorpay dashboard twice: once in Test Mode for staging and once in Live Mode for production.
    - URL: `https://<host>/api/v1/webhooks/razorpay`, or `https://<staging-host>/…` in Test Mode.
    - Event: `payment.captured`.
@@ -448,7 +448,7 @@ It does not cover the real bucket upload (§9.1 step 4) or Hostinger's installed
 - [ ] Fast-forward `production` and wait for the deployment to finish.
 - [ ] hPanel shows the expected commit SHA as live.
 - [ ] `bash scripts/hostinger/check-site.sh https://<host>` passes.
-- [ ] The runtime log shows `preflight_ok` and `origin_lock enabled`.
+- [ ] The runtime log shows `preflight_ok`, `origin_lock enabled` (never `origin_lock disabled: <reason>` in production) and the expected `payments: off|test|live`.
 - [ ] After any environment change, prove it worked with a request to an endpoint that depends on it.
 - [ ] Until Vercel is retired: set `VITE_SITE_URL=https://srikanagadharasweets.vercel.app` in Vercel before the next production build from `main`. Since 976b98b, the build stops without it, including the release job's `vercel build --prod`. The owner sets it in Vercel's Production environment before release 2.
 
