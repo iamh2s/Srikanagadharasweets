@@ -292,7 +292,7 @@ On the free plan, the rate-limiting rule can only match on the path, and both it
    ```sh
    DIRECT_ORIGIN=https://<temporary hostname> ORIGIN_ADDR=<origin-ip>:443 bash scripts/hostinger/check-site.sh https://<host>
    ```
-   Requests that bypass Cloudflare must get 403, including one with a spoofed `CF-Connecting-IP`. `/health/live` must answer 200. A Razorpay webhook with a bad signature must get the signature check's 4xx, not the lock's 403. Every check through Cloudflare must pass, and the runtime log must show `origin_lock enabled`.
+   Requests that bypass Cloudflare must get 403 `ORIGIN_LOCKED`, including one with a spoofed `CF-Connecting-IP`. Through Cloudflare, an invalid client address gets 400 `INVALID_CLIENT_ADDRESS`. `/health/live` must answer 200. A Razorpay webhook with a bad signature must get the signature check's 4xx, not the lock's 403. Every check through Cloudflare must pass, and the runtime log must show `origin_lock enabled`.
    Run this on staging, and add it to monitoring (§11).
 4. **Rotation** has no overlap period. Pick a quiet time and:
    1. Generate a new secret.
@@ -338,6 +338,7 @@ The owner chose Razorpay.
    - Secret: a long random string the owner makes (`openssl rand -hex 32`) and also pastes into `RAZORPAY_WEBHOOK_SECRET`.
    - The origin lock exempts this path, which is signature-verified (B4). `check-site.sh` proves a direct call with a bad signature gets the signature check's answer rather than the lock's 403. The webhook Skip rule in §7.2 keeps Cloudflare challenges off it.
 4. **Keep automatic capture ON**, Razorpay's default. The code treats an `authorized` payment as pending, so manual capture would leave orders unpaid.
+6. **Webhook rate limit.** Webhook requests are rate-limited on the socket address, because the lock strips `X-Forwarded-For` on exempt paths. So all Razorpay deliveries share one bucket. That is fine at our volume, and the reconcile cron catches any payment a dropped webhook misses.
 5. **Go-live check:** the owner places one real low-value order and refunds it. Both must show in the Razorpay dashboard, and the order in the admin.
 
 ## 8. Cron jobs (D3)
@@ -467,7 +468,7 @@ It does not cover the real bucket upload (§9.1 step 4) or Hostinger's installed
 
 The owner picks the provider (O2). External monitors use the public URL, through Cloudflare, so they see what customers see. If hPanel offers its own health check, point it at `/health/live`, the one path the origin lock exempts.
 
-- [ ] **Readiness:** check `https://<host>/health/ready` every 5 minutes and alert after 2 failures in a row. It catches database trouble, TLS errors such as Cloudflare 526, and origin-lock mismatches (403).
+- [ ] **Readiness:** check `https://<host>/health/ready` through Cloudflare, never at the origin. `/health/ready` is locked, and only `/health/live` answers a direct request every 5 minutes and alert after 2 failures in a row. It catches database trouble, TLS errors such as Cloudflare 526, and origin-lock mismatches (403).
 - [ ] **API:** check `https://<host>/api/v1/auth/captcha` every 5 minutes; expect 200 and `siteKey`. Every API request passes the Upstash-backed rate limiter, which fails closed. This check therefore catches an Upstash outage or a spent budget, which `/health/ready` may miss.
 - [ ] **Storefront:** a keyword check on `https://<host>/` every 5 minutes, for a fixed word from the home page.
 - [ ] **Origin lock:** check the temporary hostname (the direct origin) every 5 minutes; expect **403** on `/` and 200 on `/health/live`. Alert on anything else, because then the origin is open (H-2). After each deploy, look for `origin_lock enabled` in the runtime log.
@@ -559,6 +560,7 @@ The shops on one account also share one pool of CPU, RAM and NPROC, so a flood o
 - [ ] For the first shop, blockers B1 to B7 are closed. For every shop, §12.1 is done.
 - [ ] For the first shop, staging has passed:
   - `<staging-host>` runs with fictional data, its own Upstash database, Turnstile widget and origin-lock secret.
+  - Its `AUTH_ORIGIN` and `VITE_SITE_URL` are exactly `https://<shop>-staging.shakshagroupllp.in`. The code requires a staging host to contain `-staging.` and a live host not to. `AUTH_ORIGIN` must be an exact `https://` origin, because the catalog reconcile reads the shop origin from it.
   - `check-site.sh` passes there, with `DIRECT_ORIGIN` and `ORIGIN_ADDR` set.
   - `tests/seo.test.mjs` and the browser checkout test pass against the staging build.
   - A staging backup has been taken and a restore drill done.
