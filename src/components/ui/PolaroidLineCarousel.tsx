@@ -88,6 +88,8 @@ const PL_CSS = [
   "@keyframes pl-in{from{transform:translateY(100%);opacity:0}to{transform:none;opacity:1}}",
   "@media(max-width:768px){.pl-bar{left:14px;right:14px;bottom:18px;gap:10px;flex-wrap:wrap}.pl-cap{flex-basis:100%;text-align:center;order:-1}.pl-title{font-size:19px;white-space:normal}.pl-sub{font-size:12px;line-height:1.35}.pl-count{margin-right:auto}.pl-btn{width:38px;height:38px;flex-shrink:0}.pl-note{height:38px;font-size:13px}.pl-print{padding:8px 8px 0;margin-top:8px}}",
   "@media(max-width:420px){.pl-bar{bottom:14px}.pl-btn{width:36px;height:36px}.pl-title{font-size:17px}.pl-note{font-size:12px}}",
+  // Keep the mobile Offers carousel separate from other carousel instances.
+  "@media(max-width:768px){#gift-offer .pl-root{isolation:isolate;min-height:440px}#gift-offer .pl-bar{left:12px;right:12px;bottom:16px;justify-content:center;gap:8px;z-index:1000}#gift-offer .pl-cap{flex:0 0 100%;text-align:center;order:-1}#gift-offer .pl-title,#gift-offer .pl-sub{overflow-wrap:anywhere}#gift-offer .pl-sub{color:color-mix(in srgb,var(--pl-ink) 80%,transparent)}#gift-offer .pl-btn{box-sizing:border-box;min-width:44px;min-height:44px;flex-shrink:0}#gift-offer .pl-offer-details{border-radius:999px;white-space:nowrap;max-width:100%;font-size:13px}#gift-offer .pl-print{box-sizing:border-box}#gift-offer .pl-price{flex-wrap:wrap;gap:4px;padding-bottom:8px}}",
   "@media (prefers-reduced-motion:reduce){.pl-cap>*{animation:none}.pl-print{transition:none}}",
 ].join("\n")
 
@@ -109,7 +111,7 @@ export default function PolaroidLineCarousel({
   const [active, setActive] = React.useState(0)
   const [dragging, setDragging] = React.useState(false)
   const [inViewport, setInViewport] = React.useState(false)
-  const [size, setSize] = React.useState({ w: 1200, h: 800, cw: cardWidth })
+  const [size, setSize] = React.useState({ w: 1200, h: 800, cw: cardWidth, mobileOffer: false })
   const rootRef = React.useRef(null as HTMLDivElement | null)
   const reduce = usePrefersReducedMotion()
   const cards = React.useRef([] as (HTMLDivElement | null)[])
@@ -117,11 +119,14 @@ export default function PolaroidLineCarousel({
   const drag = React.useRef(null as null | { x: number; off: number; lx: number; lt: number; v: number; moved: boolean })
   const lastTouch = React.useRef(0)
   const activeRef = React.useRef(0)
-  const opts = React.useRef({ sag, swing })
-  opts.current = { sag, swing }
+  const opts = React.useRef({ swing })
+  opts.current = { swing }
 
   const spacing = size.cw * 1.08
-  const stringTop = size.w <= 768 ? Math.max(30, size.h * 0.085) : Math.max(40, size.h * 0.2)
+  const stringTop = size.mobileOffer
+    ? Math.min(34, Math.max(24, size.h * 0.07))
+    : size.w <= 768 ? Math.max(30, size.h * 0.085) : Math.max(40, size.h * 0.2)
+  const effectiveSag = size.mobileOffer ? Math.min(sag, 28) : sag
   const goTo = React.useCallback(
     (i: number) => {
       sim.current.target = clamp(i, 0, n - 1) * spacing
@@ -132,17 +137,43 @@ export default function PolaroidLineCarousel({
   React.useEffect(() => {
     const root = rootRef.current
     if (!root) return
-    const ro = new ResizeObserver(([entry]) => {
-      const r = entry.contentRect
-      const fraction = r.width <= 480 ? 0.72 : r.width <= 768 ? 0.57 : 0.42
-      const maxByHeight = Math.max(150, r.height - (r.width <= 768 ? 210 : 180))
-      const cw = Math.round(Math.max(150, Math.min(cardWidth, r.width * fraction, maxByHeight)))
-      setSize(current => current.w === r.width && current.h === r.height && current.cw === cw
-        ? current : { w: r.width, h: r.height, cw })
-    })
+    const bar = root.querySelector<HTMLElement>(".pl-bar")
+    const media = window.matchMedia("(max-width: 768px)")
+    const measure = () => {
+      const w = root.clientWidth
+      const h = root.clientHeight
+      if (!w || !h) return
+
+      const mobileOffer = media.matches && root.closest("#gift-offer") !== null
+      const fraction = w <= 480 ? (mobileOffer ? 0.60 : 0.72) : w <= 768 ? 0.57 : 0.42
+      let cw: number
+
+      if (mobileOffer) {
+        // Reserve the real caption/button height, string and print chrome.
+        const top = Math.min(34, Math.max(24, h * 0.07))
+        const barHeight = bar?.offsetHeight ?? 100
+        const available = h - barHeight - 16 - top - Math.min(sag, 28) - 84 - 12
+        // Allow for the lower corner of a swinging print.
+        const maxByHeight = available / 1.08
+        cw = Math.floor(Math.max(80, Math.min(cardWidth, w * fraction, maxByHeight)))
+      } else {
+        const maxByHeight = Math.max(150, h - (w <= 768 ? 210 : 180))
+        cw = Math.round(Math.max(150, Math.min(cardWidth, w * fraction, maxByHeight)))
+      }
+
+      setSize(current => current.w === w && current.h === h && current.cw === cw && current.mobileOffer === mobileOffer
+        ? current : { w, h, cw, mobileOffer })
+    }
+    const ro = new ResizeObserver(measure)
     ro.observe(root)
-    return () => ro.disconnect()
-  }, [cardWidth])
+    if (bar) ro.observe(bar)
+    media.addEventListener("change", measure)
+    measure()
+    return () => {
+      ro.disconnect()
+      media.removeEventListener("change", measure)
+    }
+  }, [cardWidth, sag])
 
   // Keep a print centred when the viewport or the offer list changes.
   React.useEffect(() => {
@@ -193,9 +224,11 @@ export default function PolaroidLineCarousel({
         let av = S.w[i] || 0
         ;[a, av] = swingStep(a, av, lineVel, dt, g)
         if (g) a += Math.sin(now / 1300 + i * 1.7) * 0.0009 * g
+        // Preserve the swing, but limit its amplitude on mobile Offers.
+        if (size.mobileOffer) a = clamp(a, -0.16, 0.16)
         S.a[i] = a
         S.w[i] = av
-        const y = stringY(x, w, stringTop, o.sag) - 6
+        const y = stringY(x, w, stringTop, effectiveSag) - 6
         el.style.transform = "translate(" + (x - cw / 2).toFixed(1) + "px," + y.toFixed(1) + "px) rotate(" + a.toFixed(4) + "rad)"
         el.style.zIndex = String(i === near ? n + 1 : n - Math.abs(i - near))
       }
@@ -219,7 +252,7 @@ export default function PolaroidLineCarousel({
       cancelAnimationFrame(raf)
       io.disconnect()
     }
-  }, [size, spacing, n, stringTop, reduce])
+  }, [size, spacing, n, stringTop, effectiveSag, reduce])
 
   // autoplay, back to the first print after the last
   React.useEffect(() => {
@@ -318,7 +351,7 @@ export default function PolaroidLineCarousel({
     >
       <style>{PL_CSS}</style>
       <svg className="pl-string" aria-hidden="true">
-        <path d={`M0 ${stringTop} Q${size.w / 2} ${stringTop + 2 * sag} ${size.w} ${stringTop}`}
+        <path d={`M0 ${stringTop} Q${size.w / 2} ${stringTop + 2 * effectiveSag} ${size.w} ${stringTop}`}
           fill="none" stroke={string} strokeWidth="1.5" strokeLinecap="round" />
       </svg>
       {slides.map((sl, i) => (
