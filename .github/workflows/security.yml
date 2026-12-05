@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   inspect-stage:
-    if: github.event_name == 'workflow_dispatch' && inputs.inspect_sha != ''
+    if: github.event_name == 'workflow_dispatch' && inputs.inspect_sha != '' && github.ref != 'refs/heads/codex/enable-production-enquiries'
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
@@ -32,6 +32,39 @@ jobs:
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
         run: node scripts/inspect-vercel-stage.mjs
+
+  enable-enquiries:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/enable-production-enquiries' && github.actor == github.repository_owner && inputs.inspect_sha == 'enable-production-enquiries'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    concurrency:
+      group: sri-kanagadhara-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: operator
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: e0b33b0340e90902dc5ac25c29931e544a35b902
+          path: app
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.1'
+      - name: Enable the enquiry inbox and redeploy Vercel
+        working-directory: app
+        env:
+          ENQUIRY_RELEASE: '1'
+          RELEASE_GITHUB_TOKEN: ${{ github.token }}
+          RENDER_API_KEY: ${{ secrets.RENDER_API_KEY }}
+          RENDER_SERVICE_ID: ${{ secrets.RENDER_SERVICE_ID }}
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        run: node ../operator/scripts/release-production.mjs
 
   verify:
     if: github.event_name != 'workflow_dispatch' || inputs.inspect_sha == ''

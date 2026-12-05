@@ -10,6 +10,8 @@ const repository = 'iamh2s/Srikanagadharasweets'
 const renderOrigin = 'https://srikanagadharasweets.onrender.com'
 const storefront = 'https://srikanagadharasweets.vercel.app'
 const storefrontHost = new URL(storefront).hostname
+const enquiryBranch = 'refs/heads/codex/enable-production-enquiries'
+const approvedEnquirySha = 'e0b33b0340e90902dc5ac25c29931e544a35b902'
 const renderPending = new Set(['created', 'queued', 'build_in_progress', 'pre_deploy_in_progress', 'update_in_progress'])
 const vercelPending = new Set(['QUEUED', 'INITIALIZING', 'BUILDING'])
 const secretNames = ['RENDER_API_KEY', 'RENDER_SERVICE_ID', 'VERCEL_TOKEN', 'VERCEL_ORG_ID', 'VERCEL_PROJECT_ID']
@@ -58,6 +60,7 @@ async function read(url, { label, token, method = 'GET', body } = {}) {
     throw new ReleaseError(label + ' network request failed')
   }
   requireCondition(response.ok, label + ' returned HTTP ' + response.status)
+  if (method === 'DELETE' && response.status === 204) return null
   try { return await response.json() }
   catch { throw new ReleaseError(label + ' returned an invalid response') }
 }
@@ -120,11 +123,14 @@ export async function smoke(origin, { staged = false } = {}) {
 
 async function main() {
   const env = process.env
-  const sha = env.GITHUB_SHA
+  const enquiryRelease = env.ENQUIRY_RELEASE === '1'
+  const sha = enquiryRelease ? approvedEnquirySha : env.GITHUB_SHA
   const missing = secretNames.filter(key => !env[key])
   requireCondition(missing.length === 0, 'Missing GitHub Actions secrets: ' + missing.join(', '))
   requireCondition(env.GITHUB_ACTIONS === 'true' && env.GITHUB_REPOSITORY === repository &&
-    env.GITHUB_REF === 'refs/heads/main' && fullSha(sha) && checkoutSha() === sha, 'Release checkout is not the tested main commit')
+    (enquiryRelease ? env.GITHUB_REF === enquiryBranch && env.GITHUB_EVENT_NAME === 'workflow_dispatch' && env.GITHUB_ACTOR === 'iamh2s'
+      : env.GITHUB_REF === 'refs/heads/main') && fullSha(sha) && checkoutSha() === sha,
+    'Release checkout is not the authorized tested main commit')
   requireCondition(/^srv-[a-z0-9-]+$/i.test(env.RENDER_SERVICE_ID), 'Invalid Render service ID')
   requireCondition(/^prj_[a-z0-9]+$/i.test(env.VERCEL_PROJECT_ID), 'Invalid Vercel project ID')
   requireCondition(/^(?:team_|user_)?[a-z0-9]+$/i.test(env.VERCEL_ORG_ID), 'Invalid Vercel organization ID')
@@ -141,6 +147,27 @@ async function main() {
     return url
   }
   const vercel = (path, query) => read(vercelUrl(path, query), { label: 'Vercel deployment lookup', token: env.VERCEL_TOKEN })
+  const envPath = '/v9/projects/' + env.VERCEL_PROJECT_ID + '/env'
+  const enquiryKey = 'VITE_INQUIRY_INBOX'
+  const envMutation = (path, method, body) => read(vercelUrl(path), {
+    label: 'Vercel enquiry setting ' + method, method, body, token: env.VERCEL_TOKEN,
+  })
+  async function enquirySetting() {
+    const result = await vercel(envPath, { decrypt: 'false' })
+    requireCondition(Array.isArray(result.envs), 'Vercel environment list was unavailable')
+    const appliesToProduction = item => item.target === 'production' || item.target?.includes('production')
+    const items = result.envs.filter(item => item.key === enquiryKey && appliesToProduction(item))
+    requireCondition(items.length <= 1, 'Multiple Vercel production enquiry settings require review')
+    const setting = items[0]
+    if (setting) requireCondition((setting.target === 'production' || setting.target.length === 1) &&
+      typeof setting.id === 'string' && setting.id && !setting.gitBranch && !setting.customEnvironmentIds?.length,
+      'The Vercel enquiry setting is shared with another environment')
+    return setting
+  }
+  async function enquiryReady(origin) {
+    const { data } = await read(origin + '/api/v1/inquiries/captcha', { label: 'Enquiry CAPTCHA' })
+    requireCondition(typeof data?.siteKey === 'string' && data.siteKey.length > 0, 'The enquiry security check is unavailable')
+  }
   const vercelDeployment = async key => {
     const deploy = await vercel('/v13/deployments/' + encodeURIComponent(key))
     requireCondition(deploy.projectId === env.VERCEL_PROJECT_ID && /^dpl_[a-z0-9]+$/i.test(deploymentId(deploy)), 'Vercel deployment belongs to a different project')
@@ -187,6 +214,7 @@ async function main() {
     service.repo?.replace(/\.git\/?$/, '').replace(/\/$/, '').toLowerCase() === ('https://github.com/' + repository).toLowerCase() &&
     service.serviceDetails?.url?.replace(/\/$/, '') === renderOrigin, 'Render secret points to a different service or branch')
   if (service.autoDeployTrigger !== 'off' && !(service.autoDeployTrigger === undefined && service.autoDeploy === 'no')) {
+    requireCondition(!enquiryRelease, 'Render independent deployments must be paused before the Vercel release')
     await render('', 'PATCH', { autoDeployTrigger: 'off' })
   }
   const renderSettings = await render('')
@@ -202,11 +230,12 @@ async function main() {
   requireCondition(priorVercel.readyState === 'READY', 'Existing Vercel production deployment is not ready')
   const deployments = await vercel('/v6/deployments', { projectId: env.VERCEL_PROJECT_ID, target: 'production', limit: '30' })
   requireCondition(!deployments.deployments.some(d => vercelPending.has(d.readyState ?? d.state)), 'Another Vercel production deployment is in progress')
-  const existing = deployments.deployments.find(d => d.meta?.releaseSha === sha && (d.readyState ?? d.state) === 'READY')
+  const existing = enquiryRelease ? undefined : deployments.deployments.find(d => d.meta?.releaseSha === sha && (d.readyState ?? d.state) === 'READY')
 
-  if (priorVercel.meta?.releaseSha !== sha && !existing) {
+  async function prepareVercel() {
     await cli('pull', '--yes', '--environment=production')
     const settings = parseEnv(await readFile('.vercel/.env.production.local', 'utf8'))
+    if (enquiryRelease) requireCondition(settings[enquiryKey] === '1', 'Vercel did not provide the enabled production enquiry setting')
     const publicFirebaseKey = settings.VITE_FIREBASE_API_KEY
     requireCondition(/^AIza[0-9A-Za-z_-]{35}$/.test(publicFirebaseKey ?? '') &&
       ['VITE_FIREBASE_AUTH_DOMAIN', 'VITE_FIREBASE_PROJECT_ID', 'VITE_FIREBASE_APP_ID'].every(name => settings[name]),
@@ -251,6 +280,7 @@ async function main() {
     }
     console.log('Vercel production build prepared from the tested checkout')
   }
+  if (!enquiryRelease && priorVercel.meta?.releaseSha !== sha && !existing) await prepareVercel()
 
   if ((await mainHead()).object?.sha !== sha) {
     console.log('A newer push is on main. Skipping before deployment.')
@@ -266,12 +296,41 @@ async function main() {
   requireCondition(active.length <= 1 && active.every(d => d.commit?.id === sha), 'Another Render deployment is already in progress')
   await checkReady()
   const backendChange = priorRender.commit.id !== sha
+  if (enquiryRelease) {
+    requireCondition(!backendChange && priorVercel.meta?.releaseSha === sha && active.length === 0,
+      'Both existing deployments must be idle on the approved commit')
+    await enquiryReady(storefront)
+  }
+  let originalEnquirySetting
+  let originalEnquiryValue
+  let enquirySettingTouched = false
   let candidate
   let promotionMayBePending = false
   try {
+    if (enquiryRelease) {
+      await cli('pull', '--yes', '--environment=production')
+      const settings = parseEnv(await readFile('.vercel/.env.production.local', 'utf8'))
+      originalEnquiryValue = settings[enquiryKey]
+      originalEnquirySetting = await enquirySetting()
+      if (originalEnquiryValue !== '1') {
+        requireCondition(Boolean(originalEnquirySetting) === (originalEnquiryValue !== undefined),
+          'The inherited Vercel enquiry setting requires review before editing')
+        enquirySettingTouched = true
+        if (originalEnquirySetting) {
+          await envMutation(envPath + '/' + encodeURIComponent(originalEnquirySetting.id), 'PATCH', { value: '1' })
+        } else {
+          await envMutation(envPath, 'POST', { key: enquiryKey, value: '1', type: 'plain', target: ['production'] })
+        }
+        console.log('Vercel production enquiry setting saved')
+      }
+      await prepareVercel()
+      requireCondition((await mainHead()).object?.sha === sha, 'Main changed during enquiry build')
+      requireCondition(deploymentId(await vercelDeployment(storefrontHost)) === deploymentId(priorVercel),
+        'Vercel production changed during enquiry build')
+    }
     const target = active[0] ?? (backendChange ? await render('/deploys', 'POST', { commitId: sha }) : priorRender)
     await waitRender(target.id, sha)
-    if (priorVercel.meta?.releaseSha === sha) {
+    if (!enquiryRelease && priorVercel.meta?.releaseSha === sha) {
       await smoke(storefront)
       console.log('Verified release already live on both hosts')
       return
@@ -279,23 +338,31 @@ async function main() {
     if (existing) {
       candidate = await vercelDeployment(deploymentId(existing))
     } else {
-      const output = await cli('deploy', '--prod', '--prebuilt', '--skip-domain', '--archive=tgz', '--yes', '--meta', 'releaseSha=' + sha)
+      const options = enquiryRelease ? ['--force', '--meta', 'enquiryInbox=enabled'] : []
+      const output = await cli('deploy', '--prod', '--prebuilt', '--skip-domain', '--archive=tgz', '--yes', '--meta', 'releaseSha=' + sha, ...options)
       const hostname = output.match(/^https:\/\/([a-z0-9-]+\.vercel\.app)$/im)?.[1]
       requireCondition(hostname, 'Vercel CLI did not return a valid deployment URL')
       candidate = await vercelDeployment(hostname)
     }
     requireCondition(candidate.readyState === 'READY' && candidate.target === 'production' && candidate.meta?.releaseSha === sha,
       'Vercel staged production deployment does not match the tested commit')
+    if (enquiryRelease) requireCondition(deploymentId(candidate) !== deploymentId(priorVercel) && candidate.meta?.enquiryInbox === 'enabled',
+      'Vercel did not create a new enquiry-enabled deployment')
     requireCondition(/^[a-z0-9-]+\.vercel\.app$/i.test(candidate.url), 'Unexpected Vercel deployment host')
     await smoke('https://' + candidate.url, { staged: true })
     requireCondition(deploymentId(await vercelDeployment(storefrontHost)) === deploymentId(priorVercel),
       'Vercel production changed before promotion')
     requireCondition((await renderDeployments()).find(d => d.status === 'live')?.commit?.id === sha, 'Render changed before frontend promotion')
+    if (enquiryRelease) requireCondition((await mainHead()).object?.sha === sha, 'Main changed before Vercel promotion')
     promotionMayBePending = true
     await requestPromotion(vercelUrl('/v10/projects/' + env.VERCEL_PROJECT_ID + '/promote/' + deploymentId(candidate)), env.VERCEL_TOKEN)
     await until('Vercel production alias', 120_000, async () => deploymentId(await vercelDeployment(storefrontHost)) === deploymentId(candidate))
     promotionMayBePending = false
     await smoke(storefront)
+    if (enquiryRelease) {
+      await enquiryReady(storefront)
+      console.log('Production enquiry CAPTCHA and API verified')
+    }
     console.log('Vercel production commit and storefront API connectivity verified: ' + sha)
   } catch (error) {
     if (error instanceof PromotionRejected) promotionMayBePending = false
@@ -309,6 +376,17 @@ async function main() {
       } else {
         requireCondition(deploymentId(liveFrontend) === deploymentId(priorVercel), 'Unknown frontend revision is live; stop automatic recovery')
         requireCondition(!promotionMayBePending, 'Vercel promotion may still be pending; verify dashboard status before rolling back Render')
+      }
+      if (enquirySettingTouched) {
+        requireCondition((await mainHead()).object?.sha === sha, 'Main changed during enquiry recovery')
+        const current = await enquirySetting()
+        if (originalEnquirySetting) {
+          requireCondition(current?.id === originalEnquirySetting.id, 'The production enquiry setting changed outside this release')
+          await envMutation(envPath + '/' + encodeURIComponent(current.id), 'PATCH', { value: originalEnquiryValue })
+        } else if (current) {
+          await envMutation(envPath + '/' + encodeURIComponent(current.id), 'DELETE')
+        }
+        console.log('Previous Vercel production enquiry setting restored')
       }
       if (backendChange) {
         const current = await renderDeployments()
