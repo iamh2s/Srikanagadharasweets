@@ -66,7 +66,7 @@
 .gd-dock :is([aria-current='page'], [data-current='true']), .gd-menu nav [aria-current='page'] { background: var(--gd-pick); color: var(--gd-pick-ink); border-color: var(--gd-line); }
 .gd-dock svg, .gd-menu svg { flex: none; }
 .gd-bottom-dock { display: none; }
-.gd-menu { width: min(500px, calc(100% - 24px)); max-height: calc(100dvh - 28px); margin: auto; padding: 0; border-radius: 23px; color: var(--gd-ink); }
+.gd-menu { width: min(500px, calc(100% - 24px)); max-height: calc(100vh - 28px); max-height: calc(100dvh - 28px); margin: auto; padding: 0; border-radius: 23px; color: var(--gd-ink); }
 .gd-menu::backdrop { background: rgb(11 33 24 / 58%); }
 .gd-menu-inner { display: grid; gap: 14px; padding: clamp(14px, 4vw, 24px); }
 .gd-menu header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
@@ -131,6 +131,7 @@
   .gd-app .ks-admin-report-metrics dd { font-size: clamp(14px, 4vw, 19px); overflow-wrap: anywhere; }
   .gd-app .ks-admin-table-scroll table { min-width: 450px; }
   .gd-bottom-dock :is(a, button) { font-size: clamp(9px, 2.65vw, 11px); }
+  .gd-menu-inner :is(input, select) { min-width: 0; max-width: 100%; }
 }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   .gd-app { --gd-rail: #fffdf3; --gd-frame: #eeeadb; --gd-card: #fffdf5; }
