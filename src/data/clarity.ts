@@ -7,15 +7,6 @@ const projectId = (import.meta.env.VITE_CLARITY_PROJECT_ID ?? '').trim()
 // Public project IDs are short alphanumeric strings; anything else is ignored.
 export const clarityAvailable = /^[a-z0-9]{6,32}$/i.test(projectId)
 
-// Includes the aliases App renders in place (bulk-orders, policies/grievance).
-const sensitivePage = /^\/(?:account|checkout|cart|payment|order-status|track-order|orders|contact|grievance|policies\/grievance|bulk-enquiry|bulk-orders|festival-preorders|festival)(?:\/|$)/
-
-/** Pages with personal or payment details are recorded fully masked, from before they render. */
-export function applyClarityMasking(pathname: string) {
-  if (sensitivePage.test(pathname.toLowerCase())) document.body.setAttribute('data-clarity-mask', 'True')
-  else document.body.removeAttribute('data-clarity-mask')
-}
-
 let loaded = false
 export function clarityLoaded() { return loaded }
 
@@ -35,10 +26,10 @@ export function startClarity() {
   queue('consentv2', { ad_Storage: 'denied', analytics_Storage: 'granted' })
 }
 
-/** Withdraw consent: Clarity clears its cookies and stops tracking. */
+/** Withdraw consent: Clarity erases its cookies and stops tracking. */
 export function stopClarity() {
   if (!loaded || !window.clarity) return
-  window.clarity('consentv2', { ad_Storage: 'denied', analytics_Storage: 'denied' })
+  // Not consentv2 "denied": with that, Clarity keeps recording without cookies.
   window.clarity('consent', false)
   window.clarity('stop')
 }

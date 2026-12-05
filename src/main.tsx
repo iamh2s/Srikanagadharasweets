@@ -7,7 +7,6 @@ import App from './App'
 import { StoreErrorBoundary } from './pages/ServicePage'
 import './index.css'
 import { configureAnalytics } from './data/cookiePreference'
-import { applyClarityMasking } from './data/clarity'
 
 const router = createBrowserRouter([
   { path: '*', element: <StoreErrorBoundary><App /></StoreErrorBoundary> },
@@ -27,12 +26,8 @@ function Storefront() {
   return <RouterProvider router={router} />
 }
 
-// Mask pages with personal details before they render, on load and on every navigation.
-applyClarityMasking(window.location.pathname)
-router.subscribe(({ location }) => {
-  applyClarityMasking(location.pathname)
-  configureAnalytics(location.pathname)
-})
+// Re-check on every navigation, so moving into admin reloads the page without trackers.
+router.subscribe(({ location }) => configureAnalytics(location.pathname))
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
