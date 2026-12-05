@@ -495,15 +495,23 @@ test('administrator invitations require verified Google sign-in and revocation i
   assert.equal((await get(adminPath, adminSession)).status, 403)
   assert.equal((await invite(newcomer.email, adminSession)).status, 403)
   accountMap.set(existing.uid, existing)
-  assert.equal((await invite(newcomer.email, adminSession)).status, 201)
+  // Only the owner manages access (audit M-2); other Super Admins are refused before any change.
+  const refused = await invite(newcomer.email, adminSession)
+  assert.equal(refused.status, 403)
+  assert.equal((await refused.json()).error.code, 'OWNER_REQUIRED')
+  assert.equal(await db.adminInvitation.count({ where: { email: newcomer.email } }), 0)
+  assert.equal((await (await get(adminPath, adminSession)).json()).data.canManage, false)
+  assert.equal((await (await get(adminPath, actor)).json()).data.canManage, true)
+  assert.equal((await invite(newcomer.email)).status, 201)
   let pending = await db.adminInvitation.findUnique({ where: { email: newcomer.email } })
   assert.equal(pending.expectedUid, null)
-  assert.equal(pending.invitedBy, existing.uid)
+  assert.equal(pending.invitedBy, uid)
   accountMap.set(newcomer.uid, newcomer)
   const yesterday = new Date(Date.now() - 48 * 60 * 60_000)
   await db.adminInvitation.update({ where: { id: pending.id }, data: { createdAt: yesterday, expiresAt: new Date(yesterday.getTime() + 60_000) } })
   assert.equal((await signIn(createToken(newcomer))).status, 403)
   pending = { ...pending, kind: 'invitation' }
+  assert.equal((await transition(pending, 'restore', adminSession)).status, 403)
   assert.equal((await transition(pending, 'restore')).status, 204)
   assert.equal((await transition(pending, 'revoke')).status, 204)
   assert.equal((await signIn(createToken(newcomer))).status, 403)
@@ -515,8 +523,12 @@ test('administrator invitations require verified Google sign-in and revocation i
   assert.equal((await invite('fixture.dotted@gmail.com')).status, 201)
   accountMap.set(dotted.uid, dotted)
   assert.equal((await signIn(createToken(dotted))).status, 200)
+  const newcomerAccount = { ...(await db.administrator.findUnique({ where: { firebaseUid: newcomer.uid } })), kind: 'account' }
+  assert.equal((await transition(newcomerAccount, 'revoke', adminSession)).status, 403)
+  assert.equal((await db.administrator.findUnique({ where: { firebaseUid: newcomer.uid } })).active, true)
+  // An invitation a Super Admin sent before owner-only management must still end with their access.
   const stranded = { uid: 'fixture-stranded-google', email: 'fixture.stranded@gmail.com' }
-  assert.equal((await invite(stranded.email, adminSession)).status, 201)
+  await db.adminInvitation.create({ data: { email: stranded.email, invitedBy: existing.uid, expiresAt: new Date(Date.now() + 60 * 60_000) } })
 
   const added = { ...(await db.administrator.findUnique({ where: { firebaseUid: existing.uid } })), kind: 'account' }
   assert.equal((await transition(added, 'revoke', adminSession)).status, 403)

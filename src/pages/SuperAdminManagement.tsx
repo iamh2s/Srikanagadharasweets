@@ -18,6 +18,7 @@ type Entry = {
   lastLoginAt?: string | null
 }
 type AccessList = {
+  canManage: boolean
   accounts: Entry[]
   invitations: Entry[]
   audit: { id: string; action: string; actor: string; subject?: string; occurredAt: string }[]
@@ -90,6 +91,7 @@ export function SuperAdminManagement({ csrfToken, signOut }: { csrfToken: string
     void change({ action: 'invite', email: email.trim() })
   }
 
+  const canManage = access?.canManage === true
   const term = query.trim().toLowerCase()
   const filtered = [...(access?.accounts ?? []), ...(access?.invitations ?? [])].filter(entry =>
     (status === 'All' || entry.status === status) &&
@@ -99,11 +101,12 @@ export function SuperAdminManagement({ csrfToken, signOut }: { csrfToken: string
     <section className="ks-admin-panel">
       <div className="ks-admin-panel-title">
         <h2>Administrators and invitations</h2>
-        <button type="button" className="ks-admin-primary" disabled={pending} onClick={() => setAdding(value => !value)} aria-expanded={adding}>
+        {canManage && <button type="button" className="ks-admin-primary" disabled={pending} onClick={() => setAdding(value => !value)} aria-expanded={adding}>
           {adding ? 'Close invitation form' : 'Add Super Admin'}
-        </button>
+        </button>}
       </div>
-      {adding && <form className="ks-admin-tools" onSubmit={invite}>
+      {access && !canManage && <p className="ks-admin-empty">Only the store owner can invite, revoke or restore administrators.</p>}
+      {canManage && adding && <form className="ks-admin-tools" onSubmit={invite}>
         <label>Gmail address<input name="admin-email" type="email" autoComplete="off" maxLength={254} required
           value={email} onChange={event => setEmail(event.target.value)} disabled={pending} /></label>
         <button className="ks-admin-primary" type="submit" disabled={pending}>Invite Super Admin</button>
@@ -135,7 +138,7 @@ export function SuperAdminManagement({ csrfToken, signOut }: { csrfToken: string
             {entry.expiresAt && <><dt>Expires</dt><dd>{dates.format(new Date(entry.expiresAt))}</dd></>}
           </dl>
         </div>
-        {!entry.protected && <button type="button" className="ks-admin-edit" disabled={pending}
+        {canManage && !entry.protected && <button type="button" className="ks-admin-edit" disabled={pending}
           onClick={() => void change({ entry, action: entry.status === 'Active' || entry.status === 'Pending' ? 'revoke' : 'restore' })}>
           {entry.status === 'Active' ? 'Revoke access' : entry.status === 'Pending' ? 'Revoke invitation' : entry.kind === 'invitation' ? 'Reissue invitation' : 'Restore access'}
         </button>}

@@ -1,4 +1,4 @@
-import { Router, json, type Response } from 'express'
+import { Router, json, type NextFunction, type Request, type Response } from 'express'
 import { z } from 'zod'
 import type { Prisma, PrismaClient } from '../generated/prisma/client.js'
 import { recentAdminAuth } from '../security/identity.js'
@@ -27,14 +27,16 @@ async function lockAdminChanges(tx: Prisma.TransactionClient) {
 const pendingInvitations = (tx: Prisma.TransactionClient, now: Date) =>
   tx.adminInvitation.findMany({ where: { acceptedAt: null, revokedAt: null, expiresAt: { gt: now } } })
 
-async function currentManager(tx: Prisma.TransactionClient, res: Response) {
-  if (!recentAdminAuth(res.locals.adminAuthTime)) return false
+// Only the owner manages access (audit M-2); other Super Admins keep their other admin powers.
+async function currentOwner(tx: Prisma.TransactionClient, res: Response): Promise<Change | undefined> {
+  if (!recentAdminAuth(res.locals.adminAuthTime)) return 'denied'
   const actor = await tx.administrator.findUnique({ where: { firebaseUid: res.locals.adminUid },
-    select: { active: true, revokedAt: true, role: true, sessionVersion: true } })
-  return actor?.active && !actor.revokedAt && actor.role === 'SUPER_ADMIN' && actor.sessionVersion === res.locals.adminSessionVersion
+    select: { active: true, revokedAt: true, role: true, sessionVersion: true, isOwner: true } })
+  if (!actor?.active || actor.revokedAt || actor.role !== 'SUPER_ADMIN' || actor.sessionVersion !== res.locals.adminSessionVersion) return 'denied'
+  return actor.isOwner ? undefined : 'owner'
 }
 
-type Change = 'ok' | 'duplicate' | 'denied' | 'missing' | 'protected' | 'ineligible' | 'limit'
+type Change = 'ok' | 'duplicate' | 'denied' | 'missing' | 'protected' | 'ineligible' | 'limit' | 'owner'
 function reply(res: Response, result: Change, created = false) {
   switch (result) {
     case 'ok': return created ? res.status(201).json({ data: { status: 'Pending' } }) : res.sendStatus(204)
@@ -43,7 +45,8 @@ function reply(res: Response, result: Change, created = false) {
     case 'missing': return adminFailure(res, 404, 'NOT_FOUND', 'The administrator or invitation is unavailable.')
     case 'protected': return adminFailure(res, 403, 'ADMIN_PROTECTED', 'Access for this administrator is protected.')
     case 'ineligible': return adminFailure(res, 409, 'ADMIN_IDENTITY_UNAVAILABLE', 'This account cannot be invited or restored.')
-    case 'limit': return adminFailure(res, 409, 'ADMIN_INVITATION_LIMIT', 'Revoke a pending invitation before sending another.')
+    case 'limit': return adminFailure(res, 409, 'ADMIN_INVITATION_LIMIT', pendingLimit + ' invitations are already pending. Revoke one, or wait for one to be accepted or expire, before sending another.')
+    case 'owner': return adminFailure(res, 403, 'OWNER_REQUIRED', 'Only the store owner can change administrator access.')
   }
 }
 
@@ -85,6 +88,12 @@ export function superAdminRoutes(db: PrismaClient, directory: GoogleDirectory) {
     reply(res, 'denied')
     return false
   }
+  // Early refusal keeps non-owners away from directory lookups; the transaction re-checks.
+  const ownerOnly = async (_req: Request, res: Response, next: NextFunction) => {
+    const actor = await db.administrator.findUnique({ where: { firebaseUid: res.locals.adminUid }, select: { isOwner: true } })
+    if (actor?.isOwner) return next()
+    reply(res, 'owner')
+  }
 
   router.get('/administrators', async (_req, res) => {
     const [admins, invitations, audit] = await Promise.all([
@@ -104,6 +113,7 @@ export function superAdminRoutes(db: PrismaClient, directory: GoogleDirectory) {
     ])
     const label = (uid: string | null) => uid ? labels.get(uid) ?? 'Super Admin' : 'Bootstrap'
     res.json({ data: {
+      canManage: admins.some(admin => admin.isOwner && admin.firebaseUid === res.locals.adminUid),
       accounts: admins.map(admin => ({
         id: String(admin.id), kind: 'account', email: admin.email ?? (admin.isOwner ? ownerProfile?.email : null), name: labels.get(admin.firebaseUid),
         photoUrl: admin.photoUrl ?? (admin.isOwner ? ownerProfile?.photoUrl : undefined), role: admin.isOwner ? 'Owner' : 'Super Admin', protected: admin.isOwner || admin.firebaseUid === res.locals.adminUid,
@@ -119,7 +129,7 @@ export function superAdminRoutes(db: PrismaClient, directory: GoogleDirectory) {
     } })
   })
 
-  router.post('/administrators', body, async (req, res) => {
+  router.post('/administrators', body, ownerOnly, async (req, res) => {
     const input = invitationInput.safeParse(req.body)
     if (!input.success) return adminFailure(res, 400, 'INVALID_INPUT', 'Enter a valid Gmail address.')
     if (!requireRecent(res)) return
@@ -129,7 +139,8 @@ export function superAdminRoutes(db: PrismaClient, directory: GoogleDirectory) {
     const uid = existing?.uid
     const result = await db.$transaction(async (tx): Promise<Change> => {
       await lockAdminChanges(tx)
-      if (!await currentManager(tx, res)) return 'denied'
+      const refused = await currentOwner(tx, res)
+      if (refused) return refused
       const mailbox = canonicalGmail(email)
       const [admins, invitations] = await Promise.all([
         tx.administrator.findMany({ select: { email: true, firebaseUid: true } }),
@@ -147,7 +158,7 @@ export function superAdminRoutes(db: PrismaClient, directory: GoogleDirectory) {
     return reply(res, result, true)
   })
 
-  router.patch('/administrators/account/:id', body, async (req, res) => {
+  router.patch('/administrators/account/:id', body, ownerOnly, async (req, res) => {
     const id = strongId.safeParse(req.params.id)
     const input = stateInput.safeParse(req.body)
     if (!id.success || !input.success) return adminFailure(res, 400, 'INVALID_INPUT', 'Check the administrator action.')
@@ -162,7 +173,8 @@ export function superAdminRoutes(db: PrismaClient, directory: GoogleDirectory) {
     }
     const result = await db.$transaction(async (tx): Promise<Change> => {
       await lockAdminChanges(tx)
-      if (!await currentManager(tx, res)) return 'denied'
+      const refused = await currentOwner(tx, res)
+      if (refused) return refused
       const now = new Date()
       const changed = await tx.administrator.updateMany({
         where: { id: target.id, firebaseUid: target.firebaseUid, isOwner: false, active: !restore, sessionVersion: target.sessionVersion },
@@ -181,7 +193,7 @@ export function superAdminRoutes(db: PrismaClient, directory: GoogleDirectory) {
     return reply(res, result)
   })
 
-  router.patch('/administrators/invitation/:id', body, async (req, res) => {
+  router.patch('/administrators/invitation/:id', body, ownerOnly, async (req, res) => {
     const id = z.uuid().safeParse(req.params.id)
     const input = stateInput.safeParse(req.body)
     if (!id.success || !input.success) return adminFailure(res, 400, 'INVALID_INPUT', 'Check the invitation action.')
@@ -189,7 +201,8 @@ export function superAdminRoutes(db: PrismaClient, directory: GoogleDirectory) {
     const restore = input.data.action === 'restore'
     const result = await db.$transaction(async (tx): Promise<Change> => {
       await lockAdminChanges(tx)
-      if (!await currentManager(tx, res)) return 'denied'
+      const refused = await currentOwner(tx, res)
+      if (refused) return refused
       const now = new Date()
       const invite = await tx.adminInvitation.findUnique({ where: { id: id.data } })
       if (!invite || invite.acceptedAt || (restore ? !invite.revokedAt && invite.expiresAt > now : !!invite.revokedAt)) return 'missing'

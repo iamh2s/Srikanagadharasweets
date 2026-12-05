@@ -1,5 +1,6 @@
 import { applicationDefault, initializeApp } from 'firebase-admin/app'
 import { getAuth } from 'firebase-admin/auth'
+import { pathToFileURL } from 'node:url'
 import { PrismaPg } from '@prisma/adapter-pg'
 import { PrismaClient } from './generated/prisma/client.js'
 import { readEnvironment } from './config/environment.js'
@@ -61,7 +62,7 @@ async function provision() {
   }
 }
 
-// import.meta.main needs Node 22.18+ or 24.2+; older runtimes run the check instead of skipping it silently.
-if (import.meta.main ?? true) {
+// import.meta.main needs Node 22.18+ or 24.2+; older runtimes compare the started script instead, so importing never provisions.
+if (import.meta.main ?? (process.argv[1] !== undefined && pathToFileURL(process.argv[1]).href === import.meta.url)) {
   void provision().then(ok => { if (!ok) process.exitCode = 1 })
 }

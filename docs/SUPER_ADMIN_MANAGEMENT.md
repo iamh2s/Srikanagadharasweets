@@ -8,13 +8,15 @@ The backend resolves existing Firebase accounts by verified Gmail and pins the i
 
 Gmail ignores dots and `+tags`, so duplicate checks and acceptance compare that canonical mailbox. At most 10 invitations can be pending at once; the API answers `409 ADMIN_INVITATION_LIMIT` until one is revoked, accepted or expires. Revoking an administrator also revokes the pending invitations they sent, in the same transaction, and acceptance fails while the inviter is inactive.
 
+Only the store owner manages access. Decision M-2, recorded 5 December 2026 by the master agent on the owner's delegation, and reversible: inviting, reissuing and revoking invitations, and revoking or restoring administrators, are owner-only. Other Super Admins keep every other admin power but receive `403 OWNER_REQUIRED` on those routes, and the management screen hides those controls for them. The server refuses a non-owner before any directory lookup and checks again inside the management transaction. MFA or passkey step-up for access changes is not in scope.
+
 Inviting, revoking, restoring and reissuing require an active administrator session created from Google authentication within five minutes. The backend checks the actor again inside the management transaction. These requests require the existing exact origin, CSRF token and Redis rate limit. Existing Turnstile checks also apply to new administrator sessions.
 
 The original owner and the signed-in administrator have protected controls. The database protects the original owner’s account and core authorization fields. Revocation increments the account’s session version in PostgreSQL. On every protected request, the server checks the Firebase account, Redis session and PostgreSQL role, status and version. Restoration requires fresh Google authentication after the restoration. Existing customer sign-in uses its separate authorization path.
 
 ## Management API
 
-`GET /api/v1/admin/administrators` returns administrator accounts, unaccepted invitations and the 50 most recent administrator access events. `POST /api/v1/admin/administrators` accepts `{ "email": "recipient@gmail.com" }`. `PATCH /api/v1/admin/administrators/account/:id` and `/api/v1/admin/administrators/invitation/:id` accept `{ "action": "revoke" }` or `{ "action": "restore" }`. Restoring an invitation reissues it for 24 hours. An expired or revoked invitation remains bound to the original verified Firebase UID if one was recorded.
+`GET /api/v1/admin/administrators` returns administrator accounts, unaccepted invitations, the 50 most recent administrator access events and `canManage`, which is true only for the owner. `POST /api/v1/admin/administrators` accepts `{ "email": "recipient@gmail.com" }`. `PATCH /api/v1/admin/administrators/account/:id` and `/api/v1/admin/administrators/invitation/:id` accept `{ "action": "revoke" }` or `{ "action": "restore" }`. Restoring an invitation reissues it for 24 hours. An expired or revoked invitation remains bound to the original verified Firebase UID if one was recorded.
 
 The server uses Firebase Admin for ID token verification and user lookup. Its credentials stay on the backend. [Firebase ID token verification](https://firebase.google.com/docs/auth/admin/verify-id-tokens) ? [Firebase user lookup](https://firebase.google.com/docs/auth/admin/manage-users)
 
