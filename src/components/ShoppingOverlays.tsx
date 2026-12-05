@@ -77,20 +77,23 @@ export function CartDrawer({
     `Estimated subtotal: ${formatOfferPrice(Math.round(cartTotal * 100))}`,
     'Please confirm availability, pricing, and delivery options.',
   ].join('\r\n')
+  // The /cart page needs its own h1; the drawer dialog sits under the current page's h1.
+  const Title = standalone ? 'h1' : 'h2'
+  const Note = standalone ? 'h2' : 'h3'
 
   const bag = (
       <section className={standalone ? "cart-drawer cart-page" : "cart-drawer"}>
         <div className="drawer-heading">
           <div>
             <p className="eyebrow"><span /> Your little collection</p>
-            <h2 id="cart-title">Your bag <span>({cartCount})</span></h2>
+            <Title id="cart-title">Your bag <span>({cartCount})</span></Title>
           </div>
           {standalone ? <Link className="text-link" to="/shop-all#catalog">Shop all</Link> : <button className="icon-button" aria-label="Close cart" autoFocus onClick={onClose}><X size={20} /></button>}
         </div>
         {cart.length === 0 ? (
           <div className="empty-cart">
             <ShoppingBag size={34} />
-            <h3>Your bag is taking a little break.</h3>
+            <Note>Your bag is taking a little break.</Note>
             <p>Fill it with something lovely to share.</p>
             <button className="button button-primary" onClick={onBrowse}>
               Find a favourite <ArrowRight size={15} />
@@ -98,6 +101,7 @@ export function CartDrawer({
           </div>
         ) : (
           <>
+            {standalone && <h2 className="sr-only">Items in your bag</h2>}
             <div className="cart-items">
               {cart.map((line) => (
                 <article className="cart-line" key={`${line.product.id}-${line.weight}`}>

@@ -101,6 +101,8 @@ jobs:
           -e GIT_CONFIG_COUNT=1 -e GIT_CONFIG_KEY_0=safe.directory -e GIT_CONFIG_VALUE_0=/repo
           ghcr.io/gitleaks/gitleaks:v8.24.3 git --redact=100 --log-opts="--all" /repo
       - run: npm run build
+        env:
+          VITE_SITE_URL: https://storefront.invalid
       - run: node --test tests/seo.test.mjs
       - name: Scan built storefront
         run: docker run --rm -v "$PWD/dist:/build:ro" ghcr.io/gitleaks/gitleaks:v8.24.3 dir --redact=100 /build
@@ -113,6 +115,7 @@ jobs:
           VITE_FIREBASE_AUTH_DOMAIN: fixture.invalid
           VITE_FIREBASE_PROJECT_ID: fixture-pilot
           VITE_FIREBASE_APP_ID: fixture-browser-app
+          VITE_SITE_URL: https://storefront.invalid
         run: |
           docker exec "$POSTGRES_CONTAINER" createdb -U postgres sks_order_test_browser
           npm run db:migrate
