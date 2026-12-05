@@ -55,6 +55,72 @@ test('aliases point to their preferred URL and private pages stay outside the si
   assert.doesNotMatch(await artifact('sitemap.xml'), /\/(?:account|checkout|admin|about|search|cart)(?:\/|<)/)
 })
 
+test('the API serves the built shop with the routes and headers of vercel.json', async t => {
+  const { createApp } = await import('../server/dist/server/app.js')
+  const saved = { STOREFRONT_DIST: process.env.STOREFRONT_DIST, NODE_ENV: process.env.NODE_ENV }
+  // The app reads STOREFRONT_DIST when it is created; production mode turns on HSTS.
+  Object.assign(process.env, { STOREFRONT_DIST: 'dist', NODE_ENV: 'production' })
+  let server
+  try {
+    server = createApp().listen(0, '127.0.0.1')
+  } finally {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  }
+  await new Promise(resolve => server.once('listening', resolve))
+  t.after(() => server.close())
+  const get = path => fetch(`http://127.0.0.1:${server.address().port}${path}`, { redirect: 'manual' })
+  const asset = (await artifact('index.html')).match(/src="(\/assets\/[^"]+\.js)"/)[1]
+
+  await t.test('each path answers with the same file and status as on Vercel', async () => {
+    for (const [path, status, file] of [
+      ['/', 200, 'index.html'],
+      ['/shop-all', 200, 'shop-all/index.html'],
+      ['/shop-all/', 200, 'shop-all/index.html'],
+      ['/products/mysore-pak', 200, 'products/mysore-pak/index.html'],
+      ['/products/no-such-sweet', 200, 'private.html'],
+      ['/sweets/ghee-sweets/mysore-pak', 200, 'private.html'],
+      ['/account/orders/KS-1', 200, 'private.html'],
+      ['/cart/', 200, 'private.html'],
+      ['/adminofkanagadhara/users', 200, 'private.html'],
+      ['/festival/diwali', 200, 'festival-preorders/index.html'],
+      ['/sitemap.xml', 200, 'sitemap.xml'],
+      ['/robots.txt', 200, 'robots.txt'],
+      [asset, 200, asset.slice(1)],
+      ['/no-such-page', 404, '404.html'],
+      ['/assets/missing.js', 404, '404.html'],
+    ]) {
+      const response = await get(path)
+      assert.equal(response.status, status, path)
+      assert.equal(await response.text(), await artifact(file), path)
+    }
+    const api = await get('/api/v1/no-such-route')
+    assert.equal(api.status, 404)
+    assert.match(api.headers.get('content-type'), /^application\/json/)
+  })
+
+  await t.test('shop responses carry the vercel.json headers and HSTS, API responses keep their own', async () => {
+    const vercel = JSON.parse(await readFile(new URL('../vercel.json', import.meta.url), 'utf8'))
+    const page = await get('/shop-all')
+    for (const [name, value] of Object.entries(vercel.routes[0].headers)) assert.equal(page.headers.get(name), value, name)
+    assert.match(page.headers.get('strict-transport-security'), /^max-age=\d+/)
+    assert.equal(page.headers.get('x-robots-tag'), null)
+    for (const query of ['q=laddu', 'sort=price', 'wishlist=1']) {
+      assert.equal((await get('/shop-all?' + query)).headers.get('x-robots-tag'), 'noindex, follow', query)
+    }
+    for (const [path, cache] of [['/', 'no-cache'], ['/sitemap.xml', 'no-cache'], ['/robots.txt', 'no-cache'],
+      ['/no-such-page', 'no-cache'], ['/assets/missing.js', 'no-cache'], [asset, 'public, max-age=31536000, immutable']]) {
+      assert.equal((await get(path)).headers.get('cache-control'), cache, path)
+    }
+    const api = await get('/api/v1/categories')
+    assert.equal(api.status, 200)
+    assert.equal(api.headers.get('cross-origin-opener-policy'), 'same-origin')
+    assert.equal(api.headers.get('x-frame-options'), 'SAMEORIGIN')
+    assert.notEqual(api.headers.get('content-security-policy'), vercel.routes[0].headers['Content-Security-Policy'])
+  })
+})
 
 test('built pages keep plain static copy out of the visible startup document', async () => {
   for (const file of ['index.html', 'shop-all/index.html', 'products/mysore-pak/index.html', 'private.html', '404.html']) {
