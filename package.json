@@ -9,7 +9,7 @@
     "build": "tsc -b && vite build && npm run build:api",
     "preview": "vite preview",
     "test:seo": "npm run build && node --test tests/seo.test.mjs",
-    "test:orders:postgres": "npm run build:api && node --test server/orders.postgres.test.mjs",
+    "test:orders:postgres": "npm run build:api && node --test server/orders.postgres.test.mjs server/superAdminRegressions.postgres.test.mjs",
     "test:offers:postgres": "npm run build:api && node --test server/specialOffers.postgres.test.mjs",
     "test:checkout:browser": "node --test server/checkout.browser.test.mjs",
     "build:api": "npm run db:generate && tsc -p server/tsconfig.json",
