@@ -28,6 +28,14 @@ export function saveCookieChoice(choice: CookieChoice) {
   window.dispatchEvent(new Event('sks-cookie-choice'))
 }
 
+/** Expire Google Analytics' _ga and _ga_<id> cookies, which GA4 sets on this host only. */
+export function clearGoogleCookies() {
+  for (const pair of document.cookie.split(';')) {
+    const name = pair.split('=')[0].trim()
+    if (name === '_ga' || name.startsWith('_ga_')) document.cookie = `${name}=; Max-Age=0; path=/`
+  }
+}
+
 let googleLoaded = false
 /** True once a tracker has started on this page; only a reload removes it. */
 export function trackersLoaded() { return googleLoaded || clarityLoaded() }
@@ -50,6 +58,7 @@ export function configureAnalytics(pathname = window.location.pathname) {
     }
   }
   if (allowed) { startClarity(); return }
+  if (cookieChoice() !== 'analytics') clearGoogleCookies()
   if (trackersLoaded()) {
     stopClarity()
     window.location.reload()

@@ -10,5 +10,7 @@ export async function getFirebaseAnalytics() {
   if (!await isSupported()) return
   // Measurement only. Set before initializing, this becomes the default consent state.
   setConsent({ analytics_storage: 'granted', ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied' })
-  return initializeAnalytics(app, { config: { allow_google_signals: false, allow_ad_personalization_signals: false } })
+  // Host-only cookie: 'auto' would share one visitor ID (and one consent) across every shop subdomain.
+  // 60 days matches the 2-month retention in the consent text.
+  return initializeAnalytics(app, { config: { allow_google_signals: false, allow_ad_personalization_signals: false, cookie_domain: 'none', cookie_expires: 5184000 } })
 }

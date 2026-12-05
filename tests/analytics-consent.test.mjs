@@ -14,13 +14,25 @@ let consent
 let App
 const saved = new Map()
 const browser = { scripts: [], reloads: 0 }
+// A browser cookie jar: reads list name=value pairs, a write with Max-Age=0 expires the cookie.
+const cookies = new Map()
+const cookieWrites = []
+const cookieJar = {
+  get cookie() { return [...cookies].map(([name, value]) => `${name}=${value}`).join('; ') },
+  set cookie(line) {
+    cookieWrites.push(line)
+    const [name, value] = line.split(';')[0].split('=')
+    if (/max-age=0/i.test(line)) cookies.delete(name)
+    else cookies.set(name, value)
+  },
+}
 const globals = ['window', 'document', 'localStorage'].map(name => [name, Object.getOwnPropertyDescriptor(globalThis, name)])
 
 before(async () => {
   const define = (name, value) => Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
   define('localStorage', { getItem: key => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value) })
   define('window', { location: { pathname: '/', reload: () => { browser.reloads++ } }, dispatchEvent: () => true })
-  define('document', { createElement: () => ({ dataset: {} }), head: { appendChild: script => browser.scripts.push(script) } })
+  define('document', Object.defineProperties({ createElement: () => ({ dataset: {} }), head: { appendChild: script => browser.scripts.push(script) } }, Object.getOwnPropertyDescriptors(cookieJar)))
   vite = await createServer({
     configFile: false,
     optimizeDeps: { noDiscovery: true, include: [] },
@@ -72,7 +84,17 @@ test('Clarity starts only after consent, never on admin pages, and leaving eithe
   assert.equal(browser.reloads, 1, 'entering admin reloads without trackers')
   assert.deepEqual(window.clarity.q.slice(-2), [['consent', false], ['stop']])
 
+  for (const name of ['_ga', '_ga_ABC', 'theme']) document.cookie = `${name}=1; path=/`
   consent.saveCookieChoice('essential')
   consent.configureAnalytics('/shop-all')
   assert.equal(browser.reloads, 2, 'withdrawing consent reloads without trackers')
+  assert.equal(document.cookie, 'theme=1', 'withdrawing consent expires the Google Analytics cookies')
+})
+
+test('clearGoogleCookies expires _ga and _ga_<id> on this host and leaves other cookies alone', () => {
+  for (const name of ['_ga', '_ga_ABC', '_gab', 'session', 'my_ga_pref']) document.cookie = `${name}=1; path=/`
+  cookieWrites.length = 0
+  consent.clearGoogleCookies()
+  assert.deepEqual(cookieWrites, ['_ga=; Max-Age=0; path=/', '_ga_ABC=; Max-Age=0; path=/'])
+  assert.equal(document.cookie, 'theme=1; _gab=1; session=1; my_ga_pref=1')
 })
