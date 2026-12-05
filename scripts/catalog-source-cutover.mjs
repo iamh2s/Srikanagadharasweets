@@ -12,12 +12,12 @@ assert(RENDER_API_KEY && /^srv-[a-z0-9-]+$/.test(RENDER_SERVICE_ID ?? ''), 'Rend
 const serviceUrl = 'https://api.render.com/v1/services/' + RENDER_SERVICE_ID
 const pending = new Set(['created', 'queued', 'build_in_progress', 'pre_deploy_in_progress', 'update_in_progress'])
 const flag = '/env-vars/CATALOG_SOURCE'
-async function request(path, method = 'GET', value, allowMissing = false) {
+async function request(path, method = 'GET', payload, allowMissing = false) {
   const response = await fetch(serviceUrl + path, {
     method, redirect:'error', signal:AbortSignal.timeout(20000),
     headers:{ Authorization:'Bearer ' + RENDER_API_KEY, Accept:'application/json',
-      ...(value === undefined ? {} : {'Content-Type':'application/json'}) },
-    body:value === undefined ? undefined : JSON.stringify({value}),
+      ...(payload === undefined ? {} : {'Content-Type':'application/json'}) },
+    body:payload === undefined ? undefined : JSON.stringify(payload),
   }).catch(() => { throw Error('Render API network request failed.') })
   if (response.status === 404 && allowMissing) return null
   assert(response.ok, 'Render API ' + method + ' returned HTTP ' + response.status)
@@ -42,16 +42,28 @@ const service = await request('')
 assert(service.branch === 'main' && service.type === 'web_service' &&
   service.repo?.replace(/\.git\/?$/, '').replace(/\/$/, '').toLowerCase() === ('https://github.com/' + repository).toLowerCase() &&
   service.serviceDetails?.url?.replace(/\/$/, '') === backend, 'Render credentials identify a different target.')
-assert(service.autoDeployTrigger === 'off' ||
-  (service.autoDeployTrigger === undefined && service.autoDeploy === 'no'), 'Independent Render deployments must be disabled.')
+function autoDeployMode(settings) {
+  if (['off','commit','checksPass'].includes(settings.autoDeployTrigger)) return settings.autoDeployTrigger
+  if (settings.autoDeploy === 'no') return 'off'
+  if (settings.autoDeploy === 'yes') return 'commit'
+  return 'unknown'
+}
+const autoDeploy = autoDeployMode(service)
 const before = await source()
 const { live, hasPending } = await deployments()
-console.log(JSON.stringify({ operation: CATALOG_OPERATION, liveCommit: live.commit.id, pending:hasPending, source:before, renderAutoDeploy:'off' }))
+console.log(JSON.stringify({ operation: CATALOG_OPERATION, liveCommit: live.commit.id, pending:hasPending, source:before, renderAutoDeploy:autoDeploy }))
 if (CATALOG_OPERATION === 'catalog-source-set') {
   assert(live.commit.id === priorSha && !hasPending, 'The expected existing deployment is not idle.')
   const ready = await fetch(backend + '/health/ready',{ signal:AbortSignal.timeout(25000) }).catch(() => null)
   assert(ready?.ok && (await ready.json()).status === 'ready', 'Current Render readiness failed.')
-  if (before !== 'postgres') await request(flag, 'PUT', 'postgres')
+  assert(autoDeploy !== 'unknown', 'Render auto-deploy state is unknown.')
+  if (autoDeploy !== 'off') {
+    await request('', 'PATCH', {autoDeployTrigger:'off'})
+    assert(autoDeployMode(await request('')) === 'off', 'Independent Render deployments must be disabled.')
+    console.log(JSON.stringify({ previousRenderAutoDeploy:autoDeploy, desiredRenderAutoDeploy:'off' }))
+    assert(!(await deployments()).hasPending, 'A Render deployment started unexpectedly.')
+  }
+  if (before !== 'postgres') await request(flag, 'PUT', {value:'postgres'})
   assert(await source() === 'postgres', 'Render catalog setting did not update.')
   const after = await deployments()
   assert(after.live.id === live.id && !after.hasPending, 'A Render deployment started unexpectedly.')
@@ -61,7 +73,7 @@ if (CATALOG_OPERATION === 'catalog-source-set') {
   const restore = CATALOG_OPERATION === 'catalog-source-restore-unset' ? 'unset' : 'bundled'
   if (restore === 'unset') {
     if (before !== 'unset') await request(flag, 'DELETE', undefined, true)
-  } else if (before !== restore) await request(flag, 'PUT', restore)
+  } else if (before !== restore) await request(flag, 'PUT', {value:restore})
   assert(await source() === restore, 'Render did not restore its catalog setting.')
   console.log(JSON.stringify({ restoredCatalogSource:restore }))
 }
