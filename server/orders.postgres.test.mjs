@@ -1,3 +1,4 @@
+import { provisionVerifiedOwner } from './dist/server/provisionAdmin.js'
 import { identityRoutes } from './dist/server/security/identity.js'
 import { postgresAdminRoutes } from './dist/server/infrastructure/postgresAdmin.js'
 import { postgresEnquiries } from './dist/server/infrastructure/postgresEnquiries.js'
@@ -359,6 +360,15 @@ test('the additive administrator migration preserves the provisioned owner', asy
   const prior = await loadOwner()
   await db.query(await readFile(new URL(change + '/migration.sql', migrations), 'utf8'))
   assert.deepEqual(await loadOwner(), prior)
+  const readonly = new PrismaClient({ adapter: new PrismaPg(
+    { connectionString: url.href, options: '-c default_transaction_read_only=on' }, { schema },
+  ) })
+  t.after(() => readonly.$disconnect())
+  // The read-only session proves verifying an existing owner performs no writes.
+  await assert.rejects(readonly.$executeRaw`UPDATE "Administrator" SET "displayName" = NULL WHERE false`)
+  assert.deepEqual(await provisionVerifiedOwner(readonly, ownerUid), { ok: true, code: 'OWNER_VERIFIED' })
+  assert.deepEqual(await provisionVerifiedOwner(readonly, 'fixture-other-owner'), { ok: false, code: 'OWNER_UID_MISMATCH' })
+  assert.deepEqual(await loadOwner(), prior)
   assert.deepEqual((await db.query('SELECT "isOwner", "sessionVersion" FROM "Administrator" WHERE "id" = 1')).rows[0], {
     isOwner: true, sessionVersion: 0,
   })
@@ -366,6 +376,29 @@ test('the additive administrator migration preserves the provisioned owner', asy
     ['fixture-additional-admin'])).rows[0], { id: 2, isOwner: false })
   await assert.rejects(db.query('DELETE FROM "Administrator" WHERE "id" = 1'), { code: '23514' })
   await assert.rejects(db.query('UPDATE "Administrator" SET "firebaseUid" = $1 WHERE "id" = 1', ['fixture-other-owner']), { code: '23514' })
+})
+
+test('concurrent verified bootstrap attempts provision exactly one owner', async t => {
+  const url = new URL(process.env.SKS_ORDER_TEST_DATABASE_URL)
+  assert.equal(url.hostname, '127.0.0.1')
+  assert.match(url.pathname, /^\/sks_order_test_[a-z0-9]+$/)
+  const schema = 'admin_bootstrap_' + randomUUID().replaceAll('-', '')
+  const db = new pg.Client({ connectionString: url.href, options: '-c search_path=' + schema })
+  await db.connect()
+  t.after(() => db.end())
+  await db.query('CREATE SCHEMA "' + schema + '"')
+  const migrations = new URL('./prisma/migrations/', import.meta.url)
+  const revisions = (await readdir(migrations, { withFileTypes: true })).filter(entry => entry.isDirectory()).map(entry => entry.name).sort()
+  for (const revision of revisions) {
+    await db.query(await readFile(new URL(revision + '/migration.sql', migrations), 'utf8'))
+  }
+  const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: url.href }, { schema }) })
+  t.after(() => prisma.$disconnect())
+  const candidates = ['fixture-owner-first', 'fixture-owner-second']
+  const results = await Promise.all(candidates.map(uid => provisionVerifiedOwner(prisma, uid)))
+  assert.deepEqual(results.map(result => result.code).sort(), ['OWNER_CREATED', 'OWNER_UID_MISMATCH'])
+  const rows = await prisma.administrator.findMany({ select: { firebaseUid: true, isOwner: true } })
+  assert.deepEqual(rows, [{ firebaseUid: candidates[results.findIndex(result => result.ok)], isOwner: true }])
 })
 
 test('administrator invitations require verified Google sign-in and revocation invalidates Redis sessions', {
@@ -476,6 +509,14 @@ test('administrator invitations require verified Google sign-in and revocation i
   assert.equal((await signIn(createToken(newcomer))).status, 403)
   assert.equal((await transition(pending, 'restore')).status, 204)
   assert.equal((await signIn(createToken(newcomer))).status, 200)
+  // Gmail ignores dots and +tags: a respelled mailbox is a duplicate, and an invitation accepts its other spelling.
+  assert.equal((await invite('fixturenew+alias@gmail.com')).status, 409)
+  const dotted = { uid: 'fixture-dotted-google', email: 'fixturedotted@gmail.com' }
+  assert.equal((await invite('fixture.dotted@gmail.com')).status, 201)
+  accountMap.set(dotted.uid, dotted)
+  assert.equal((await signIn(createToken(dotted))).status, 200)
+  const stranded = { uid: 'fixture-stranded-google', email: 'fixture.stranded@gmail.com' }
+  assert.equal((await invite(stranded.email, adminSession)).status, 201)
 
   const added = { ...(await db.administrator.findUnique({ where: { firebaseUid: existing.uid } })), kind: 'account' }
   assert.equal((await transition(added, 'revoke', adminSession)).status, 403)
@@ -491,12 +532,33 @@ test('administrator invitations require verified Google sign-in and revocation i
   await services.sessions.issue(digest, prior)
   assert.equal((await transition(added, 'revoke')).status, 204)
   assert.equal((await get(adminPath, adminSession)).status, 403)
+  // Revoking an administrator revokes their pending invitations, and acceptance requires an active inviter.
+  const strandedInvite = await db.adminInvitation.findUnique({ where: { email: stranded.email } })
+  assert(strandedInvite.revokedAt)
+  assert.equal(await db.adminAuditEvent.count({ where: { action: 'Administrator invitation revoked', reference: strandedInvite.id } }), 1)
+  await db.adminInvitation.update({ where: { email: stranded.email }, data: { revokedAt: null } })
+  accountMap.set(stranded.uid, stranded)
+  network = randomUUID()
+  assert.equal((await signIn(createToken(stranded))).status, 403)
+  network = randomUUID()
   assert.equal((await signIn(createToken(existing))).status, 403)
   assert.equal((await transition(added, 'restore')).status, 204)
   assert.equal((await get(adminPath, adminSession)).status, 403)
   await new Promise(resolve => setTimeout(resolve, 1100))
   assert.equal((await signIn(createToken(existing))).status, 200)
+  assert.equal((await signIn(createToken(stranded))).status, 200)
   assert.equal((await get('/auth/me', customer)).status, 200)
+  const open = await db.adminInvitation.count({ where: { acceptedAt: null, revokedAt: null, expiresAt: { gt: new Date() } } })
+  await db.adminInvitation.createMany({ data: Array.from({ length: 10 - open }, (_, index) => ({
+    email: 'fixture.cap' + index + '@gmail.com', invitedBy: uid, expiresAt: new Date(Date.now() + 60 * 60_000),
+  })) })
+  const capped = await invite('fixture.capped@gmail.com')
+  assert.equal(capped.status, 409)
+  assert.equal((await capped.json()).error.code, 'ADMIN_INVITATION_LIMIT')
+  const freed = { ...(await db.adminInvitation.findUnique({ where: { email: 'fixture.cap0@gmail.com' } })), kind: 'invitation' }
+  assert.equal((await transition(freed, 'revoke')).status, 204)
+  assert.equal((await invite('fixture.capped@gmail.com')).status, 201)
+  assert.equal((await transition(freed, 'restore')).status, 409)
   await redis.quit()
   assert.equal((await get(adminPath, actor)).status, 503)
 })

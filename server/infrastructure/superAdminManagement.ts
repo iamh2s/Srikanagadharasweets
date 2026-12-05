@@ -6,6 +6,9 @@ import { adminFailure, recordAction, strongId } from './adminCatalog.js'
 
 const gmail = z.string().trim().toLowerCase().pipe(z.email().max(254).refine(value => value.endsWith('@gmail.com')))
 const lifetime = 24 * 60 * 60_000
+const pendingLimit = 10
+// Gmail ignores dots and +tags, so these spellings reach the same mailbox.
+export const canonicalGmail = (email: string) => email.split('@')[0].split('+')[0].replaceAll('.', '')
 const invitationInput = z.strictObject({ email: gmail })
 const stateInput = z.strictObject({ action: z.enum(['revoke', 'restore']) })
 export const normaliseAdminEmail = (email?: string) => gmail.safeParse(email).data
@@ -21,6 +24,9 @@ async function lockAdminChanges(tx: Prisma.TransactionClient) {
   await tx.$executeRaw`LOCK TABLE "Administrator" IN SHARE ROW EXCLUSIVE MODE`
 }
 
+const pendingInvitations = (tx: Prisma.TransactionClient, now: Date) =>
+  tx.adminInvitation.findMany({ where: { acceptedAt: null, revokedAt: null, expiresAt: { gt: now } } })
+
 async function currentManager(tx: Prisma.TransactionClient, res: Response) {
   if (!recentAdminAuth(res.locals.adminAuthTime)) return false
   const actor = await tx.administrator.findUnique({ where: { firebaseUid: res.locals.adminUid },
@@ -28,7 +34,7 @@ async function currentManager(tx: Prisma.TransactionClient, res: Response) {
   return actor?.active && !actor.revokedAt && actor.role === 'SUPER_ADMIN' && actor.sessionVersion === res.locals.adminSessionVersion
 }
 
-type Change = 'ok' | 'duplicate' | 'denied' | 'missing' | 'protected' | 'ineligible'
+type Change = 'ok' | 'duplicate' | 'denied' | 'missing' | 'protected' | 'ineligible' | 'limit'
 function reply(res: Response, result: Change, created = false) {
   switch (result) {
     case 'ok': return created ? res.status(201).json({ data: { status: 'Pending' } }) : res.sendStatus(204)
@@ -37,6 +43,7 @@ function reply(res: Response, result: Change, created = false) {
     case 'missing': return adminFailure(res, 404, 'NOT_FOUND', 'The administrator or invitation is unavailable.')
     case 'protected': return adminFailure(res, 403, 'ADMIN_PROTECTED', 'Access for this administrator is protected.')
     case 'ineligible': return adminFailure(res, 409, 'ADMIN_IDENTITY_UNAVAILABLE', 'This account cannot be invited or restored.')
+    case 'limit': return adminFailure(res, 409, 'ADMIN_INVITATION_LIMIT', 'Revoke a pending invitation before sending another.')
   }
 }
 
@@ -48,10 +55,12 @@ export async function acceptAdminInvitation(db: PrismaClient, identity: GoogleAd
     const prior = await tx.administrator.findUnique({ where: { firebaseUid: identity.uid } })
     // A second verified sign-in may arrive after an earlier request consumed the invitation.
     if (prior) return prior.active && !prior.revokedAt && prior.role === 'SUPER_ADMIN'
-    const invite = await tx.adminInvitation.findUnique({ where: { email: identity.email } })
-    if (!invite || invite.acceptedAt || invite.revokedAt || invite.expiresAt <= now ||
-        Math.floor(invite.createdAt.getTime() / 1000) > authTime ||
+    const invite = (await pendingInvitations(tx, now)).find(entry => canonicalGmail(entry.email) === canonicalGmail(identity.email))
+    if (!invite || Math.floor(invite.createdAt.getTime() / 1000) > authTime ||
         (invite.expectedUid && invite.expectedUid !== identity.uid)) return false
+    const inviter = await tx.administrator.findUnique({ where: { firebaseUid: invite.invitedBy },
+      select: { active: true, revokedAt: true, role: true } })
+    if (!inviter?.active || inviter.revokedAt || inviter.role !== 'SUPER_ADMIN') return false
     const consumed = await tx.adminInvitation.updateMany({
       where: { id: invite.id, acceptedAt: null, revokedAt: null, expiresAt: { gt: now } },
       data: { acceptedAt: now, expectedUid: identity.uid },
@@ -121,10 +130,14 @@ export function superAdminRoutes(db: PrismaClient, directory: GoogleDirectory) {
     const result = await db.$transaction(async (tx): Promise<Change> => {
       await lockAdminChanges(tx)
       if (!await currentManager(tx, res)) return 'denied'
-      const identity = [{ email }, ...(uid ? [{ firebaseUid: uid }] : [])]
-      const pending = [{ email }, ...(uid ? [{ expectedUid: uid }] : [])]
-      if (await tx.administrator.findFirst({ where: { OR: identity } }) ||
-          await tx.adminInvitation.findFirst({ where: { OR: pending } })) return 'duplicate'
+      const mailbox = canonicalGmail(email)
+      const [admins, invitations] = await Promise.all([
+        tx.administrator.findMany({ select: { email: true, firebaseUid: true } }),
+        tx.adminInvitation.findMany({ select: { email: true, expectedUid: true } }),
+      ])
+      if (admins.some(admin => (admin.email && canonicalGmail(admin.email) === mailbox) || (uid && admin.firebaseUid === uid)) ||
+          invitations.some(invite => canonicalGmail(invite.email) === mailbox || (uid && invite.expectedUid === uid))) return 'duplicate'
+      if ((await pendingInvitations(tx, new Date())).length >= pendingLimit) return 'limit'
       const invite = await tx.adminInvitation.create({ data: {
         email, expectedUid: uid, invitedBy: res.locals.adminUid, expiresAt: new Date(Date.now() + lifetime),
       } })
@@ -156,6 +169,12 @@ export function superAdminRoutes(db: PrismaClient, directory: GoogleDirectory) {
         data: { active: restore, revokedAt: restore ? null : now, authNotBefore: now, sessionVersion: { increment: 1 } },
       })
       if (!changed.count) return 'missing'
+      // Invitations sent by a revoked administrator must not outlive their access.
+      if (!restore) {
+        const stranded = await tx.adminInvitation.findMany({ where: { invitedBy: target.firebaseUid, acceptedAt: null, revokedAt: null }, select: { id: true } })
+        await tx.adminInvitation.updateMany({ where: { id: { in: stranded.map(invite => invite.id) } }, data: { revokedAt: now } })
+        for (const invite of stranded) await recordAction(tx, res, 'Administrator invitation revoked', invite.id)
+      }
       await recordAction(tx, res, restore ? 'Administrator access restored' : 'Administrator access revoked', String(target.id))
       return 'ok'
     })
@@ -174,6 +193,7 @@ export function superAdminRoutes(db: PrismaClient, directory: GoogleDirectory) {
       const now = new Date()
       const invite = await tx.adminInvitation.findUnique({ where: { id: id.data } })
       if (!invite || invite.acceptedAt || (restore ? !invite.revokedAt && invite.expiresAt > now : !!invite.revokedAt)) return 'missing'
+      if (restore && (await pendingInvitations(tx, now)).length >= pendingLimit) return 'limit'
       await tx.adminInvitation.update({
         where: { id: invite.id },
         data: restore ? { revokedAt: null, createdAt: now, expiresAt: new Date(now.getTime() + lifetime), invitedBy: res.locals.adminUid } : { revokedAt: now },

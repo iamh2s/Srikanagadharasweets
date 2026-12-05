@@ -6,6 +6,8 @@ Open **Super Admin Management** from the protected dashboard. Use **Add Super Ad
 
 The backend resolves existing Firebase accounts by verified Gmail and pins the invitation to their Firebase UID. A first-time account is bound only after token verification and a matching verified Google directory account. PostgreSQL stores one invitation per normalized address and one administrator per UID. Acceptance writes the administrator and audit event in the same transaction as consumption.
 
+Gmail ignores dots and `+tags`, so duplicate checks and acceptance compare that canonical mailbox. At most 10 invitations can be pending at once; the API answers `409 ADMIN_INVITATION_LIMIT` until one is revoked, accepted or expires. Revoking an administrator also revokes the pending invitations they sent, in the same transaction, and acceptance fails while the inviter is inactive.
+
 Inviting, revoking, restoring and reissuing require an active administrator session created from Google authentication within five minutes. The backend checks the actor again inside the management transaction. These requests require the existing exact origin, CSRF token and Redis rate limit. Existing Turnstile checks also apply to new administrator sessions.
 
 The original owner and the signed-in administrator have protected controls. The database protects the original owner’s account and core authorization fields. Revocation increments the account’s session version in PostgreSQL. On every protected request, the server checks the Firebase account, Redis session and PostgreSQL role, status and version. Restoration requires fresh Google authentication after the restoration. Existing customer sign-in uses its separate authorization path.
@@ -24,6 +26,8 @@ Keep the existing `SUPER_ADMIN_UID` as the bootstrap owner. Keep the existing `D
 2. Confirm the original UID is provisioned and run the approved Render rollout. Apply `npm run db:migrate` before starting the new API. The new migration retains the original row and UID, marks it as owner, removes the singleton check, and adds invitation and session metadata. Existing migrations remain in their current order.
 3. Check Render readiness and run `npm run auth:check-firebase -- --check-admin-access` from an authenticated operator environment. Verify the original owner can sign in and the management API rejects a guest.
 4. Promote the matching frontend on Vercel through the approved release workflow. Verify invitation and revocation with a designated test administrator and confirm the intended audit entries.
+
+On startup, `npm run db:provision-admin` verifies the configured owner's Google identity and existing PostgreSQL record. It writes only when bootstrapping a database with no owner. If startup stops here, the `super_admin_provision` log includes the failing stage and a safe error code.
 
 ## Rollback
 
