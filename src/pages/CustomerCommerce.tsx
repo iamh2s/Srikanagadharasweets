@@ -396,7 +396,7 @@ const titles: Record<string, string> = { 'payment/status': 'Payment status', che
 export function CustomerCommerce({ page, cart, cartTotal }: Props) {
   const { pathname } = useLocation()
   const accountOrderId = /^\/account\/orders\/([a-f0-9-]{36})\/?$/i.exec(pathname)?.[1]
-  return <div className="customer-commerce module-content-wrap" data-account-page={page === 'account' && firebaseSignInEnabled || undefined}><header><Link className="cc-link" to={page.startsWith('account/') ? '/account' : '/shop-all#catalog'}>{page.startsWith('account/') ? 'Back to account' : 'Back to shop'}</Link>
+  return <div className="customer-commerce module-content-wrap" data-clarity-mask="True" data-account-page={page === 'account' && firebaseSignInEnabled || undefined}><header><Link className="cc-link" to={page.startsWith('account/') ? '/account' : '/shop-all#catalog'}>{page.startsWith('account/') ? 'Back to account' : 'Back to shop'}</Link>
     <h1>{titles[page]}</h1></header>
     {page === 'checkout' && <Checkout cart={cart} cartTotal={cartTotal} />}
     {page === 'account' && (firebaseSignInEnabled ? <Suspense fallback={<StoreLoading inline />}><FirebaseAccount /></Suspense> : <>

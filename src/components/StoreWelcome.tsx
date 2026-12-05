@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { firebaseSignInEnabled } from '../data/firebaseConfig'
-import { analyticsAvailable, cookieChoice, saveCookieChoice, type CookieChoice } from '../data/cookiePreference'
+import { analyticsAvailable, analyticsServices, cookieChoice, saveCookieChoice, type CookieChoice } from '../data/cookiePreference'
 import './StoreWelcome.css'
 
 function welcomed() {
@@ -72,7 +72,7 @@ export function StoreWelcome({ page }: { page: string }) {
       <p>
         Essential storage supports secure sign-in, your basket and checkout.
         {analyticsAvailable
-          ? ' Optional analytics stay off unless you allow them. Your choice is saved on this browser.'
+          ? ` Optional analytics (${analyticsServices}) stay off unless you allow them. Your choice is saved on this browser.`
           : ' Optional analytics are not enabled in this environment.'}
         {' '}<Link to="/privacy" onClick={() => setSettings(false)}>Read the privacy policy</Link>
       </p>

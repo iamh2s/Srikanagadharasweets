@@ -7,6 +7,7 @@ import App from './App'
 import { StoreErrorBoundary } from './pages/ServicePage'
 import './index.css'
 import { configureAnalytics } from './data/cookiePreference'
+import { applyClarityMasking } from './data/clarity'
 
 const router = createBrowserRouter([
   { path: '*', element: <StoreErrorBoundary><App /></StoreErrorBoundary> },
@@ -26,12 +27,20 @@ function Storefront() {
   return <RouterProvider router={router} />
 }
 
+// Mask pages with personal details before they render, on load and on every navigation.
+applyClarityMasking(window.location.pathname)
+router.subscribe(({ location }) => {
+  applyClarityMasking(location.pathname)
+  configureAnalytics(location.pathname)
+})
+
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <Storefront />
   </React.StrictMode>,
 )
 
-configureAnalytics()
-window.addEventListener('sks-cookie-choice', configureAnalytics)
-window.addEventListener('storage', configureAnalytics)
+const syncAnalytics = () => configureAnalytics()
+syncAnalytics()
+window.addEventListener('sks-cookie-choice', syncAnalytics)
+window.addEventListener('storage', syncAnalytics)

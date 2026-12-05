@@ -75,7 +75,7 @@ function EnquiryForm({ topic }: { topic: Topic }) {
   }
 
   return (
-    <div><form className="ks-support-form" onSubmit={openDraft} onChange={() => { setDraft(''); setCopyStatus(''); requestKey.current = null }}>
+    <div data-clarity-mask="True"><form className="ks-support-form" onSubmit={openDraft} onChange={() => { setDraft(''); setCopyStatus(''); requestKey.current = null }}>
       <fieldset className="ks-support-submit-fields" disabled={sending}>
         {inquiryInboxEnabled && <div className="ks-support-fields">
           <label>Your name<input name="name" maxLength={100} autoComplete="name" required /></label>
