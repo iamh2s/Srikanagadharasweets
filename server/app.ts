@@ -7,6 +7,7 @@ import express, {
 
 import helmet from 'helmet'
 import { sendMedia } from './mediaResponse.js'
+import { staticSite } from './staticSite.js'
 import { logRequest } from './security/requestLog.js'
 import { diagnosticErrorCode, logAuthSessionFailure } from './security/authDiagnostics.js'
 import { isDependencyUnavailable } from './infrastructure/dependencyUnavailable.js'
@@ -649,6 +650,8 @@ export function createApp(
 
     return sendMedia(req, res, video, 'public, max-age=31536000, immutable')
   })
+
+  if (process.env.STOREFRONT_DIST) app.use(staticSite(process.env.STOREFRONT_DIST))
 
   // ====================================================
   // 404 FALLBACK
