@@ -63,6 +63,8 @@ export default defineConfig(({ mode }) => {
   return {
     publicDir: Object.keys(cloudinaryAssets).length ? false : 'public',
     plugins: [react(), cloudinaryPlugin(), storefrontSeo(), ...(loadEnv('firebase', process.cwd(), 'VITE_').VITE_LOCAL_FIREBASE_ADMIN === '1' && (mode === 'development' || mode === 'firebase') ? [localFirebaseNavigation()] : []), ...(VITE_MEDIA_ORIGIN && !Object.keys(cloudinaryAssets).length ? [mediaOrigin(VITE_MEDIA_ORIGIN)] : [])],
+    // Only source HTML participates in dev dependency discovery.
+    optimizeDeps: { entries: ['index.html'] },
     server: {
       fs: { deny: [
         '.env', '.env.*', '*.{crt,pem,key,pfx,p12}', '**/.git/**', '**/server/data/**', '**/*.sqlite*',
