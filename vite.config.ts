@@ -63,7 +63,13 @@ export default defineConfig(({ mode }) => {
   return {
     publicDir: Object.keys(cloudinaryAssets).length ? false : 'public',
     plugins: [react(), cloudinaryPlugin(), storefrontSeo(), ...(loadEnv('firebase', process.cwd(), 'VITE_').VITE_LOCAL_FIREBASE_ADMIN === '1' && (mode === 'development' || mode === 'firebase') ? [localFirebaseNavigation()] : []), ...(VITE_MEDIA_ORIGIN && !Object.keys(cloudinaryAssets).length ? [mediaOrigin(VITE_MEDIA_ORIGIN)] : [])],
-    server: { fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/server/data/**', '**/*.sqlite*'] }, proxy: { '/api': { target: process.env.SKS_API_PROXY_TARGET ?? (mode === 'firebase' ? 'http://127.0.0.1:3002' : 'http://127.0.0.1:3001'), changeOrigin: false } } },
+    server: {
+      fs: { deny: [
+        '.env', '.env.*', '*.{crt,pem,key,pfx,p12}', '**/.git/**', '**/server/data/**', '**/*.sqlite*',
+        '**/.secrets/**', '**/.vercel/**', '**/.aws/**', '**/*firebase-admin*.json', '**/*service-account*.json',
+      ] },
+      proxy: { '/api': { target: process.env.SKS_API_PROXY_TARGET ?? (mode === 'firebase' ? 'http://127.0.0.1:3002' : 'http://127.0.0.1:3001'), changeOrigin: false } },
+    },
     resolve: {
       alias: {
         '@': '/src',

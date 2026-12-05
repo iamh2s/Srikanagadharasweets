@@ -20,6 +20,9 @@ coverage/
 .env.*
 !.env.example
 !.env.*.example
+.secrets/
+*firebase-admin*.json
+*service-account*.json
 
 # Private keys and certificates
 *.pem

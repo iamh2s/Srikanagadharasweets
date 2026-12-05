@@ -8,6 +8,8 @@ import TestPayment, { readCheckout } from './TestPayment'
 import { firebaseSignInEnabled } from '../data/firebaseConfig'
 import { PostgresCheckoutPayment, postgresCheckoutEnabled, authWrite } from './PostgresCheckoutPayment'
 import { LocationFields } from '../components/LocationFields'
+import StoreLoading from '../components/StoreLoading'
+import { reportFieldError, validFormEmail } from '../data/formValidation'
 import './CustomerCommerce.css'
 
 const FirebaseAccount = lazy(() => import('./FirebaseAccount'))
@@ -143,6 +145,7 @@ function CustomerCheckout({ cart, cartTotal, profile }: Bag & { profile: Checkou
   const [reserved, setReserved] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [detailsSaved, setDetailsSaved] = useState(false)
   const testCheckout = ['localhost', '127.0.0.1'].includes(window.location.hostname)
   const items = cart.map(({ product, weight, quantity }) => ({ name: product.name, weight: product.id < 0 ? 'Offer' : weight, quantity, total: product.prices[weight] * quantity }))
   const customer = {
@@ -154,8 +157,10 @@ function CustomerCheckout({ cart, cartTotal, profile }: Bag & { profile: Checkou
   async function review(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (busy || !testCheckout) return
+    if (!validFormEmail(email.trim())) return reportFieldError(event.currentTarget, 'email', 'Enter a valid email address.')
     setBusy(true)
     setError('')
+    setDetailsSaved(false)
     try {
       const result = await readCheckout<{ serviceable: boolean; earliestDate?: string }>('/pincodes/' + encodeURIComponent(address.pin))
       if (!result.serviceable || !result.earliestDate) throw new Error('Delivery is unavailable for this PIN code.')
@@ -168,6 +173,7 @@ function CustomerCheckout({ cart, cartTotal, profile }: Bag & { profile: Checkou
           body: JSON.stringify({ name, street, city, state, pin, contact, email: email.trim() }) })
         if ([401, 403].includes(response.status)) window.dispatchEvent(new Event('sks-refresh-checkout'))
         if (!response.ok) throw new Error(response.status === 401 ? 'Sign in again to continue.' : 'Your details could not be saved. Retry or continue without saving.')
+        setDetailsSaved(true)
       }
       setDelivery(options)
       setSlotId(options.slots[0].id)
@@ -186,6 +192,7 @@ function CustomerCheckout({ cart, cartTotal, profile }: Bag & { profile: Checkou
   return <div className="cc-grid"><div className="cc-stack">
     <p className="cc-notice">Test checkout. Use sample details and Razorpay test payment methods.</p>
     {delivery ? <Panel title="Review and pay">
+      {detailsSaved && <p role="status">Contact and delivery details saved to your account.</p>}
       <h3>Delivery address</h3><p>{addressText(address)}</p><h3>Contact number</h3><p>+91 {contact}</p>
       {customer.email && <><h3>Email</h3><p>{customer.email}</p></>}
       {gift && <><h3>Gift message</h3><p>{message.trim() || 'Gift packaging requested'}</p></>}
@@ -392,7 +399,7 @@ export function CustomerCommerce({ page, cart, cartTotal }: Props) {
   return <div className="customer-commerce module-content-wrap" data-account-page={page === 'account' && firebaseSignInEnabled || undefined}><header><Link className="cc-link" to={page.startsWith('account/') ? '/account' : '/shop-all#catalog'}>{page.startsWith('account/') ? 'Back to account' : 'Back to shop'}</Link>
     <h1>{titles[page]}</h1></header>
     {page === 'checkout' && <Checkout cart={cart} cartTotal={cartTotal} />}
-    {page === 'account' && (firebaseSignInEnabled ? <Suspense fallback={null}><FirebaseAccount /></Suspense> : <>
+    {page === 'account' && (firebaseSignInEnabled ? <Suspense fallback={<StoreLoading inline />}><FirebaseAccount /></Suspense> : <>
       <p className="cc-account-intro">Your demo orders, addresses and favourites are saved in this browser.</p>
       <nav aria-label="Account tools" className="cc-hub">
         {accountTools.filter(tool => demoAddressesEnabled || tool.to !== '/account/addresses').map(({ to, label, description, icon: Icon }) => (

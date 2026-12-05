@@ -9,6 +9,7 @@ import { auditStore } from './adminReporting.js'
 import { specialOfferStore, type SpecialOfferStore } from './specialOffers.js'
 import { catalogProducts, categories } from '../shared/catalog.js'
 import { catalogSlug } from '../shared/catalogSlug.js'
+import { validImageUrl } from '../shared/catalogImageSource.js'
 
 export const weights = ['250g', '500g', '1kg'] as const
 export type Weight = typeof weights[number]
@@ -68,15 +69,6 @@ export async function normalizeProductImage(bytes: Buffer, mime?: string): Promi
   } catch {
     return
   }
-}
-
-function validImageUrl(value: string) {
-  if (/^\/products\/[A-Za-z0-9_-]+\.(?:png|jpe?g|webp)$/i.test(value)) return true
-  if (/^\/api\/v1\/catalog-images\/[a-f0-9]{64}$/.test(value)) return true
-  try {
-    const url = new URL(value)
-    return url.protocol === 'https:' && !url.username && !url.password
-  } catch { return false }
 }
 
 export async function productFields(body: unknown, isCategory = (name: string) => categories.some(item => item.name === name && item.route !== 'gift-boxes')): Promise<ProductFields | undefined> {

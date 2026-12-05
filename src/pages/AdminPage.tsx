@@ -3,6 +3,9 @@ import { lazy, Suspense, useEffect, useRef, useState, type FormEvent, type React
 import { Link, useLocation } from 'react-router-dom'
 import { ArrowRight, Boxes, ChartNoAxesColumnIncreasing, ClipboardList, History, LayoutDashboard, Mail, Package, Percent, Pencil, Search, X } from 'lucide-react'
 import { categories, formatPrice } from '../data/storefront'
+import { reportFieldError } from '../data/formValidation'
+import StoreLoading from '../components/StoreLoading'
+import { validImageUrl } from '../../shared/catalogImageSource'
 import { catalogProduct, fetchCatalog, notifyCatalogChanged } from '../data/catalogClient'
 import { fetchAdminSpecialOffers, formatOfferPrice, type SpecialOffer } from '../data/specialOfferClient'
 import type { Product as CatalogProduct } from './ModulePages'
@@ -118,17 +121,24 @@ function ProductEditor({ product, names, save, close, remove, csrfToken }: {
   const videoSrc = (bestSeller ? videoPreview.url : undefined) ?? product?.videoUrl
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    const form = new FormData(event.currentTarget)
-    const name = String(form.get('name')).trim()
-    if (!name) return
     if (saving) return
+    const element = event.currentTarget
+    const form = new FormData(element)
+    const name = String(form.get('name') ?? '').trim()
+    const description = String(form.get('description') ?? '').trim()
+    const imageUrl = String(form.get('image') ?? '').trim()
+    const upload = form.get('imageFile')
+    const file = upload instanceof File && upload.size > 0 ? upload : null
+    if (!name) return reportFieldError(element, 'name', 'Enter a product name.')
+    if (!description) return reportFieldError(element, 'description', 'Enter a product description.')
+    if (!file && (!imageUrl || !validImageUrl(imageUrl))) {
+      return reportFieldError(element, 'image', 'Enter a valid HTTPS image URL or product asset path, or upload an image.')
+    }
     const pricePaise = Object.fromEntries(weights.map(weight => [weight, Math.round(Number(form.get(weight)) * 100)]))
     setSaving(true)
     setError('')
 
     try {
-      const upload = form.get('imageFile')
-      const file = upload instanceof File && upload.size > 0 ? upload : null
       const video = form.get('videoFile')
       const videoFile = video instanceof File && video.size > 0 ? video : null
       if (file && (file.size > 2 * 1024 * 1024 || !['image/jpeg', 'image/png', 'image/webp'].includes(file.type))) {
@@ -141,14 +151,14 @@ function ProductEditor({ product, names, save, close, remove, csrfToken }: {
       if (videoFile && form.get('removeVideo') === 'on') throw new Error('Choose a new video or remove the current one, not both.')
       const media = mediaUploadLabel(file, videoFile)
       setUploading(media)
-      const image = file ? { imageData: await imageFileData(file) } : { image: String(form.get('image')).trim() }
+      const image = file ? { imageData: await imageFileData(file) } : { image: imageUrl }
       const videoData = videoFile
         ? { videoData: await offerFileData(videoFile) }
         : form.get('removeVideo') === 'on' ? { videoData: null } : {}
       const response = await fetch(product ? `/api/v1/admin/products/${product.id}` : '/api/v1/admin/products', {
         method: product ? 'PATCH' : 'POST',
         headers: { 'Content-Type': 'application/json', ...adminMutationHeaders(csrfToken) },
-        body: JSON.stringify({ name, category: form.get('category'), description: form.get('description'), pricePaise,
+        body: JSON.stringify({ name, category: form.get('category'), description, pricePaise,
           bestSeller, inStock: form.get('stockStatus') === 'in', ...image, ...videoData }),
       })
       const body = await response.json().catch(() => null)
@@ -168,7 +178,7 @@ function ProductEditor({ product, names, save, close, remove, csrfToken }: {
 
     try {
       const response = await fetch(`/api/v1/admin/products/${product.id}`, { method: 'DELETE', headers: { ...adminMutationHeaders(csrfToken) } })
-      if (!response.ok) throw new Error('Product could not be removed.')
+      if (response.status !== 204) throw new Error('Product could not be removed.')
       remove(product.id)
       notifyCatalogChanged()
     } catch (err) {
@@ -185,7 +195,11 @@ function ProductEditor({ product, names, save, close, remove, csrfToken }: {
       </select></label>
       <label>Image URL or asset path<input name="image" maxLength={1024} defaultValue={product?.image} /></label>
       <label>Upload an image<input name="imageFile" type="file" accept="image/jpeg,image/png,image/webp" disabled={saving}
-        onChange={event => imagePreview.select(event.currentTarget.files?.[0] ?? null)} /></label>
+        onChange={event => {
+          imagePreview.select(event.currentTarget.files?.[0] ?? null)
+          const source = event.currentTarget.form?.elements.namedItem('image')
+          if (source instanceof HTMLInputElement) source.setCustomValidity('')
+        }} /></label>
       {imageSrc && <img className="ks-admin-product-photo" src={imageSrc} alt={imagePreview.url ? 'Selected product image preview' : 'Current product image'} />}
       <fieldset><legend>Price by weight in rupees</legend><div className="ks-admin-prices">{weights.map((w) => <label key={w}>{w}<input name={w} type="number" required min="1" max="999999" step="0.01" defaultValue={product?.prices[w]} /></label>)}</div></fieldset>
       <label className="ks-admin-checkbox"><input name="bestSeller" type="checkbox" checked={bestSeller} onChange={event => {
@@ -227,12 +241,25 @@ function SpecialOfferEditor({ offer, csrfToken, close, save, remove }: {
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (saving) return
+    const element = event.currentTarget
+    const form = new FormData(element)
+    const title = String(form.get('title') ?? '').trim()
+    const description = String(form.get('description') ?? '').trim()
+    const details = String(form.get('details') ?? '').trim()
+    const basePrice = String(form.get('basePrice') ?? '').trim()
+    const discountPercent = Number(form.get('discountPercent'))
+    if (!title) return reportFieldError(element, 'title', 'Enter an offer title.')
+    if (!description) return reportFieldError(element, 'description', 'Enter a short description.')
+    if (!details) return reportFieldError(element, 'details', 'Enter the offer details.')
+    if (!basePrice && discountPercent > 0) {
+      const price = element.elements.namedItem('basePrice')
+      if (price instanceof HTMLInputElement) price.focus()
+      setError('Enter the original price to apply a discount.')
+      return
+    }
     setSaving(true)
     setError('')
     try {
-      const form = new FormData(event.currentTarget)
-      const title = String(form.get('title') ?? '').trim()
-      const basePrice = String(form.get('basePrice') ?? '').trim()
       const image = form.get('imageFile')
       const video = form.get('videoFile')
       const imageFile = image instanceof File && image.size ? image : null
@@ -251,10 +278,10 @@ function SpecialOfferEditor({ offer, csrfToken, close, save, remove }: {
       const payload: Record<string, unknown> = {
         kind: form.get('kind'),
         title,
-        description: String(form.get('description') ?? '').trim(),
-        details: String(form.get('details') ?? '').trim(),
+        description,
+        details,
         basePricePaise: basePrice ? Math.round(Number(basePrice) * 100) : null,
-        discountPercent: Number(form.get('discountPercent')),
+        discountPercent,
         published: form.get('published') === 'on',
       }
       if (imageFile) payload.imageData = await offerFileData(imageFile)
@@ -287,7 +314,7 @@ function SpecialOfferEditor({ offer, csrfToken, close, save, remove }: {
         method: 'DELETE',
         headers: { ...adminMutationHeaders(csrfToken) },
       })
-      if (!response.ok) {
+      if (response.status !== 204) {
         const body = await response.json().catch(() => null)
         throw new Error(body?.error?.message ?? 'Offer could not be removed.')
       }
@@ -372,7 +399,7 @@ function SpecialOffersAdmin({ csrfToken }: { csrfToken: string }) {
       save={(next, media) => {
         setOffers(items => editing ? items.map(item => item.id === next.id ? next : item) : [...items, next])
         setEditing(undefined)
-        setNotice(media ? `${media} uploaded successfully. Offer saved.` : 'Offer saved.')
+        setNotice(media ? media + ' uploaded. Offer saved.' : editing ? 'Offer saved.' : 'Offer created.')
         notifyCatalogChanged()
       }}
       remove={id => {
@@ -418,7 +445,7 @@ const FirebaseAccount = lazy(() => import('./FirebaseAccount'))
 type AdminControls = { signOut: () => void; busy: boolean; csrfToken: string; photoUrl?: string }
 export default function AdminPage() {
   return firebaseSignInEnabled
-    ? <Suspense fallback={<p role="status">Loading administrator sign-in…</p>}>
+    ? <Suspense fallback={<StoreLoading />}>
       <FirebaseAccount admin renderAdmin={controls => <VerifiedWorkspace {...controls} />}
         wrapSignIn={firebaseWorkspaceEnabled ? undefined : panel => <GlassySurface><div className="gd-foundation">{panel}</div></GlassySurface>} />
     </Suspense>
@@ -548,6 +575,8 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent }: Admi
   const [bestsellersOnly, setBestsellersOnly] = useState(false)
   const [productEdit, setProductEdit] = useState<CatalogProduct | null | undefined>()
   const [categoryEdit, setCategoryEdit] = useState('')
+  const [categorySaving, setCategorySaving] = useState(false)
+  const [categorySaveError, setCategorySaveError] = useState('')
   const [notice, setNotice] = useState('')
   const [removing, setRemoving] = useState(false)
   async function removeRecords(kind: 'orders' | 'inquiries', id?: string) {
@@ -581,18 +610,20 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent }: Admi
         setInquiries(items => id ? items.filter(item => item.id !== id) : [])
         setInquiryRefresh(value => value + 1)
       }
-    } catch (error) { console.error(error instanceof Error ? error.message : 'Removal could not be confirmed.') }
+    } catch { console.error('Admin record removal could not be confirmed.') }
     finally { setRemoving(false) }
   }
   async function updateInquiry(id: string, status: string) {
     if (inquiryPending || removing) return
     setInquiryPending(id)
+    setNotice('')
 
     try {
       const response = await fetch('/api/v1/admin/inquiries/' + id, { method: 'PATCH',
         headers: { 'Content-Type': 'application/json', ...adminMutationHeaders(csrfToken) }, body: JSON.stringify({ status }) })
       if (!response.ok) throw new Error('Enquiry status could not be saved.')
       const { data } = await response.json()
+      if (data?.id !== id || data.status !== status) throw new Error('Enquiry update could not be confirmed.')
       setInquiries(items => items.map(item => item.id === id ? data : item))
       setNotice('Enquiry status saved.')
     } catch { console.error('Enquiry status could not be saved. Please try again.') }
@@ -601,6 +632,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent }: Admi
   useEffect(() => {
     setProductEdit(undefined)
     setCategoryEdit('')
+    setCategorySaveError('')
     setNotice('')
 
   }, [section])
@@ -610,7 +642,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent }: Admi
   async function restoreProduct(id: number) {
     try {
       const response = await fetch('/api/v1/admin/products/' + id + '/restore', { method: 'POST', headers: adminMutationHeaders(csrfToken) })
-      if (!response.ok) throw new Error('Product could not be restored.')
+      if (response.status !== 204) throw new Error('Product could not be restored.')
       setCatalog(items => items.filter(item => item.id !== id))
       setNotice('Product restored.')
       notifyCatalogChanged()
@@ -652,27 +684,36 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent }: Admi
   </>
   const saveCategory = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    const input = event.currentTarget.elements.namedItem('name') as HTMLInputElement
+    if (categorySaving) return
+    const form = event.currentTarget
+    const input = form.elements.namedItem('name') as HTMLInputElement
     const name = input.value.trim()
-    if (!name) return
+    if (!name) return reportFieldError(form, 'name', 'Enter a category name.')
     if (Object.entries(categoryNames).some(([id, value]) => id !== categoryEdit && value.toLowerCase() === name.toLowerCase())) {
-      console.error('Choose a different category name.')
-      return
+      return reportFieldError(form, 'name', 'Choose a different category name.')
     }
+    setNotice('')
+    setCategorySaveError('')
     if (persistent) {
       const slug = categoryRows.find(item => item.name === categoryEdit)?.slug
-      if (!slug) return
+      if (!slug) { setCategorySaveError('This category is unavailable.'); return }
+      setCategorySaving(true)
       try {
         const response = await fetch('/api/v1/admin/categories/' + encodeURIComponent(slug), {
           method: 'PATCH', headers: { 'Content-Type': 'application/json', ...adminMutationHeaders(csrfToken) },
           body: JSON.stringify({ name }),
         })
+        if (response.status === 409) return reportFieldError(form, 'name', 'Choose a different category name.')
         if (!response.ok) throw new Error('Category could not be saved.')
+        const { data } = await response.json()
+        if (data?.slug !== slug || data.name !== name) throw new Error('Category update could not be confirmed.')
         setCategoryEdit('')
+        if (category === categoryEdit) setCategory(name)
         setCatalogReload(value => value + 1)
         setNotice('Category saved.')
         notifyCatalogChanged()
-      } catch { setNotice('Category could not be saved.') }
+      } catch { setCategorySaveError('Category could not be saved. Try again.') }
+      finally { setCategorySaving(false) }
       return
     }
     setCategoryNames((old) => ({ ...old, [categoryEdit]: name }))
@@ -753,8 +794,12 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent }: Admi
     }} save={(next, media) => {
       setCatalog(items => productEdit ? items.map(item => item.id === next.id ? next : item) : [...items, next])
       setProductEdit(undefined)
-      setNotice(media ? `${media} uploaded successfully. Product saved.` : 'Product saved.')
+      setNotice(media ? media + ' uploaded. Product saved.' : productEdit ? 'Product saved.' : 'Product added.')
     }} />}
-    {categoryEdit && <EditDialog title="Edit category" close={() => setCategoryEdit('')}><form onSubmit={saveCategory}><label>Category name<input name="name" required maxLength={80} pattern=".*\S.*" defaultValue={categoryNames[categoryEdit]} /></label><button className="ks-admin-primary">{persistent ? 'Save category' : 'Save preview changes'}</button></form></EditDialog>}
+    {categoryEdit && <EditDialog title="Edit category" close={() => { if (!categorySaving) { setCategoryEdit(''); setCategorySaveError('') } }}><form onSubmit={saveCategory}>
+      <label>Category name<input name="name" required maxLength={80} pattern=".*\S.*" defaultValue={categoryNames[categoryEdit]} /></label>
+      {categorySaveError && <p role="alert">{categorySaveError}</p>}
+      <button type="submit" className="ks-admin-primary" disabled={categorySaving}>{categorySaving ? 'Saving…' : persistent ? 'Save category' : 'Save preview changes'}</button>
+    </form></EditDialog>}
   </GlassyDashboard>
 }

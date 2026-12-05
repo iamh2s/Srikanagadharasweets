@@ -9,6 +9,7 @@ export function AdminInventory({ csrfToken }: { csrfToken: string }) {
   const [reload, setReload] = useState(0)
   const [items, setItems] = useState<InventoryItem[] | null>(null)
   const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
   const [pending, setPending] = useState<number | null>(null)
 
   useEffect(() => {
@@ -31,10 +32,14 @@ export function AdminInventory({ csrfToken }: { csrfToken: string }) {
 
   async function save(event: FormEvent<HTMLFormElement>, item: InventoryItem) {
     event.preventDefault()
-    if (pending !== null) return
-    const stock = Number(new FormData(event.currentTarget).get('stock'))
+    if (!date || pending !== null) return
+    const form = event.currentTarget
+    const input = form.elements.namedItem('stock')
+    if (!(input instanceof HTMLInputElement) || !form.reportValidity()) return
+    const stock = input.valueAsNumber
     setPending(item.id)
     setError('')
+    setNotice('')
     try {
       const response = await fetch('/api/v1/admin/inventory/' + item.id, {
         method: 'PUT', headers: { 'Content-Type': 'application/json', 'X-SKS-Auth': '1', 'X-CSRF-Token': csrfToken },
@@ -44,6 +49,9 @@ export function AdminInventory({ csrfToken }: { csrfToken: string }) {
         const body = await response.json().catch(() => null)
         throw new Error(body?.error?.message ?? 'Inventory could not be saved.')
       }
+      const { data } = await response.json()
+      if (data?.stock !== stock) throw new Error('Inventory update could not be confirmed.')
+      setNotice('Stock saved for ' + item.sku + '.')
       setReload(value => value + 1)
     } catch (error) { setError(error instanceof Error ? error.message : 'Inventory could not be saved.') }
     finally { setPending(null) }
@@ -52,7 +60,8 @@ export function AdminInventory({ csrfToken }: { csrfToken: string }) {
   return <section className="ks-admin-panel">
     <div className="ks-admin-panel-title"><h2>Dispatch inventory</h2></div>
     <div className="ks-admin-tools"><label>Dispatch date<input type="date" value={date} disabled={pending !== null}
-      onChange={event => { setCursor(null); setDate(event.target.value) }} /></label></div>
+      onChange={event => { setNotice(''); setCursor(null); setDate(event.target.value) }} /></label></div>
+    <p className="ks-admin-status" role="status">{notice}</p>
     {error && <p role="alert">{error}</p>}
     {date && !items && !error && <p role="status">Loading inventory…</p>}
     {date && items?.length === 0 && <p className="ks-admin-empty">No active variants found.</p>}

@@ -17,6 +17,7 @@ import { AnnouncementBar } from './components/AnnouncementBar'
 import { ContactShortcut } from './components/ContactShortcut'
 import { FeatherCursor } from './components/FeatherCursor'
 import TraditionalLoader from './components/TraditionalLoader'
+import StoreLoading from './components/StoreLoading'
 import { usePageMetadata } from './usePageMetadata'
 
 import {
@@ -489,7 +490,7 @@ function App() {
 
   if (page === 'admin') {
     return (
-      <Suspense fallback={null}>
+      <Suspense fallback={<StoreLoading />}>
         <AdminPage />
       </Suspense>
     )
@@ -555,11 +556,11 @@ function App() {
               }}>Dismiss</button>
             </aside>
           )}
-          <Suspense fallback={<p role="status">Loading page…</p>}>
+          <Suspense fallback={<StoreLoading inline />}>
           <RouteScroll />
           {catalogStatus !== 'ready' && (currentRoute.startsWith('products/') || currentRoute.startsWith('sweets/') ||
             ['shop-all', 'sweets', 'savouries', 'cart', 'checkout', 'account/wishlist'].includes(page)) ? (
-            catalogStatus === 'loading' ? <TraditionalLoader isReady={false} duration={0} /> :
+            catalogStatus === 'loading' ? <StoreLoading inline /> :
               <section className="module-content-wrap">
                 <h1>Catalog unavailable</h1>
                 <p>Current products and prices could not be loaded.</p>

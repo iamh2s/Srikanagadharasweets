@@ -19,7 +19,10 @@ before(async () => {
 after(() => new Promise((resolve) => server.close(resolve)))
 
 test('serves existing categories and stable catalog IDs with canonical SKU prices', async () => {
-  const { data: categories } = await (await fetch(api + '/categories')).json()
+  const categoryResponse = await fetch(api + '/categories')
+  assert.equal(categoryResponse.headers.get('permissions-policy'), 'camera=(), microphone=(), geolocation=(), usb=()')
+  assert.equal(categoryResponse.headers.get('x-content-type-options'), 'nosniff')
+  const { data: categories } = await categoryResponse.json()
   assert.equal(categories.length, 5)
   assert.ok(categories.some(({ slug }) => slug === 'ghee-sweets'))
   const { data, nextCursor } = await (await fetch(api + '/products')).json()

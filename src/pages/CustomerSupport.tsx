@@ -3,7 +3,8 @@ import { Link } from 'react-router-dom'
 import { storeContactEmail, storeEmailLink } from '../data/storeContact'
 import './CustomerSupport.css'
 import { topics, type Topic } from '../../shared/supportTopics'
-import { inquiryInboxEnabled, sendInquiry } from '../data/inquiryClient'
+import { checkEnquiryContact, inquiryInboxEnabled, sendInquiry } from '../data/inquiryClient'
+import { reportFieldError } from '../data/formValidation'
 import { useInquiryCaptcha } from '../components/InquiryCaptcha'
 import { LocationFields, submittedLocation } from '../components/LocationFields'
 
@@ -33,13 +34,18 @@ function EnquiryForm({ topic }: { topic: Topic }) {
     event.preventDefault()
     const form = event.currentTarget
     const values = new FormData(form)
+    const name = String(values.get('name') ?? '').trim()
+    const email = String(values.get('email') ?? '').trim()
+    const details = String(values.get('details') ?? '').trim()
+    if (!details) return reportFieldError(form, 'details', 'Enter the details of your enquiry.')
+    if (inquiryInboxEnabled && !checkEnquiryContact(form, name, email)) return
     const location = submittedLocation(values)
     const phone = String(values.get('phone') ?? '').trim()
     const body = [
       isGift && `Approximate quantity: ${values.get('quantity')}`,
       isGift && values.get('date') && `Preferred date: ${values.get('date')}`,
       values.get('reference') && `Order reference: ${values.get('reference')}`,
-      String(values.get('details') ?? '').trim(),
+      details,
     ].filter(Boolean).join('\r\n')
     if (inquiryInboxEnabled) {
       if (sending || !captcha.ready) return
@@ -47,8 +53,8 @@ function EnquiryForm({ topic }: { topic: Topic }) {
       setCopyStatus('')
       try {
         requestKey.current ??= crypto.randomUUID()
-        const reference = await sendInquiry({ name: String(values.get('name')), email: String(values.get('email')),
-          phone: phone || undefined, subject: topic.title, message: body, location }, requestKey.current, captcha.token)
+        const reference = await sendInquiry({ name, email, phone: phone || undefined,
+          subject: topic.title, message: body, location }, requestKey.current, captcha.token)
         setCopyStatus('Enquiry sent. Reference ' + reference)
         requestKey.current = null
         form.reset()
@@ -70,27 +76,29 @@ function EnquiryForm({ topic }: { topic: Topic }) {
 
   return (
     <div><form className="ks-support-form" onSubmit={openDraft} onChange={() => { setDraft(''); setCopyStatus(''); requestKey.current = null }}>
-      {inquiryInboxEnabled && <div className="ks-support-fields">
-        <label>Your name<input name="name" maxLength={100} autoComplete="name" required /></label>
-        <label>Email address<input name="email" type="email" maxLength={254} autoComplete="email" required /></label>
-      </div>}
-      <label>Mobile number with country code
-        <input name="phone" type="tel" autoComplete="tel" required={inquiryInboxEnabled}
-          pattern="\+[1-9][0-9]{7,14}" maxLength={16} placeholder="+91" />
-      </label>
-      <LocationFields key={locationVersion} className="ks-support-fields" />
-      {isGift ? (
-        <div className="ks-support-fields">
-          <label>Approximate quantity<input name="quantity" type="number" required min="1" step="1" /></label>
-          <label>Preferred date (optional)<input name="date" type="date" /></label>
-        </div>
-      ) : <label>Order reference (optional)<input name="reference" maxLength={80} /></label>}
-      <label>{isGift ? 'Products, pack sizes and delivery requirements' : 'Tell us what happened'}
-        <textarea name="details" rows={4} maxLength={1200} required />
-      </label>
-      <p>{inquiryInboxEnabled ? 'We’ll use your email address to reply.' : storeContactEmail ? 'Review the draft in your email app before sending.' : 'Email enquiries are currently unavailable. Prepare a draft to copy and keep on your device.'}</p>
-      {captcha.widget}
-      <button className="button button-primary" type="submit" disabled={sending || !captcha.ready}>{inquiryInboxEnabled ? (sending ? 'Sending…' : 'Send enquiry') : storeContactEmail ? 'Open email draft' : 'Prepare draft'}</button>
+      <fieldset className="ks-support-submit-fields" disabled={sending}>
+        {inquiryInboxEnabled && <div className="ks-support-fields">
+          <label>Your name<input name="name" maxLength={100} autoComplete="name" required /></label>
+          <label>Email address<input name="email" type="email" maxLength={254} autoComplete="email" required /></label>
+        </div>}
+        <label>Mobile number with country code
+          <input name="phone" type="tel" autoComplete="tel" required={inquiryInboxEnabled}
+            pattern="\+[1-9][0-9]{7,14}" maxLength={16} placeholder="+91" />
+        </label>
+        <LocationFields key={locationVersion} className="ks-support-fields" />
+        {isGift ? (
+          <div className="ks-support-fields">
+            <label>Approximate quantity<input name="quantity" type="number" required min="1" step="1" /></label>
+            <label>Preferred date (optional)<input name="date" type="date" /></label>
+          </div>
+        ) : <label>Order reference (optional)<input name="reference" maxLength={80} /></label>}
+        <label>{isGift ? 'Products, pack sizes and delivery requirements' : 'Tell us what happened'}
+          <textarea name="details" rows={4} maxLength={1200} required />
+        </label>
+        <p>{inquiryInboxEnabled ? 'We’ll use your email address to reply.' : storeContactEmail ? 'Review the draft in your email app before sending.' : 'Email enquiries are currently unavailable. Prepare a draft to copy and keep on your device.'}</p>
+        {captcha.widget}
+        <button className="button button-primary" type="submit" disabled={sending || !captcha.ready}>{inquiryInboxEnabled ? (sending ? 'Sending…' : 'Send enquiry') : storeContactEmail ? 'Open email draft' : 'Prepare draft'}</button>
+      </fieldset>
       {inquiryInboxEnabled && <p role="status">{copyStatus}</p>}
     </form>
     {draft && <section className="ks-support-draft" aria-label="Prepared enquiry">

@@ -80,7 +80,7 @@ function renderPage(template: string, page: Page, origin: string, genericPrivate
     elements.push(`<script type="application/ld+json" id="store-seo-schema">${JSON.stringify(schema).replace(/</g, '\\u003c')}</script>`)
   }
   return template.replace(/<!--seo-head-->[\s\S]*?<!--\/seo-head-->/, () => elements.join('\n'))
-    .replace('<div id="root"></div>', () => `<div id="root">${renderBody(page)}</div>`)
+    .replace('<!--storefront-fallback-->', () => renderBody(page))
 }
 
 export function storefrontSeo(): Plugin {
@@ -102,7 +102,7 @@ export function storefrontSeo(): Plugin {
         const index = bundle['index.html']
         if (index?.type !== 'asset' || typeof index.source !== 'string') throw new Error('Missing built storefront HTML.')
         const template = index.source
-        if (!template.includes('<!--seo-head-->') || !template.includes('<!--/seo-head-->') || !template.includes('<div id="root"></div>')) {
+        if (!template.includes('<!--seo-head-->') || !template.includes('<!--/seo-head-->') || !template.includes('<!--storefront-fallback-->')) {
           throw new Error('Missing storefront SEO template markers.')
         }
         const emit = (fileName: string, source: string) => this.emitFile({ type: 'asset', fileName, source })

@@ -511,6 +511,15 @@
   gap: 0.45rem;
 }
 
+.cs-message .cs-submit-fields {
+  display: grid;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-inline-size: 0;
+  gap: 1rem;
+}
+
 .cs-message form {
   gap: 1rem;
 

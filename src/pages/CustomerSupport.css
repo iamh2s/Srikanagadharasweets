@@ -11,7 +11,8 @@
 .ks-support-nav { display: grid;  border-top: 3px solid #a58247; padding: 22px; }
 .ks-support-nav a { padding: 8px 4px; color: #234a3e; }
 .ks-support-nav a[aria-current] { font-weight: 700; text-decoration: underline; text-underline-offset: 4px; }
-.ks-support-form { display: grid; gap: 16px; }
+.ks-support-form, .ks-support-submit-fields { display: grid; gap: 16px; }
+.ks-support-submit-fields { border: 0; margin: 0; padding: 0; min-inline-size: 0; }
 .ks-support-form label { display: grid; gap: 6px; font-weight: 600; }
 .ks-support-form :is(input, textarea) { width: 100%; min-width: 0; border: 1px solid #84725e; border-radius: 3px; padding: 10px; color: inherit; background: #fffdf8; font: inherit; }
 .ks-support-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }

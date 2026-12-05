@@ -155,10 +155,7 @@ export function createApp(
       res.locals.requestId,
     )
 
-    res.set(
-      'X-Content-Type-Options',
-      'nosniff',
-    )
+    res.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=(), usb=()')
 
     next()
   })

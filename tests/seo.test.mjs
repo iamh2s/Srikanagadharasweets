@@ -54,3 +54,16 @@ test('aliases point to their preferred URL and private pages stay outside the si
   }
   assert.doesNotMatch(await artifact('sitemap.xml'), /\/(?:account|checkout|admin|about|search|cart)(?:\/|<)/)
 })
+
+
+test('built pages keep plain static copy out of the visible startup document', async () => {
+  for (const file of ['index.html', 'shop-all/index.html', 'products/mysore-pak/index.html', 'private.html', '404.html']) {
+    const html = await artifact(file)
+    const body = html.slice(html.indexOf('<body>'))
+    assert.match(body, /id="store-startup" class="tl tl--waiting"/, file)
+    assert.match(body, /<div id="root"><\/div>/, file)
+    assert.match(body, /<noscript>\s*<main><h1>[^<]+<\/h1>[\s\S]*?<\/noscript>/, file)
+    assert.doesNotMatch(body.replace(/<noscript>[\s\S]*?<\/noscript>/g, ''), /<h1>|<main>/, file)
+    assert.match(html, /<noscript>\s*<style>\s*#store-startup\s*\{\s*display:\s*none/, file)
+  }
+})

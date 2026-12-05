@@ -5,6 +5,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#002b1c" />
     <link rel="icon" type="image/webp" href="/brand/sri-kanagadhara-logo.webp" />
+    <link rel="stylesheet" href="/src/components/TraditionalLoader.css" />
+    <noscript>
+      <style>
+        #store-startup { display: none; }
+      </style>
+    </noscript>
     <!--seo-head-->
     <meta
       name="description"
@@ -27,7 +33,14 @@
     />
   </head>
   <body>
+    <div id="store-startup" class="tl tl--waiting">
+      <div class="tl__medallion" role="status" aria-label="Loading Sri Kanagadhara Sweets">
+        <div class="tl__logo"><img src="/brand/sri-kanagadhara-logo.webp" alt="" width="135" height="135" /></div>
+      </div>
+      <a class="tl__retry" href="" hidden>Reload this page</a>
+    </div>
     <div id="root"></div>
+    <noscript><!--storefront-fallback--></noscript>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

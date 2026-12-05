@@ -26,7 +26,8 @@ import {
 } from '../data/storeContact'
 
 import './ContactPage.css'
-import { inquiryInboxEnabled, sendInquiry } from '../data/inquiryClient'
+import { checkEnquiryContact, inquiryInboxEnabled, sendInquiry } from '../data/inquiryClient'
+import { reportFieldError } from '../data/formValidation'
 import { useInquiryCaptcha } from '../components/InquiryCaptcha'
 import { LocationFields, submittedLocation } from '../components/LocationFields'
 
@@ -63,16 +64,8 @@ export function ContactPage() {
     const value = (name: string) =>
       String(fields.get(name) ?? '').trim()
 
-    if (!value('message')) {
-      const message = event.currentTarget.elements.namedItem(
-        'message'
-      ) as HTMLTextAreaElement
-
-      message.setCustomValidity('Please enter your message.')
-      message.reportValidity()
-
-      return
-    }
+    if (!value('message')) return reportFieldError(form, 'message', 'Please enter your message.')
+    if ((inquiryInboxEnabled || storeContactEmail) && !checkEnquiryContact(form, value('name'), value('email'))) return
 
     if (inquiryInboxEnabled) {
       if (sending || !captcha.ready) return
@@ -334,89 +327,86 @@ export function ContactPage() {
               requestKey.current = null
             }}
           >
+            <fieldset className="cs-submit-fields" disabled={sending}>
+              <div className="cs-fields">
 
-            <div className="cs-fields">
+                <label>
+                  Your name
+
+                  <input
+                    name="name"
+                    autoComplete="name"
+                    maxLength={100}
+                    required={inquiryInboxEnabled || Boolean(storeContactEmail)}
+                  />
+                </label>
+
+                <label>
+                  Email address
+
+                  <input
+                    name="email"
+                    type="email"
+                    autoComplete="email"
+                    maxLength={254}
+                    required={inquiryInboxEnabled || Boolean(storeContactEmail)}
+                  />
+                </label>
+
+              </div>
+
+              <label>Mobile number with country code
+                <input name="phone" type="tel" autoComplete="tel" required={inquiryInboxEnabled}
+                  pattern="\+[1-9][0-9]{7,14}" maxLength={16} placeholder="+91" />
+              </label>
+              <LocationFields key={locationVersion} className="cs-fields" />
 
               <label>
-                Your name
+                Enquiry topic
 
-                <input
-                  name="name"
-                  autoComplete="name"
-                  maxLength={100}
-                  required={inquiryInboxEnabled || Boolean(storeContactEmail)}
-                />
+                <select
+                  name="topic"
+                  defaultValue="General enquiry"
+                >
+
+                  {[
+                    'General enquiry',
+                    'Product information',
+                    'Gifting and bulk orders',
+                    'Order support',
+                  ].map(topic => (
+                    <option key={topic}>
+                      {topic}
+                    </option>
+                  ))}
+
+                </select>
+
               </label>
 
               <label>
-                Email address
+                Your message
 
-                <input
-                  name="email"
-                  type="email"
-                  autoComplete="email"
-                  maxLength={254}
-                  required={inquiryInboxEnabled || Boolean(storeContactEmail)}
+                <textarea
+                  name="message"
+                  rows={4}
+                  maxLength={1500}
+                  required
                 />
+
               </label>
 
-            </div>
-
-            <label>Mobile number with country code
-              <input name="phone" type="tel" autoComplete="tel" required={inquiryInboxEnabled}
-                pattern="\+[1-9][0-9]{7,14}" maxLength={16} placeholder="+91" />
-            </label>
-            <LocationFields key={locationVersion} className="cs-fields" />
-
-            <label>
-              Enquiry topic
-
-              <select
-                name="topic"
-                defaultValue="General enquiry"
+              {captcha.widget}
+              <button
+                type="submit"
+                className="cs-primary"
+                disabled={sending || !captcha.ready}
               >
+                {inquiryInboxEnabled ? (sending ? 'Sending…' : 'Send enquiry') : 'Prepare enquiry'}
 
-                {[
-                  'General enquiry',
-                  'Product information',
-                  'Gifting and bulk orders',
-                  'Order support',
-                ].map(topic => (
-                  <option key={topic}>
-                    {topic}
-                  </option>
-                ))}
-
-              </select>
-
-            </label>
-
-            <label>
-              Your message
-
-              <textarea
-                name="message"
-                rows={4}
-                maxLength={1500}
-                required
-                onInput={e =>
-                  e.currentTarget.setCustomValidity('')
-                }
-              />
-
-            </label>
-
-            {captcha.widget}
-            <button
-              type="submit"
-              className="cs-primary"
-              disabled={sending || !captcha.ready}
-            >
-              {inquiryInboxEnabled ? (sending ? 'Sending…' : 'Send enquiry') : 'Prepare enquiry'}
-
-              <ArrowRight size={16} />
-            </button>
-
+                <ArrowRight size={16} />
+              </button>
+            </fieldset>
           </form>
 
           <p
