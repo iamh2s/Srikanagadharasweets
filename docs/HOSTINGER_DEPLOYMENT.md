@@ -1,36 +1,80 @@
-# Hostinger deployment runbook
+# Hostinger deployment kit and runbook
 
-**Status:** Draft for owner review. Nothing in this runbook has been executed. Merges, deployments, purchases, account sign-ups and DNS changes need the owner's explicit approval.
-**Author:** DevOps agent, 2026-12-05. Written on `codex/hostinger-deploy` from `main` @ `83815b9`. At the last fetch `origin/main` was one commit ahead (`c1d33d0`).
-**Scope:** Move Sri Kanagadhara Sweets from Vercel (storefront) and Render (API and PostgreSQL) to Hostinger Cloud Startup. The same steps are the template for later shops.
+**Status:** Draft for owner review. Nothing here has been run against Hostinger, Cloudflare or any other provider. Merges, deployments, purchases, account sign-ups and DNS changes need the owner's explicit approval.
+**Author:** DevOps agent, 2026-12-05, on `codex/hostinger-deploy` from `main` @ `83815b9`. The kit's test results are in §0, §6 and §9.
+**Scope:** Move Sri Kanagadhara Sweets from Vercel (storefront) and Render (API and PostgreSQL) to Hostinger Cloud Startup. Every later shop on `shakshagroupllp.in` uses the same kit.
 
-Throughout, `<shop>` is `srikanagadharasweets` and `<host>` is `srikanagadharasweets.shakshagroupllp.in`.
+## 0. The kit
+
+Everything is parameterized per shop. No file in the kit holds a real secret.
+
+| Parameter | Example | Meaning |
+|---|---|---|
+| `<shop>` | `srikanagadharasweets` | The shop's subdomain label. It also names the shop's operations folder. |
+| `<host>` | `srikanagadharasweets.shakshagroupllp.in` | Public hostname |
+| `<staging-host>` | `srikanagadharasweets-staging.shakshagroupllp.in` | Staging hostname, one level deep (§7.3) |
+| `<user>` | `u123456789` | The hPanel SSH user |
+| `<ops>` | `/home/<user>/ops/<shop>` | The shop's operations folder, outside every web root (§4) |
+
+| File in `scripts/hostinger/` | Purpose | Tested |
+|---|---|---|
+| [`env.template`](../scripts/hostinger/env.template) | hPanel environment variables: names and example placeholders | Compared with `server/config/environment.ts` and `.env.example` |
+| [`storefront.mjs`](../scripts/hostinger/storefront.mjs) | Reference Express code for the routing, headers and caching in §6 (blocker B3). Backend ports it into `server/`. | `check-site.sh` passes against it locally. Its CSP is byte-identical to `vercel.json`. |
+| [`check-site.sh`](../scripts/hostinger/check-site.sh) | Acceptance checks for one shop: routing, headers, caching, files that must never be served, API smoke checks and the origin lock | Locally, and read-only against the live Vercel site (§6) |
+| [`backup-db.sh`](../scripts/hostinger/backup-db.sh) and [`backup.env.template`](../scripts/hostinger/backup.env.template) | Daily dump → gzip → gpg to the owner's public key → a bucket or directory off Hostinger | `restore-test.sh`. The `s3://` upload is proven on staging (§9.1). |
+| [`restore-db.sh`](../scripts/hostinger/restore-db.sh) | Decrypt a backup and load it into a new database. It refuses to overwrite one. | `restore-test.sh` |
+| [`restore-test.sh`](../scripts/hostinger/restore-test.sh) | Backup and restore end to end on fictional data, in a throwaway MariaDB container | 10 of 10 checks pass on `mariadb:10.11` |
+
+The scripts are bash; run them as `bash <script>`. `check-site.sh`, `restore-db.sh` and `restore-test.sh` run on the operator machine (Linux, macOS, or Git Bash on Windows). `backup-db.sh` runs on Hostinger from cron.
+
+**Order of work for one shop:**
+1. Owner security checklist (§12).
+2. Hostinger website (§4) and its environment variables (§5).
+3. Cloudflare (§7).
+4. Backups and cron (§8, §9).
+5. Monitors (§11).
+6. Go-live (§13.1).
+
+The first shop also needs the §3 blockers closed and the move in §13.2.
 
 ## 1. Decisions this runbook follows
 
 | ID | Decision | By |
 |---|---|---|
-| H1 | Hostinger Cloud Startup. Managed Node.js web apps are deployed from GitHub through hPanel. There is no Docker and no always-on worker, and each request is limited to 120 s. | Owner, 2026-12-05 |
-| H2 | Database: Hostinger MySQL. Hostinger's support pages say Web and Cloud plans run MariaDB. Confirm the version with `SELECT VERSION();` in phpMyAdmin. | Owner |
-| H3 | Redis: Upstash pay-as-you-go with a spending cap, nearest region, one database per shop. | Owner |
+| H1 | Hostinger Cloud Startup. Managed Node.js web apps deploy from GitHub through hPanel. No Docker and no always-on worker, and each request is limited to 120 s. | Owner |
+| H2 | Hostinger MySQL. Hostinger's support pages say Web and Cloud plans run MariaDB. Confirm with `SELECT VERSION();`. | Owner |
+| H3 | Upstash Redis on pay-as-you-go with a budget cap, in the nearest region. One database and one token per shop. | Owner |
 | H4 | Cloudflare free plan in front. One domain, `shakshagroupllp.in`, with one first-level subdomain per shop. | Owner |
 | D3 | The payment reconciler and notification jobs run as 1-minute cron jobs only. | Master (delegated) |
 | D4 | The storefront and the API share one origin per shop. No CORS. | Master (delegated) |
-| D5 | `TRUSTED_PROXY_IPS` lists only the Hostinger hop. When the per-shop origin-lock header verifies, the server takes the client IP from `CF-Connecting-IP`. A request without the header gets 403, except signature-verified webhooks. | Master (delegated) |
+| D5 (revised) | `TRUSTED_PROXY_IPS` lists only the Hostinger proxy hop, never Cloudflare ranges. The server takes the client IP from `CF-Connecting-IP` only when the origin-lock header verifies. A request without the header gets 403, except signature-verified webhooks and the liveness path. This replaces the earlier Cloudflare-CIDR variant. | Master (delegated) |
+| OL | Origin lock. Each shop gets one `ORIGIN_LOCK_SECRET`, random and long, held only in hPanel and in that shop's Cloudflare Transform Rule. Production startup fails without it. The only exempt liveness path is the existing `GET /health/live`, which returns a fixed `{"status":"ok"}`. Rotation has no overlap period. | Master (delegated) |
 
-## 2. Blockers before any production cutover
+## 2. Owner decisions still open
+
+| # | Decision | What the kit assumes until then |
+|---|---|---|
+| O1 | Backup bucket provider: Cloudflare R2 or Backblaze B2. The owner creates the account. | Any S3-compatible bucket (`DEST=s3://…`) |
+| O2 | Uptime and alert provider. The owner creates the account. | Any provider with 5-minute HTTP and keyword checks, heartbeat monitors and certificate-expiry alerts |
+| O3 | One Hostinger account for all shops, or several (§12.2) | Separate accounts for any shop with live payments or a different legal owner |
+| O4 | Origin-lock rules past 10 hosts. Cloudflare Free allows 10 active Transform Rules, and each shop host and each staging host needs its own rule. | Past 10 hosts, use one zone-wide rule and one secret for every shop on the account (DK-5, §7.4). They already share an OS user (§12.2). Or upgrade the zone to Pro. |
+| O5 | One Firebase project for all shops, or one per shop (M-H2) | No change until decided |
+| O6 | Payments go live (gate 4C) | Off, with the Razorpay variables unset |
+| O7 | How writes are frozen at cutover | The maintenance page |
+
+## 3. Blockers before any production cutover
 
 | # | Blocker | Owner | Done when |
 |---|---|---|---|
-| B1 | Hostinger written confirmation of two things: Node.js **24.2 or newer** for web apps and cron, and **1-minute Node.js cron** on Cloud Startup. The docs list Node 18, 20, 22 and 24 and the `* * * * *` schedule. They don't state the 24.x minor version, or that 1-minute cron works for Node.js jobs. | Owner | The written answer is on file and the §3 step 4 check prints `true`. |
-| B2 | **PostgreSQL → MariaDB port.** Five parts of the stack only run on PostgreSQL: the Prisma schema (`provider = "postgresql"`, `@db.Uuid`, `@db.Timestamptz`), the env check (`DATABASE_URL` must be `postgres://`), the driver (`@prisma/adapter-pg`, `pg`), raw SQL in 8 files under `server/infrastructure/` and `server/reconcileCatalog.ts` (`::uuid` and `::date` casts, `ON CONFLICT`, `RETURNING`, `FOR UPDATE SKIP LOCKED`), and the PostgreSQL migration history. The port needs a MariaDB baseline migration, CI on MariaDB, and a timed rehearsal of the data copy from Render PostgreSQL. | Database + Backend | All suites pass on the Hostinger MariaDB version and the data copy has been rehearsed. |
-| B3 | **Express serves the storefront** with the routes and headers in §5. Today `server/app.ts` serves only the API, and the helmet defaults differ from `vercel.json`. | Backend with Frontend. Coordinate the routing change with QA. | The §5 checks pass on staging. |
-| B4 | **D5 client-IP handling.** Behind Cloudflare and the Hostinger proxy, Node may see only the proxy hop, or a socket with no address. Then every customer shares one API rate-limit bucket and one sign-in bucket (`'unknown'`). | Backend + Security | On staging, two clients on different networks get separate rate-limit keys. |
-| B5 | **Run-once payment reconciler.** `server/reconcilePayments.ts` loops forever with a 60 s sleep. Cron starting it every minute would pile up about 30 copies before Hostinger kills each one at 30 minutes. It also refuses to start unless `PAYMENT_TEST_DATA=1`, which only loopback development allows. Production payments therefore stay behind owner gate 4C. | Backend. Payments need owner approval. | One run of the script does one pass and exits. |
+| B1 | Hostinger's written answers to §16 questions 1, 2, 6, 7 and 8: Node 24.2 or newer, 1-minute CLI cron, the proxy hop and header forwarding, OS isolation between sites, and the web-root layout. | Owner | The answers are on file, and the §4 pre-flight prints the expected values. |
+| B2 | **PostgreSQL → MariaDB port.** Five parts of the stack only run on PostgreSQL. They are the Prisma schema (`provider = "postgresql"`, `@db.Uuid`, `@db.Timestamptz`) and the env check (`DATABASE_URL` must be `postgres://`). They are also the driver (`@prisma/adapter-pg`, `pg`) and the raw SQL in 8 files under `server/infrastructure/` and `server/reconcileCatalog.ts` (`::uuid` and `::date` casts, `ON CONFLICT`, `RETURNING`, `FOR UPDATE SKIP LOCKED`). The last is the PostgreSQL migration history. The port needs a MariaDB baseline migration, the owner protections from H-4, CI on MariaDB and a timed rehearsal of the data copy from Render PostgreSQL. | Database + Backend | Every suite passes on Hostinger's MariaDB version, and the data copy has been rehearsed. |
+| B3 | **Express serves the storefront** (D4). The reference implementation is `scripts/hostinger/storefront.mjs` (§6). Backend ports it into `server/` and wires it into `server/app.ts`, and coordinates the routing change with QA. | Backend with Frontend | `bash scripts/hostinger/check-site.sh https://<staging-host>` passes. |
+| B4 | **Origin lock and client IP** (OL, D5, H-1, H-2). Production refuses to start without `ORIGIN_LOCK_SECRET`. The `X-SKS-Origin-Lock` header is compared in constant time. Only `GET /health/live` and the signature-verified Razorpay webhook `POST /api/v1/webhooks/razorpay` are exempt; that is the path the code mounts, not `/api/v1/payments/webhooks/razorpay`. The client IP comes from `CF-Connecting-IP` only after the header verifies, and the header is never logged. Startup logs `origin_lock enabled`. | Backend + Security | `DIRECT_ORIGIN=… ORIGIN_ADDR=… check-site.sh https://<staging-host>` passes (§7.4), the startup log shows `origin_lock enabled`, and two clients on different networks get separate rate-limit keys. |
+| B5 | **Run-once payment reconciler.** `server/reconcilePayments.ts` loops forever with a 60 s sleep. Cron starting it every minute would pile up about 30 copies before Hostinger kills each one at 30 minutes. It also refuses to start unless `PAYMENT_TEST_DATA=1`, which only loopback development allows. Production payments therefore stay behind owner gate 4C. | Backend. Payments need owner approval. | One run does one pass, holds a lease and exits in under 50 s (M-H4). |
 | B6 | **Silent no-op scripts.** On a Node version without `import.meta.main`, scripts guarded by `if (import.meta.main)` exit 0 and do nothing. That affects `server/reconcileCatalog.ts` on `main`, and `server/provisionAdmin.ts` in an uncommitted edit on `codex/multiple-super-admins`. | Backend | Node 24.2 or newer is confirmed (B1), or the scripts fail loudly. |
-| B7 | **The build needs devDependencies.** `npm run build` uses `typescript`, `vite` and `prisma`, which are devDependencies. Hostinger injects env vars at build time as well, so `NODE_ENV=production` may make the install skip them. The docs don't say which install command runs. | DevOps | The first staging build log shows `tsc`, `vite build` and `prisma generate` succeeding. Fallback to test: set `NPM_CONFIG_INCLUDE=dev`. |
+| B7 | **The build needs devDependencies.** `tsc` and `vite` are devDependencies, and with `NODE_ENV=production` in the build environment npm skips them. The fix is the §4 build command, `npm ci --include=dev && npm run build`, with `NPM_CONFIG_IGNORE_SCRIPTS=true` (DK-2). DevOps ran exactly that on a clean copy of `main` (83815b9) with `NODE_ENV=production`, on Windows with Node 26: install 203 s, build 78 s, both well inside the 15-minute limits. Skipping install scripts left the build and its outputs intact. `package.json` has no pre- or post-scripts for `ignore-scripts` to skip. | DevOps | The first staging build log shows `tsc`, `vite build` and `prisma generate` succeeding on Hostinger's Linux and Node 24. |
 
-## 3. Hostinger site setup (one website per shop)
+## 4. Hostinger setup (one website per shop)
 
 1. In hPanel, go to **Websites → Add Website → Node.js web app** and connect the GitHub repository. Give the Hostinger GitHub app access to this repository only.
 2. Use these settings:
@@ -38,265 +82,634 @@ Throughout, `<shop>` is `srikanagadharasweets` and `<host>` is `srikanagadharasw
    | Setting | Value |
    |---|---|
    | Framework preset | Express, or Other if Express isn't offered |
-   | Branch | `production`, not `main`. Hostinger redeploys on every push to the connected branch (§9). |
+   | Branch | `production`, not `main`. Hostinger redeploys on every push to the connected branch (§10). |
    | Node version | 24, after B1 |
    | Package manager | npm (detected from `package-lock.json`) |
-   | Build command | `npm run build`. This runs `tsc -b`, `vite build`, `prisma generate` and the API compile. |
-   | Output directory | Keep the preset default. After the first deploy, confirm the release folder contains both `dist/` and `server/dist/`. |
-   | Entry file | `server/dist/server/index.js`. For Express and Other it is relative to the repository root. |
-   | HOST, PORT | Leave unset. Hostinger routes requests to the Node process. If `/health/live` fails on staging, check the runtime logs for a port binding error. |
+   | Build command | `npm ci --include=dev && npm run build` (B7). This installs exactly the lockfile with devDependencies, then runs `tsc -b`, `vite build`, `prisma generate` and the API compile. If the field refuses `&&`, set `npm run build` and add `NPM_CONFIG_INCLUDE=dev` to the variables. |
+   | Output directory | Keep the preset default. After the first deploy, confirm the release folder holds both `dist/` and `server/dist/`. |
+   | Entry file / start command | `scripts/hostinger/start.mjs`, relative to the repository root. Where hPanel asks for a start command: `node scripts/hostinger/start.mjs`. On every start and restart it checks for Node 24.2 or newer, `NODE_ENV=production`, no `RENDER` variable and every required variable. It logs `preflight_ok` or `preflight_failed` with names only, then starts `server/dist/server/index.js`. |
+   | Build variables | `NPM_CONFIG_IGNORE_SCRIPTS=true` (DK-2) and `VITE_SITE_URL=https://<host>`. Since 976b98b, every production build stops unless `VITE_SITE_URL` is the shop's own `https://` origin; it fails closed. |
+   | `HOST`, `PORT` | Leave unset (§16 question 6). If `/health/live` fails on staging, look for a port-binding error in the runtime logs. |
 
-3. **Pull request previews.** Hostinger builds a temporary preview subdomain for each pull request. Turn previews off for production sites unless Hostinger confirms that previews don't receive the site's environment variables. Otherwise a preview runs unreviewed code with the production database and keys.
-4. **Node check.** Run this over SSH, or as a one-off cron job:
+3. **Environment variables:** follow §5. Hostinger adds every key in `.env.example` with an empty value. Delete the empty `HOST`, `PORT` and `FOUNDATION_PG_PASSWORD`. An empty `HOST` or `PORT` fails the startup check.
+4. **Pull request previews:** turn them off. A preview builds unreviewed code, and it may receive the site's production variables (§16 question 5).
+5. **Temporary hostname** (H-2): disable it, or redirect it to `<host>`, if hPanel allows either. Otherwise the origin lock answers 403 there; prove it with `DIRECT_ORIGIN` (§7.4). Never add it to Firebase authorized domains (L-H2).
+6. **Pre-flight over SSH.** Keep the output with the shop's setup notes:
    ```sh
    echo 'console.log(process.version, import.meta.main)' > ~/node-check.mjs
-   /opt/alt/alt-nodejs24/root/bin/node ~/node-check.mjs   # expect v24.x (24.2 or newer) and true
+   /opt/alt/alt-nodejs24/root/bin/node ~/node-check.mjs   # v24.x (24.2 or newer) and true
+   mariadb-dump --version || mysqldump --version
+   gpg --version | head -1
+   curl --version | head -1                                 # 7.75 or newer for the bucket upload (§9.1)
+   ls -la ~/domains/<host>/public_html                      # Hostinger's routing file only, nothing from the repository
+   ls -d ~/domains/<host>/hbuilds/current/nodejs ~/domains/<host>/hbuilds/config/.env
+   readlink -f ~/domains/<host>/hbuilds/current/nodejs      # SH-1: note whether the path has a folder starting with a dot
    ```
-   Then add `"engines": { "node": ">=24.2 <25" }` to `package.json`. The coordinating thread assigns that edit, because `package.json` is a shared manifest. CI already uses Node `24.22.1`.
-5. **Platform limits to design around:**
+   SH-1: storefront static serving passed its retest with a dot folder in the release path (5a72596, record c281bb0). Still write the `readlink` result into the setup notes.
+   Then add `"engines": { "node": ">=24.2 <25" }` to `package.json`. `package.json` is a shared manifest, so the coordinating thread assigns that edit. CI already uses Node `24.22.1`.
+7. **Operations folder** (H-3 layout), once per shop:
+   ```sh
+   mkdir -p ~/ops/<shop>/tmp && chmod 700 ~/ops/<shop>
+   ln -sfn /home/<user>/domains/<host>/hbuilds/current/nodejs ~/ops/<shop>/app
+   ln -sfn /home/<user>/domains/<host>/hbuilds/config/.env ~/ops/<shop>/app.env
+   ls ~/ops/<shop>/app/scripts/hostinger/backup-db.sh ~/ops/<shop>/app/server/dist/server/index.js
+   ```
+   ```
+   /home/<user>/
+   ├── domains/<host>/public_html/              web root: Hostinger's routing file only
+   ├── domains/<host>/hbuilds/current/nodejs/   the live release, replaced on every deploy
+   ├── domains/<host>/hbuilds/config/.env       the hPanel variables, written by Hostinger
+   └── ops/<shop>/                              mode 700, outside every web root
+       ├── app -> …/hbuilds/current/nodejs      short paths for cron (§8)
+       ├── app.env -> …/hbuilds/config/.env
+       ├── firebase-admin.json  db.cnf  backup.env   mode 600
+       └── tmp/  backup.log  cron.log
+   ```
+   Upload `firebase-admin.json`, `db.cnf` and `backup.env` into `~/ops/<shop>` and run `chmod 600` on each. Nothing secret goes under `public_html` or `hbuilds`: LiteSpeed serves the first, and deploys replace the second. These paths come from Hostinger's documentation, so confirm them in the pre-flight.
+8. **Platform limits to design around:**
    - Each request is limited to 120 s.
-   - Dependency install and the build each have 15 minutes, and Hostinger keeps the last 10 build logs.
+   - Dependency install and the build each have 15 minutes. Hostinger keeps the last 10 build logs.
    - Each website runs one Node process. It stops when idle and starts again on the next request.
-   - The plan-wide NPROC limit counts every process and thread across all websites and cron jobs. Hitting it returns 503. Check usage per shop over SSH with `ps -eLf | grep -c '[n]ode'`.
+   - The plan-wide NPROC limit counts every process and thread across all websites and cron jobs. Hitting it returns 503. Check a shop's usage with `ps -eLf | grep -c '[n]ode'`.
 
-## 4. Environment variables (names only)
+## 5. Environment variables
 
-Set these in hPanel under **Environment variables**. Saving them redeploys the site. Hostinger injects them at **build time and at runtime**. Keep every value in the owner's password manager too, not only on Hostinger. See also [ENVIRONMENT_VARIABLES.md](ENVIRONMENT_VARIABLES.md).
+Use the template [`scripts/hostinger/env.template`](../scripts/hostinger/env.template). It has names and example placeholders only. [ENVIRONMENT_VARIABLES.md](ENVIRONMENT_VARIABLES.md) describes each variable.
 
-| Group | Names | Notes |
+- Real values live in hPanel and in the owner's password manager, nowhere else. Never commit them, and never put them in a file under a web root (H-3).
+- Saving in hPanel redeploys the site. Hostinger injects the values at build time and at runtime. `NPM_CONFIG_IGNORE_SCRIPTS=true` stops dependency install scripts from running and reading them (DK-2). The other guards are the committed lockfile, the CI `npm audit` gate and review of lockfile changes.
+- Every `VITE_*` value is bundled into public JavaScript, so it must never be a secret.
+
+**Values that differ per shop** (Frontend D):
+
+| Value | Rule |
+|---|---|
+| `VITE_SITE_URL` and `AUTH_ORIGIN` | Both exactly `https://<host>`. Canonical URLs, the sitemap and the sign-in origin come from them. |
+| Turnstile | One widget per shop, with hostname `<host>`. The staging widget has `<staging-host>`. |
+| Firebase authorized domains | Exactly `<host>`, plus `<staging-host>` where staging signs in. Never the apex domain and never Hostinger temporary hostnames (L-H2). |
+| `TRUSTED_PROXY_IPS` | The Hostinger proxy hop IPs from §16 question 6, comma-separated. Never Cloudflare ranges (D5). |
+| `ORIGIN_LOCK_SECRET` | Generate with `openssl rand -hex 32`. Unique per shop, and also entered in that shop's Cloudflare rule (§7.4). |
+| `STOREFRONT_DIST` | `dist`, the Vite output that Express serves (B3). |
+
+**Separate credentials per shop** (H-3), so one leak can be revoked on its own:
+- The database and its user. Where hPanel allows it, use a runtime user limited to SELECT, INSERT, UPDATE and DELETE, plus a separate migration user. Keep remote MySQL access off (M-H3).
+- The Upstash database and token.
+- The Turnstile widget and the Firebase service account.
+- The Cloudinary API key.
+- The Razorpay keys and webhook secret (L-H1).
+- The WhatsApp token for one business account (WABA) (H-6).
+- The origin-lock secret.
+
+**Operator shell only:** `DIRECT_URL` and `CATALOG_RECONCILE_DATABASE_URL`. Use them in an SSH session or in a cron env file, never on the website. The template ends with the variables that must never be set in production.
+
+## 6. Routing, headers and caching (B3, Frontend A–E)
+
+**Node serves the storefront files**, not LiteSpeed, for three reasons:
+- The security headers then live in one place. If LiteSpeed served the files, they would need a second copy in `.htaccess`, which would drift.
+- The routing order below is code with a test.
+- `public_html` holds nothing from the repository (H-3).
+
+The cost is that Node serves the hashed assets. Cloudflare caches those for a year, so few of those requests reach the origin.
+
+**A. Routing order.** There is no blanket SPA fallback. Express handles requests in this order, after the API:
+1. `/api/*` and `/health/*` go to the API. An unknown `/api/*` gets the API's JSON 404.
+2. A file in `dist/` gets that file.
+3. A pre-rendered folder gets its `index.html` with 200 and **no trailing-slash redirect**. For example, `/shop-all` returns `shop-all/index.html`.
+4. The private routes return `private.html` with 200:
+   - `adminofkanagadhara` and everything below it
+   - `account`, with `orders`, `orders/<id>`, `addresses` and `wishlist`
+   - `cart`, `checkout`, `payment/status`, `order-status`, `track-order` and `orders/<id>/confirmation`
+   - `search`, `maintenance` and `500`
+   - `products/<slug>` and `sweets/<category>[/<slug>]`
+5. `/festival/<name>` returns `festival-preorders/index.html`.
+6. Anything else returns `404.html` with status 404.
+
+**B. Headers on every response.** The values are the same as today's `vercel.json`. `CONTENT_SECURITY_POLICY` in `storefront.mjs` becomes the single source.
+
+| Header | Value |
+|---|---|
+| `Content-Security-Policy` | The `vercel.json` policy, verbatim (Turnstile, Firebase, Google, GTM, Razorpay) |
+| `Cross-Origin-Opener-Policy` | `same-origin-allow-popups`, for Firebase popup sign-in |
+| `X-Frame-Options` | `DENY` |
+| `Referrer-Policy` | `strict-origin-when-cross-origin` |
+| `X-Content-Type-Options` | `nosniff` (helmet) |
+| `Permissions-Policy` | `camera=(), microphone=(), geolocation=(), usb=()` (already set in `server/app.ts`) |
+| `Strict-Transport-Security` | Helmet's default, in production only |
+| `X-Robots-Tag` | `noindex, follow` when the query has `q`, `sort` or `wishlist` |
+| `Cross-Origin-Resource-Policy` | `cross-origin` on storefront files, as Vercel served them. API responses keep helmet's `same-origin`. |
+
+**C. Caching.**
+
+| Path | `Cache-Control` from Node | Cloudflare |
 |---|---|---|
-| Runtime core | `NODE_ENV=production`, `APP_MODE=foundation`, `DATABASE_URL`, `REDIS_URL`, `CATALOG_SOURCE`, `POSTGRES_ADMIN_ENABLED` | `REDIS_URL` uses `rediss://` (Upstash TLS). After B2, `DATABASE_URL` points at Hostinger MariaDB, and the two `POSTGRES`-named settings may be renamed. |
-| Identity | `FIREBASE_PROJECT_ID`, `SUPER_ADMIN_UID`, `AUTH_ORIGIN=https://<host>`, `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY`, `GOOGLE_APPLICATION_CREDENTIALS` | `GOOGLE_APPLICATION_CREDENTIALS` is the absolute path to the Firebase service-account JSON file. Upload that file outside `public_html` and outside the `hbuilds` release folders, because deploys replace them. Set it to `chmod 600`. Use one service account per shop and environment. |
-| Media | `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` | |
-| Proxy (D5) | `TRUSTED_PROXY_IPS`, plus the origin-lock secret whose name Backend sets in B4 | |
-| Payments (after gate 4C) | `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET` | Leave unset until payments are approved. |
-| Storefront build (public) | `VITE_SITE_URL=https://<host>`, `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_APP_ID`, `VITE_FIREBASE_MESSAGING_SENDER_ID`, `VITE_FIREBASE_STORAGE_BUCKET`, `VITE_FIREBASE_MEASUREMENT_ID`, `VITE_FIREBASE_ANALYTICS`, `VITE_CATALOG_API_ENABLED`, `VITE_INQUIRY_INBOX`, `VITE_POSTGRES_CHECKOUT`, `VITE_MEDIA_ORIGIN`, `VITE_STORE_CONTACT_EMAIL` | These are bundled into public JavaScript, so never give a secret a `VITE_` name. Copy the values from the Vercel project. `VITE_SITE_URL` sets the canonical URLs; without it they fall back to `srikanagadharasweets.vercel.app`. |
-| Operator shell only | `DIRECT_URL`, `CATALOG_RECONCILE_DATABASE_URL` | Set these in an SSH session or a cron `--env-file`, not on the website. |
-| Never in production | `LOCAL_FIREBASE_ADMIN`, `ORDER_TEST_DATA`, `PAYMENT_TEST_DATA`, `COMMERCE_TEST_DATA`, `FIREBASE_AUTH_EMULATOR_HOST`, `REFERENCE_NOTIFICATIONS`, `CATALOG_DB_PATH`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `VITE_LOCAL_FIREBASE_ADMIN`, `FOUNDATION_PG_PASSWORD` | Preview, local or test settings only. |
+| `/assets/*` (content-hashed names) | `public, max-age=31536000, immutable` | Cached, by default |
+| HTML, `sitemap.xml`, `robots.txt`, other `dist/` files | `no-cache` | HTML isn't cached by default |
+| `/api/*` and `/health/*` | `no-store` | Bypassed by rule (§7.2) |
+| `/adminofkanagadhara*` | `no-cache` (the HTML shell) | Bypassed by rule (§7.2) |
 
-Security notes:
-- Secrets are present while dependencies install, so any dependency install script can read them. The guards are the committed lockfile, the CI `npm audit` gate and review of lockfile changes.
-- Hostinger may give one database user full privileges on its database. If hPanel can't create a second, DML-only user, the API runs with schema-change rights. In that case the owner records it as an accepted risk.
+**D.** The per-shop values are in §5.
 
-## 5. One origin for the storefront and the API (D4, B3)
+**E. Ignore Vercel-only settings.** These have no effect on Hostinger, so don't copy them:
+- The `vercel.json` routes, including the `/api` proxy to Render.
+- `VERCEL_*` variables.
+- Vercel project settings.
 
-Express handles everything, in this order. The rules mirror today's `vercel.json`:
+`scripts/release-production.mjs` and `scripts/inspect-vercel-stage.mjs` retire (§15).
 
-1. `/api/*` and `/health/*` go to the API, unchanged.
-2. A request that matches a file in `dist/` gets that file. Hashed `/assets/*` files get `Cache-Control: public, max-age=31536000, immutable`. HTML gets `Cache-Control: no-cache`.
-3. Pre-rendered folders serve their `index.html` **without a trailing-slash redirect**. For example, `/about` returns `dist/about/index.html` with 200. Note that `express.static` redirects to `/about/` by default.
-4. The private SPA routes return `dist/private.html` with 200: `adminofkanagadhara` and below, `account` (`orders`, `orders/<id>`, `addresses`, `wishlist`), `cart`, `checkout`, `payment/status`, `order-status`, `track-order`, `orders/<id>/confirmation`, `search`, `maintenance`, `500`, `products/<slug>` and `sweets/<category>[/<slug>]`.
-5. `/festival/<name>` returns `dist/festival-preorders/index.html`.
-6. Anything else returns `dist/404.html` with status 404.
-
-**Headers.** Move the policy from `vercel.json` into server code, so it has one source and is tested. Helmet's defaults differ from today's live headers in four places, so set these explicitly:
-
-| Header | Value | Helmet default it replaces |
-|---|---|---|
-| `Content-Security-Policy` | Copy each directive from `vercel.json`, including Turnstile, Firebase, Google, GTM and Razorpay. | `script-src 'self'`, which breaks sign-in and checkout |
-| `Cross-Origin-Opener-Policy` | `same-origin-allow-popups` | `same-origin`, which breaks Firebase popup sign-in |
-| `X-Frame-Options` | `DENY` | `SAMEORIGIN` |
-| `Referrer-Policy` | `strict-origin-when-cross-origin` | `no-referrer` |
-| `X-Robots-Tag` | `noindex, follow` when the query has `q`, `sort` or `wishlist` | none |
-
-`Permissions-Policy` is already set in `server/app.ts`. HSTS is already on in production.
-
-**Cloudflare settings for the zone:**
-- Turn off Rocket Loader. It injects scripts that the CSP blocks.
-- Add a Cache Rule that bypasses the cache for `/api/*` and `/health/*`.
-
-**Acceptance checks on staging:**
-```sh
-curl -sI https://<staging-host>/ | grep -iE 'content-security-policy|cross-origin-opener|x-frame|referrer-policy|strict-transport'
-curl -s -o /dev/null -w '%{http_code}\n' https://<staging-host>/about          # 200, no redirect
-curl -s -o /dev/null -w '%{http_code}\n' https://<staging-host>/no-such-page   # 404
-curl -sI 'https://<staging-host>/?q=ladoo' | grep -i x-robots-tag              # noindex, follow
+**Wiring for Backend (B3).** Port `storefront.mjs` to `server/` as TypeScript, then:
+```ts
+app.use(helmet(helmetOptions))          // replaces today's helmet({ strictTransportSecurity: … })
+app.use(contentSecurityPolicy)
+// … API and /health routes, unchanged …
+app.use(storefront(path.resolve(process.env.STOREFRONT_DIST ?? fileURLToPath(new URL("../../../dist", import.meta.url)))))  // before the JSON 404 fallback; STOREFRONT_DIST=dist is relative to the release root
 ```
-Also run `tests/seo.test.mjs` and the browser checkout test against the staging build.
+Resolve `dist/` from the compiled file in `server/dist/server/`, not from the working directory.
 
-## 6. Cloudflare DNS and TLS
+**Test evidence, 2026-12-05:**
+- **Locally:** `storefront.mjs` was wired as above, with API stubs and `NODE_ENV=production`, and served the main checkout's `dist/`.
+  - `check-site.sh` found 0 failures.
+  - The CSP is identical to `vercel.json` (891 characters).
+  - Five headers are identical to the live Vercel site: CSP, COOP, X-Frame-Options, Referrer-Policy and Permissions-Policy. `nosniff` matches too.
+- **Live Vercel, read-only:** every routing, header, exposure and API smoke check passes against `https://srikanagadharasweets.vercel.app`.
+  - Only the 5 caching checks differ, because Vercel sends `public, max-age=0, must-revalidate` everywhere.
+  - The Hostinger values are a deliberate change. Hashed assets become immutable, and HTML still revalidates on every load.
 
-1. Add `shakshagroupllp.in` to Cloudflare (free) and set the registrar's nameservers to Cloudflare.
-2. For each shop, add an `A` record from the shop name to the server IP that hPanel shows for the website. Add `AAAA` too if hPanel gives an IPv6 address. Set the record to **Proxied**.
-3. Under **SSL/TLS**, choose **Full (strict)**. Never use Flexible: it causes redirect loops and leaves the origin leg unencrypted.
+## 7. Cloudflare
 
-   The origin needs a certificate Cloudflare trusts. Use one of these two options:
-   - **Cloudflare Origin CA certificate**, installed through hPanel's custom SSL. Check that Cloud Startup allows custom certificates.
-   - **Hostinger free SSL.** Issue it while the record is DNS-only, then switch the record to Proxied. Renewals work through the proxy while the current certificate is valid. If a certificate expires, Cloudflare shows error 526, and the uptime monitor catches it.
-4. Turn on **Always Use HTTPS** and set the minimum TLS version to 1.2.
-5. Universal SSL only covers `shakshagroupllp.in` and `*.shakshagroupllp.in`. Name staging hosts one level deep, for example `<shop>-staging.shakshagroupllp.in`, not `staging.<shop>.shakshagroupllp.in`.
-6. Set up the D5 origin lock. Under **Rules → Transform Rules → Modify Request Header**, set the origin-lock header to that shop's secret where the hostname equals `<host>`. To rotate the secret, change the Hostinger value and the Cloudflare value together.
+### 7.1 Zone settings (once)
 
-## 7. Cron jobs (D3)
+1. Add `shakshagroupllp.in` to Cloudflare (free plan) and set the registrar's nameservers to Cloudflare.
+2. **SSL/TLS → Full (strict).** Never use Flexible. It sends origin traffic unencrypted and causes redirect loops.
+3. Turn on **Always Use HTTPS** and set the minimum TLS version to 1.2.
+   - Leave Cloudflare's own HSTS off until every subdomain serves HTTPS (M-H5). The app already sends HSTS for its own host.
+4. Turn off **Rocket Loader** and **Email Address Obfuscation**. Both rewrite pages, and Rocket Loader's script is blocked by the CSP.
+5. Keep **Bot Fight Mode off**. On the free plan, no rule can make it skip the webhook paths, so it would block Razorpay and Meta deliveries (M-H5).
+6. Never use **Cache Everything** or **APO**.
+
+### 7.2 Rules for the whole zone (once)
+
+| Rule | Where | Setting |
+|---|---|---|
+| Cache bypass | Caching → Cache Rules | Expression `starts_with(http.request.uri.path, "/api/") or starts_with(http.request.uri.path, "/health/") or starts_with(http.request.uri.path, "/adminofkanagadhara")` → **Bypass cache**. Webhooks are under `/api/`. |
+| No challenges on webhooks | Security → WAF → Custom rules | Expression `starts_with(http.request.uri.path, "/api/v1/webhooks/")` → **Skip**, with Browser Integrity Check and Security Level selected. Webhooks prove themselves with signatures (L-H1, H-6). |
+| Flood limit | Security → WAF → Rate limiting rules (the free plan's only one) | Expression `starts_with(http.request.uri.path, "/api/")`, counted per IP, with 100 requests per 10 s → **Block** for 10 s. The app allows each client 240 API requests a minute, so only floods trip this rule. It stops them before they spend Upstash commands (M-H6). |
+
+On the free plan, the rate-limiting rule can only match on the path, and both its period and its block time are 10 s.
+
+### 7.3 DNS and certificates (per shop)
+
+1. Add an `A` record from `<shop>` to the IP that hPanel shows, set to **Proxied**. Add `AAAA` too if hPanel shows an IPv6 address. Do the same for `<shop>-staging` when staging exists.
+2. **Never publish the origin IP** (H-2). That rules out DNS-only records pointing at Hostinger, MX records on that IP and `direct.` names.
+3. Universal SSL only covers one subdomain level. Staging is `<shop>-staging.shakshagroupllp.in`, never `staging.<shop>.shakshagroupllp.in`.
+4. **SH-3:** every host serves HTTPS from its first request. No shop runs on the apex `shakshagroupllp.in`. Never submit the domain for HSTS preload; `check-site.sh` fails if HSTS asks for it.
+5. For Full (strict), the origin needs a certificate Cloudflare trusts. **Use a Cloudflare Origin CA certificate** (DK-4):
+   1. In Cloudflare, go to **SSL/TLS → Origin Server → Create Certificate**. Use RSA, the hostnames `<host>` and `<staging-host>`, and 15 years.
+   2. Install it as custom SSL in hPanel (§16 question 11). Keep the private key only in the password manager.
+
+   Don't let Hostinger issue its own certificate while the record is DNS-only: that puts the origin IP into public DNS history. If custom SSL isn't possible, issue Hostinger's certificate with the record Proxied, using a temporary Configuration Rule for `http.host eq "<host>"` with SSL set to Full, then delete the rule.
+
+   Check that there are no 526 errors, then look at the origin certificate directly. Git Bash's curl prints no certificate details, so use openssl:
+   ```sh
+   openssl s_client -connect <origin-ip>:443 -servername <host> </dev/null 2>/dev/null | openssl x509 -noout -issuer -subject -enddate
+   ```
+   The issuer must be Cloudflare's Origin CA.
+6. **DNS hygiene** (M-H8):
+   - Add a record only once its site exists.
+   - Every month, compare the DNS records and the audit log with the list of live sites.
+   - Delete a shop's records when the shop or its staging site is retired.
+
+### 7.4 Origin lock (per shop, H-2)
+
+1. Generate the secret with `openssl rand -hex 32`. Save it as the shop's `ORIGIN_LOCK_SECRET` in hPanel and in the password manager.
+2. In Cloudflare, go to **Rules → Transform Rules → Request Header Transform Rules → Create rule**:
+   - Name: `origin-lock <shop>`.
+   - If incoming requests match: custom filter expression `(http.host eq "<host>")`.
+   - Then: **Set static**, header `X-SKS-Origin-Lock`, value = the secret.
+   - Deploy the rule.
+
+   Staging gets its own rule and its own secret. The free plan allows 10 active Transform Rules. Past 10 hosts (DK-5, O4), replace the per-host rules with one rule, `(http.host in {"<host1>" "<host2>" …})`, and give every shop on that Hostinger account the same secret.
+3. Verify from the operator machine. The temporary hostname comes from hPanel; the origin IP comes from the DNS record.
+   ```sh
+   DIRECT_ORIGIN=https://<temporary hostname> ORIGIN_ADDR=<origin-ip>:443 bash scripts/hostinger/check-site.sh https://<host>
+   ```
+   Requests that bypass Cloudflare must get 403, including one with a spoofed `CF-Connecting-IP`. `/health/live` must answer 200. A Razorpay webhook with a bad signature must get the signature check's 4xx, not the lock's 403. Every check through Cloudflare must pass, and the runtime log must show `origin_lock enabled`.
+   Run this on staging, and add it to monitoring (§11).
+4. **Rotation** has no overlap period. Pick a quiet time and:
+   1. Generate a new secret.
+   2. Save it in hPanel, which redeploys the site.
+   3. When the new deployment is live, update the Cloudflare rule at once.
+
+   Requests between those last two steps get 403. Use a maintenance window, or accept those failures. Rotate whenever someone with hPanel or Cloudflare access leaves, and on any suspected leak.
+
+### 7.5 Before go-live: block everyone else (per shop)
+
+Add a custom rule, and remove it at go-live (§13.1):
+- Expression: `(http.host eq "<host>" and not ip.src in {<owner-ip> <tester-ip>} and not starts_with(http.request.uri.path, "/.well-known/acme-challenge/"))`
+- Action: **Block**.
+
+The certificate challenge path stays open so a Hostinger certificate can still be issued.
+
+### 7.6 Turnstile and Firebase (per shop)
+
+- **Turnstile:** add `<host>` to the shop's widget. The staging widget gets `<staging-host>`.
+- **Firebase:** add exactly `<host>` to the authorized domains (L-H2).
+  - Never add Hostinger temporary hostnames.
+  - For Sri Kanagadhara Sweets, remove `srikanagadharasweets.vercel.app` at T+14 days (§13.2).
+- **Google sign-in popup test:** the owner's first admin sign-in on staging is the test. It proves the COOP header, the CSP and the authorized domain together.
+
+### 7.7 Cloudflare Access on the admin paths (DK-7, owner step)
+
+The owner decided yes. Access adds a second, independent identity check in front of the admin pages and the admin API.
+1. Open **Zero Trust** in the Cloudflare dashboard. The free plan covers up to 50 users, but Cloudflare may ask for a payment method during sign-up. The owner adds it personally, or stops and tells the master.
+2. **Access → Applications → Add → Self-hosted.** Add two paths per host: `<host>/adminofkanagadhara` and `<host>/api/v1/admin`. Each path covers everything below it. Do the same for `<staging-host>`.
+3. Policy: **Allow**, with **Emails** limited to the admin Google accounts. Login method: one-time PIN, or Google.
+4. Check it with `CF_ACCESS=1 bash scripts/hostinger/check-site.sh https://<host>`. Both admin paths must redirect to `*.cloudflareaccess.com`. Then the owner signs in through Access and the Google popup.
+
+Access only covers requests that come through Cloudflare. The origin lock (§7.4) covers the rest.
+
+### 7.8 Razorpay (per shop, gate 4C)
+
+The owner chose Razorpay.
+1. **Keys.** The server variables are `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, and the live-switch flag that Backend is adding (its name is still to come). The owner types the values into hPanel personally. They never go into chat, files, commits or logs.
+2. **Staging uses `rzp_test_` keys only.** Live keys go only on the production app, and only after the auditor signs off the live switch.
+3. **Webhook.** The owner sets it in the Razorpay dashboard twice: once in Test Mode for staging and once in Live Mode for production.
+   - URL: `https://<host>/api/v1/webhooks/razorpay`, or `https://<staging-host>/…` in Test Mode.
+   - Event: `payment.captured`.
+   - Secret: a long random string the owner makes (`openssl rand -hex 32`) and also pastes into `RAZORPAY_WEBHOOK_SECRET`.
+   - The origin lock exempts this path, which is signature-verified (B4). `check-site.sh` proves a direct call with a bad signature gets the signature check's answer rather than the lock's 403. The webhook Skip rule in §7.2 keeps Cloudflare challenges off it.
+4. **Keep automatic capture ON**, Razorpay's default. The code treats an `authorized` payment as pending, so manual capture would leave orders unpaid.
+5. **Go-live check:** the owner places one real low-value order and refunds it. Both must show in the Razorpay dashboard, and the order in the admin.
+
+## 8. Cron jobs (D3)
 
 Create cron jobs under the website's **Advanced → Cron Jobs**. Hostinger's limits:
 - Jobs run in UTC.
 - A job is killed after 30 minutes.
 - A command is at most 255 characters and can't contain `%`.
-- Jobs don't receive the site's environment variables. Load them with `--env-file`, which needs Node 20.6 or newer.
+- Jobs don't receive the site's variables, so the commands load them with `--env-file` (Node 20.6 or newer).
 
-Command shape, using the paths from Hostinger's example (check them over SSH):
-```
-/opt/alt/alt-nodejs24/root/bin/node --env-file=/home/<user>/domains/<host>/hbuilds/config/.env /home/<user>/domains/<host>/hbuilds/current/nodejs/server/dist/server/<job>.js
-```
+The commands use the §4 symlinks.
 
-| Job | Schedule (UTC) | Status |
-|---|---|---|
-| Payment reconciler | `* * * * *` | Blocked by B5 and gate 4C. The run-once version must finish in well under 60 s. Concurrent runs are safe: `reconcileDue` claims rows with `FOR UPDATE SKIP LOCKED`, and that locking behaviour must survive the MariaDB port. |
-| Notifications | `* * * * *` | No production job exists yet. `server/referenceNotifications.ts` runs only in preview mode with SQLite. Add a cron entry when Backend ships a database-backed run-once job. |
-| Database backup | `30 20 * * *` (02:00 IST) | See §8. |
+| Job | Schedule (UTC) | Command | Status |
+|---|---|---|---|
+| Database backup | `30 20 * * *` (02:00 IST) | `/bin/bash /home/<user>/ops/<shop>/app/scripts/hostinger/backup-db.sh /home/<user>/ops/<shop>/backup.env >> /home/<user>/ops/<shop>/backup.log 2>&1` | Ready once §9.1 is done |
+| Payment reconciler | `* * * * *` | `/opt/alt/alt-nodejs24/root/bin/node --env-file=/home/<user>/ops/<shop>/app.env /home/<user>/ops/<shop>/app/server/dist/server/reconcilePayments.js >> /home/<user>/ops/<shop>/cron.log 2>&1` | After B5 and gate 4C |
+| Notifications | `* * * * *` | The reconciler's command, with Backend's run-once notification job in place of `reconcilePayments.js` | No production job yet. `server/referenceNotifications.ts` runs only in preview mode. |
 
-Don't use Hostinger's alternative of a cron that curls a protected route. It is subject to the 120 s request limit and exposes a trigger endpoint.
+- **Length:** with `u123456789` and the 20-character shop name, the backup line is 200 characters and the reconciler line is 241. hPanel rejects longer commands. If a shop name is longer than 24 characters, give its folder a shorter alias. Measure a line before saving it with `printf '%s' '<line>' | wc -c`.
+- **Every 1-minute job** (M-H4, Backend) does one pass and exits in under 50 s. It holds a lease (Redis `SET NX PX` or a lease row), so overlapping runs do nothing, and it uses an idempotency key per message.
+- **No HTTP triggers.** Never trigger a job by calling an HTTP route with curl. Such a request is subject to the 120 s limit, and it exposes a trigger endpoint.
 
-## 8. Database backups: daily, copied off Hostinger, restore tested
+## 9. Backups and restore (M-H7)
 
-Hostinger's own backups stay on Hostinger. This adds an encrypted copy that the owner controls elsewhere.
+Every night the server dumps the database with `--single-transaction` and compresses it. It then encrypts the dump with gpg to the owner's **public** key and copies it to a bucket off Hostinger. The server can encrypt but never decrypt. Hostinger's own backups and hPanel exports also hold customer data, so only the owner gets hPanel access.
 
-1. **Choose the target (owner decision):** Cloudflare R2 or Backblaze B2. Prefer a key that can write objects but not delete them (B2 application keys support this), plus bucket versioning or object lock, so a compromised Hostinger account can't erase the backups. Expire objects after 35 days.
-2. **Prepare the server.** Create a GPG key pair on the owner's machine and copy only the public key to Hostinger. The server can encrypt backups but never decrypt them. Keep the database login in `~/ops/db.cnf` with mode 600, so the password never appears in `ps`.
-3. **Install the template script** `~/ops/backup-db.sh` (mode 700), stored outside the release folders. It is untested: run it on staging first and check that `mariadb-dump` (or `mysqldump`), `gzip`, `gpg` and `curl` 7.75 or newer exist on the host.
-   ```bash
-   #!/bin/bash
-   set -euo pipefail
-   umask 077
-   . "$HOME/ops/backup.env"   # SHOP DB_NAME BACKUP_KEY_ID S3_ENDPOINT S3_BUCKET S3_REGION S3_KEY_ID S3_SECRET HEARTBEAT_URL
-   out="$HOME/ops/tmp/$SHOP-$(date -u +%Y%m%dT%H%MZ).sql.gz.gpg"
-   mariadb-dump --defaults-extra-file="$HOME/ops/db.cnf" --single-transaction --routines --triggers "$DB_NAME" \
-     | gzip | gpg --batch --yes --trust-model always -r "$BACKUP_KEY_ID" -e -o "$out"
-   curl -fsS --aws-sigv4 "aws:amz:$S3_REGION:s3" --user "$S3_KEY_ID:$S3_SECRET" -T "$out" "$S3_ENDPOINT/$S3_BUCKET/$SHOP/${out##*/}"
-   rm -f "$out"
-   curl -fsS "$HEARTBEAT_URL" > /dev/null
+### 9.1 One-time setup
+
+1. **Backup key, on the owner's machine.** Create it with a strong passphrase, and export only the public key:
+   ```sh
+   gpg --quick-gen-key 'SKS backups' default default never
+   gpg --armor --export 'SKS backups' > owner-backup.pub
    ```
-   The cron command is `/bin/bash /home/<user>/ops/backup-db.sh >> /home/<user>/ops/backup.log 2>&1`. The `%` characters live inside the script, because Hostinger rejects them in the cron command.
-4. **Restore drill.** Do this monthly and before cutover, on an operator machine with Docker and an encrypted disk. The backup is real customer data, so restore it only into an isolated, throwaway database and destroy it afterwards, as [ENVIRONMENT_VARIABLES.md](ENVIRONMENT_VARIABLES.md) requires.
-   1. Download the newest object using a read key that is kept off Hostinger.
-   2. Run `gpg -d <file> | gunzip > restore.sql`.
-   3. Start a throwaway database: `docker run -d --name sks-restore -e MARIADB_ROOT_PASSWORD=<throwaway> -p 127.0.0.1:53306:3306 --tmpfs /var/lib/mysql mariadb:<Hostinger version>`.
-   4. Create a `restore_check` database and load `restore.sql` into it.
-   5. Compare table counts and the newest order and enquiry timestamps with production at backup time.
-   6. Record the date, the backup object, the elapsed time and the result.
-   7. Run `docker rm -f sks-restore` and delete `restore.sql`.
-5. **Not backed up:**
-   - Upstash Redis holds rate-limit counters and session state. Losing it only signs people out.
-   - Media lives on Cloudinary.
-   - Keep env values and the Firebase key file in the owner's password manager.
+   Keep the private key and its passphrase in the password manager. **Also keep an offline second copy (DK-6):** `gpg --armor --export-secret-keys 'SKS backups' > sks-backups.key`, on an encrypted USB drive kept away from the computer. Losing both copies makes every backup unreadable. Test the offline copy once by importing it into a throwaway `GNUPGHOME` and decrypting a backup.
+2. **Bucket** (O1). Use one bucket per shop, or one prefix per shop.
+   - Turn on versioning or object lock.
+   - Add a lifecycle rule that deletes objects after 35 days.
+   - Give Hostinger a key that can write but not delete or read. Backblaze B2 supports all three, so a compromised Hostinger account can't erase the backups.
+   - Keep a separate read key off Hostinger for restores.
+3. **On Hostinger, over SSH:**
+   - Run `gpg --import owner-backup.pub`.
+   - Read the key's fingerprint with `gpg --list-keys --with-colons | awk -F: '/^fpr/ {print $10; exit}'`.
+   - Create `~/ops/<shop>/db.cnf` (mode 600) as below. Use a read-only backup user if hPanel can create one, otherwise the database's user.
+     ```
+     [client]
+     user=<database user>
+     password=<password>
+     host=localhost
+     ```
+   - Create `~/ops/<shop>/backup.env` (mode 600) from [`backup.env.template`](../scripts/hostinger/backup.env.template).
+4. **Pre-flight.** Run `bash ~/ops/<shop>/app/scripts/hostinger/backup-db.sh ~/ops/<shop>/backup.env` by hand. It must print `backup ok: <file> -> s3://…`, and the object must appear in the bucket.
+   - This is the first real test of the `s3://` upload.
+   - It needs curl 7.75 or newer with `--aws-sigv4`. If the host's curl lacks it, the script stops with exit 3 before dumping anything.
+   - In that case the owner chooses between two options: a directory `DEST` that the owner pulls from, or a small Node uploader as a follow-up.
+5. Add the cron job (§8) and the heartbeat monitor (§11).
 
-## 9. Release flow
+### 9.2 Restore drill (each quarter and before cutover)
+
+Run the drill on the owner's machine, which holds the private key. It needs Docker and runs in a throwaway container on tmpfs. Never restore production data into a test shop (M-H7). On Git Bash for Windows, run `export MSYS_NO_PATHCONV=1` first.
+```sh
+pw=$(openssl rand -hex 16)
+docker run -d --name sks-restore -e MARIADB_ROOT_PASSWORD=$pw --tmpfs /var/lib/mysql mariadb:<Hostinger version>
+until docker exec sks-restore healthcheck.sh --connect --innodb_initialized; do sleep 2; done
+docker exec sks-restore sh -c "printf '[client]\nuser=root\npassword=$pw\n' > /tmp/root.cnf"
+CLIENT='docker exec -i sks-restore mariadb' CLIENT_CNF=/tmp/root.cnf bash scripts/hostinger/restore-db.sh <backup>.sql.gz.gpg restore_check
+docker exec sks-restore mariadb --defaults-extra-file=/tmp/root.cnf restore_check -e 'SELECT COUNT(*) FROM <table>'
+docker rm -f sks-restore
+```
+To restore onto Hostinger after data corruption, stream the SQL so no plain-text copy is written. The decrypted SQL never touches a disk: `bash scripts/hostinger/restore-db.sh <backup>.sql.gz.gpg - | ssh <user>@<server> 'mariadb --defaults-extra-file=~/ops/<shop>/db.cnf <new empty database>'`. `restore-db.sh` removes `DEFINER` clauses so the hPanel database user, which isn't SUPER, can create the triggers.
+
+1. Compare exact counts and the newest timestamps for orders, enquiries, customers and products with production at backup time.
+2. Record the date, the backup object, the elapsed time and the result.
+3. Delete the downloaded backup file.
+
+### 9.3 What the kit test proves
+
+`bash scripts/hostinger/restore-test.sh` needs Docker, gpg and openssl. It uses fictional data in a throwaway `mariadb:10.11` container; set `MARIADB_IMAGE` to Hostinger's version once that is known. It checks:
+- The backup is not plain text, and it is encrypted to the public key.
+- No unencrypted or temporary file stays on disk.
+- `CHECKSUM TABLE` is identical after the restore, and the trigger is restored.
+- utf8mb4 Tamil text, 4-byte characters (emoji) and a case-sensitive `utf8mb4_bin` key survive.
+- A streamed restore (`-`) by a user without SUPER, holding only `ALL` on its own database, works and owns the trigger. That is the Hostinger case.
+- A restore refuses to overwrite an existing database.
+
+Last run: 10 of 10 checks pass. A test with a fake old curl confirmed the `s3://` guard stops before dumping.
+
+It does not cover the real bucket upload (§9.1 step 4) or Hostinger's installed tools.
+
+### 9.4 Not backed up
+
+- Upstash Redis holds rate-limit counters and session state. Losing it only signs people out.
+- Media lives on Cloudinary.
+- Environment values and key files live in the owner's password manager.
+
+## 10. Releases
 
 1. A pull request runs the `verify` job in `.github/workflows/security.yml`.
-2. The owner merges to `main`, which runs `verify` again on the merge commit.
+2. The owner merges to `main`, which runs `verify` again.
 3. The owner fast-forwards `production` to a `main` commit whose `verify` run passed: `git push origin <sha>:refs/heads/production`. Hostinger then builds and deploys it.
-4. Protect the `production` branch: require the `verify` check and block force-pushes and deletion.
-5. **Migrations** must stay additive (expand, then contract), so an instant rollback can run on the newer schema. Before relying on either way of running them, confirm on staging:
+4. Protect `production`: require the `verify` check, and block force-pushes and deletion.
+5. **Migrations** must stay additive (expand, then contract), so an instant rollback can run on the newer schema. Confirm one of these on staging before relying on it:
    - **(a) In the build:** a `build:hostinger` script runs `npm run build` and then `prisma migrate deploy`. This only works if Hostinger's build environment can reach the database.
-   - **(b) Over SSH, from a server-side checkout of the target SHA,** before fast-forwarding `production`: `PATH=/opt/alt/alt-nodejs24/root/bin:$PATH node --env-file=<migration env> --run db:migrate`.
+   - **(b) Over SSH**, from a server-side checkout of the target SHA, before fast-forwarding `production`: `PATH=/opt/alt/alt-nodejs24/root/bin:$PATH node --env-file=<migration env> --run db:migrate`.
 
-## 10. Monitoring and alerts
+**Release checklist**
+- [ ] hPanel → Deployments shows no deployment in progress.
+- [ ] If the release changes `server/prisma/migrations`, take a fresh backup by hand (`backup ok` today) before the migrations run, and confirm they are additive.
+- [ ] Fast-forward `production` and wait for the deployment to finish.
+- [ ] hPanel shows the expected commit SHA as live.
+- [ ] `bash scripts/hostinger/check-site.sh https://<host>` passes.
+- [ ] The runtime log shows `preflight_ok` and `origin_lock enabled`.
+- [ ] After any environment change, prove it worked with a request to an endpoint that depends on it.
+- [ ] Until Vercel is retired: set `VITE_SITE_URL=https://srikanagadharasweets.vercel.app` in Vercel before the next production build from `main`. Since 976b98b, the build stops without it, including the release job's `vercel build --prod`. The owner sets it in Vercel's Production environment before release 2.
 
-The owner picks the providers. No account sign-ups are made by agents.
+**Checks carried over from the parked branches.** `codex/admin-release-preflight`, `codex/catalog-source-cutover`, `codex/enable-production-enquiries` and `codex/redeploy-postgres-catalog` stay parked and untouched. Their Render and Vercel jobs don't carry over, but these checks do:
 
-| Check | Setting | Why |
+| Check on the parked branches | Hostinger equivalent |
+|---|---|
+| Post-deploy smoke checks: the admin document is `200 text/html` with `frame-ancestors 'none'`, products and offers return a `data` array, captcha returns `data.siteKey` and `auth/me` returns `data: null` | The API smoke checks in `check-site.sh` |
+| The live commit equals the expected SHA | hPanel Deployments (manual) |
+| No deployment in progress | hPanel Deployments (manual) |
+| A fresh backup before migrations | `backup-db.sh` by hand |
+| `migrationsCompatible` before a rollback | §14.1, first step |
+| The env flag is verified after a change | The last item of the release checklist |
+
+## 11. Monitoring and alerts checklist
+
+The owner picks the provider (O2). External monitors use the public URL, through Cloudflare, so they see what customers see. If hPanel offers its own health check, point it at `/health/live`, the one path the origin lock exempts.
+
+- [ ] **Readiness:** check `https://<host>/health/ready` every 5 minutes and alert after 2 failures in a row. It catches database trouble, TLS errors such as Cloudflare 526, and origin-lock mismatches (403).
+- [ ] **API:** check `https://<host>/api/v1/auth/captcha` every 5 minutes; expect 200 and `siteKey`. Every API request passes the Upstash-backed rate limiter, which fails closed. This check therefore catches an Upstash outage or a spent budget, which `/health/ready` may miss.
+- [ ] **Storefront:** a keyword check on `https://<host>/` every 5 minutes, for a fixed word from the home page.
+- [ ] **Origin lock:** check the temporary hostname (the direct origin) every 5 minutes; expect **403** on `/` and 200 on `/health/live`. Alert on anything else, because then the origin is open (H-2). After each deploy, look for `origin_lock enabled` in the runtime log.
+- [ ] **Certificate:** alert 14 days before the `<host>` certificate expires.
+- [ ] **Backup heartbeat:** the `HEARTBEAT_URL` in `backup.env`. Alert when no ping arrives for 26 hours.
+- [ ] **Reconciler heartbeat (after B5):** alert when no ping arrives for 5 minutes.
+- [ ] **Upstash budget (M-H6):** set a monthly budget on each shop's database (Upstash console → the database's **Usage** tab → **Change Budget**).
+  - Upstash emails at 70% and 90% of the budget, and throttles or stops the database when it is reached.
+  - The API fails closed, so the budget is also an outage trigger. Set it well above normal use, and treat the 70% email as an incident: a flood, or a budget to raise.
+  - The Cloudflare rate-limiting rule (§7.2) keeps floods from spending it.
+- [ ] **Cloudflare:** each week, review Security → Events for rate-limit blocks and for anything challenged on webhook paths. Each month, do the DNS review (§7.3).
+- [ ] **Hostinger, each week:** check CPU, RAM, NPROC, disk and inodes. Keep disk and inodes under 80%, or Hostinger keeps no rollback deployments.
+- [ ] **Runtime logs:** read them after each deploy. In production the app writes JSON lines with request IDs.
+- [ ] **Log files:** empty `~/ops/<shop>/cron.log` and `backup.log` each month, for example with `: > ~/ops/<shop>/cron.log`.
+- [ ] **Login alerts:** turn them on for every control-plane account (§12.1).
+- [ ] **Pre-launch reminder:** the owner deferred Microsoft Clarity and GA4 to the final pre-launch stage. Adding them needs CSP changes in `storefront.mjs`.
+
+## 12. Security before launch
+
+### 12.1 Owner checklist (H-5, H-3, M-H3, M-H7)
+
+- [ ] 2FA, with a hardware key or an authenticator app, on: Hostinger hPanel, Cloudflare, the registrar of `shakshagroupllp.in`, the Google account behind Firebase, Upstash, Razorpay and Meta Business.
+  - Also on these accounts, which DevOps added beyond H-5: GitHub (Hostinger deploys whatever reaches `production`), Cloudinary, the backup bucket and the uptime provider.
+- [ ] A separate login for each person. No shared passwords; passwords live in the owner's password manager.
+- [ ] A recovery email on a domain other than `shakshagroupllp.in`.
+- [ ] Registrar lock and auto-renew on `shakshagroupllp.in`.
+- [ ] Login alerts on every account above. Wherever a provider offers them, alerts for DNS changes, new webhooks and new API keys.
+- [ ] hPanel access for the owner only. Hostinger backups and database exports hold customer data (M-H7).
+- [ ] GitHub protects `production`: the `verify` check is required, and force-pushes and deletion are blocked. The Hostinger GitHub app can see this repository only.
+- [ ] Separate credentials for every shop (§5), and remote MySQL access off (M-H3).
+- [ ] On every shop, the `check-site.sh` exposure checks pass. `/.env`, `/.git/config`, `/server/dist/server/index.js`, `hbuilds/config/.env`, the other listed paths and their encoded traversal variants answer 400, 403 or 404 (H-3, DK-1).
+- [ ] An offline second copy of the backup GPG private key exists and has been tested (DK-6).
+- [ ] Cloudflare Access protects the admin paths (§7.7, DK-7).
+
+### 12.3 Gate 0: right after buying Cloud Startup (owner, with DevOps)
+
+Before any shop is built, the owner creates one empty database and user in hPanel and runs these checks over SSH. They come from the MariaDB plan (`docs/MYSQL_MIGRATION_PLAN.md` on `codex/mysql-foundation`, the target database and §1). Paste the output for Backend and Database, then drop the database. Never use these settings with real data.
+```sh
+mariadb --defaults-extra-file=~/gate0.cnf --force gate0 <<'SQL'
+SELECT VERSION();
+SELECT @@sql_mode, @@log_bin, @@log_bin_trust_function_creators, @@max_user_connections, @@max_allowed_packet;
+CREATE TABLE g0 (id INT PRIMARY KEY, owner TINYINT, slot TINYINT GENERATED ALWAYS AS (IF(owner = 1, 1, NULL)) STORED UNIQUE,
+  CHECK (id > 0));
+DELIMITER //
+CREATE TRIGGER g0_guard BEFORE UPDATE ON g0 FOR EACH ROW
+  IF OLD.owner <=> 1 THEN SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT = 'owner row'; END IF//
+DELIMITER ;
+INSERT INTO g0 (id, owner) VALUES (1, 1);
+INSERT INTO g0 (id, owner) VALUES (2, 1);
+UPDATE g0 SET owner = 0 WHERE id = 1;
+INSERT INTO g0 (id, owner) VALUES (0, 0);
+START TRANSACTION; SELECT id FROM g0 FOR UPDATE SKIP LOCKED; COMMIT;
+DROP TABLE g0;
+SQL
+```
+Expected output, as on DevOps's MariaDB 10.11.20 run: exactly three errors, in this order:
+1. `1062 Duplicate entry '1' for key 'slot'`. The generated column with a UNIQUE index holds one owner.
+2. `1644 owner row`. The trigger works.
+3. `4025 CONSTRAINT … failed`. `CHECK` is enforced.
+
+Then `SKIP LOCKED` prints `id 1`. Any other error is a finding.
+- **`VERSION()`:** must be MariaDB 10.6 or newer. Otherwise ask Hostinger to upgrade.
+- **`CREATE TRIGGER`:** it must succeed. If it fails with binary logging on, ask Hostinger for `log_bin_trust_function_creators = 1`. Otherwise the owner accepts the application-only guard in writing (H-4).
+- **`max_user_connections`:** pool sizes; `DATABASE_POOL_SIZE` and `JOB_DATABASE_POOL_SIZE` must fit below it.
+- **`max_allowed_packet`:** if it is under 32 MB, lower the offer-media limit.
+- **`sql_mode`:** record it. The app pins strict mode itself (MY-2).
+- Also record the answers to §16 questions 1, 2, 6, 7 and 8 (B1).
+- [ ] The H-3 decision below is recorded in writing.
+
+### 12.2 One Hostinger account per shop? (H-3, owner decision O3)
+
+**The risk.** The threat model assumes that every website on one Cloud Startup account runs as the same OS user; §16 question 7 asks Hostinger to confirm. If so, code execution in any one shop exposes every shop on the account, whether it comes from a remote code execution bug, a path traversal or a malicious dependency. The attacker can read each shop's `hbuilds/config/.env`, Firebase key file, database, Upstash and Razorpay credentials, and origin-lock secret. Separate credentials per shop limit what one leaked credential exposes, but not that.
+
+The shops on one account also share one pool of CPU, RAM and NPROC, so a flood or a bug in one shop can cause 503s in the others.
+
+| Option | Isolation | Cost and effort |
 |---|---|---|
-| Uptime: `https://<host>/health/ready` | Every 5 min, alert after 2 failures | Covers the database, Redis and TLS (526). It also keeps the idle process warm. |
-| Uptime: `https://<host>/` keyword check | Every 5 min | The storefront HTML is served. |
-| Backup heartbeat | Alert if no ping in 26 h | Catches a silent backup failure. |
-| Reconciler heartbeat (after B5) | Alert if no ping in 5 min | Catches a silent cron failure. |
-| Upstash budget alert | Below the spending cap | The rate limiter fails **closed**: if the cap is reached or Upstash is down, every API request is rejected. |
-| Hostinger usage | Weekly: CPU, RAM, NPROC, disk and inodes | Keep disk and inodes under 80%, or Hostinger keeps no rollback deployments. |
-| Runtime logs | After each deploy | In production the app writes JSON lines with request IDs. Ask Hostinger about log retention. |
+| A. One account for all shops | None between shops. One compromise reaches every shop. | One subscription and one hPanel |
+| B. One account per shop | A separate OS user, resource pool and hPanel login for each shop | One subscription per shop. More accounts to secure (§12.1) and pay for. |
+| C. Group by risk | Shops with live payments, or with a different legal owner, get their own account. Low-risk catalog shops share one. | In between |
 
-Pre-launch reminder: the owner deferred analytics (Microsoft Clarity and GA4) to the final pre-launch stage. Adding them needs CSP changes in §5.
+**Recommendation: C.** Any shop with live payments (gate 4C) or a different legal owner gets its own account. The rest may share one, if the owner accepts the shared blast radius in writing. C also fits the Cloudflare rule limit: shops on one account can share one origin-lock secret (O4).
 
-## 11. Rollback
+## 13. Go-live and cutover checklists
 
-| Situation | Action | Time |
-|---|---|---|
-| Bad release | hPanel → **Deployments → Roll back**. Switches back instantly to one of the last 2 successful deployments, if disk and inodes are under 80%. | About 1 min |
-| Older than 2 releases | `git revert` on `main`, wait for `verify`, then the owner fast-forwards `production`. Never force-push `production`. | One build |
-| Bad environment value | Fix it in hPanel. Saving redeploys. | One build |
-| Data corruption | Stop writes, restore the latest backup into a **new** database, then point `DATABASE_URL` at it. Writes made since that backup are lost, so the owner decides. | Restore time |
-| Failed cutover | §12, rollback path | Minutes |
+### 13.1 Go-live (every shop)
 
-Never run down-migrations in production.
+**Before (T-1 day)**
+- [ ] For the first shop, blockers B1 to B7 are closed. For every shop, §12.1 is done.
+- [ ] For the first shop, staging has passed:
+  - `<staging-host>` runs with fictional data, its own Upstash database, Turnstile widget and origin-lock secret.
+  - `check-site.sh` passes there, with `DIRECT_ORIGIN` and `ORIGIN_ADDR` set.
+  - `tests/seo.test.mjs` and the browser checkout test pass against the staging build.
+  - A staging backup has been taken and a restore drill done.
+  - The owner's first admin sign-in on staging worked, through Cloudflare Access and the Google popup (§7.6, §7.7).
+  - Through Cloudflare, responses are compressed (`br` or `gzip`), which `check-site.sh` checks when it sees `cf-ray`.
+  - Razorpay Test Mode: a test order is paid and the `payment.captured` webhook marks it paid (§7.8).
+- [ ] The production website, database, Upstash database and variables exist (§4, §5).
+- [ ] `production` points at the verified SHA, and the migrations are applied.
+- [ ] Cloudflare (§7):
+  - The record is proxied.
+  - The origin certificate is valid, with no 526 errors.
+  - The origin-lock rule and the pre-launch block rule are in place.
+  - The Turnstile hostname and the Firebase authorized domain for `<host>` are added.
+- [ ] Backups (§9):
+  - The operations folder, `db.cnf` and `backup.env` are in place.
+  - A first backup by hand printed `backup ok`, and the object is in the bucket.
+  - The cron jobs are created.
+- [ ] Monitors are on (§11).
 
-## 12. Cutover order: Render and Vercel to Hostinger
+**Go-live**
+1. From an allowed IP, run `DIRECT_ORIGIN=… ORIGIN_ADDR=… bash scripts/hostinger/check-site.sh https://<host>` and confirm it passes.
+2. Smoke-test by hand:
+   - customer sign-in
+   - Super Admin sign-in with Turnstile
+   - an enquiry
+   - an admin edit
+3. Remove the pre-launch block rule (§7.5).
+4. Run `check-site.sh https://<host>` again from a network that wasn't allowed, such as phone data.
+5. Watch for 60 minutes (§11). The owner decides go or no-go.
+6. Submit `https://<host>/sitemap.xml` in Search Console.
+7. When payments go live: the §7.8 real low-value order and refund.
 
-The store lives on `srikanagadharasweets.vercel.app` today, so **no existing DNS record changes**. The redirect, not DNS, controls how fast customers move. Keep the new records Proxied: Cloudflare answers with its own IPs, so a later origin move takes effect at the edge without waiting for client TTLs. If a record ever has to be DNS-only, lower its TTL to 300 s at least one old-TTL period before changing it.
+### 13.2 Moving Sri Kanagadhara Sweets off Render and Vercel (once)
 
-1. **Preparation.**
-   - Close blockers B1 to B7.
-   - Bring up staging on `<shop>-staging.shakshagroupllp.in`. Give it fictional data and its own Upstash database, Firebase project and Turnstile widget.
-   - Pass the §5 checks.
-   - Run the backup job and a restore drill on staging.
-   - Switch on the monitors.
-2. **T-2 days.** Rehearse the PostgreSQL → MariaDB copy into an isolated copy, under the restore-drill rules. Time it: that sets the length of the write freeze.
-3. **T-1 day.** Create the production website, database, Upstash database and env vars. Point `production` at the verified SHA and apply migrations. Add the proxied DNS record. Add a Cloudflare custom rule that blocks every IP except the owner's and the testers' until go-live.
-4. **T0, in a low-traffic window (IST):**
-   1. Announce the window and freeze writes on Render with the owner's chosen mechanism, for example the maintenance page or disabling enquiries and admin edits.
-   2. Copy the final data from Render PostgreSQL to Hostinger MariaDB. Verify per-table row counts and the newest timestamps.
-   3. From an allowed IP, smoke-test the storefront pages, customer sign-in, Super Admin sign-in with Turnstile, an enquiry, an admin edit and `/health/ready`.
-   4. Add `<host>` to the Firebase Auth authorized domains (and the Google OAuth origins if used) and to the Turnstile widget hostnames. Update the Razorpay webhook URL too, if payments are live.
-   5. Remove the Cloudflare block rule.
-   6. Deploy the Vercel redirect: every path on `srikanagadharasweets.vercel.app` goes to the same path on `<host>` with **308**, so API POSTs from open tabs keep their method.
-   7. Watch for 60 minutes (§10). The owner decides go or no-go.
-5. **T+1 to T+14 days.**
-   - Keep the Render stack frozen and the redirect in place.
-   - Submit the new sitemap in Search Console.
-6. **From T+14 days (owner):**
-   - Decommission the Render service and its PostgreSQL after archiving a final backup.
-   - Keep the Vercel redirect deployment running for SEO.
-   - Revoke the Render and Vercel API tokens and delete their GitHub secrets.
-   - Rotate the secrets that lived on Render: the Firebase service-account key, the Turnstile secret and the Cloudinary secret.
+The store lives on `srikanagadharasweets.vercel.app` today, so **no existing DNS record changes**. The redirect, not DNS, controls how fast customers move. Keep the new records Proxied: Cloudflare answers with its own IPs, so a later origin move takes effect at the edge without waiting for client TTLs.
 
-**Rollback path during steps 4 and 5:**
-1. Roll Vercel back to the previous production deployment, which removes the redirect.
+**Before**
+- [ ] The owner sets `VITE_SITE_URL=https://srikanagadharasweets.vercel.app` in the live Vercel project's Production environment before release 2. Since 976b98b, every production build stops without it, including `vercel build --prod`.
+- [ ] T-2 days: rehearse and time the PostgreSQL → MariaDB copy into an isolated, throwaway database, under the restore-drill rules (§9.2). That time sets how long the write freeze lasts.
+- [ ] The owner picks a low-traffic window (IST) and the freeze mechanism (O7).
+
+**T0, in the window**
+1. Announce the window and freeze writes on Render.
+2. Archive a final Render PostgreSQL backup in storage the owner controls.
+3. Copy the data to Hostinger MariaDB with Backend's `server/copyPostgresToMysql.ts`, under these rules (DK-3, MY-3):
+   - **Run it on Hostinger over SSH,** so MariaDB stays local and remote MySQL stays off. If it must run elsewhere, allow remote MySQL for one /32 only, during the copy, then remove it.
+   - **TLS on both connections.** Use `sslmode=require` to Render PostgreSQL, and limit Render's inbound access to that one address for the copy.
+   - **Operator-only credentials**, typed into the SSH session. Never the website's variables, and never stored in a file under `hbuilds` or a web root.
+   - **Stream:** no plain-text dump files.
+   - **The final `pg_dump -Fc` archive** of step 2 is GPG-encrypted with the backup key (`gpg --encrypt --recipient <fingerprint>`) before it is stored, and kept under the backup retention policy.
+   - **Logs hold row counts and SHA-256 hashes only,** never row data.
+   - `--apply` refuses a non-empty target, except with `--since`.
+   - Then `--verify` per-table counts, hashes and paise totals.
+4. Do the §13.1 go-live steps 1 to 4.
+5. **Switch Vercel to a redirect.** Delete `vercel.json` from `main` in the switch change; its headers now live in Express (§6). Deploy a redirect-only configuration to the old Vercel project from its own branch: every path on `srikanagadharasweets.vercel.app` goes to the same path on `<host>` with **308**. A 308 keeps the method, so API POSTs from open tabs still work.
+   ```json
+   { "redirects": [ { "source": "/(.*)", "destination": "https://<host>/$1", "permanent": true } ] }
+   ```
+   Vercel's `permanent: true` sends 308.
+6. Watch for 60 minutes. The owner decides go or no-go.
+
+**T+1 to T+14 days:** keep Render frozen and the redirect in place.
+
+**From T+14 days (owner)**
+- [ ] Decommission the Render service and its PostgreSQL, after archiving a final backup.
+- [ ] Keep the Vercel redirect deployment running, for SEO.
+- [ ] Revoke the Render and Vercel API tokens and delete their GitHub secrets.
+- [ ] Rotate the secrets that lived on Render: the Firebase service-account key, the Turnstile secret and the Cloudinary secret.
+- [ ] Remove `srikanagadharasweets.vercel.app` from the Firebase authorized domains and the Turnstile widget.
+- [ ] Work through §15.
+
+## 14. Rollback checklist
+
+### 14.1 Bad release
+
+- [ ] Check whether the migrations changed between the two releases. This is the `migrationsCompatible` check from the parked branches:
+  ```sh
+  git diff --quiet <previous sha> <current sha> -- server/prisma/migrations && echo unchanged
+  ```
+- [ ] **If they are unchanged,** use hPanel → **Deployments → Roll back**. It switches back instantly to one of the last 2 successful deployments, provided disk and inodes are under 80%.
+- [ ] **If they changed,** roll back only after Database confirms the new migrations are additive, so the old code runs on the new schema. Never run down-migrations in production.
+- [ ] `check-site.sh https://<host>` passes, and hPanel shows the old SHA as live.
+- [ ] Fix forward:
+  1. `git revert` on `main`.
+  2. Wait for `verify`.
+  3. Fast-forward `production`.
+
+  Until then, push nothing to `production`, because the next push redeploys. Never force-push `production`.
+
+### 14.2 Other situations
+
+| Situation | Action |
+|---|---|
+| The bad release is older than the last 2 deployments | Revert as in §14.1 (one build). |
+| A bad environment value | Fix it in hPanel. Saving redeploys. Then prove the fix with a request. |
+| Every page answers 403 | The origin lock doesn't match. Set the Cloudflare rule and hPanel to the same new secret (§7.4, rotation). |
+| Pages load but the API answers 429 or 503 to everyone | The Upstash budget is spent or Upstash is down, and the limiter fails closed. Check Upstash usage, then raise the budget or stop the flood (Cloudflare Security → Events). |
+| Data corruption | See the steps below. |
+| A failed cutover, between T0 and T+14 | See the steps below. |
+
+**Data corruption.** Restore into a new database, and keep the old one for investigation:
+1. Stop writes: put back the §7.5 block rule, or turn on the maintenance page.
+2. In hPanel, create a new database and its user.
+3. Stream the newest good backup into it from the owner's machine. Plain SQL then crosses the encrypted SSH channel and is never written to disk:
+   ```sh
+   gpg --decrypt <backup>.sql.gz.gpg | gzip -dc | ssh -p <ssh port> <user>@<ssh host> "mariadb --defaults-extra-file=/home/<user>/ops/<shop>/restore.cnf --default-character-set=utf8mb4 <new database>"
+   ```
+   `restore.cnf` holds the new user's login, mode 600. Delete it afterwards.
+4. Point `DATABASE_URL` at the new database (saving redeploys), and run `check-site.sh`.
+5. Writes made since that backup are lost. The owner decides what to re-enter.
+
+**A failed cutover (T0 to T+14):**
+1. Roll Vercel back to the previous production deployment. That removes the redirect.
 2. Unfreeze Render.
-3. Copy back any orders or enquiries written on Hostinger after go-live. The short watch window keeps these few.
+3. Put the §7.5 block rule back on `<host>`.
+4. Copy back any orders and enquiries written on Hostinger after go-live. The short watch window keeps them few.
 
-## 13. CI workflow and the four release branches (proposal, nothing merged)
-
-`codex/admin-release-preflight`, `codex/catalog-source-cutover`, `codex/enable-production-enquiries` and `codex/redeploy-postgres-catalog` each edit `.github/workflows/security.yml`.
-
-**What they are:**
-- Three add a one-shot operator job gated on `github.ref == 'refs/heads/codex/<branch>'`, the repository owner as actor and a fixed `inspect_sha` value. These are `catalog-source-cutover`, `enable-production-enquiries` and `redeploy-postgres-catalog`.
-- `admin-release-preflight` instead replaces the shared `inspect-stage` job's Vercel inspector with a Render migration and backup preflight. It is the only branch that would change `main`'s behaviour if merged.
-- `enable-production-enquiries` and `redeploy-postgres-catalog` also rewrite `scripts/release-production.mjs` in different ways, so they conflict with each other. Both pin the app checkout to `e0b33b0`.
-- All four target Render and Vercel, so all four become obsolete at cutover.
-
-**Proposal:**
-1. **Merge none of them into `main`.** A `workflow_dispatch` run uses the workflow file from the branch it is dispatched on. So each job still runs from its own branch, and merged into `main` it would be dead code. The owner or master confirms which ones still need to run before cutover. Run history wasn't available here because `gh` isn't installed.
-2. Keep `security.yml` and its `workflow_dispatch` trigger on `main` until those branches are retired. GitHub only offers a dispatch for workflows that exist on the default branch.
-3. Leave the branches in place. The owner archives them after cutover. Agents never delete branches.
-4. At cutover, the DevOps agent, as the single editor of `security.yml`, makes one edit on `main`:
-   - Remove the `inspect-stage` and `release` jobs, and the `release-production.mjs` check and test steps.
-   - Keep `verify` and its `sri-kanagadhara-production` concurrency habit.
-   - Add no deploy job: Hostinger pulls from `production`, and the owner advances that branch.
-   - After B2, replace the CI `postgres:17` service with MariaDB at Hostinger's version.
-
-## 14. Retire after cutover
+## 15. Retire after cutover
 
 | Item | Why | When |
 |---|---|---|
-| `scripts/release-production.mjs`, with `tests/release-smoke.test.mjs`, which imports it | Render and Vercel release orchestration | With the §13 edit |
-| `scripts/inspect-vercel-stage.mjs` | Vercel-only staged deployment check | With the §13 edit |
-| `vercel.json` | The headers move to Express (§5). Replace it with a redirect-only configuration for the old hostname. | At cutover |
-| `scripts/inspect-render-admin-release.mjs`, `scripts/catalog-source-cutover.mjs` | Render-only. They exist only on their branches. | With the branches |
-| GitHub secrets `RENDER_API_KEY`, `RENDER_SERVICE_ID`, `VERCEL_TOKEN`, `VERCEL_ORG_ID`, `VERCEL_PROJECT_ID` | No longer used. Revoke them at the providers too. | T+14 days |
-| Render and Vercel sections in `README.md`, `read.md` and `docs/ENVIRONMENT_VARIABLES.md` | They would drift from reality | After cutover |
+| `scripts/release-production.mjs`, with `tests/release-smoke.test.mjs`, which imports it, and the `inspect-stage` and `release` jobs in `.github/workflows/security.yml`. `verify` stays. | Render and Vercel release orchestration. `security.yml` is a shared file, so the coordinating thread assigns one editor. | After cutover |
+| `scripts/inspect-vercel-stage.mjs` | A Vercel-only staged-deployment check | With the `security.yml` edit |
+| `vercel.json` | Its headers move into Express (§6). Delete it from `main` in the switch change, and serve the old hostname from a redirect-only deployment (§13.2). | At the switch (T0 step 5) |
+| GitHub secrets `RENDER_API_KEY`, `RENDER_SERVICE_ID`, `VERCEL_TOKEN`, `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` | No longer used. Revoke them at the providers too. | T+14 days |
+| The Render and Vercel sections in `README.md`, `read.md` and `docs/ENVIRONMENT_VARIABLES.md` | They would drift from reality. | After cutover |
+| The four parked release branches | They are Render- and Vercel-only. The owner archives them; agents never delete branches. | Owner's call |
 
-## 15. Questions for Hostinger (owner to send)
+## 16. Questions for Hostinger (the owner sends them)
 
-1. Which Node 24.x minor version runs web apps and cron? Is it 24.2 or newer?
-2. Is every-minute (`* * * * *`) cron allowed for Node.js jobs on Cloud Startup?
-3. Which MariaDB version and `max_user_connections` limit apply? Can hPanel create a second, DML-only user?
-4. Can the build environment reach the site's database? Which install command does the build run, and are devDependencies installed?
-5. Do pull request previews receive the site's environment variables? Can previews be turned off?
-6. How do requests reach the Node process (TCP or socket)? From which hop address? Does the proxy add `X-Forwarded-For`?
-7. What is the NPROC limit on Cloud Startup, and how long are runtime logs kept?
-8. Is SSH available? Can a Cloudflare Origin CA certificate be installed as custom SSL?
+1. Which Node 24.x minor version runs web apps and cron jobs? Is it 24.2 or newer? (B1, B6)
+2. On Cloud Startup, can a cron job run a Node.js command every minute (`* * * * *`)? (B1, D3, M-H4)
+3. Database: which engine and exact version (`SELECT VERSION();`), and what `max_user_connections` limit? Can hPanel create a second, DML-only user? Can hPanel database users create triggers, generated columns and CHECK constraints? (B2, H-4, M-H3)
+4. Build: which install command runs, and does it install devDependencies? Can the build environment reach the site's database? (B7, §10)
+5. Do pull request previews receive the site's environment variables, and can previews be turned off? (§4)
+6. Proxy: how do requests reach the Node process (TCP port or socket), and is `PORT` set for it? Which exact hop addresses should we trust? Does the proxy add `X-Forwarded-For`? Does it pass custom request headers such as `X-SKS-Origin-Lock`, and `CF-Connecting-IP`, through unchanged? (D5, B4, H-1, H-2)
+7. Isolation: do the websites in one account run as separate OS users? Can one site's process read another site's files, such as `hbuilds/config/.env`? (H-3, O3)
+8. Web-root layout: where do `public_html`, `hbuilds/current` and `hbuilds/config/.env` live? Can LiteSpeed ever serve anything outside `public_html`? Is the `.htaccess` regenerated on each deploy? (H-3)
+9. Can the temporary `*.hostingersite.com`-style hostname be disabled, or redirected to the custom domain? (H-2)
+10. What is the NPROC limit on Cloud Startup, and how long are runtime logs kept? (§4, §11)
+11. Can a Cloudflare Origin CA certificate be installed as custom SSL on Cloud Startup? How is the free SSL issued when Cloudflare proxies the domain? (§7.3)
+12. Is SSH available on Cloud Startup? Which versions of `mariadb-dump`, `gpg` and `curl` are installed? (§9)
+13. Does Hostinger health-check the app? If so, can the path be set to `/health/live`? (OL)
+14. Does `hbuilds/current` switch atomically on deploy? Is the previous release kept on disk for instant rollback? (§8, §14)
 
 ## Sources
 
 - Hostinger Node.js docs: [build settings](https://docs.hostinger.com/node.js/build-settings), [creating an app](https://docs.hostinger.com/node.js/creating-an-app), [overview](https://docs.hostinger.com/node.js/overview), [environment variables](https://docs.hostinger.com/node.js/environment-variables), [deployments](https://docs.hostinger.com/node.js/deployments)
 - Hostinger limits and cron: [Node.js limits for Web and Cloud plans](https://www.hostinger.com/support/hostinger-node-js-limits-for-web-and-cloud-plans/), [cron jobs for Node.js websites](https://www.hostinger.com/support/how-to-run-cron-jobs-for-node-js-websites-at-hostinger/), [cron jobs](https://docs.hostinger.com/websites/cron-jobs), [how many cron jobs](https://www.hostinger.com/support/1583765-how-many-cron-jobs-can-you-set-up-in-hostinger/)
 - Hostinger databases: [check the database version](https://www.hostinger.com/support/how-to-check-your-database-version-in-phpmyadmin-at-hostinger/), [database system used](https://www.hostinger.com/support/?p=1583)
+- Cloudflare: [Transform Rules and their plan limits](https://developers.cloudflare.com/rules/transform/), [creating a request header rule](https://developers.cloudflare.com/rules/transform/request-header-modification/create-dashboard/), [rate limiting rules and free-plan limits](https://developers.cloudflare.com/waf/rate-limiting-rules/), [Full (strict)](https://developers.cloudflare.com/ssl/origin-configuration/ssl-modes/full-strict/), [Origin CA certificates](https://developers.cloudflare.com/ssl/origin-configuration/origin-ca/), [Universal SSL limitations](https://developers.cloudflare.com/ssl/edge-certificates/universal-ssl/limitations/), [Bot Fight Mode](https://developers.cloudflare.com/bots/get-started/bot-fight-mode/)
+- Upstash: [account and billing FAQ, budget and throttling](https://upstash.com/docs/common/account/faq), [pricing and limits](https://upstash.com/docs/redis/overall/pricing)
+- curl: [`--aws-sigv4`](https://curl.se/docs/manpage.html#--aws-sigv4)
+- Threat model: the Hostinger section of `docs/security-review.md` on `codex/security-hostinger` (`d647317`)

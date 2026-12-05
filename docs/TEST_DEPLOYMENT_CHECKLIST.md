@@ -28,7 +28,7 @@ If pre-deploy commands are unavailable for the service, run the migration from a
 ## Vercel and sign-in providers
 
 - [ ] Use the repository root, the Vite preset, install command `npm ci --include=dev`, build command `npm run build`, and output directory `dist`.
-- [ ] Set `VITE_SITE_URL` to the storefront origin. Configure `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, and `VITE_FIREBASE_APP_ID` from the same Firebase project as Render. Keep private backend credentials in Render.
+- [ ] Set `VITE_SITE_URL=https://srikanagadharasweets.vercel.app` in Vercel's Production environment before the next production build from `main`. Since 976b98b, every production build stops unless it is the storefront's own `https://` origin; this includes the release job's `vercel build --prod`. On Hostinger, every shop's build sets `VITE_SITE_URL=https://<shop>.shakshagroupllp.in` (docs/HOSTINGER_DEPLOYMENT.md §4, §5). Configure `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, and `VITE_FIREBASE_APP_ID` from the same Firebase project as Render. Keep private backend credentials in Render.
 - [ ] Check that the `/api/(.*)` route in `vercel.json` points to the matching Render service. Keep `VITE_LOCAL_FIREBASE_ADMIN` and `VITE_POSTGRES_CHECKOUT` off.
 - [ ] Enable Google in Firebase Authentication and add the storefront hostname to Authorized domains. Verify the Super Admin is the intended verified Google user, provisioned in PostgreSQL.
 - [ ] Allow the storefront hostname in the Cloudflare Turnstile widget configured on Render.

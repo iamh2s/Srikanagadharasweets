@@ -1,0 +1,3 @@
+# The kit's scripts and templates run under bash (Hostinger, Git Bash): keep LF even where core.autocrlf=true.
+*.sh       text eol=lf
+*.template text eol=lf
