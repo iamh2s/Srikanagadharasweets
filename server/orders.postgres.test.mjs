@@ -1,8 +1,13 @@
+import { identityRoutes } from './dist/server/security/identity.js'
+import { postgresAdminRoutes } from './dist/server/infrastructure/postgresAdmin.js'
+import { postgresEnquiries } from './dist/server/infrastructure/postgresEnquiries.js'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
+import { readFile, readdir } from 'node:fs/promises'
+import pg from 'pg'
 import { createServer } from 'node:net'
 import { createFoundation } from './dist/server/infrastructure/foundation.js'
-import { createHmac, randomUUID } from 'node:crypto'
+import { createHash, createHmac, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { createClient } from 'redis'
 import { adminMappingStatus, firebaseIdentity } from './dist/server/infrastructure/firebaseIdentity.js'
@@ -251,7 +256,7 @@ test('identity adapter synchronizes customer records and stores sessions with ex
   const redis = createClient({ url: redisUrl.href, socket: { reconnectStrategy: false } })
   t.after(async () => { if (redis.isOpen) redis.destroy(); await db.$disconnect() })
   await redis.connect()
-  const identity = firebaseIdentity(db, redis, 'fixture-auth-adapter', 'fixture-admin')
+  const identity = firebaseIdentity(db, redis, 'fixture-auth-adapter')
   const uid = 'fixture-' + randomUUID()
   const previous = randomUUID()
   const next = randomUUID()
@@ -314,7 +319,7 @@ test('foundation readiness tracks PostgreSQL and Redis outages while liveness st
   }
 })
 
-test('admin mapping distinguishes missing, conflicting, inactive and revoked slots', async t => {
+test('admin mapping distinguishes missing, inactive, revoked and stale sessions', async t => {
   const connectionString = process.env.SKS_ORDER_TEST_DATABASE_URL ?? ''
   const url = new URL(connectionString)
   assert.equal(url.hostname, '127.0.0.1')
@@ -322,13 +327,176 @@ test('admin mapping distinguishes missing, conflicting, inactive and revoked slo
   const db = new PrismaClient({ adapter: new PrismaPg({ connectionString }) })
   t.after(() => db.$disconnect())
   const uid = 'fixture-admin-mapping'
-  assert.equal(await adminMappingStatus(db, uid, 'other'), 'admin_uid_mismatch')
-  assert.equal(await adminMappingStatus(db, uid, uid), 'administrator_missing')
-  await db.administrator.create({ data: { id: 1, firebaseUid: uid, active: false } })
-  assert.equal(await adminMappingStatus(db, 'other', 'other'), 'administrator_conflict')
-  assert.equal(await adminMappingStatus(db, uid, uid), 'administrator_inactive')
-  await db.administrator.update({ where: { id: 1 }, data: { active: true, revokedAt: new Date() } })
-  assert.equal(await adminMappingStatus(db, uid, uid), 'administrator_revoked')
-  await db.administrator.update({ where: { id: 1 }, data: { revokedAt: null } })
-  assert.equal(await adminMappingStatus(db, uid, uid), 'active')
+  assert.equal(await adminMappingStatus(db, uid), 'administrator_missing')
+  await db.administrator.create({ data: { firebaseUid: uid, active: false } })
+  assert.equal(await adminMappingStatus(db, uid), 'administrator_inactive')
+  await db.administrator.update({ where: { firebaseUid: uid }, data: { active: true, revokedAt: new Date() } })
+  assert.equal(await adminMappingStatus(db, uid), 'administrator_revoked')
+  await db.administrator.update({ where: { firebaseUid: uid }, data: { revokedAt: null, sessionVersion: 1 } })
+  assert.equal(await adminMappingStatus(db, uid, 0), 'administrator_session_changed')
+  assert.equal(await adminMappingStatus(db, uid, 1), 'active')
+})
+
+test('the additive administrator migration preserves the provisioned owner', async t => {
+  const url = new URL(process.env.SKS_ORDER_TEST_DATABASE_URL)
+  assert.equal(url.hostname, '127.0.0.1')
+  assert.match(url.pathname, /^\/sks_order_test_[a-z0-9]+$/)
+  const schema = 'admin_migration_' + randomUUID().replaceAll('-', '')
+  const db = new pg.Client({ connectionString: url.href, options: '-c search_path=' + schema })
+  await db.connect()
+  t.after(() => db.end())
+  await db.query('CREATE SCHEMA "' + schema + '"')
+  const migrations = new URL('./prisma/migrations/', import.meta.url)
+  const change = '20261205000100_multiple_super_admins'
+  const previous = (await readdir(migrations, { withFileTypes: true }))
+    .filter(entry => entry.isDirectory() && entry.name < change).map(entry => entry.name).sort()
+  for (const revision of previous) {
+    await db.query(await readFile(new URL(revision + '/migration.sql', migrations), 'utf8'))
+  }
+  const ownerUid = 'fixture-existing-owner'
+  await db.query('INSERT INTO "Administrator" ("firebaseUid", "lastLoginAt") VALUES ($1, CURRENT_TIMESTAMP)', [ownerUid])
+  const loadOwner = async () => (await db.query('SELECT "id", "firebaseUid", "active", "role", "createdAt", "lastLoginAt" FROM "Administrator" WHERE "id" = 1')).rows[0]
+  const prior = await loadOwner()
+  await db.query(await readFile(new URL(change + '/migration.sql', migrations), 'utf8'))
+  assert.deepEqual(await loadOwner(), prior)
+  assert.deepEqual((await db.query('SELECT "isOwner", "sessionVersion" FROM "Administrator" WHERE "id" = 1')).rows[0], {
+    isOwner: true, sessionVersion: 0,
+  })
+  assert.deepEqual((await db.query('INSERT INTO "Administrator" ("firebaseUid") VALUES ($1) RETURNING "id", "isOwner"',
+    ['fixture-additional-admin'])).rows[0], { id: 2, isOwner: false })
+  await assert.rejects(db.query('DELETE FROM "Administrator" WHERE "id" = 1'), { code: '23514' })
+  await assert.rejects(db.query('UPDATE "Administrator" SET "firebaseUid" = $1 WHERE "id" = 1', ['fixture-other-owner']), { code: '23514' })
+})
+
+test('administrator invitations require verified Google sign-in and revocation invalidates Redis sessions', {
+  skip: !process.env.SKS_RATE_LIMIT_TEST_REDIS_URL && 'requires disposable Redis',
+}, async t => {
+  const database = new URL(process.env.SKS_ORDER_TEST_DATABASE_URL)
+  const redisUrl = new URL(process.env.SKS_RATE_LIMIT_TEST_REDIS_URL)
+  assert.equal(database.hostname, '127.0.0.1')
+  assert.match(database.pathname, /^\/sks_order_test_[a-z0-9]+$/)
+  assert.equal(redisUrl.hostname, '127.0.0.1')
+  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: database.href }) })
+  const redis = createClient({ url: redisUrl.href, disableOfflineQueue: true, socket: { reconnectStrategy: false } })
+  const catalog = catalogDatabase()
+  const origin = 'https://fixture.example.invalid'
+  const uid = 'fixture-owner-management'
+  const owner = await db.administrator.create({ data: { firebaseUid: uid, isOwner: true } })
+  const existing = { uid: 'fixture-existing-google', email: 'fixture.existing@gmail.com', displayName: 'Fixture Admin' }
+  const newcomer = { uid: 'fixture-new-google', email: 'fixture.new@gmail.com' }
+  const accountMap = new Map([[existing.uid, existing]])
+  const directory = {
+    async byEmail(email) { return [...accountMap.values()].find(account => account.email === email) ?? null },
+    async byUid(uid) { return accountMap.get(uid) ?? null },
+  }
+  const claims = new Map()
+  const createToken = (account, overrides = {}) => {
+    const token = randomUUID()
+    claims.set(token, { ...account, provider: 'google.com', authTime: Math.floor(Date.now() / 1000),
+      emailVerified: true, mfa: false, ...overrides })
+    return token
+  }
+  const services = firebaseIdentity(db, redis, 'fixture-management-suite', directory)
+  let network = randomUUID()
+  const auth = identityRoutes({
+    ...services, allowSignIn: ip => services.allowSignIn(network + ':' + ip), verify: async token => claims.get(token) ?? null,
+    account: async uid => ({ disabled: accountMap.get(uid) === 'ineligible', validAfter: 0 }),
+  }, { authOrigin: origin, secure: true, captcha: { siteKey: 'fixture', verify: async token => token === 'fixture-proof' } })
+  const admin = postgresAdminRoutes(db, catalog.specialOffers(), auth.adminOnly, undefined, directory)
+  const server = createApp(200, catalog, false, undefined, undefined, auth.router,
+    undefined, undefined, undefined, undefined, false, auth.customerOnly, undefined, false, undefined,
+    { admin, enquiries: postgresEnquiries(db), origin }).listen(0, '127.0.0.1')
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve))
+    if (redis.isOpen) redis.destroy()
+    await db.$disconnect()
+    catalog.close()
+  })
+  await once(server, 'listening')
+  await redis.connect()
+  const endpoint = 'http://127.0.0.1:' + server.address().port + '/api/v1'
+  const adminPath = '/admin/administrators'
+  const baseHeaders = { Origin: origin, 'X-SKS-Auth': '1', 'Content-Type': 'application/json' }
+  const signIn = (idToken, intent = 'admin', captchaToken = 'fixture-proof') =>
+    fetch(endpoint + '/auth/session', { method: 'POST', headers: baseHeaders, body: JSON.stringify({ idToken, intent, captchaToken }) })
+  const session = async response => {
+    assert.equal(response.status, 200)
+    return { ...baseHeaders, Cookie: response.headers.get('set-cookie').split(';')[0], 'X-CSRF-Token': (await response.json()).data.csrfToken }
+  }
+  const get = (path, headers) => fetch(endpoint + path, { headers })
+  const write = (path, method, data, headers) => fetch(endpoint + path, { method, headers, body: JSON.stringify(data) })
+  const actor = await session(await signIn(createToken({ uid, email: 'fixture.owner@gmail.com' })))
+  const customer = await session(await signIn(createToken({ uid: 'fixture-only-customer', email: 'fixture.customer@gmail.com' }), 'customer'))
+  const invite = (email, headers = actor) => write(adminPath, 'POST', { email }, headers)
+  const transition = (entry, action, headers = actor) => write(adminPath + '/' + entry.kind + '/' + entry.id, 'PATCH', { action }, headers)
+  assert.equal((await get(adminPath, customer)).status, 403)
+  assert.equal((await invite(existing.email, customer)).status, 403)
+  assert.equal((await invite(existing.email, { ...actor, 'X-CSRF-Token': 'invalid' })).status, 403)
+  assert.equal((await invite(existing.email, { ...actor, Origin: 'https://other.invalid' })).status, 403)
+  assert.equal((await invite(existing.email)).status, 201)
+  assert.equal((await db.adminInvitation.findUnique({ where: { email: existing.email } })).expectedUid, existing.uid)
+  assert.equal((await invite(existing.email.toUpperCase())).status, 409)
+  assert.equal((await invite('other@example.test')).status, 400)
+  assert.equal((await signIn(createToken(existing, { emailVerified: false }))).status, 401)
+  assert.equal((await signIn(createToken(existing, { provider: 'password' }))).status, 403)
+  assert.equal((await signIn(createToken(existing), 'admin', 'bad')).status, 403)
+  assert.equal((await signIn(createToken(existing, { authTime: Math.floor(Date.now() / 1000) - 600 }))).status, 403)
+  assert.equal(await db.administrator.count({ where: { firebaseUid: existing.uid } }), 0)
+
+  const secondUid = { ...existing, uid: 'fixture-other-google' }
+  accountMap.set(secondUid.uid, secondUid)
+  assert.equal((await signIn(createToken(secondUid))).status, 403)
+  accountMap.delete(secondUid.uid)
+  const accepted = await Promise.all([signIn(createToken(existing)), signIn(createToken(existing))])
+  const credentials = await Promise.all(accepted.map(session))
+  assert.equal(await db.administrator.count({ where: { firebaseUid: existing.uid } }), 1)
+  assert.equal(await db.adminAuditEvent.count({ where: { action: 'Administrator invitation accepted', actor: existing.uid } }), 1)
+  const valid = await Promise.all(credentials.map(value => get(adminPath, value)))
+  const adminSession = credentials[valid.findIndex(value => value.status === 200)]
+  assert(adminSession)
+  assert.equal((await signIn(createToken(secondUid))).status, 403)
+  assert.equal((await signIn(createToken(secondUid))).status, 429)
+  network = randomUUID()
+
+  accountMap.set(existing.uid, 'ineligible')
+  assert.equal((await get(adminPath, adminSession)).status, 403)
+  assert.equal((await invite(newcomer.email, adminSession)).status, 403)
+  accountMap.set(existing.uid, existing)
+  assert.equal((await invite(newcomer.email, adminSession)).status, 201)
+  let pending = await db.adminInvitation.findUnique({ where: { email: newcomer.email } })
+  assert.equal(pending.expectedUid, null)
+  assert.equal(pending.invitedBy, existing.uid)
+  accountMap.set(newcomer.uid, newcomer)
+  const yesterday = new Date(Date.now() - 48 * 60 * 60_000)
+  await db.adminInvitation.update({ where: { id: pending.id }, data: { createdAt: yesterday, expiresAt: new Date(yesterday.getTime() + 60_000) } })
+  assert.equal((await signIn(createToken(newcomer))).status, 403)
+  pending = { ...pending, kind: 'invitation' }
+  assert.equal((await transition(pending, 'restore')).status, 204)
+  assert.equal((await transition(pending, 'revoke')).status, 204)
+  assert.equal((await signIn(createToken(newcomer))).status, 403)
+  assert.equal((await transition(pending, 'restore')).status, 204)
+  assert.equal((await signIn(createToken(newcomer))).status, 200)
+
+  const added = { ...(await db.administrator.findUnique({ where: { firebaseUid: existing.uid } })), kind: 'account' }
+  assert.equal((await transition(added, 'revoke', adminSession)).status, 403)
+  assert.equal((await transition({ ...owner, kind: 'account' }, 'revoke', adminSession)).status, 403)
+  await assert.rejects(db.administrator.delete({ where: { id: owner.id } }))
+  await assert.rejects(db.administrator.update({ where: { id: owner.id }, data: { active: false } }))
+  const digest = createHash('sha256').update(actor.Cookie.split('=')[1]).digest('hex')
+  const prior = JSON.parse(await redis.get('sks:auth:session:' + digest))
+  await services.sessions.issue(digest, { ...prior, authTime: Math.floor(Date.now() / 1000) - 600 })
+  const stale = await transition(added, 'revoke')
+  assert.equal(stale.status, 403)
+  assert.equal((await stale.json()).error.code, 'RECENT_ADMIN_AUTH_REQUIRED')
+  await services.sessions.issue(digest, prior)
+  assert.equal((await transition(added, 'revoke')).status, 204)
+  assert.equal((await get(adminPath, adminSession)).status, 403)
+  assert.equal((await signIn(createToken(existing))).status, 403)
+  assert.equal((await transition(added, 'restore')).status, 204)
+  assert.equal((await get(adminPath, adminSession)).status, 403)
+  await new Promise(resolve => setTimeout(resolve, 1100))
+  assert.equal((await signIn(createToken(existing))).status, 200)
+  assert.equal((await get('/auth/me', customer)).status, 200)
+  await redis.quit()
+  assert.equal((await get(adminPath, actor)).status, 503)
 })

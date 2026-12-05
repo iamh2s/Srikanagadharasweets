@@ -57,7 +57,8 @@ async function check() {
   }
   const db = new PrismaClient({ adapter: new PrismaPg({ connectionString, connectionTimeoutMillis: 2500, query_timeout: 3500 }) })
   try {
-    const status = await adminMappingStatus(db, ownerUid, ownerUid)
+    const mapping = await db.administrator.findUnique({ where: { firebaseUid: ownerUid }, select: { isOwner: true } })
+    const status = mapping?.isOwner ? await adminMappingStatus(db, ownerUid) : 'administrator_conflict'
     report(status === 'active', status === 'active' ? 'ADMINISTRATOR_ACTIVE' : status.toUpperCase())
     return status === 'active'
   } finally {

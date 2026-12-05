@@ -63,7 +63,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   const origin = 'http://127.0.0.1:' + server.address().port
   const sessions = new Map()
   const users = { 'browser-customer-fixture-token': 'fixture-buyer', 'browser-superadmin-fixture-token': 'fixture-admin' }
-  const profileService = firebaseIdentity(db, null, 'fixture-pilot', 'fixture-admin')
+  const profileService = firebaseIdentity(db, null, 'fixture-pilot')
   const savedDetails = { name: 'Fixture Buyer', email: 'buyer@example.invalid', contact: '9000000000',
     street: '42 Example Road', city: 'Chennai', state: 'Tamil Nadu', pin: '600001' }
   const identity = identityRoutes({
@@ -98,7 +98,9 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   const orders = customerOrderRoutes(db, identity.customerOnly)
   const payments = commercePaymentRoutes(db, identity.customerOnly, { keyId: 'rzp_test_fixture', keySecret: secret },
     provider, Date.now, identity.adminOnly)
-  const admin = postgresAdminRoutes(db, foundationSpecialOfferStore(db), identity.adminOnly)
+  await db.administrator.create({ data: { firebaseUid: 'fixture-admin', isOwner: true, email: 'browser.owner@gmail.com' } })
+  const admin = postgresAdminRoutes(db, foundationSpecialOfferStore(db), identity.adminOnly, undefined,
+    { byEmail: async () => null, byUid: async () => null })
   api = createApp(undefined, catalog, false, undefined, async () => true, identity.router, postgresCatalog(db), orders, payments,
     undefined, false, undefined, undefined, true, undefined, { admin, enquiries: postgresEnquiries(db), origin })
   assert.equal(await db.commerceOrder.count(), 0)
@@ -165,10 +167,12 @@ test('configured checkout and the admin review queue work in Chrome using dispos
     for (let i = 0; i < 120; i++) { if (await run(expression)) return; await pause() }
     throw new Error('Expected browser state: ' + expression)
   }
+  let confirmations = 0
   const evaluateResponse = ws.onmessage
   ws.onmessage = event => {
     const message = JSON.parse(event.data)
     if (message.method === 'Page.javascriptDialogOpening' && message.params.type === 'confirm') {
+      confirmations++
       void send('Page.handleJavaScriptDialog', { accept: true })
     }
     evaluateResponse(event)
@@ -263,11 +267,27 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   await wait("document.body?.textContent.toLowerCase().includes('updated fixture category') && document.querySelector('.module-product-name')?.textContent.includes('Fixture Mysore Pak')")
   for (const [route, content] of [
     ['products', 'Add product'], ['offers', 'Create offer'], ['orders', 'Search orders'],
-    ['inventory', 'Dispatch inventory'], ['inquiries', 'Customer enquiries'], ['analytics', 'Store activity'], ['audit', 'Audit log'],
+    ['administrators', 'Add Super Admin'], ['inventory', 'Dispatch inventory'], ['inquiries', 'Customer enquiries'], ['analytics', 'Store activity'], ['audit', 'Audit log'],
   ]) {
     await send('Page.navigate', { url: origin + '/adminofkanagadhara/' + route })
     await wait(`document.body?.innerText.includes(${JSON.stringify(content)})`)
   }
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
+  await send('Page.navigate', { url: origin + '/adminofkanagadhara/administrators' })
+  await wait("document.body?.innerText.includes('Add Super Admin') && document.body?.innerText.includes('browser.owner@gmail.com')")
+  assert.equal(await run('document.documentElement.scrollWidth <= window.innerWidth'), true)
+  const invitationsBefore = confirmations
+  await click('Add Super Admin')
+  await run(`(() => {
+    const field = document.querySelector('input[name=admin-email]')
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, 'browser.new@gmail.com')
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
+  await click('Invite Super Admin')
+  await wait("document.body?.innerText.includes('Invitation saved')")
+  assert.equal(confirmations, invitationsBefore + 1)
+  assert.equal(await db.adminInvitation.count({ where: { email: 'browser.new@gmail.com' } }), 1)
+  await send('Emulation.clearDeviceMetricsOverride')
   await send('Page.navigate', { url: origin + '/adminofkanagadhara/products' })
   await wait("document.body?.innerText.includes('Add product')")
   await wait("[...document.querySelectorAll('button')].some(button => button.textContent.trim() === 'Add product' && !button.disabled)")

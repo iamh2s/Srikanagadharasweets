@@ -98,3 +98,7 @@
 .ks-admin-table-scroll { overflow-x: auto; padding-inline: clamp(14px, 3vw, 26px); }
 .ks-admin-table-scroll table { width: 100%; border-collapse: collapse; text-align: left; font-size: .9rem; }
 .ks-admin-table-scroll :is(th,td) { border-bottom: 1px solid #ded8ca; padding: 10px; vertical-align: top; overflow-wrap: anywhere; }
+
+.ks-admin-access-row { align-items: flex-start; flex-wrap: wrap; }
+.ks-admin-access-row > div { min-width: 0; overflow-wrap: anywhere; }
+.ks-admin-access-row time { color: var(--admin-muted); font-size: 13px; }

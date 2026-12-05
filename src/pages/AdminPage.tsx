@@ -1,7 +1,7 @@
 import { adminPath } from '../data/adminRoute'
 import { lazy, Suspense, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { ArrowRight, Boxes, ChartNoAxesColumnIncreasing, ClipboardList, History, LayoutDashboard, Mail, Package, Percent, Pencil, Search, X } from 'lucide-react'
+import { ArrowRight, Boxes, ChartNoAxesColumnIncreasing, ClipboardList, History, LayoutDashboard, Mail, Package, Percent, Pencil, Search, UserRoundCog, X } from 'lucide-react'
 import { categories, formatPrice } from '../data/storefront'
 import { reportFieldError } from '../data/formValidation'
 import StoreLoading from '../components/StoreLoading'
@@ -13,6 +13,7 @@ import { firebaseSignInEnabled } from '../data/firebaseConfig'
 import './AdminPage.css'
 import PaymentReview from './PaymentReview'
 import { postgresCheckoutEnabled } from './PostgresCheckoutPayment'
+import { SuperAdminManagement } from './SuperAdminManagement'
 import { AdminInventory } from './AdminInventory'
 import { AdminAnalytics, AdminAudit } from './AdminReporting'
 import GlassyDashboard, { GlassySurface } from '../components/ui/glassy-dashboard'
@@ -25,6 +26,7 @@ const navigation = [
   { name: 'Offers', path: adminPath + '/offers', icon: Percent },
   { name: 'Categories', path: adminPath + '/categories', icon: Boxes },
   { name: 'Orders', path: adminPath + '/orders', icon: ClipboardList },
+  { name: 'Super Admin Management', path: adminPath + '/administrators', icon: UserRoundCog },
   { name: 'Inventory', path: adminPath + '/inventory', icon: Boxes },
   { name: 'Inquiries', path: adminPath + '/inquiries', icon: Mail },
 ]
@@ -459,6 +461,7 @@ export default function AdminPage() {
 function VerifiedWorkspace(controls: AdminControls) {
   const [state, setState] = useState<'checking' | 'postgres' | 'local' | 'pilot' | 'denied' | 'unavailable'>('checking')
   const [retry, setRetry] = useState(0)
+  const [administratorManagement, setAdministratorManagement] = useState(false)
   useEffect(() => {
     const pending = new AbortController()
     fetch('/api/v1/admin/workspace', { cache: 'no-store', signal: pending.signal }).then(async response => {
@@ -467,11 +470,14 @@ function VerifiedWorkspace(controls: AdminControls) {
       if (response.status === 404 && firebaseWorkspaceEnabled) return setState('local')
       if (response.status === 404 && postgresCheckoutEnabled) return setState('pilot')
       const { data } = response.ok ? await response.json() : {}
-      if (!pending.signal.aborted) setState(data?.source === 'postgres' ? 'postgres' : 'unavailable')
+      if (!pending.signal.aborted) {
+        setAdministratorManagement(data?.administratorManagement === true)
+        setState(data?.source === 'postgres' ? 'postgres' : 'unavailable')
+      }
     }).catch(() => { if (!pending.signal.aborted) setState('unavailable') })
     return () => pending.abort()
   }, [retry, controls.csrfToken])
-  if (state === 'postgres' || state === 'local') return <AdminWorkspace {...controls} persistent={state === 'postgres'} />
+  if (state === 'postgres' || state === 'local') return <AdminWorkspace {...controls} persistent={state === 'postgres'} administratorManagement={administratorManagement} />
   return <GlassySurface><main className="ks-admin-login"><section>
     <h1>Super Admin</h1>
     {state === 'pilot' && <PaymentReview csrfToken={controls.csrfToken} />}
@@ -483,9 +489,11 @@ function VerifiedWorkspace(controls: AdminControls) {
   </section></main></GlassySurface>
 }
 
-function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent }: AdminControls & { persistent: boolean }) {
+function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, administratorManagement }: AdminControls & { persistent: boolean; administratorManagement: boolean }) {
   const path = useLocation().pathname.replace(/\/+$/, '')
-  const section = navigation.find((item) => item.path === path)?.name
+  const routes = navigation.filter(item => (persistent || item.name !== 'Inventory') &&
+    (administratorManagement || item.name !== 'Super Admin Management'))
+  const section = routes.find((item) => item.path === path)?.name
   const [catalog, setCatalog] = useState<CatalogProduct[]>([])
   const [archived, setArchived] = useState(false)
   const [catalogReload, setCatalogReload] = useState(0)
@@ -720,7 +728,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent }: Admi
     setCategoryEdit('')
     setNotice('Category updated in this preview.')
   }
-  return <GlassyDashboard routes={persistent ? navigation : navigation.filter(item => item.name !== 'Inventory')} currentPath={path} title={section === 'Overview' ? 'Store overview' : section ?? 'Page unavailable'}
+  return <GlassyDashboard routes={routes} currentPath={path} title={section === 'Overview' ? 'Store overview' : section ?? 'Page unavailable'}
     onSignOut={signOut} busy={busy} photoUrl={photoUrl}>
       <p className="ks-admin-status" role="status">{notice}</p>
       {section === 'Overview' && postgresCheckoutEnabled && <PaymentReview csrfToken={csrfToken} />}
@@ -736,6 +744,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent }: Admi
         </section>
       </>}
       {section === 'Analytics' && <AdminAnalytics persistent={persistent} />}
+      {section === 'Super Admin Management' && <SuperAdminManagement csrfToken={csrfToken} signOut={signOut} />}
       {section === 'Inventory' && persistent && <AdminInventory csrfToken={csrfToken} />}
       {section === 'Audit log' && <AdminAudit />}
       {section === 'Offers' && <SpecialOffersAdmin csrfToken={csrfToken} />}

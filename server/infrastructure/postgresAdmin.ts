@@ -6,6 +6,7 @@ import { inquiryStatus } from '../inquiries.js'
 import { parseSpecialOffer, type SpecialOfferInput, type SpecialOfferStore } from '../specialOffers.js'
 import { type Prisma, type PrismaClient } from '../generated/prisma/client.js'
 import { adminCatalog, adminFailure, identifier, managementJson, noStore, recheckAdmin, recordAction, strongId } from './adminCatalog.js'
+import { superAdminRoutes, type GoogleDirectory } from './superAdminManagement.js'
 import { AdminMediaError, adminMedia } from './adminMedia.js'
 
 const day = z.iso.date()
@@ -41,11 +42,12 @@ function asOrder(row: Prisma.CommerceOrderGetPayload<{ include: typeof orderData
   }
 }
 
-export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore, adminOnly: RequestHandler, media = adminMedia()) {
+export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore, adminOnly: RequestHandler, media = adminMedia(), directory?: GoogleDirectory) {
   const router = Router()
   router.use(noStore, adminOnly)
-  router.get('/workspace', (_req, res) => res.json({ data: { source: 'postgres' } }))
+  router.get('/workspace', (_req, res) => res.json({ data: { source: 'postgres', ...(directory && { administratorManagement: true }) } }))
   router.use(adminCatalog(db, media, adminOnly))
+  if (directory) router.use(superAdminRoutes(db, directory))
 
   router.get('/offers', async (_req, res) => res.json({ data: await offers.list(true) }))
   router.get('/offer-media/:id', async (req, res) => {

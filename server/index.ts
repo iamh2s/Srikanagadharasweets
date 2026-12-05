@@ -9,7 +9,7 @@ import { catalogDatabase } from './catalogDatabase.js'
 import { readEnvironment } from './config/environment.js'
 import { createFoundation } from './infrastructure/foundation.js'
 import { foundationSpecialOfferStore } from './infrastructure/foundationSpecialOffers.js'
-import { firebaseIdentity } from './infrastructure/firebaseIdentity.js'
+import { firebaseGoogleDirectory, firebaseIdentity } from './infrastructure/firebaseIdentity.js'
 import { identityRoutes } from './security/identity.js'
 import { turnstile } from './security/turnstile.js'
 import { postgresAdminRoutes } from './infrastructure/postgresAdmin.js'
@@ -103,6 +103,8 @@ const captcha = env.TURNSTILE_SITE_KEY && env.TURNSTILE_SECRET_KEY && env.AUTH_O
   ? turnstile(env.TURNSTILE_SITE_KEY, env.TURNSTILE_SECRET_KEY, new URL(env.AUTH_ORIGIN).hostname)
   : undefined
 
+const googleDirectory = env.FIREBASE_PROJECT_ID ? firebaseGoogleDirectory(env.FIREBASE_PROJECT_ID) : undefined
+
 const identity =
   foundation &&
   env.FIREBASE_PROJECT_ID &&
@@ -113,7 +115,7 @@ const identity =
           foundation.prisma,
           foundation.redis,
           env.FIREBASE_PROJECT_ID,
-          env.SUPER_ADMIN_UID,
+          googleDirectory,
         ),
         {
           authOrigin: env.AUTH_ORIGIN,
@@ -209,7 +211,7 @@ const rateLimitStore = (prefix: string) => isProduction && foundation
   : undefined
 
 const persistentManagement = foundation && identity && env.POSTGRES_ADMIN_ENABLED === '1' && env.AUTH_ORIGIN
-  ? { admin: postgresAdminRoutes(foundation.prisma, catalog.specialOffers(), identity.adminOnly),
+  ? { admin: postgresAdminRoutes(foundation.prisma, catalog.specialOffers(), identity.adminOnly, undefined, googleDirectory),
       enquiries: postgresEnquiries(foundation.prisma), origin: env.AUTH_ORIGIN }
   : undefined
 

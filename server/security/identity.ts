@@ -4,9 +4,9 @@ import { ipKeyGenerator } from 'express-rate-limit'
 import { z } from 'zod'
 import { logAuthSessionFailure, type AuthSessionStage, type AdminMappingDenial, type AdminSignInDenial } from './authDiagnostics.js'
 
-export type Session = { uid: string; role: 'customer' | 'superAdmin'; authTime: number; expiresAt: number; idleExpiresAt?: number; mfa: boolean; photoUrl?: string }
+export type Session = { uid: string; role: 'customer' | 'superAdmin'; authTime: number; expiresAt: number; idleExpiresAt?: number; mfa: boolean; photoUrl?: string; adminVersion?: number }
 export const sessionIdleMs = (role: Session['role']) => (role === 'superAdmin' ? 15 : 30) * 60_000
-type Identity = { uid: string; provider: string; phone?: string; email?: string; emailVerified: boolean; authTime: number; mfa: boolean; picture?: string }
+export type Identity = { uid: string; provider: string; phone?: string; email?: string; emailVerified: boolean; authTime: number; mfa: boolean; picture?: string }
 export const checkoutDetails = z.strictObject({
   name: z.string().trim().min(1).max(120), email: z.email().max(254),
   contact: z.string().regex(/^[6-9]\d{9}$/), street: z.string().trim().min(1).max(180),
@@ -14,7 +14,7 @@ export const checkoutDetails = z.strictObject({
   pin: z.string().regex(/^[1-9]\d{5}$/),
 })
 export type CheckoutDetails = z.infer<typeof checkoutDetails>
-type AccountStatus = { disabled: boolean; validAfter: number; photoUrl?: string }
+type AccountStatus = { disabled: boolean; validAfter: number; photoUrl?: string; hasVerifiedGoogle?: boolean }
 type Headers = {
   authOrigin: string
   secure: boolean
@@ -24,12 +24,13 @@ type Headers = {
 export type IdentityServices = {
   verify: (idToken: string) => Promise<Identity | null>
   account: (uid: string) => Promise<AccountStatus | null>
-  activeAdmin: (uid: string, onDenied?: (reason: AdminMappingDenial) => void) => Promise<boolean>
+  activeAdmin: (uid: string, onDenied?: (reason: AdminMappingDenial) => void, version?: number) => Promise<boolean>
+  acceptAdminInvitation?: (identity: Identity, requestId: string) => Promise<boolean>
   activeCustomer: (uid: string) => Promise<boolean>
   registerCustomer: (uid: string, email: string | undefined, phone?: string) => Promise<boolean>
   checkoutProfile: (uid: string) => Promise<Partial<CheckoutDetails>>
   saveCheckoutDetails: (uid: string, details: CheckoutDetails) => Promise<void>
-  recordAdminLogin: (uid: string) => Promise<void>
+  recordAdminLogin: (uid: string, authTime: number) => Promise<number | null | void>
   revokeFirebase: (uid: string) => Promise<void>
   allowSignIn: (network: string) => Promise<boolean>
   sessions: {
@@ -49,7 +50,12 @@ const digest = (text: string) => createHash('sha256').update(text).digest('hex')
 const customerLifetime = 12 * 60 * 60_000
 const adminLifetime = 4 * 60 * 60_000
 
-function googlePhoto(picture?: string) {
+export function recentAdminAuth(authTime: number) {
+  const age = Date.now() - authTime * 1000
+  return Number.isSafeInteger(authTime) && age >= -60_000 && age <= 5 * 60_000
+}
+
+export function googlePhoto(picture?: string) {
   if (!picture || picture.length > 2048) return
   try {
     const url = new URL(picture)
@@ -105,7 +111,7 @@ export function identityRoutes(
     const identity = await services.account(session.uid)
     if (!identity || identity.disabled || session.authTime < identity.validAfter) return null
     const active = session.role === 'superAdmin'
-      ? (!config.requireMfa || session.mfa) && await services.activeAdmin(session.uid)
+      ? identity.hasVerifiedGoogle !== false && (!config.requireMfa || session.mfa) && await services.activeAdmin(session.uid, undefined, session.adminVersion ?? 0)
       : await services.activeCustomer(session.uid)
     return active ? { ...session, photoUrl: googlePhoto(identity.photoUrl) ?? session.photoUrl } : null
   }
@@ -132,10 +138,10 @@ export function identityRoutes(
     markSessionStage(res, 'firebase_verify_token')
     const identity = await services.verify(input.data.idToken)
     const intent = input.data.intent
-    let mappingDenial: AdminSignInDenial = 'administrator_not_authorized'
+    const mapping: { reason: AdminSignInDenial } = { reason: 'administrator_not_authorized' }
     markSessionStage(res, 'postgres_admin_lookup')
-    const authorizedAdmin = intent !== 'customer' && identity?.provider === 'google.com' &&
-      identity.emailVerified && await services.activeAdmin(identity.uid, reason => { mappingDenial = reason })
+    let authorizedAdmin = intent !== 'customer' && identity?.provider === 'google.com' &&
+      identity.emailVerified && await services.activeAdmin(identity.uid, reason => { mapping.reason = reason })
     const admin = intent === 'admin' || authorizedAdmin
     if (admin) {
       if (!config.captcha) return fail(res, 503, 'CAPTCHA_UNAVAILABLE', 'The security check is temporarily unavailable. Please try again.')
@@ -155,12 +161,17 @@ export function identityRoutes(
     }
     if (admin) {
       let reason: AdminSignInDenial | undefined
-      if (!authorizedAdmin) {
-        reason = identity.provider === 'google.com' && identity.emailVerified ? mappingDenial : 'google_identity_required'
+      if (identity.provider !== 'google.com' || !identity.emailVerified) {
+        reason = 'google_identity_required'
       } else if (config.requireMfa && !identity.mfa) {
         reason = 'mfa_required'
-      } else if (Date.now() - identity.authTime * 1000 > 5 * 60_000) {
+      } else if (!recentAdminAuth(identity.authTime)) {
         reason = 'recent_sign_in_required'
+      } else if (!authorizedAdmin) {
+        markSessionStage(res, 'postgres_admin_lookup')
+        authorizedAdmin = intent === 'admin' && mapping.reason === 'administrator_missing' &&
+          await services.acceptAdminInvitation?.(identity, res.locals.requestId) === true
+        if (!authorizedAdmin) reason = mapping.reason
       }
       if (reason) {
         audit('admin_sign_in_denied', res.locals.requestId, reason)
@@ -182,7 +193,9 @@ export function identityRoutes(
       authTime: identity.authTime, mfa: identity.mfa, photoUrl: identity.provider === 'google.com' ? googlePhoto(identity.picture) : undefined }
     if (admin) {
       markSessionStage(res, 'postgres_admin_login')
-      await services.recordAdminLogin(identity.uid)
+      const version = await services.recordAdminLogin(identity.uid, identity.authTime)
+      if (version === null) return fail(res, 403, 'ADMIN_ACCESS_DENIED', 'Administrator access is unavailable.')
+      session.adminVersion = version ?? 0
     }
     const hash = digest(token)
     markSessionStage(res, 'redis_session_issue')
@@ -241,6 +254,8 @@ export function identityRoutes(
       return fail(res, 403, 'CSRF_DENIED', 'Request unavailable.')
     }
     res.locals.adminUid = session.uid
+    res.locals.adminAuthTime = session.authTime
+    res.locals.adminSessionVersion = session.adminVersion ?? 0
     next()
   }
   router.get('/checkout-profile', customerOnly, async (req, res) => {

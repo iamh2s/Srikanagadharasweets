@@ -2,8 +2,9 @@ import { applicationDefault, getApps, initializeApp } from 'firebase-admin/app'
 import { getAuth } from 'firebase-admin/auth'
 import { createHash } from 'node:crypto'
 import type { PrismaClient } from '../generated/prisma/client.js'
-import { checkoutDetails, sessionIdleMs, type IdentityServices, type Session } from '../security/identity.js'
+import { checkoutDetails, googlePhoto, sessionIdleMs, type IdentityServices, type Session } from '../security/identity.js'
 import type { AdminMappingDenial } from '../security/authDiagnostics.js'
+import { acceptAdminInvitation, normaliseAdminEmail, type GoogleDirectory } from './superAdminManagement.js'
 import type { createFoundation } from './foundation.js'
 
 const sessionKey = (digest: string) => 'sks:auth:session:' + digest
@@ -21,24 +22,37 @@ export function firebaseAdminApp(projectId: string) {
     ?? initializeApp({ projectId, credential: applicationDefault() }, appName)
 }
 
-export async function adminMappingStatus(
-  prisma: PrismaClient,
-  configuredUid: string,
-  uid: string,
-): Promise<'active' | AdminMappingDenial> {
-  if (uid !== configuredUid) return 'admin_uid_mismatch'
+export async function adminMappingStatus(prisma: PrismaClient, uid: string, version?: number): Promise<'active' | AdminMappingDenial> {
   const row = await prisma.administrator.findUnique({
-    where: { id: 1 }, select: { firebaseUid: true, active: true, revokedAt: true, role: true },
+    where: { firebaseUid: uid }, select: { active: true, revokedAt: true, role: true, sessionVersion: true },
   })
   if (!row) return 'administrator_missing'
-  if (row.firebaseUid !== configuredUid) return 'administrator_conflict'
   if (row.revokedAt) return 'administrator_revoked'
   if (!row.active) return 'administrator_inactive'
   if (row.role !== 'SUPER_ADMIN') return 'administrator_role_mismatch'
+  if (version !== undefined && row.sessionVersion !== version) return 'administrator_session_changed'
   return 'active'
 }
 
-export function firebaseIdentity(prisma: PrismaClient, redis: ReturnType<typeof createFoundation>['redis'], projectId: string, superAdminUid: string): IdentityServices {
+export function firebaseGoogleDirectory(projectId: string): GoogleDirectory {
+  const auth = getAuth(firebaseAdminApp(projectId))
+  async function lookup(get: () => ReturnType<typeof auth.getUser>) {
+    try {
+      const user = await get()
+      const email = normaliseAdminEmail(user.email)
+      const google = user.providerData.find(provider => provider.providerId === 'google.com')
+      if (user.disabled || !user.emailVerified || !email || normaliseAdminEmail(google?.email) !== email) return 'ineligible' as const
+      return { uid: user.uid, email, displayName: (google?.displayName || user.displayName)?.slice(0, 120),
+        photoUrl: googlePhoto(google?.photoURL) }
+    } catch (error) {
+      if (errorCode(error) === 'auth/user-not-found') return null
+      throw error
+    }
+  }
+  return { byEmail: email => lookup(() => auth.getUserByEmail(email)), byUid: uid => lookup(() => auth.getUser(uid)) }
+}
+
+export function firebaseIdentity(prisma: PrismaClient, redis: ReturnType<typeof createFoundation>['redis'], projectId: string, directory = firebaseGoogleDirectory(projectId)): IdentityServices {
   const auth = getAuth(firebaseAdminApp(projectId))
   return {
     async verify(idToken) {
@@ -55,18 +69,26 @@ export function firebaseIdentity(prisma: PrismaClient, redis: ReturnType<typeof 
     async account(uid) {
       try {
         const user = await auth.getUser(uid)
+        const google = user.providerData.find(provider => provider.providerId === 'google.com')
         return { disabled: user.disabled, validAfter: Date.parse(user.tokensValidAfterTime ?? '') / 1000 || 0,
-          photoUrl: user.providerData.find(provider => provider.providerId === 'google.com')?.photoURL }
+          photoUrl: google?.photoURL, hasVerifiedGoogle: user.emailVerified && Boolean(google) }
       } catch (error) {
         if (errorCode(error) === 'auth/user-not-found') return null
         throw error
       }
     },
-    async activeAdmin(uid, onDenied) {
-      const status = await adminMappingStatus(prisma, superAdminUid, uid)
+    async activeAdmin(uid, onDenied, version) {
+      const status = await adminMappingStatus(prisma, uid, version)
       if (status === 'active') return true
       onDenied?.(status)
       return false
+    },
+    async acceptAdminInvitation(identity, requestId) {
+      const email = normaliseAdminEmail(identity.email)
+      if (!email || identity.provider !== 'google.com' || !identity.emailVerified) return false
+      const account = await directory.byUid(identity.uid)
+      if (!account || account === 'ineligible' || account.email !== email || account.uid !== identity.uid) return false
+      return acceptAdminInvitation(prisma, account, requestId, identity.authTime)
     },
     async activeCustomer(uid) {
       return (await prisma.customer.findUnique({ where: { firebaseUid: uid }, select: { status: true } }))?.status === 'ACTIVE'
@@ -99,11 +121,13 @@ export function firebaseIdentity(prisma: PrismaClient, redis: ReturnType<typeof 
     async saveCheckoutDetails(uid, details) {
       await prisma.customer.update({ where: { firebaseUid: uid }, data: { checkoutDetails: details } })
     },
-    async recordAdminLogin(uid) {
-      const changed = await prisma.administrator.updateMany({
-        where: { id: 1, firebaseUid: uid, active: true, revokedAt: null, role: 'SUPER_ADMIN' }, data: { lastLoginAt: new Date() },
+    async recordAdminLogin(uid, authTime) {
+      const [row] = await prisma.administrator.updateManyAndReturn({
+        where: { firebaseUid: uid, active: true, revokedAt: null, role: 'SUPER_ADMIN',
+          OR: [{ authNotBefore: null }, { authNotBefore: { lt: new Date(authTime * 1000) } }] },
+        data: { lastLoginAt: new Date() }, select: { sessionVersion: true },
       })
-      if (changed.count !== 1) throw new Error('Administrator session unavailable.')
+      return row?.sessionVersion ?? null
     },
     revokeFirebase: uid => auth.revokeRefreshTokens(uid),
     async allowSignIn(network) {

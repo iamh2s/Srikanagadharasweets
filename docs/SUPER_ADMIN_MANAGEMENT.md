@@ -1,0 +1,30 @@
+# Multiple Super Admins
+
+## Access and invitations
+
+Open **Super Admin Management** from the protected dashboard. Use **Add Super Admin** and confirm the recipient’s Gmail address. Invitations last 24 hours. The recipient opens the admin sign-in page, completes Turnstile and signs in with the invited Google account. The dashboard accepts a pending invitation during that successful Google sign-in. Share the existing admin sign-in address with your invitee. The app saves the invitation without sending an email.
+
+The backend resolves existing Firebase accounts by verified Gmail and pins the invitation to their Firebase UID. A first-time account is bound only after token verification and a matching verified Google directory account. PostgreSQL stores one invitation per normalized address and one administrator per UID. Acceptance writes the administrator and audit event in the same transaction as consumption.
+
+Inviting, revoking, restoring and reissuing require an active administrator session created from Google authentication within five minutes. The backend checks the actor again inside the management transaction. These requests require the existing exact origin, CSRF token and Redis rate limit. Existing Turnstile checks also apply to new administrator sessions.
+
+The original owner and the signed-in administrator have protected controls. The database protects the original owner’s account and core authorization fields. Revocation increments the account’s session version in PostgreSQL. On every protected request, the server checks the Firebase account, Redis session and PostgreSQL role, status and version. Restoration requires fresh Google authentication after the restoration. Existing customer sign-in uses its separate authorization path.
+
+## Management API
+
+`GET /api/v1/admin/administrators` returns administrator accounts, unaccepted invitations and the 50 most recent administrator access events. `POST /api/v1/admin/administrators` accepts `{ "email": "recipient@gmail.com" }`. `PATCH /api/v1/admin/administrators/account/:id` and `/api/v1/admin/administrators/invitation/:id` accept `{ "action": "revoke" }` or `{ "action": "restore" }`. Restoring an invitation reissues it for 24 hours. An expired or revoked invitation remains bound to the original verified Firebase UID if one was recorded.
+
+The server uses Firebase Admin for ID token verification and user lookup. Its credentials stay on the backend. [Firebase ID token verification](https://firebase.google.com/docs/auth/admin/verify-id-tokens) ? [Firebase user lookup](https://firebase.google.com/docs/auth/admin/manage-users)
+
+## Deployment
+
+Keep the existing `SUPER_ADMIN_UID` as the bootstrap owner. Keep the existing `DATABASE_URL`, `REDIS_URL`, Firebase Admin credentials, `FIREBASE_PROJECT_ID`, `AUTH_ORIGIN` and Turnstile settings. Enable the dashboard using the existing `POSTGRES_ADMIN_ENABLED=1` setting. Additional administrators are configured through the dashboard.
+
+1. Verify a PostgreSQL recovery point and run the migration against a disposable database with the previous administrator schema.
+2. Confirm the original UID is provisioned and run the approved Render rollout. Apply `npm run db:migrate` before starting the new API. The new migration retains the original row and UID, marks it as owner, removes the singleton check, and adds invitation and session metadata. Existing migrations remain in their current order.
+3. Check Render readiness and run `npm run auth:check-firebase -- --check-admin-access` from an authenticated operator environment. Verify the original owner can sign in and the management API rejects a guest.
+4. Promote the matching frontend on Vercel through the approved release workflow. Verify invitation and revocation with a designated test administrator and confirm the intended audit entries.
+
+## Rollback
+
+Restore the last approved Vercel and Render application deployments after verifying API and migration compatibility. Leave the additive migration, owner row and administrator records in PostgreSQL. The previous production binary uses the original administrator row at ID 1, which the migration preserves. Additional accounts require the new application code. Before reintroducing the new code, review outstanding invitations and access changes made during the rollout. Keep the migration applied and verify the original owner and readiness after rollback.

@@ -57,7 +57,7 @@ test('persistent admin enforces production identity and edits only PostgreSQL re
   await db.administrator.create({ data: { firebaseUid: owner } })
   await db.category.create({ data: { name: 'Fixture sweets', slug: 'fixture-sweets' } })
   const origin = 'https://store.example.invalid'
-  const services = firebaseIdentity(db, redis, 'fixture-admin', owner)
+  const services = firebaseIdentity(db, redis, 'fixture-admin')
   const session = identityRoutes({ ...services,
     async verify(token) {
       const uid = token === 'known-admin-token-fixture' ? owner : token === 'known-customer-token-fixture' ? shopper : null
@@ -72,7 +72,7 @@ test('persistent admin enforces production identity and edits only PostgreSQL re
   const media = adminMedia(async file => {
     if (cloudOffline) throw new Error('provider failure')
     uploads.push(file)
-    if (revokeDuringUpload) await db.administrator.update({ where: { id: 1 }, data: { revokedAt: new Date() } })
+    if (revokeDuringUpload) await db.administrator.update({ where: { firebaseUid: owner }, data: { revokedAt: new Date() } })
     return { id: String(uploads.length), url: 'https://res.cloudinary.com/fixture/image/upload/fixture-' + uploads.length + '.webp' }
   }, async source => {
     assert.equal(source, 'https://images.example.invalid/product.png')

@@ -31,14 +31,31 @@ model Customer {
 model Administrator {
   passkeys AdminPasskey[]
   passkeyEpoch Int @default(0)
-  // The migration constrains this ID to 1, enforcing a single administrator.
-  id          Int       @id @default(1)
+  isOwner     Boolean   @default(false)
+  sessionVersion Int    @default(0)
+  authNotBefore DateTime? @db.Timestamptz(3)
+  email       String?   @unique @db.VarChar(254)
+  displayName String?   @db.VarChar(120)
+  photoUrl    String?   @db.VarChar(2048)
+  addedBy     String?   @db.VarChar(128)
+  id          Int       @id @default(autoincrement())
   firebaseUid String   @unique @db.VarChar(128)
   role        String    @default("SUPER_ADMIN") @db.VarChar(32)
   active      Boolean   @default(true)
   createdAt   DateTime  @default(now()) @db.Timestamptz(3)
   lastLoginAt DateTime? @db.Timestamptz(3)
   revokedAt   DateTime? @db.Timestamptz(3)
+}
+
+model AdminInvitation {
+  id          String    @id @default(uuid()) @db.Uuid
+  email       String    @unique @db.VarChar(254)
+  expectedUid String?   @unique @db.VarChar(128)
+  invitedBy   String    @db.VarChar(128)
+  createdAt   DateTime  @default(now()) @db.Timestamptz(3)
+  expiresAt   DateTime  @db.Timestamptz(3)
+  revokedAt   DateTime? @db.Timestamptz(3)
+  acceptedAt  DateTime? @db.Timestamptz(3)
 }
 
 model CustomerAddress {

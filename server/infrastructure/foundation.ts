@@ -32,10 +32,10 @@ export function createFoundation(databaseUrl: string, redisUrl: string, verifyAd
   async function readiness() {
     const [postgres, cache] = await Promise.allSettled([
       verifyAdminSchema ? prisma.$queryRaw`
-        SELECT a."passkeyEpoch", p."inStock", p."videoObjectKey", o."adminArchivedAt", m."cloudUrl", e.id, l.id
-        FROM "Administrator" a, "Product" p, "CommerceOrder" o, "SpecialOfferMedia" m, "CustomerEnquiry" e, "AdminAuditEvent" l
+        SELECT a."passkeyEpoch", a."sessionVersion", a."isOwner", a."authNotBefore", i."acceptedAt", p."inStock", p."videoObjectKey", o."adminArchivedAt", m."cloudUrl", e.id, l.id
+        FROM "Administrator" a, "Product" p, "CommerceOrder" o, "SpecialOfferMedia" m, "CustomerEnquiry" e, "AdminAuditEvent" l, "AdminInvitation" i
         LIMIT 0`
-        : prisma.administrator.findFirst({ select: { id: true, passkeyEpoch: true } }),
+        : prisma.administrator.findFirst({ select: { id: true, passkeyEpoch: true, sessionVersion: true, authNotBefore: true } }),
       redis.isReady
         ? redis.withCommandOptions({ abortSignal: AbortSignal.timeout(1500) }).ping()
         : Promise.reject(new Error('Redis unavailable')),

@@ -1,7 +1,7 @@
 import { isRedisTimeout } from '../infrastructure/dependencyUnavailable.js'
 
 export type AdminMappingDenial = 'admin_uid_mismatch' | 'administrator_missing' | 'administrator_conflict'
-  | 'administrator_inactive' | 'administrator_revoked' | 'administrator_role_mismatch'
+  | 'administrator_inactive' | 'administrator_revoked' | 'administrator_role_mismatch' | 'administrator_session_changed'
 
 export type AdminSignInDenial = AdminMappingDenial | 'administrator_not_authorized' | 'identity_rejected'
   | 'google_identity_required' | 'mfa_required' | 'recent_sign_in_required'

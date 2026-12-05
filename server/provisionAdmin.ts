@@ -17,12 +17,16 @@ async function provision() {
   }
   const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: DATABASE_URL, connectionTimeoutMillis: 2000 }) })
   try {
-    await db.administrator.createMany({ data: [{ id: 1, firebaseUid: SUPER_ADMIN_UID }], skipDuplicates: true })
-    const account = await db.administrator.findUnique({ where: { id: 1 } })
+    const account = await db.$transaction(async tx => {
+      await tx.$executeRaw`LOCK TABLE "Administrator" IN SHARE ROW EXCLUSIVE MODE`
+      const owner = await tx.administrator.findFirst({ where: { isOwner: true } })
+      return owner ?? tx.administrator.create({ data: { firebaseUid: SUPER_ADMIN_UID, isOwner: true,
+        displayName: identity.displayName?.slice(0, 120) } })
+    })
     if (account?.firebaseUid !== SUPER_ADMIN_UID || !account.active || account.revokedAt || account.role !== 'SUPER_ADMIN') {
       throw new Error('Existing Super Admin cannot be replaced or reactivated by this command.')
     }
-    console.log('Super Admin slot is provisioned.')
+    console.log('The original Super Admin is provisioned.')
   } finally { await db.$disconnect() }
 }
 
