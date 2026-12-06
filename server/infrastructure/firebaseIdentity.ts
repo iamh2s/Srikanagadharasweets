@@ -52,7 +52,7 @@ export function firebaseGoogleDirectory(projectId: string): GoogleDirectory {
   return { byEmail: email => lookup(() => auth.getUserByEmail(email)), byUid: uid => lookup(() => auth.getUser(uid)) }
 }
 
-export function firebaseIdentity(prisma: PrismaClient, redis: ReturnType<typeof createFoundation>['redis'], projectId: string, directory = firebaseGoogleDirectory(projectId)): IdentityServices {
+export function firebaseIdentity(prisma: PrismaClient, redis: ReturnType<typeof createFoundation>['redis'], projectId: string, directory = firebaseGoogleDirectory(projectId), persistAdminActivity = false): IdentityServices {
   const auth = getAuth(firebaseAdminApp(projectId))
   return {
     async verify(idToken) {
@@ -121,6 +121,11 @@ export function firebaseIdentity(prisma: PrismaClient, redis: ReturnType<typeof 
     async saveCheckoutDetails(uid, details) {
       await prisma.customer.update({ where: { firebaseUid: uid }, data: { checkoutDetails: details } })
     },
+    ...(persistAdminActivity && {
+      async recordAdminActivity(uid: string, requestId: string, action: string) {
+        await prisma.adminAuditEvent.create({ data: { actor: uid, requestId, action } })
+      },
+    }),
     async recordAdminLogin(uid, authTime) {
       const [row] = await prisma.administrator.updateManyAndReturn({
         where: { firebaseUid: uid, active: true, revokedAt: null, role: 'SUPER_ADMIN',

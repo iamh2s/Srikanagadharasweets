@@ -100,7 +100,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
     provider, Date.now, identity.adminOnly)
   await db.administrator.create({ data: { firebaseUid: 'fixture-admin', isOwner: true, email: 'browser.owner@gmail.com' } })
   const admin = postgresAdminRoutes(db, foundationSpecialOfferStore(db), identity.adminOnly, undefined,
-    { byEmail: async () => null, byUid: async () => null })
+    { byEmail: async () => null, byUid: async () => null }, { catalogSource: 'bundled', checkoutMode: 'razorpay_test' })
   api = createApp(undefined, catalog, false, undefined, async () => true, identity.router, postgresCatalog(db), orders, payments,
     undefined, false, undefined, undefined, true, undefined, { admin, enquiries: postgresEnquiries(db), origin })
   assert.equal(await db.commerceOrder.count(), 0)
@@ -241,6 +241,8 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   await click('Pay with Razorpay')
   await wait("document.body?.innerText.includes('Checkout closed')")
   assert.equal(await signIn('browser-superadmin-fixture-token', 'admin'), 200)
+  assert.equal(await run("fetch('/api/v1/auth/me').then(async response => (await response.json()).data.role)"), 'customer')
+  assert.equal(await run("fetch('/api/v1/auth/me?intent=admin').then(async response => (await response.json()).data.role)"), 'superAdmin')
   await send('Page.navigate', { url: origin + '/adminofkanagadhara' })
   await wait("document.body?.innerText.includes('Check Razorpay')")
   await click('Check Razorpay')
@@ -249,11 +251,15 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   assert.equal(await db.commerceOrder.count({ where: { paymentState: 'PAID' } }), 2)
 
   await send('Page.reload')
-  await wait("document.body?.innerText.includes('Store overview')")
+  await wait("document.body?.innerText.includes('Store overview') && document.body?.innerText.includes('Razorpay Test Mode is enabled')")
+  assert.equal(await run("document.querySelector('.ks-admin-tag').textContent"), 'PostgreSQL workspace')
+  const storefrontCount = await run("fetch('/api/v1/products?limit=50').then(async response => (await response.json()).data.length)")
+  assert.ok(storefrontCount > 0)
+  await wait(`Array.from(document.querySelectorAll('.ks-admin-metrics a')).some(link => link.innerText.includes('Storefront products') && link.querySelector('strong')?.textContent === '${storefrontCount}')`)
   await send('Page.navigate', { url: origin + '/products/fixture-mysore-pak' })
   await wait("document.querySelector('main h1')?.textContent.includes('Fixture Mysore Pak')")
   const status = await run(`(async () => {
-    const { data } = await fetch('/api/v1/auth/me').then(result => result.json());
+    const { data } = await fetch('/api/v1/auth/me?intent=admin').then(result => result.json());
     return (await fetch('/api/v1/admin/categories/fixture', {
       method:'PATCH', headers:{'Content-Type':'application/json','X-SKS-Auth':'1','X-CSRF-Token':data.csrfToken},
       body:JSON.stringify({name:'Updated fixture category'}),
@@ -289,7 +295,10 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   assert.equal(await db.adminInvitation.count({ where: { email: 'browser.new@gmail.com' } }), 1)
   await send('Emulation.clearDeviceMetricsOverride')
   await send('Page.navigate', { url: origin + '/adminofkanagadhara/products' })
-  await wait("document.body?.innerText.includes('Add product')")
+  await wait("document.body?.innerText.includes('Add product') && document.body?.innerText.includes('The public storefront uses its bundled catalog')")
+  await wait("Boolean(document.querySelector('[aria-labelledby=admin-storefront-catalog]')?.innerText.includes('Mysore Pak'))")
+  assert.equal(await run("document.querySelector('[aria-labelledby=admin-storefront-catalog]').innerText.includes('Read only')"), true)
+  assert.equal(await run("document.querySelector('[aria-labelledby=admin-storefront-catalog]').querySelectorAll('article button').length"), 0)
   await wait("[...document.querySelectorAll('button')].some(button => button.textContent.trim() === 'Add product' && !button.disabled)")
   await click('Add product')
   await wait("Boolean(document.querySelector('dialog[open] input[name=image]') && document.querySelector('dialog[open] input[name=imageFile]'))")
@@ -298,7 +307,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
     const realFetch = window.fetch.bind(window)
     let holdNextSession = true
     window.fetch = (input, options) => {
-      if (!holdNextSession || String(input) !== '/api/v1/auth/me') return realFetch(input, options)
+      if (!holdNextSession || String(input) !== '/api/v1/auth/me?intent=admin') return realFetch(input, options)
       holdNextSession = false
       return realFetch(input).then(async response => {
         const data = await response.json()
@@ -314,9 +323,10 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   })()`)
   await wait("typeof window.releaseStaleSession === 'function'")
   await run("document.querySelector('button[aria-label=\"Sign out\"]').click()")
-  await wait("location.pathname === '/'")
+  await wait("document.body?.innerText.includes('Continue with Google')")
   assert.equal(await run('window.releaseStaleSession()'), true)
   assert.equal(await run("fetch('/api/v1/auth/admin').then(response => response.status)"), 403)
+  assert.equal(await run("fetch('/api/v1/auth/me').then(async response => (await response.json()).data.role)"), 'customer')
   await send('Page.navigate', { url: origin + '/adminofkanagadhara' })
   await wait("document.body?.innerText.includes('Continue with Google')")
 })

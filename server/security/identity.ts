@@ -21,6 +21,8 @@ type Headers = {
   requireMfa?: boolean
   captcha?: { siteKey: string; verify: (token: string) => Promise<boolean> }
 }
+type AdminActivity = 'Signed in' | 'Signed out' | 'Sessions revoked'
+
 export type IdentityServices = {
   verify: (idToken: string) => Promise<Identity | null>
   account: (uid: string) => Promise<AccountStatus | null>
@@ -31,6 +33,7 @@ export type IdentityServices = {
   checkoutProfile: (uid: string) => Promise<Partial<CheckoutDetails>>
   saveCheckoutDetails: (uid: string, details: CheckoutDetails) => Promise<void>
   recordAdminLogin: (uid: string, authTime: number) => Promise<number | null | void>
+  recordAdminActivity?: (uid: string, requestId: string, action: AdminActivity) => Promise<void>
   revokeFirebase: (uid: string) => Promise<void>
   allowSignIn: (network: string) => Promise<boolean>
   sessions: {
@@ -81,13 +84,28 @@ export function identityRoutes(
   audit: (event: AdminSecurityEvent, requestId: string, reason?: AdminSignInDenial) => void = () => {},
 ) {
   const router = Router()
-  const cookieName = config.secure ? '__Host-sks_session' : 'sks_session_dev'
-  const cookieOptions = { httpOnly: true, secure: config.secure, sameSite: 'lax' as const, path: '/' }
+  async function adminActivity(uid: string, requestId: string, action: AdminActivity) {
+    try {
+      await services.recordAdminActivity?.(uid, requestId, action)
+    } catch {
+      console.warn(JSON.stringify({ event: 'admin_activity_not_persisted', requestId, action }))
+    }
+  }
+  type Scope = 'customer' | 'admin'
+  const cookieName = (scope: Scope) => {
+    const name = scope === 'admin' ? 'sks_admin_session' : 'sks_session'
+    return config.secure ? '__Host-' + name : name + '_dev'
+  }
+  const scopeInput = z.enum(['customer', 'admin']).default('customer')
+  const cookieOptions = (scope: Scope) => ({
+    httpOnly: true, secure: config.secure, sameSite: scope === 'admin' ? 'strict' as const : 'lax' as const, path: '/',
+  })
   const fail = (res: Response, status: number, code: string, message: string) =>
     res.status(status).json({ error: { code, message }, requestId: res.locals.requestId })
-  const tokenHash = (req: Request) => {
-    const cookie = req.headers.cookie?.split(';').map(value => value.trim()).find(value => value.startsWith(cookieName + '='))
-    const token = cookie?.slice(cookieName.length + 1)
+  const tokenHash = (req: Request, scope: Scope) => {
+    const name = cookieName(scope)
+    const cookie = req.headers.cookie?.split(';').map(value => value.trim()).find(value => value.startsWith(name + '='))
+    const token = cookie?.slice(name.length + 1)
     return token && /^[a-f0-9]{64}$/.test(token) ? digest(token) : ''
   }
   const csrfToken = (hash: string) => digest('sks:csrf:' + hash)
@@ -103,11 +121,11 @@ export function identityRoutes(
   })
   const sameOrigin = (req: Request) => req.get('Origin') === config.authOrigin && req.get('X-SKS-Auth') === '1' &&
     req.get('Sec-Fetch-Site') !== 'cross-site'
-  async function current(req: Request, renewIdle = true) {
-    const hash = tokenHash(req)
+  async function current(req: Request, scope: Scope, renewIdle = true) {
+    const hash = tokenHash(req, scope)
     if (!hash) return null
     const session = await services.sessions.read(hash, renewIdle)
-    if (!session || Math.min(session.expiresAt, session.idleExpiresAt ?? session.expiresAt) <= Date.now()) return null
+    if (!session || session.role !== (scope === 'admin' ? 'superAdmin' : 'customer') || Math.min(session.expiresAt, session.idleExpiresAt ?? session.expiresAt) <= Date.now()) return null
     const identity = await services.account(session.uid)
     if (!identity || identity.disabled || session.authTime < identity.validAfter) return null
     const active = session.role === 'superAdmin'
@@ -138,11 +156,13 @@ export function identityRoutes(
     markSessionStage(res, 'firebase_verify_token')
     const identity = await services.verify(input.data.idToken)
     const intent = input.data.intent
+    // Only an explicit admin sign-in can mint an admin session; storefront sign-ins stay customer.
+    const admin = intent === 'admin'
+    const scope = admin ? 'admin' : 'customer'
     const mapping: { reason: AdminSignInDenial } = { reason: 'administrator_not_authorized' }
     markSessionStage(res, 'postgres_admin_lookup')
-    let authorizedAdmin = intent !== 'customer' && identity?.provider === 'google.com' &&
+    let authorizedAdmin = admin && identity?.provider === 'google.com' &&
       identity.emailVerified && await services.activeAdmin(identity.uid, reason => { mapping.reason = reason })
-    const admin = intent === 'admin' || authorizedAdmin
     if (admin) {
       if (!config.captcha) return fail(res, 503, 'CAPTCHA_UNAVAILABLE', 'The security check is temporarily unavailable. Please try again.')
       markSessionStage(res, 'captcha_verify')
@@ -182,7 +202,7 @@ export function identityRoutes(
     if (!admin && !await services.registerCustomer(identity.uid, identity.emailVerified ? identity.email : undefined, identity.provider === 'phone' ? identity.phone : undefined)) {
       return fail(res, 403, 'ACCOUNT_DISABLED', 'Customer access is unavailable.')
     }
-    const previous = tokenHash(req)
+    const previous = tokenHash(req, scope)
     if (previous) {
       markSessionStage(res, 'redis_session_remove')
       await services.sessions.remove(previous)
@@ -200,35 +220,47 @@ export function identityRoutes(
     const hash = digest(token)
     markSessionStage(res, 'redis_session_issue')
     await services.sessions.issue(hash, session)
-    if (admin) audit('admin_sign_in_succeeded', res.locals.requestId)
+    if (admin) {
+      audit('admin_sign_in_succeeded', res.locals.requestId)
+      await adminActivity(identity.uid, res.locals.requestId, 'Signed in')
+    }
     markSessionStage(res, 'set_session_cookie')
-    res.cookie(cookieName, token, { ...cookieOptions, maxAge: expiresAt - Date.now() })
+    res.cookie(cookieName(scope), token, { ...cookieOptions(scope), maxAge: expiresAt - Date.now() })
     res.json({ data: sessionData(session, hash) })
   })
   router.get('/me', async (req, res) => {
-    const session = await current(req, false)
-    res.json({ data: session ? sessionData(session, tokenHash(req)) : null })
+    const scope = scopeInput.safeParse(req.query.intent)
+    if (!scope.success) return fail(res, 400, 'INVALID_INPUT', 'Choose a valid session type.')
+    const session = await current(req, scope.data, false)
+    res.json({ data: session ? sessionData(session, tokenHash(req, scope.data)) : null })
   })
   router.get('/admin', async (req, res) => {
-    const session = await current(req)
+    const session = await current(req, 'admin')
     if (session?.role !== 'superAdmin') return fail(res, 403, 'ADMIN_ACCESS_DENIED', 'Administrator access is unavailable.')
     res.json({ data: { role: session.role, permissions: ['dashboard:read'] } })
   })
   router.post('/logout', async (req, res) => {
-    const hash = tokenHash(req)
+    const scope = scopeInput.safeParse(req.query.intent)
+    if (!scope.success) return fail(res, 400, 'INVALID_INPUT', 'Choose a valid session type.')
+    const hash = tokenHash(req, scope.data)
     if (hash && !validCsrf(req, hash)) return fail(res, 403, 'CSRF_DENIED', 'Request unavailable.')
+    const session = hash && services.recordAdminActivity ? await services.sessions.read(hash, false).catch(() => null) : null
     if (hash) await services.sessions.remove(hash)
-    res.clearCookie(cookieName, cookieOptions)
+    if (session?.role === 'superAdmin') await adminActivity(session.uid, res.locals.requestId, 'Signed out')
+    res.clearCookie(cookieName(scope.data), cookieOptions(scope.data))
     res.sendStatus(204)
   })
   router.post('/session/revoke', async (req, res) => {
-    if (!validCsrf(req, tokenHash(req))) return fail(res, 403, 'CSRF_DENIED', 'Request unavailable.')
-    const session = await current(req)
+    const scope = scopeInput.safeParse(req.query.intent)
+    if (!scope.success) return fail(res, 400, 'INVALID_INPUT', 'Choose a valid session type.')
+    if (!validCsrf(req, tokenHash(req, scope.data))) return fail(res, 403, 'CSRF_DENIED', 'Request unavailable.')
+    const session = await current(req, scope.data)
     if (!session) return fail(res, 401, 'SIGN_IN_REQUIRED', 'Sign in to revoke your sessions.')
     await services.sessions.revokeAll(session.uid)
     if (session.role === 'superAdmin') audit('admin_sessions_revoked', res.locals.requestId)
     await services.revokeFirebase(session.uid)
-    res.clearCookie(cookieName, cookieOptions)
+    if (session.role === 'superAdmin') await adminActivity(session.uid, res.locals.requestId, 'Sessions revoked')
+    res.clearCookie(cookieName(scope.data), cookieOptions(scope.data))
     res.sendStatus(204)
   })
   const handleBody: ErrorRequestHandler = (error, _req, res, next) => {
@@ -238,9 +270,9 @@ export function identityRoutes(
   }
   const customerOnly: RequestHandler = async (req, res, next) => {
     res.set('Cache-Control', 'no-store')
-    const session = await current(req)
+    const session = await current(req, 'customer')
     if (!session || session.role !== 'customer') return fail(res, 401, 'SIGN_IN_REQUIRED', 'Sign in as a customer.')
-    if (req.method !== 'GET' && req.method !== 'HEAD' && (!sameOrigin(req) || !validCsrf(req, tokenHash(req)))) {
+    if (req.method !== 'GET' && req.method !== 'HEAD' && (!sameOrigin(req) || !validCsrf(req, tokenHash(req, 'customer')))) {
       return fail(res, 403, 'CSRF_DENIED', 'Request unavailable.')
     }
     res.locals.customerUid = session.uid
@@ -248,9 +280,9 @@ export function identityRoutes(
   }
   const adminOnly: RequestHandler = async (req, res, next) => {
     res.set('Cache-Control', 'no-store')
-    const session = await current(req)
+    const session = await current(req, 'admin')
     if (session?.role !== 'superAdmin') return fail(res, 403, 'ADMIN_ACCESS_DENIED', 'Administrator access is unavailable.')
-    if (req.method !== 'GET' && req.method !== 'HEAD' && (!sameOrigin(req) || !validCsrf(req, tokenHash(req)))) {
+    if (req.method !== 'GET' && req.method !== 'HEAD' && (!sameOrigin(req) || !validCsrf(req, tokenHash(req, 'admin')))) {
       return fail(res, 403, 'CSRF_DENIED', 'Request unavailable.')
     }
     res.locals.adminUid = session.uid
@@ -260,7 +292,7 @@ export function identityRoutes(
   }
   router.get('/checkout-profile', customerOnly, async (req, res) => {
     const details = await services.checkoutProfile(res.locals.customerUid)
-    res.json({ data: { details, csrfToken: csrfToken(tokenHash(req)) } })
+    res.json({ data: { details, csrfToken: csrfToken(tokenHash(req, 'customer')) } })
   })
   router.put('/checkout-profile', customerOnly, json({ limit: '4kb', inflate: false }), async (req, res) => {
     const input = checkoutDetails.safeParse(req.body)

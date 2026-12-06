@@ -41,6 +41,14 @@ The [public catalog snapshot](catalog/production-baseline-2026-12-04.json) was c
 
 The final local run passed all 47 tests with zero failures or skips. This includes the Chrome dashboard and simulated checkout, the disposable PostgreSQL and Redis sessions and migrations, production builds, SEO checks and release-script regressions. TypeScript, actionlint, artifact scanning and the dependency audit passed. The `pg` adapter emitted a nonblocking query deprecation warning in the disposable integration run.
 
+## Dashboard status and payment records
+
+On the initial production release, PostgreSQL contained no products, categories, orders, payment attempts or audit events. The bundled public catalog is separate from the managed catalog. The reviewed snapshot importer can initialize the database after approval. Enabling the PostgreSQL public catalog is a separate cutover.
+
+The workspace reports the active storefront catalog source and checkout mode. When the storefront uses the bundled source, Overview reports its product count and Products shows a read-only list of the current public products and their three variant prices. The managed list continues to represent PostgreSQL records. The workspace header identifies persistent PostgreSQL workspaces and local previews separately. Order and payment panels reflect actual persisted records. Successful administrator sign-in, logout and session revocation append audit events after the corresponding security action. Earlier sessions do not generate historical entries.
+
+The local Razorpay Test Mode credentials returned HTTP 200 from the provider order-list API. Automated checkout and payment verification use disposable databases and simulated captures. Production payment and order creation routes remain gated. Accepting real payments requires the separate checkout launch decision and a verified production payment configuration.
+
 ## Operations and rollback
 
 Use the existing controlled release workflow after approval. Verify Render migration and HTTP readiness first, then promote the matching Vercel frontend. Open the production administrator page and complete Turnstile and Google sign-in as the provisioned owner. Confirm Products, Categories, Offers, Orders, Inventory, Inquiries, Analytics and Audit log. Check that a customer gets HTTP 403 for the management capability. Verify one authorized media upload with an approved image before using the production workflow. The existing manifest assets are reused and never re-uploaded by catalog reconciliation.
@@ -56,3 +64,15 @@ Orders expose the existing payment and derived order state. Archive actions affe
 With `CATALOG_SOURCE=postgres` on Render, the public categories, products and detail endpoints read from the same PostgreSQL catalog maintained in the admin workspace. The storefront reads the public APIs by default. `VITE_CATALOG_API_ENABLED=0` opts a static preview out of catalog API reads. The public endpoints return only published products and offers. Admin saves notify other tabs in the same browser. Open storefronts also refresh on navigation, focus, and every 30 seconds while visible. Saved cart lines use the current prices and availability. Existing customer and admin-only records remain behind their respective access checks.
 
 Test the import parity and public endpoints before switching the Render source. Verify product creation, edits, archive and restore, category labels and stable URLs, offer publication and archiving from disposable data. Rollback restores the previous app revision and Render catalog source together.
+
+## Administrator and customer sessions
+
+Open `/adminofkanagadhara` for administrator sign-in and `/account` for customer sign-in. Production admin sign-in requires Turnstile, a recently verified Google identity, and an active Super Admin record. Admin and customer sessions have distinct host-only cookies. The admin cookie uses SameSite Strict. Logout ends the selected session and revocation ends all sessions for the selected Firebase identity. Administrators sign in again after the session-cookie transition.
+
+Use Products to create, update, archive and restore managed products. Add a category there or in Categories before creating the first product. When the public source is bundled, the read-only storefront catalog shows the currently published product names and prices. Public catalog changes require the approved PostgreSQL catalog cutover.
+
+Order history supports internal notes, archives and restoration. Orders originate from the authorized checkout flow and payment state comes from gateway verification. Enquiries can be recorded, edited, archived and restored. Inventory supports setting and removing stock by dispatch date, with active reservations protected. The audit log records administrative actions and remains append-only. The order note migration adds one nullable field.
+
+The production checkout page explains that website orders and payments are unavailable and links to the shop contact page and saved bag. The existing local test checkout uses disposable data and test payments.
+
+The Vite build exposes an explicit list of web settings. Use server environment variables for Firebase Admin credentials, Turnstile secret, payment secrets, database and Redis URLs. Firebase web configuration and Turnstile's site key are public identifiers required by their browser SDKs. Razorpay Checkout uses a publishable key ID in test mode.

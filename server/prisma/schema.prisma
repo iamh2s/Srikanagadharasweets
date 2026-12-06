@@ -141,6 +141,7 @@ model CommerceOrder {
   expiresAt      DateTime            @db.Timestamptz(3)
   createdAt      DateTime            @default(now()) @db.Timestamptz(3)
   adminArchivedAt DateTime?         @db.Timestamptz(3)
+  adminNote      String?              @db.VarChar(500)
   paymentState   OrderPaymentState   @default(UNPAID)
   paidAt         DateTime?           @db.Timestamptz(3)
   payment        CommercePayment?

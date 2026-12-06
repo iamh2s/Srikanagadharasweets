@@ -25,16 +25,18 @@ const navigation = [
   { name: 'Products', path: adminPath + '/products', icon: Package },
   { name: 'Offers', path: adminPath + '/offers', icon: Percent },
   { name: 'Categories', path: adminPath + '/categories', icon: Boxes },
-  { name: 'Orders', path: adminPath + '/orders', icon: ClipboardList },
+  { name: 'Order history', path: adminPath + '/orders', icon: ClipboardList },
   { name: 'Super Admin Management', path: adminPath + '/administrators', icon: UserRoundCog },
   { name: 'Inventory', path: adminPath + '/inventory', icon: Boxes },
-  { name: 'Inquiries', path: adminPath + '/inquiries', icon: Mail },
+  { name: 'Enquiries', path: adminPath + '/inquiries', icon: Mail },
 ]
+const ordersSection = 'Order history'
+const enquiriesSection = 'Enquiries'
 const weights = ['250g', '500g', '1kg'] as const
 const inquiryStages = ['New', 'In review', 'Resolved'] as const
 type StoreOrder = {
   reference: string; amountPaise: number; createdAt: string; orderStatus?: string
-  providerOrderId?: string | null; providerPaymentId?: string | null
+  providerOrderId?: string | null; providerPaymentId?: string | null; adminNote?: string | null
   quote: {
     pincode: string
     slot: { startsAt: string; endsAt: string }
@@ -220,7 +222,7 @@ function ProductEditor({ product, names, save, close, remove, csrfToken }: {
       <p role="status" hidden={!uploading}>{uploading && `Uploading ${uploading.toLowerCase()}…`}</p>
       {error && <p role="alert">{error}</p>}
       <button className="ks-admin-primary" type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save product'}</button>
-      {product && <button className="ks-admin-edit" type="button" onClick={archive} disabled={saving}>Remove from storefront</button>}
+      {product && <button className="ks-admin-edit" type="button" onClick={archive} disabled={saving}>Archive product</button>}
     </form>
   </EditDialog>
 }
@@ -413,9 +415,10 @@ function SpecialOffersAdmin({ csrfToken }: { csrfToken: string }) {
   </section>
 }
 
-function Queue({ items, stages, update, remove, pending }: {
+function Queue({ items, stages, update, remove, restore, pending, archived, edit }: {
   items: Inquiry[]; stages: readonly string[]; update: (id: string, stage: string) => void
-  remove: (id: string) => void; pending: boolean
+  remove: (id: string) => void; restore: (id: string) => void; pending: boolean; archived: boolean
+  edit?: (item: Inquiry) => void
 }) {
   const [filter, setFilter] = useState('')
   const [query, setQuery] = useState('')
@@ -424,7 +427,7 @@ function Queue({ items, stages, update, remove, pending }: {
     [item.id, item.subject, item.name, item.email, item.phone, item.location?.city].some(value => value?.toLowerCase().includes(term)))
   return <section className="ks-admin-panel">
     <div className="ks-admin-tools"><label>Status<select name="inquiry-status-filter" value={filter} onChange={(e) => setFilter(e.target.value)}><option value="">All statuses</option>{stages.map((s) => <option key={s}>{s}</option>)}</select></label>
-      <label>Search enquiries<input name="inquiry-search" type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Reference, topic or customer" /></label>
+      <label>Search this page<input name="inquiry-search" type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Reference, topic or customer" /></label>
     </div>
     {visible.map((item) => <article key={item.id} className="ks-admin-row">
       <div><small>{new Date(item.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST</small>
@@ -433,18 +436,94 @@ function Queue({ items, stages, update, remove, pending }: {
         <small>{item.id}</small>
       </div>
       <div className="ks-admin-record-actions">
+        {archived ? <button className="ks-admin-edit" type="button" disabled={pending}
+          onClick={() => restore(item.id)}>Restore</button> : <>
+        {edit && <button className="ks-admin-edit" type="button" disabled={pending} onClick={() => edit(item)}>Edit</button>}
         <select name={`inquiry-status-${item.id}`} value={item.status} disabled={pending} aria-label={`Status for ${item.subject}`} onChange={(e) => update(item.id, e.target.value)}>{stages.map((s) => <option key={s}>{s}</option>)}</select>
         <button className="ks-admin-edit ks-admin-remove" type="button" disabled={pending}
-          aria-label={`Remove enquiry ${item.id}`} onClick={() => remove(item.id)}>Remove</button>
+          aria-label={`Remove enquiry ${item.id}`} onClick={() => remove(item.id)}>Archive</button></>}
       </div>
     </article>)}
-    {!visible.length && <p className="ks-admin-empty">No enquiries match these filters.</p>}
+    {!visible.length && <p className="ks-admin-empty">{items.length ? 'No enquiries match these filters.' : archived ? 'No archived enquiries.' : 'No enquiries have been recorded yet.'}</p>}
   </section>
+}
+
+function EnquiryEditor({ item, csrfToken, save, close }: {
+  item: Inquiry | null; csrfToken: string; save: () => void; close: () => void
+}) {
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const [requestId] = useState(() => crypto.randomUUID())
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (saving) return
+    const form = new FormData(event.currentTarget)
+    const fields = Object.fromEntries(form)
+    const phone = String(fields.phone).trim() || undefined
+    setSaving(true)
+    setError('')
+    try {
+      const response = await fetch('/api/v1/admin/inquiries' + (item ? '/' + item.id : ''), {
+        method: item ? 'PATCH' : 'POST',
+        headers: { 'Content-Type': 'application/json', ...adminMutationHeaders(csrfToken), ...(!item && { 'Idempotency-Key': requestId }) },
+        body: JSON.stringify({ ...fields, phone }),
+      })
+      if (!response.ok) {
+        const body = await response.json().catch(() => null)
+        throw new Error(body?.error?.message ?? 'The enquiry could not be saved.')
+      }
+      save()
+    } catch (error) { setError(error instanceof Error ? error.message : 'The enquiry could not be saved.') }
+    finally { setSaving(false) }
+  }
+  return <EditDialog title={item ? 'Edit enquiry' : 'Add enquiry'} close={() => { if (!saving) close() }}>
+    <form onSubmit={submit}>
+      <label>Customer name<input name="name" required maxLength={100} defaultValue={item?.name} /></label>
+      <label>Email<input name="email" type="email" required maxLength={254} defaultValue={item?.email} /></label>
+      <label>Phone with country code<input name="phone" type="tel" placeholder="+91" maxLength={16} defaultValue={item?.phone ?? ''} /></label>
+      <label>Topic<input name="subject" required maxLength={100} defaultValue={item?.subject} /></label>
+      <label>Message<textarea name="message" required maxLength={1500} defaultValue={item?.message} /></label>
+      {error && <p role="alert">{error}</p>}
+      <button type="submit" className="ks-admin-primary" disabled={saving}>{saving ? 'Saving...' : 'Save enquiry'}</button>
+    </form>
+  </EditDialog>
+}
+
+function OrderNoteEditor({ order, csrfToken, save, close }: {
+  order: StoreOrder; csrfToken: string; save: (note: string | null) => void; close: () => void
+}) {
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (saving) return
+    const note = new FormData(event.currentTarget).get('note')
+    setSaving(true)
+    setError('')
+    try {
+      const response = await fetch('/api/v1/admin/orders/' + order.reference, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json', ...adminMutationHeaders(csrfToken) },
+        body: JSON.stringify({ note }),
+      })
+      if (!response.ok) throw new Error()
+      const { data } = await response.json()
+      save(data.adminNote)
+    } catch { setError('The order note could not be saved.') }
+    finally { setSaving(false) }
+  }
+  return <EditDialog title="Edit order note" close={() => { if (!saving) close() }}>
+    <form onSubmit={submit}>
+      <label>Internal note<textarea name="note" maxLength={500} defaultValue={order.adminNote ?? ''} /></label>
+      {error && <p role="alert">{error}</p>}
+      <button type="submit" className="ks-admin-primary" disabled={saving}>{saving ? 'Saving...' : 'Save note'}</button>
+    </form>
+  </EditDialog>
 }
 
 const firebaseWorkspaceEnabled = import.meta.env.VITE_LOCAL_FIREBASE_ADMIN === '1'
 const FirebaseAccount = lazy(() => import('./FirebaseAccount'))
 type AdminControls = { signOut: () => void; busy: boolean; csrfToken: string; photoUrl?: string }
+type OperatingStatus = { catalogSource?: 'bundled' | 'postgres'; checkoutMode?: 'disabled' | 'razorpay_test' }
 export default function AdminPage() {
   return firebaseSignInEnabled
     ? <Suspense fallback={<StoreLoading />}>
@@ -462,6 +541,7 @@ function VerifiedWorkspace(controls: AdminControls) {
   const [state, setState] = useState<'checking' | 'postgres' | 'local' | 'pilot' | 'denied' | 'unavailable'>('checking')
   const [retry, setRetry] = useState(0)
   const [administratorManagement, setAdministratorManagement] = useState(false)
+  const [operating, setOperating] = useState<OperatingStatus>({})
   useEffect(() => {
     const pending = new AbortController()
     fetch('/api/v1/admin/workspace', { cache: 'no-store', signal: pending.signal }).then(async response => {
@@ -470,14 +550,18 @@ function VerifiedWorkspace(controls: AdminControls) {
       if (response.status === 404 && firebaseWorkspaceEnabled) return setState('local')
       if (response.status === 404 && postgresCheckoutEnabled) return setState('pilot')
       const { data } = response.ok ? await response.json() : {}
-      if (!pending.signal.aborted) {
-        setAdministratorManagement(data?.administratorManagement === true)
-        setState(data?.source === 'postgres' ? 'postgres' : 'unavailable')
-      }
+      if (pending.signal.aborted) return
+      if (data?.source !== 'postgres') return setState('unavailable')
+      setAdministratorManagement(data.administratorManagement === true)
+      setOperating({
+        catalogSource: data.catalogSource === 'bundled' || data.catalogSource === 'postgres' ? data.catalogSource : undefined,
+        checkoutMode: data.checkoutMode === 'disabled' || data.checkoutMode === 'razorpay_test' ? data.checkoutMode : undefined,
+      })
+      setState('postgres')
     }).catch(() => { if (!pending.signal.aborted) setState('unavailable') })
     return () => pending.abort()
   }, [retry, controls.csrfToken])
-  if (state === 'postgres' || state === 'local') return <AdminWorkspace {...controls} persistent={state === 'postgres'} administratorManagement={administratorManagement} />
+  if (state === 'postgres' || state === 'local') return <AdminWorkspace {...controls} persistent={state === 'postgres'} administratorManagement={administratorManagement} operating={operating} />
   return <GlassySurface><main className="ks-admin-login"><section>
     <h1>Super Admin</h1>
     {state === 'pilot' && <PaymentReview csrfToken={controls.csrfToken} />}
@@ -489,11 +573,60 @@ function VerifiedWorkspace(controls: AdminControls) {
   </section></main></GlassySurface>
 }
 
-function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, administratorManagement }: AdminControls & { persistent: boolean; administratorManagement: boolean }) {
+function useStorefrontCatalog(enabled: boolean) {
+  const [products, setProducts] = useState<CatalogProduct[] | null>(null)
+  const [failed, setFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
+
+  useEffect(() => {
+    if (!enabled) return
+    const request = new AbortController()
+    fetchCatalog(request.signal).then(items => {
+      if (!request.signal.aborted) {
+        setProducts(items)
+        setFailed(false)
+      }
+    }).catch(() => {
+      if (!request.signal.aborted) setFailed(true)
+    })
+    return () => request.abort()
+  }, [attempt, enabled])
+
+  return {
+    products, failed,
+    retry() { setFailed(false); setAttempt(value => value + 1) },
+  }
+}
+
+function StorefrontCatalogPreview({ products, failed, retry }: ReturnType<typeof useStorefrontCatalog>) {
+  return <section className="ks-admin-panel" aria-labelledby="admin-storefront-catalog">
+    <div className="ks-admin-panel-title">
+      <h2 id="admin-storefront-catalog">Live storefront catalog</h2>
+      <span>Read only</span>
+    </div>
+    {failed && <button type="button" className="ks-admin-edit" onClick={retry}>Retry storefront catalog</button>}
+    {!failed && products === null && <p role="status">Loading storefront products…</p>}
+    {products?.length === 0 && <p className="ks-admin-empty">The storefront catalog has no published products.</p>}
+    {products?.map(product => <article className="ks-admin-row" key={product.id}>
+      <div>
+        <small>{product.category}{product.bestSeller && ' · Bestseller'}</small>
+        <h3>{product.name}</h3>
+        <p>{weights.map(weight => weight + ' ' + formatPrice(product.prices[weight])).join(' · ')}</p>
+      </div>
+      <span className="ks-admin-pill">{product.inStock === false ? 'Out of stock' : 'In stock'}</span>
+    </article>)}
+  </section>
+}
+
+function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, administratorManagement, operating }: AdminControls & {
+  persistent: boolean; administratorManagement: boolean; operating: OperatingStatus
+}) {
   const path = useLocation().pathname.replace(/\/+$/, '')
   const routes = navigation.filter(item => (persistent || item.name !== 'Inventory') &&
     (administratorManagement || item.name !== 'Super Admin Management'))
   const section = routes.find((item) => item.path === path)?.name
+  const bundledCatalog = operating.catalogSource === 'bundled'
+  const storefront = useStorefrontCatalog(bundledCatalog && (section === 'Overview' || section === 'Products'))
   const [catalog, setCatalog] = useState<CatalogProduct[]>([])
   const [archived, setArchived] = useState(false)
   const [catalogReload, setCatalogReload] = useState(0)
@@ -538,13 +671,16 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
   const [orderCursor, setOrderCursor] = useState<string | null>(null)
   const [nextOrders, setNextOrders] = useState<string | null>(null)
   const [orderPayment, setOrderPayment] = useState('')
+  const [orderArchived, setOrderArchived] = useState(false)
+  const [orderEdit, setOrderEdit] = useState<StoreOrder | null>(null)
   useEffect(() => {
-    if (section !== 'Orders' && section !== 'Overview') return
+    if (section !== ordersSection && section !== 'Overview') return
     const controller = new AbortController()
     setOrderStatus('loading')
     const params = new URLSearchParams()
-    if (persistent && section === 'Orders') {
+    if (persistent && section === ordersSection) {
       if (orderCursor) params.set('cursor', orderCursor)
+      if (orderArchived) params.set('archived', '1')
       if (orderQuery.trim()) params.set('q', orderQuery.trim())
       if (orderFrom) params.set('from', orderFrom)
       if (orderTo) params.set('to', orderTo)
@@ -562,27 +698,40 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
       if (!controller.signal.aborted) { console.error('Admin orders could not be loaded.'); setOrderStatus('failed') }
     }), persistent ? 200 : 0)
     return () => { window.clearTimeout(timer); controller.abort() }
-  }, [section, orderRefresh, persistent, orderCursor, orderQuery, orderFrom, orderTo, orderPayment])
+  }, [section, orderRefresh, persistent, orderCursor, orderQuery, orderFrom, orderTo, orderPayment, orderArchived])
   const [inquiries, setInquiries] = useState<Inquiry[]>([])
   const [inquiryStatus, setInquiryStatus] = useState<'loading' | 'ready' | 'failed'>('loading')
   const [inquiryRefresh, setInquiryRefresh] = useState(0)
   const [inquiryPending, setInquiryPending] = useState('')
+  const [enquiryArchived, setEnquiryArchived] = useState(false)
+  const [enquiryCursor, setEnquiryCursor] = useState<string | null>(null)
+  const [nextEnquiry, setNextEnquiry] = useState<string | null>(null)
+  const [enquiryEdit, setEnquiryEdit] = useState<Inquiry | null | undefined>()
   useEffect(() => {
-    if (section !== 'Inquiries' && section !== 'Overview') return
+    if (section !== enquiriesSection && section !== 'Overview') return
     const controller = new AbortController()
     setInquiryStatus('loading')
-    fetch('/api/v1/admin/inquiries', { signal: controller.signal, cache: 'no-store' }).then(async response => {
+    const params = new URLSearchParams()
+    if (persistent && section === enquiriesSection) {
+      if (enquiryArchived) params.set('archived', '1')
+      if (enquiryCursor) params.set('cursor', enquiryCursor)
+    }
+    fetch('/api/v1/admin/inquiries?' + params, { signal: controller.signal, cache: 'no-store' }).then(async response => {
       if (!response.ok) throw new Error('Enquiries unavailable')
-      const { data } = await response.json()
-      if (!controller.signal.aborted) { setInquiries(data); setInquiryStatus('ready') }
+      const { data, nextCursor } = await response.json()
+      if (!controller.signal.aborted) {
+        setInquiries(data)
+        setNextEnquiry(nextCursor ?? null)
+        setInquiryStatus('ready')
+      }
     }).catch(() => { if (!controller.signal.aborted) { console.error('Admin enquiries could not be loaded.'); setInquiryStatus('failed') } })
     return () => controller.abort()
-  }, [section, inquiryRefresh])
+  }, [section, inquiryRefresh, persistent, enquiryArchived, enquiryCursor])
   const [query, setQuery] = useState('')
   const [category, setCategory] = useState('')
   const [bestsellersOnly, setBestsellersOnly] = useState(false)
   const [productEdit, setProductEdit] = useState<CatalogProduct | null | undefined>()
-  const [categoryEdit, setCategoryEdit] = useState('')
+  const [categoryEdit, setCategoryEdit] = useState<string | null>('')
   const [categorySaving, setCategorySaving] = useState(false)
   const [categorySaveError, setCategorySaveError] = useState('')
   const [notice, setNotice] = useState('')
@@ -616,11 +765,32 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
         setOrderRefresh(value => value + 1)
       } else {
         setInquiries(items => id ? items.filter(item => item.id !== id) : [])
+        setEnquiryCursor(null)
         setInquiryRefresh(value => value + 1)
       }
     } catch { console.error('Admin record removal could not be confirmed.') }
     finally { setRemoving(false) }
   }
+  async function restoreRecord(kind: 'orders' | 'inquiries', id: string) {
+    if (removing || inquiryPending) return
+    setRemoving(true)
+    try {
+      const response = await fetch('/api/v1/admin/' + kind + '/' + id + '/restore', {
+        method: 'POST', headers: adminMutationHeaders(csrfToken),
+      })
+      if (!response.ok) throw new Error()
+      if (kind === 'orders') {
+        setOrderCursor(null)
+        setOrderRefresh(value => value + 1)
+      } else {
+        setEnquiryCursor(null)
+        setInquiryRefresh(value => value + 1)
+      }
+      setNotice(kind === 'orders' ? 'Order restored.' : 'Enquiry restored.')
+    } catch { setNotice('The record could not be restored. Try refreshing the list.') }
+    finally { setRemoving(false) }
+  }
+
   async function updateInquiry(id: string, status: string) {
     if (inquiryPending || removing) return
     setInquiryPending(id)
@@ -641,6 +811,8 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
     setProductEdit(undefined)
     setCategoryEdit('')
     setCategorySaveError('')
+    setEnquiryEdit(undefined)
+    setOrderEdit(null)
     setNotice('')
 
   }, [section])
@@ -664,9 +836,13 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
       [order.reference, order.providerPaymentId, order.providerOrderId, customer?.recipient, customer?.contact,
         customer?.email, customer?.city, order.quote?.pincode].some(value => value?.toLowerCase().includes(orderTerm))
   })
+  const hasOrderFilters = section === ordersSection && Boolean(orderQuery.trim() || orderFrom || orderTo || orderPayment)
+  const catalogEmpty = catalog.length ? 'No products match these filters.' : archived ? 'No archived products.' : 'The managed catalog has no products yet.'
+  const checkoutStatus = operating.checkoutMode === 'disabled' ? 'Online checkout is disabled in this environment.'
+    : operating.checkoutMode === 'razorpay_test' ? 'Razorpay Test Mode is enabled. Orders in this environment use test payments.' : undefined
   const orderRows = (data: StoreOrder[]) => <>
     {orderStatus === 'loading' && <p role="status">Loading orders…</p>}
-    {orderStatus === 'ready' && !data.length && <p className="ks-admin-empty">{orders.length ? 'No orders match these filters.' : persistent ? 'No orders found.' : 'No active verified test orders.'}</p>}
+    {orderStatus === 'ready' && !data.length && <p className="ks-admin-empty">{hasOrderFilters || orders.length ? 'No orders match these filters.' : persistent ? section === ordersSection && orderArchived ? 'No archived orders.' : 'No orders have been recorded yet.' : 'No active verified test orders.'}</p>}
     {data.map(order => <article className="ks-admin-row" key={order.reference}>
       <div><small>{order.reference}</small><h3>{formatPrice(order.amountPaise / 100)}</h3>
         <p>{new Date(order.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST</p>
@@ -684,9 +860,15 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
           {order.providerOrderId && <><dt>Razorpay order</dt><dd>{order.providerOrderId}</dd></>}
           {order.providerPaymentId && <><dt>Razorpay payment</dt><dd>{order.providerPaymentId}</dd></>}
         </dl><ul>{order.quote.lines.map(line => <li key={line.sku}>{line.quantity} × {line.name} ({line.weight}) · {formatPrice(line.totalPaise / 100)}</li>)}</ul></>}
+        {order.adminNote && <p><strong>Internal note</strong> {order.adminNote}</p>}
       </div><div className="ks-admin-record-actions"><span className="ks-admin-pill">{order.orderStatus ?? 'Test payment verified'}</span>
-        {section === 'Orders' && <button className="ks-admin-edit ks-admin-remove" type="button" disabled={removing || orderStatus !== 'ready'}
-          aria-label={`Remove order ${order.reference}`} onClick={() => void removeRecords('orders', order.reference)}>Remove</button>}
+        {persistent && section === ordersSection && !orderArchived && <button className="ks-admin-edit" type="button"
+          disabled={removing || orderStatus !== 'ready'} onClick={() => setOrderEdit(order)}>Edit note</button>}
+        {section === ordersSection && (orderArchived
+          ? <button className="ks-admin-edit" type="button" disabled={removing || orderStatus !== 'ready'}
+            onClick={() => void restoreRecord('orders', order.reference)}>Restore</button>
+          : <button className="ks-admin-edit ks-admin-remove" type="button" disabled={removing || orderStatus !== 'ready'}
+            aria-label={`Archive order ${order.reference}`} onClick={() => void removeRecords('orders', order.reference)}>Archive</button>)}
       </div>
     </article>)}
   </>
@@ -704,17 +886,17 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
     setCategorySaveError('')
     if (persistent) {
       const slug = categoryRows.find(item => item.name === categoryEdit)?.slug
-      if (!slug) { setCategorySaveError('This category is unavailable.'); return }
+      if (categoryEdit !== null && !slug) { setCategorySaveError('This category is unavailable.'); return }
       setCategorySaving(true)
       try {
-        const response = await fetch('/api/v1/admin/categories/' + encodeURIComponent(slug), {
-          method: 'PATCH', headers: { 'Content-Type': 'application/json', ...adminMutationHeaders(csrfToken) },
+        const response = await fetch('/api/v1/admin/categories' + (slug ? '/' + encodeURIComponent(slug) : ''), {
+          method: slug ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json', ...adminMutationHeaders(csrfToken) },
           body: JSON.stringify({ name }),
         })
         if (response.status === 409) return reportFieldError(form, 'name', 'Choose a different category name.')
         if (!response.ok) throw new Error('Category could not be saved.')
         const { data } = await response.json()
-        if (data?.slug !== slug || data.name !== name) throw new Error('Category update could not be confirmed.')
+        if ((slug && data?.slug !== slug) || data?.name !== name) throw new Error('Category update could not be confirmed.')
         setCategoryEdit('')
         if (category === categoryEdit) setCategory(name)
         setCatalogReload(value => value + 1)
@@ -724,21 +906,31 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
       finally { setCategorySaving(false) }
       return
     }
+    if (categoryEdit === null) return
     setCategoryNames((old) => ({ ...old, [categoryEdit]: name }))
     setCategoryEdit('')
     setNotice('Category updated in this preview.')
   }
   return <GlassyDashboard routes={routes} currentPath={path} title={section === 'Overview' ? 'Store overview' : section ?? 'Page unavailable'}
-    onSignOut={signOut} busy={busy} photoUrl={photoUrl}>
+    onSignOut={signOut} busy={busy} photoUrl={photoUrl} workspaceLabel={persistent ? 'PostgreSQL workspace' : 'Local preview'}>
       <p className="ks-admin-status" role="status">{notice}</p>
       {section === 'Overview' && postgresCheckoutEnabled && <PaymentReview csrfToken={csrfToken} />}
       {section === 'Overview' && <>
-        <AdminAnalytics overview persistent={persistent} />
+        {checkoutStatus && <section className="ks-admin-panel">
+          <div className="ks-admin-panel-title"><h2>Checkout and payments</h2><Link to={adminPath + '/orders'}>View orders <ArrowRight size={14} /></Link></div>
+          <p className="ks-admin-note">{checkoutStatus}</p>
+        </section>}
         <div className="ks-admin-metrics">{[
-          { title: 'Catalog products', value: catalog.length, to: 'products', icon: Package },
-          { title: persistent ? 'Recent orders' : 'Active test orders', value: orders.length, to: 'orders', icon: ClipboardList },
-          { title: 'Open inquiries', value: inquiries.filter((i) => i.status !== 'Resolved').length, to: 'inquiries', icon: Mail },
+          {
+            title: bundledCatalog ? 'Storefront products' : persistent ? 'Managed products' : 'Catalog products',
+            value: bundledCatalog ? storefront.products?.length ?? (storefront.failed ? 'Unavailable' : 'Loading…')
+              : catalogStatus === 'ready' ? catalog.length : catalogStatus === 'failed' ? 'Unavailable' : 'Loading…',
+            to: 'products', icon: Package,
+          },
+          { title: persistent ? 'Recent orders' : 'Active test orders', value: orderStatus === 'ready' ? orders.length : orderStatus === 'failed' ? 'Unavailable' : 'Loading...', to: 'orders', icon: ClipboardList },
+          { title: 'Recent open enquiries', value: inquiryStatus === 'ready' ? inquiries.filter((i) => i.status !== 'Resolved').length : inquiryStatus === 'failed' ? 'Unavailable' : 'Loading...', to: 'inquiries', icon: Mail },
         ].map(({ title, value, to, icon: Icon }) => <Link key={to} to={adminPath + '/' + to}><Icon size={22} /><span>{title}</span><strong>{value}</strong><ArrowRight className="ks-admin-metric-arrow" size={16} /></Link>)}</div>
+        <AdminAnalytics overview persistent={persistent} />
         <section className="ks-admin-panel"><div className="ks-admin-panel-title"><h2>Recent orders</h2><Link to={adminPath + '/orders'}>Manage orders <ArrowRight size={14} /></Link></div>
           {orderRows(orders.slice(0, 5))}
         </section>
@@ -749,7 +941,9 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
       {section === 'Audit log' && <AdminAudit />}
       {section === 'Offers' && <SpecialOffersAdmin csrfToken={csrfToken} />}
       {section === 'Products' && <section className="ks-admin-panel">
-        <div className="ks-admin-panel-title"><h2>Storefront catalog</h2>{!archived && <button className="ks-admin-primary" type="button" disabled={persistent && !categoryRows.length} onClick={() => setProductEdit(null)}>Add product</button>}</div>
+        <div className="ks-admin-panel-title"><h2>{persistent ? 'Managed catalog' : 'Storefront catalog'}</h2>{!archived && <button className="ks-admin-primary" type="button" disabled={persistent && !categoryRows.length} onClick={() => setProductEdit(null)}>Add product</button>}</div>
+        {operating.catalogSource === 'bundled' && <p className="ks-admin-note">The public storefront uses its bundled catalog. Changes here take effect on the storefront after the PostgreSQL catalog switch.</p>}
+        {persistent && catalogStatus === 'ready' && !categoryRows.length && !categoryError && <p>Create a category before adding products. <button type="button" className="ks-admin-edit" onClick={() => setCategoryEdit(null)}>Add category</button></p>}
         <div className="ks-admin-tools"><label>Find a product<span className="ks-admin-search"><Search size={16} /><input name="product-search" type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search by name" /></span></label>
           <label>Category<select name="product-category-filter" value={category} onChange={(e) => setCategory(e.target.value)}><option value="">All categories</option>{categoryRows.map((c) => <option key={c.name} value={c.name}>{categoryNames[c.name]}</option>)}</select></label>
           <label className="ks-admin-checkbox"><input name="bestsellers-only" type="checkbox" checked={bestsellersOnly} onChange={event => setBestsellersOnly(event.target.checked)} /> Bestsellers only</label>
@@ -758,19 +952,24 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
         {visibleProducts.map((p) => <article className="ks-admin-row" key={p.id}><div><small>{categoryNames[p.category]}{p.bestSeller && ' · Bestseller'}</small><h3>{p.name}</h3><p>250g · {Number.isFinite(p.prices['250g']) ? formatPrice(p.prices['250g']) : 'Price missing'} · {p.inStock === false ? 'Out of stock' : 'In stock'}</p></div>{persistent && archived ? <button className="ks-admin-edit" onClick={() => void restoreProduct(p.id)}>Restore</button> : <button className="ks-admin-edit" onClick={() => setProductEdit(p)} aria-label={`Edit ${p.name}`}><Pencil size={14} /> Edit</button>}</article>)}
         {catalogStatus === 'failed' && <button type="button" className="ks-admin-edit" onClick={() => setCatalogReload(value => value + 1)}>Retry catalog</button>}
         {catalogStatus === 'loading' && <p role="status">Loading catalog…</p>}
-        {catalogStatus === 'ready' && !visibleProducts.length && <p className="ks-admin-empty">No products match these filters.</p>}
+        {catalogStatus === 'ready' && !visibleProducts.length && <p className="ks-admin-empty">{catalogEmpty}</p>}
       </section>}
-      {section === 'Categories' && <section className="ks-admin-panel"><div className="ks-admin-panel-title"><h2>Catalog categories</h2><span>{categoryRows.length} categories</span></div>
+      {section === 'Products' && bundledCatalog && <StorefrontCatalogPreview {...storefront} />}
+      {section === 'Categories' && <section className="ks-admin-panel"><div className="ks-admin-panel-title"><h2>Catalog categories</h2><div className="ks-admin-record-actions"><span>{categoryRows.length} categories</span>
+          {persistent && <button type="button" className="ks-admin-primary" onClick={() => setCategoryEdit(null)}>Add category</button>}</div></div>
         {categoryError && <p role="status">Categories are unavailable.</p>}
         {categoryRows.map((c) => <article key={c.name} className="ks-admin-row"><div><h3>{categoryNames[c.name]}</h3><p>{catalog.filter((p) => p.category === c.name).length} products</p></div><button className="ks-admin-edit" onClick={() => setCategoryEdit(c.name)} aria-label={`Edit ${categoryNames[c.name]}`}><Pencil size={14} /> Edit</button></article>)}
       </section>}
-      {section === 'Orders' && <section className="ks-admin-panel">
-        <div className="ks-admin-panel-title"><h2>{persistent ? 'Orders' : 'Verified test orders'}</h2><div className="ks-admin-record-actions">
+      {section === ordersSection && <section className="ks-admin-panel">
+        <div className="ks-admin-panel-title"><h2>{persistent ? 'Order history' : 'Verified test orders'}</h2><div className="ks-admin-record-actions">
           <button type="button" className="ks-admin-edit" disabled={removing} onClick={() => setOrderRefresh(value => value + 1)}>Refresh</button>
-          <button type="button" className="ks-admin-edit ks-admin-remove" disabled={removing || orderStatus !== 'ready' || !orders.length}
-            onClick={() => void removeRecords('orders')}>Remove all orders</button>
+          <button type="button" className="ks-admin-edit ks-admin-remove" disabled={removing || orderArchived || orderStatus !== 'ready' || !orders.length}
+            onClick={() => void removeRecords('orders')}>Archive all orders</button>
         </div></div>
+        {checkoutStatus && <p className="ks-admin-note">{checkoutStatus}</p>}
         <div className="ks-admin-tools">
+          {persistent && <label className="ks-admin-checkbox"><input type="checkbox" checked={orderArchived} disabled={removing}
+            onChange={event => { setOrderCursor(null); setOrderArchived(event.target.checked) }} /> Archived orders</label>}
           <label>Search orders<input name="order-search" type="search" value={orderQuery} onChange={event => { setOrderCursor(null); setOrderQuery(event.target.value) }} placeholder="Reference, customer or PIN" /></label>
           <label>From (IST)<input name="order-from" type="date" value={orderFrom} max={orderTo || undefined} onChange={event => { setOrderCursor(null); setOrderFrom(event.target.value) }} /></label>
           <label>To (IST)<input name="order-to" type="date" value={orderTo} min={orderFrom || undefined} onChange={event => { setOrderCursor(null); setOrderTo(event.target.value) }} /></label>
@@ -784,29 +983,50 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
         {persistent && orderCursor && <button className="ks-admin-edit" onClick={() => setOrderCursor(null)}>First page</button>}
         {persistent && nextOrders && <button className="ks-admin-edit" onClick={() => setOrderCursor(nextOrders)}>Next page</button>}
       </section>}
-      {section === 'Inquiries' && <>
+      {section === enquiriesSection && <>
         <div className="ks-admin-panel-title"><h2>Customer enquiries</h2><div className="ks-admin-record-actions">
+          {persistent && !enquiryArchived && <button className="ks-admin-primary" type="button" disabled={removing || Boolean(inquiryPending)} onClick={() => setEnquiryEdit(null)}>Add enquiry</button>}
           <button type="button" className="ks-admin-edit" disabled={removing || Boolean(inquiryPending)} onClick={() => setInquiryRefresh(value => value + 1)}>Refresh</button>
-          <button type="button" className="ks-admin-edit ks-admin-remove" disabled={removing || Boolean(inquiryPending) || inquiryStatus !== 'ready' || !inquiries.length}
-            onClick={() => void removeRecords('inquiries')}>Remove all enquiries</button>
+          <button type="button" className="ks-admin-edit ks-admin-remove" disabled={removing || Boolean(inquiryPending) || enquiryArchived || inquiryStatus !== 'ready' || !inquiries.length}
+            onClick={() => void removeRecords('inquiries')}>Archive all enquiries</button>
         </div></div>
+        {persistent && <label className="ks-admin-checkbox"><input type="checkbox" checked={enquiryArchived} disabled={removing || Boolean(inquiryPending)}
+          onChange={event => { setEnquiryCursor(null); setEnquiryArchived(event.target.checked) }} /> Archived enquiries</label>}
         {inquiryStatus === 'failed' && <p role="status">Enquiries are unavailable.</p>}
         {inquiryStatus === 'loading' && <p role="status">Loading enquiries…</p>}
         {inquiryStatus === 'ready' && <Queue items={inquiries} stages={inquiryStages} update={updateInquiry}
-          remove={id => void removeRecords('inquiries', id)} pending={removing || Boolean(inquiryPending)} />}
+          remove={id => void removeRecords('inquiries', id)} restore={id => void restoreRecord('inquiries', id)}
+          archived={enquiryArchived} edit={persistent ? setEnquiryEdit : undefined} pending={removing || Boolean(inquiryPending)} />}
+        {inquiryStatus === 'ready' && persistent && <div className="ks-admin-tools">
+          {enquiryCursor && <button type="button" className="ks-admin-edit" onClick={() => setEnquiryCursor(null)}>First page</button>}
+          {nextEnquiry && <button type="button" className="ks-admin-edit" onClick={() => setEnquiryCursor(nextEnquiry)}>Next page</button>}
+        </div>}
       </>}
       {!section && <Link className="ks-admin-edit" to={adminPath}>Return to overview</Link>}
     {productEdit !== undefined && <ProductEditor csrfToken={csrfToken} product={productEdit} names={categoryNames} close={() => setProductEdit(undefined)} remove={(id) => {
       setCatalog(items => items.filter(item => item.id !== id))
       setProductEdit(undefined)
-      setNotice('Product removed from storefront.')
+      setNotice('Product archived.')
     }} save={(next, media) => {
       setCatalog(items => productEdit ? items.map(item => item.id === next.id ? next : item) : [...items, next])
       setProductEdit(undefined)
       setNotice(media ? media + ' uploaded. Product saved.' : productEdit ? 'Product saved.' : 'Product added.')
     }} />}
-    {categoryEdit && <EditDialog title="Edit category" close={() => { if (!categorySaving) { setCategoryEdit(''); setCategorySaveError('') } }}><form onSubmit={saveCategory}>
-      <label>Category name<input name="name" required maxLength={80} pattern=".*\S.*" defaultValue={categoryNames[categoryEdit]} /></label>
+    {orderEdit && <OrderNoteEditor order={orderEdit} csrfToken={csrfToken} close={() => setOrderEdit(null)}
+      save={note => {
+        setOrders(items => items.map(item => item.reference === orderEdit.reference ? { ...item, adminNote: note } : item))
+        setOrderEdit(null)
+        setNotice('Order note saved.')
+      }} />}
+    {enquiryEdit !== undefined && <EnquiryEditor item={enquiryEdit} csrfToken={csrfToken} close={() => setEnquiryEdit(undefined)}
+      save={() => {
+        setEnquiryEdit(undefined)
+        setEnquiryCursor(null)
+        setInquiryRefresh(value => value + 1)
+        setNotice('Enquiry saved.')
+      }} />}
+    {categoryEdit !== '' && <EditDialog title={categoryEdit === null ? 'Add category' : 'Edit category'} close={() => { if (!categorySaving) { setCategoryEdit(''); setCategorySaveError('') } }}><form onSubmit={saveCategory}>
+      <label>Category name<input name="name" required maxLength={80} pattern=".*S.*" defaultValue={categoryEdit === null ? '' : categoryNames[categoryEdit]} /></label>
       {categorySaveError && <p role="alert">{categorySaveError}</p>}
       <button type="submit" className="ks-admin-primary" disabled={categorySaving}>{categorySaving ? 'Saving…' : persistent ? 'Save category' : 'Save preview changes'}</button>
     </form></EditDialog>}

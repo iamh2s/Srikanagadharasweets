@@ -112,7 +112,8 @@
   .gd-command kbd, .gd-top-actions, .gd-side-dock { display: none; }
   .gd-stage { grid-template-columns: minmax(0, 1fr); margin-top: 12px; padding: 12px; border-radius: 22px; }
   .gd-bottom-dock { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); position: fixed; z-index: 4; bottom: calc(7px + env(safe-area-inset-bottom)); inset-inline: 12px; border-radius: 20px; }
-  .gd-bottom-dock :is(a, button) { flex-direction: column; justify-content: center; gap: 3px; padding: 4px 2px; font-size: 11px; }
+  /* Top-aligned so a two-line label such as "Order history" keeps its icon in line with the others. */
+  .gd-bottom-dock :is(a, button) { flex-direction: column; justify-content: flex-start; gap: 3px; padding: 10px 2px 4px; font-size: 11px; line-height: 1.15; text-align: center; }
 }
 @media (max-width: 490px) {
   .gd-surround { width: calc(100% - 16px); }

@@ -18,9 +18,9 @@ export function GlassySurface({ children, className = '' }: { children: ReactNod
   </div>
 }
 
-export default function GlassyDashboard({ children, routes, currentPath, title, onSignOut, busy, photoUrl }: {
+export default function GlassyDashboard({ children, routes, currentPath, title, onSignOut, busy, photoUrl, workspaceLabel }: {
   children: ReactNode; routes: Route[]; currentPath: string; title: string
-  onSignOut: () => void; busy: boolean; photoUrl?: string
+  onSignOut: () => void; busy: boolean; photoUrl?: string; workspaceLabel: string
 }) {
   const [query, setQuery] = useState('')
   const dialog = useRef<HTMLDialogElement>(null)
@@ -79,7 +79,7 @@ export default function GlassyDashboard({ children, routes, currentPath, title, 
       <div className="gd-stage">
         <nav className="gd-dock gd-side-dock" aria-label="Admin pages">{routes.map(navLink)}</nav>
         <main className="ks-admin-main" ref={workspace}>
-          <header className="ks-admin-heading gd-page-heading"><h1>{title}</h1><span className="ks-admin-tag">Local preview</span></header>
+          <header className="ks-admin-heading gd-page-heading"><h1>{title}</h1><span className="ks-admin-tag">{workspaceLabel}</span></header>
           {children}
         </main>
       </div>
