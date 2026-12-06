@@ -477,6 +477,7 @@ test('OWNER_UID_REPAIR replaces a mismatched owner UID once and the trigger prot
   assert.equal(after.audit.length, 1)
   assert.equal(after.audit[0].action, 'Administrator owner identity replaced')
   assert.equal(after.audit[0].reference, String(owner.id))
+  assert.equal(after.audit[0].detail, 'Pending invitations revoked: 1; passkeys revoked: 1')
   assert.doesNotMatch(JSON.stringify(after.audit), /fixture-(previous|new)-owner|@gmail/)
   assert.equal(after.trigger, 'O')
   await assert.rejects(db.query(`UPDATE "Administrator" SET "firebaseUid" = 'fixture-third-owner' WHERE "isOwner"`), /protected/)
@@ -509,6 +510,29 @@ test('a repair that waits on a held Administrator lock gives up before the deadl
   // The lock timeout answers, not the 10 s deadline.
   assert.ok(elapsed < 8_000, 'repair waited ' + elapsed + ' ms')
   assert.deepEqual(await state(), before)
+})
+
+test('the repair locks the table before its re-check, so a racing administrator insert is a conflict (audit RP-5)', async t => {
+  const { db, schema, state, startup } = await mismatchedOwner(t, 'owner_repair_race_')
+  const racer = new pg.Client({ connectionString: process.env.SKS_ORDER_TEST_DATABASE_URL, options: '-c search_path=' + schema })
+  await racer.connect()
+  t.after(() => racer.end())
+  await racer.query('BEGIN')
+  await racer.query(`INSERT INTO "Administrator" ("firebaseUid") VALUES ('fixture-new-owner')`)
+  const repair = startup('fixture-new-owner')
+  // Commit the racing row only once the repair waits on a lock. Locked first, the repair then re-checks and sees it;
+  // without the lock it would already have checked, and its UPDATE would fail on the unique UID instead.
+  const waiting = async () => (await db.query(
+    `SELECT 1 FROM pg_stat_activity WHERE "wait_event_type" = 'Lock' AND "datname" = current_database()`)).rowCount > 0
+  for (const end = Date.now() + 5_000; !(await waiting());) {
+    assert.ok(Date.now() < end, 'the repair never waited on a lock')
+    await new Promise(resolve => setTimeout(resolve, 20))
+  }
+  await racer.query('COMMIT')
+  assert.deepEqual(await repair, { proceed: false, lines: provisionLine(false, 'postgres_owner_repair', 'OWNER_REPAIR_CONFLICT', true) })
+  const after = await state()
+  assert.equal(after.admins[0].firebaseUid, 'fixture-previous-owner')
+  assert.deepEqual([after.audit, after.trigger], [[], 'O'])
 })
 
 test('a missing or different OWNER_UID_REPAIR leaves a mismatched owner blocking startup', async t => {
