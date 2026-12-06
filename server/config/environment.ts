@@ -21,6 +21,8 @@ const settings = z.object({
   REDIS_URL: z.url({ protocol: /^rediss?$/ }).optional(),
   FIREBASE_PROJECT_ID: z.string().trim().min(1).optional(),
   SUPER_ADMIN_UID: z.string().trim().min(1).max(128).optional(),
+  // Read only by the startup owner check, which replaces a mismatched owner UID when this equals SUPER_ADMIN_UID.
+  OWNER_UID_REPAIR: z.string().trim().min(1).max(128).optional(),
   AUTH_ORIGIN: z.url({ protocol: /^https?$/ }).optional(),
   TURNSTILE_SITE_KEY: z.string().trim().min(1).optional(),
   TURNSTILE_SECRET_KEY: z.string().trim().min(1).optional(),
