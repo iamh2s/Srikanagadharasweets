@@ -53,6 +53,46 @@ const describe = error => error instanceof ReleaseError ? error.message : 'Unexp
 export const annotation = (level, title, text) =>
   '::' + level + ' title=' + title + '::' + String(text).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A')
 const notice = text => { console.log(text); console.log(annotation('notice', 'Release', text)) }
+const word = value => /^[a-z_]{1,40}$/i.test(value ?? '') ? value : 'unknown'
+const isoTime = value => Number.isNaN(Date.parse(value)) ? 'unknown' : new Date(value).toISOString()
+
+// Public-safe failure detail: only allowlisted Render event fields, enums and integers, never free text.
+const failureReason = reason => [
+  Number.isInteger(reason?.nonZeroExit) && 'nonZeroExit ' + reason.nonZeroExit,
+  reason?.oomKilled && 'oomKilled',
+  Number.isInteger(reason?.timedOutSeconds) && 'timedOutSeconds ' + reason.timedOutSeconds,
+  reason?.unhealthy && 'unhealthy',
+  reason?.evicted === true && 'evicted',
+  reason?.earlyExit === true && 'earlyExit',
+].filter(Boolean)
+export function eventReasons(items, deployId) {
+  const lines = []
+  for (const { event } of Array.isArray(items) ? items : []) {
+    const type = /^[a-z_]{1,40}$/.test(event?.type ?? '') ? event.type : null
+    const details = event?.details ?? {}
+    if (!type || (details.deployId && details.deployId !== deployId)) continue
+    if (type === 'server_failed') lines.push(['server_failed', ...failureReason(details.reason)].join(' '))
+    else if (['deploy_ended', 'build_ended', 'pre_deploy_ended'].includes(type)) {
+      const status = details.deployStatus ?? details.buildStatus ?? details.preDeployStatus
+      lines.push([type, /^[a-z_]{1,20}$/.test(status ?? '') && status,
+        ...['buildFailed', 'newBuild', 'newDeploy', 'failure'].filter(key => details.reason?.[key]),
+        ...failureReason(details.reason?.failure)].filter(Boolean).join(' '))
+    } else if (['pipeline_minutes_exhausted', 'image_pull_failed', 'server_hardware_failure'].includes(type)) lines.push(type)
+  }
+  return [...new Set(lines)].slice(0, 10)
+}
+// Only error codes and migration names leave the logs: Prisma, SQLSTATE and Node codes.
+export function logTokens(messages) {
+  const found = new Set()
+  for (const message of Array.isArray(messages) ? messages : []) {
+    const text = String(message)
+    for (const pattern of [/\bP\d{4}\b/g, /\b\d{14}_[a-z0-9_]{1,60}\b/g, /\b(?:ERR_[A-Z0-9_]{1,56}|ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|EADDRINUSE|EACCES|EPERM|ENOENT|EPIPE|EHOSTUNREACH|ENETUNREACH|EAI_AGAIN|ENOMEM|EMFILE)\b/g]) {
+      for (const [token] of text.matchAll(pattern)) found.add(token)
+    }
+    for (const [, code] of text.matchAll(/Database error code:\s*`?([0-9A-Z]{5})\b/g)) found.add('SQLSTATE ' + code)
+  }
+  return [...found].slice(0, 20)
+}
 const failure = (prefix, error) => {
   console.error(prefix + describe(error))
   console.log(annotation('error', 'Release failed', prefix + describe(error)))
@@ -168,12 +208,29 @@ async function main() {
     try { return (await read(renderOrigin + '/health/ready', { label: 'Render readiness' })).status === 'ready' }
     catch { return false }
   })
+  // Diagnostics only: never fail or change the release outcome.
+  async function renderDetail(id, createdAt) {
+    const since = isoTime(createdAt) === 'unknown' ? new Date(Date.now() - 3_600_000).toISOString() : isoTime(createdAt)
+    try {
+      const events = await render('/events?limit=100&startTime=' + encodeURIComponent(since))
+      for (const line of eventReasons(events, id)) notice('Render event: ' + line)
+    } catch { notice('Render detail unavailable (events)') }
+    try {
+      const query = new URLSearchParams({ ownerId: renderOwner, resource: env.RENDER_SERVICE_ID, startTime: since,
+        endTime: new Date().toISOString(), direction: 'forward', limit: '100' })
+      const logs = await read('https://api.render.com/v1/logs?' + query, { label: 'Render logs', token: env.RENDER_API_KEY })
+      const tokens = logTokens(logs?.logs?.map(entry => entry.message))
+      notice('Render log codes: ' + (tokens.length ? tokens.join(', ') : 'none'))
+    } catch { notice('Render detail unavailable (logs)') }
+  }
+  let renderOwner = ''
   async function waitRender(id, expectedSha) {
     requireCondition(/^dep-[a-z0-9-]+$/i.test(id), 'Render supplied an invalid deployment ID')
     const deployment = await until('Render deploy', 900_000, async () => {
       const item = await render('/deploys/' + id)
       if (item.status === 'live') return item
       const status = /^[a-z_]{1,40}$/.test(item.status ?? '') ? item.status : 'unknown'
+      if (!renderPending.has(item.status)) await renderDetail(id, item.createdAt)
       requireCondition(renderPending.has(item.status), 'Render deployment failed or ended before going live (' + status + ')')
       return false
     })
@@ -213,6 +270,7 @@ async function main() {
   requireCondition(service.branch === 'main' && service.type === 'web_service' &&
     service.repo?.replace(/\.git\/?$/, '').replace(/\/$/, '').toLowerCase() === ('https://github.com/' + repository).toLowerCase() &&
     service.serviceDetails?.url?.replace(/\/$/, '') === renderOrigin, 'Render secret points to a different service or branch')
+  renderOwner = /^[a-z]{3}-[a-z0-9]+$/i.test(service.ownerId ?? '') ? service.ownerId : ''
   if (service.autoDeployTrigger !== 'off' && !(service.autoDeployTrigger === undefined && service.autoDeploy === 'no')) {
     await render('', 'PATCH', { autoDeployTrigger: 'off' })
   }
@@ -290,6 +348,9 @@ async function main() {
   const recentRender = await renderDeployments()
   const priorRender = recentRender.find(d => d.status === 'live')
   requireCondition(priorRender && fullSha(priorRender.commit?.id), 'No previous live Render commit available for recovery')
+  notice('Render live before release: ' + priorRender.commit.id + ' (' + (/^dep-[a-z0-9-]+$/i.test(priorRender.id ?? '') ? priorRender.id : 'unknown') + ')')
+  notice('Render recent deploys: ' + recentRender.slice(0, 10).map(d =>
+    (fullSha(d.commit?.id) ? d.commit.id.slice(0, 7) : 'unknown') + ':' + word(d.status) + ':' + isoTime(d.createdAt)).join(' '))
   const active = recentRender.filter(d => renderPending.has(d.status))
   requireCondition(active.length <= 1 && active.every(d => d.commit?.id === sha), 'Another Render deployment is already in progress')
   await checkReady()
