@@ -261,13 +261,15 @@ test('a busy payment row gives same-key refunds a 503 retry, and nothing reaches
     deliverySlot: 'morning', deliveryAddress: {}, subtotalPaise: 23000, deliveryPaise: 0, totalPaise: 23000,
     heldUntil: new Date(Date.now() + 60_000), expiresAt: new Date(Date.now() + 120_000),
   } })
-  await db.commercePayment.create({ data: { orderId: order.id, providerOrderId: 'order_fixturebusy', providerPaymentId: 'pay_fixturebusy',
+  // Unique provider IDs, so the test can run again on the same database.
+  const suffix = randomUUID().replaceAll('-', '')
+  await db.commercePayment.create({ data: { orderId: order.id, providerOrderId: 'order_' + suffix, providerPaymentId: 'pay_' + suffix,
     state: 'CAPTURED', verifiedAt: new Date() } })
   let refundCalls = 0
   const provider = async (_url, init) => {
     refundCalls++
     const { amount, receipt } = JSON.parse(init.body)
-    return Response.json({ id: 'rfnd_fixturebusy', payment_id: 'pay_fixturebusy', amount, receipt, currency: 'INR', status: 'pending' })
+    return Response.json({ id: 'rfnd_' + suffix, payment_id: 'pay_' + suffix, amount, receipt, currency: 'INR', status: 'pending' })
   }
   const payments = commercePaymentRoutes(db, (_req, res) => res.sendStatus(401),
     { keyId: 'rzp_test_fixture', keySecret: randomUUID(), webhookSecret: randomUUID() }, provider, Date.now,
@@ -288,9 +290,14 @@ test('a busy payment row gives same-key refunds a 503 retry, and nothing reaches
   assert.equal((await busy[0].json()).error.code, 'DEPENDENCY_UNAVAILABLE')
   assert.equal(await db.commerceRefund.count({ where: { idempotencyKey: key } }), 0)
   assert.equal(refundCalls, 0)
-  const retried = [await refund(), await refund()]
-  assert.deepEqual(retried.map(response => response.status), [201, 200])
-  assert.equal(refundCalls, 1)
+  // On a slow machine the first retry can still hit the 300 ms statement timeout: another 503, and nothing sent.
+  let first = await refund()
+  for (let tries = 1; first.status === 503 && tries < 5; tries++) {
+    await new Promise(resolve => setTimeout(resolve, 200))
+    first = await refund()
+  }
+  assert.deepEqual([first.status, refundCalls], [201, 1])
+  assert.deepEqual([(await refund()).status, refundCalls], [200, 1])
 })
 
 test('identity adapter synchronizes customer records and stores sessions with expiry', {
