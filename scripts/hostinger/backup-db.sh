@@ -24,7 +24,8 @@ $DUMP --defaults-extra-file="$DB_CNF" --single-transaction --quick --routines --
 
 case "$DEST" in
   s3://*)  # S3-compatible bucket (Cloudflare R2, Backblaze B2): DEST=s3://<bucket>/<prefix>
-    curl -fsS --max-time 600 --aws-sigv4 "aws:amz:${S3_REGION:?}:s3" --user "${S3_KEY_ID:?}:${S3_SECRET:?}" \
+    : "${S3_KEY_ID:?}" "${S3_SECRET:?}"
+    curl -fsS --max-time 600 --aws-sigv4 "aws:amz:${S3_REGION:?}:s3" --user "${S3_KEY_ID}:${S3_SECRET}" \
       -T "$file" "${S3_ENDPOINT:?}/${DEST#s3://}/${file##*/}" ;;
   /*) mkdir -p "$DEST" && cp "$file" "$DEST/" ;;  # an absolute directory (synced elsewhere, or the restore test)
   *) echo "DEST must be s3://<bucket>/<prefix> or an absolute directory" >&2; exit 2 ;;
