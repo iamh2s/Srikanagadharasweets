@@ -7,6 +7,8 @@ import { adminFailure, recordAction, strongId } from './adminCatalog.js'
 const gmail = z.string().trim().toLowerCase().pipe(z.email().max(254).refine(value => value.endsWith('@gmail.com') && !value.startsWith('+')))
 const lifetime = 24 * 60 * 60_000
 const pendingLimit = 10
+// Audit actor of the one-time startup owner UID repair, which has no administrator UID of its own.
+export const ownerRepairActor = 'startup-owner-repair'
 // Gmail ignores case, dots and +tags, so these spellings reach the same mailbox. The domain stays in the key (audit R-1).
 export const canonicalGmail = (email: string) => {
   const [mailbox, domain] = email.toLowerCase().split('@')
@@ -115,7 +117,7 @@ export function superAdminRoutes(db: PrismaClient, directory: GoogleDirectory) {
       ...admins.map(admin => [String(admin.id), labels.get(admin.firebaseUid)] as const),
       ...invitations.map(invite => [invite.id, invite.email] as const),
     ])
-    const label = (uid: string | null) => uid ? labels.get(uid) ?? 'Super Admin' : 'Bootstrap'
+    const label = (uid: string | null) => uid ? labels.get(uid) ?? (uid === ownerRepairActor ? 'Startup owner repair' : 'Super Admin') : 'Bootstrap'
     res.json({ data: {
       canManage: admins.some(admin => admin.isOwner && admin.firebaseUid === res.locals.adminUid),
       accounts: admins.map(admin => ({

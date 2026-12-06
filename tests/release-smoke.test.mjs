@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { annotation, eventReasons, failedDeploysToInspect, httpsOrigin, logSignals, logTokens, logWindow, requestPromotion, smoke } from '../scripts/release-production.mjs'
+import { annotation, buildSummary, eventReasons, failedDeploysToInspect, httpsOrigin, ingestionDelay, logSignals, logSummary, logTimeline, logTokens,
+  logWindow, oldestFirst, provisionAlert, readLogPages, renderDiagnostics, renderSettingsCheck, requestPromotion, smoke } from '../scripts/release-production.mjs'
 
 const origin = 'https://fixture.vercel.app'
 const admin = origin + '/adminofkanagadhara'
@@ -126,8 +127,7 @@ test('Render log signals print fixed labels, counts and allowlisted extras only'
     'migration failure x2 P3018 P3009',
     'Invalid server configuration x1 DATABASE_URL REDIS_URL',
     'TRUSTED_PROXY_IPS invalid x1',
-    'api_listening x1',
-    'api_listener_error x1 EADDRINUSE',
+    'event x2 api_listening api_listener_error EADDRINUSE',
     'shutdown requested x2 SERVER_ERROR',
     'entrypoint missing x1 ERR_MODULE_NOT_FOUND index.js:42',
     'command not found x1 prisma',
@@ -146,7 +146,7 @@ test('Render log window spans the deploy from 15 s before start to 25 s after fi
   assert.deepEqual(logWindow({}, now), { startTime: '2026-12-06T00:00:00.000Z', endTime: '2026-12-06T01:00:00.000Z' })
 })
 
-test('P3009 follow-up inspects earlier failed deploys since the live one, oldest first, at most four', () => {
+test('P3009 follow-up inspects earlier failed deploys since the live one, oldest first, at most two', () => {
   const sha = c => c.repeat(40)
   const deploys = [
     { id: 'dep-current', status: 'update_failed', commit: { id: sha('7') } },
@@ -160,7 +160,7 @@ test('P3009 follow-up inspects earlier failed deploys since the live one, oldest
     { id: 'dep-live', status: 'live', commit: { id: sha('8') } },
     { id: 'dep-old', status: 'update_failed', commit: { id: sha('0') } },
   ]
-  assert.deepEqual(failedDeploysToInspect(deploys, 'dep-current').map(item => item.id), ['dep-a', 'dep-b', 'dep-c', 'dep-d'])
+  assert.deepEqual(failedDeploysToInspect(deploys, 'dep-current').map(item => item.id), ['dep-a', 'dep-b'])
   assert.deepEqual(failedDeploysToInspect(deploys.slice(0, 2), 'dep-current').map(item => item.id), ['dep-e'])
   assert.deepEqual(failedDeploysToInspect(null, 'dep-current'), [])
 })
@@ -175,7 +175,7 @@ test('start-phase labels show how far the Render start got without printing host
     'bash: npx: command not found',
   ])
   assert.deepEqual(lines, [
-    'migrate command launched x1',
+    'npm script x1 db:migrate',
     'prisma config loaded x1',
     'prisma datasource line x1',
     'command not found x3 prisma npx',
@@ -211,6 +211,283 @@ test('hostile 200 KB log lines finish quickly (RR-6)', () => {
   for (const line of lines) {
     const started = performance.now()
     logSignals([line])
+    logTokens([line])
+    const took = performance.now() - started
+    assert.ok(took < 200, line.slice(0, 24) + ' took ' + Math.round(took) + ' ms')
+  }
+})
+
+// Release diagnostics v3.
+const secret = /hunter2|s3cr3t|pw@|user:|dpg-|render\.com|DATABASE_URL=|token=|mysql:\/\/|postgres(?:ql)?:\/\//
+
+test('v3 labels print fixed names and allowlisted extras only, even on hostile lines', () => {
+  const lines = [
+    "==> Running 'DATABASE_URL=mysql://user:hunter2@db npm run db:migrate && exec npm run start:api'",
+    'Node.js v24.22.1',
+    '> kanagadhara-sweets@0.0.0 db:migrate',
+    '> kanagadhara-sweets@0.0.0 start:api token=s3cr3t',
+    '3 migrations found in server/prisma/migrations',
+    '{"event":"redis_connection_unavailable","url":"redis://user:hunter2@cache"}',
+    '{"event":"Bad Name!"}',
+    'PrismaClientInitializationError [P1001]: cannot reach postgresql://user:hunter2@dpg-x.render.com',
+    'Uncaught TypeError: secret hunter2 is not a function',
+    "node:events:497 Unhandled 'error' event",
+    '    at start (file:///opt/render/project/src/server/dist/server/index.js:251:9)',
+    '    at Object.<anonymous> (/opt/render/project/src/node_modules/@prisma/client/runtime/library.js:1:1)',
+    '    at evil (/tmp/user:hunter2@host/x.js:1:1)',
+    '==> Exited with status 1',
+    '==> Exited with status 1 token=s3cr3t',
+  ]
+  const timeline = logTimeline(lines)
+  assert.deepEqual(timeline, [
+    'render running migrate y start:api y node n exec y',
+    'node version v24.22.1',
+    'npm script db:migrate',
+    'prisma migrations found 3',
+    'event redis_connection_unavailable',
+    'database connectivity or authentication',
+    'error class PrismaClientInitializationError',
+    'error class TypeError',
+    'unhandled error event',
+    'stack frame index.js:251',
+    'stack frame @prisma/client',
+    'render exit status 1 x2',
+  ])
+  assert.ok(!timeline.concat(logSignals(lines)).some(line => secret.test(line)), timeline.join('; '))
+})
+
+test('the owner provisioning event prints ok, an allowlisted stage and a safe code only', () => {
+  const line = (ok, stage, code) => JSON.stringify({ event: 'super_admin_provision', ok, stage, code })
+  const allowed = [
+    [false, 'postgres_owner_provisioning', 'OWNER_UID_MISMATCH'],
+    [false, 'firebase_owner_lookup', 'app/invalid-credential'],
+    [false, 'firebase_owner_lookup', 'auth/user-not-found'],
+    [false, 'postgres_owner_provisioning', 'P1001'],
+    [false, 'postgres_owner_provisioning', 'PrismaClientInitializationError'],
+    [false, 'configuration', 'CONFIGURATION_INVALID'],
+    [true, 'postgres_owner_repair', 'OWNER_UID_REPAIRED'],
+    [false, 'postgres_owner_repair', 'OWNER_REPAIR_CONFLICT'],
+    [false, 'postgres_owner_repair', 'OWNER_REPAIR_DENIED'],
+    [true, 'postgres_owner_provisioning', 'OWNER_VERIFIED'],
+  ]
+  const expected = allowed.map(([ok, stage, code]) => 'event super_admin_provision ok ' + ok + ' stage ' + stage + ' code ' + code)
+  // P1001 also keeps its existing connectivity label.
+  expected.splice(3, 0, 'database connectivity or authentication')
+  assert.deepEqual(logTimeline(allowed.map(entry => line(...entry))), expected)
+  const hostile = [
+    line(false, 'postgres_owner_provisioning', 'https://user:hunter2@dpg-x.render.com/db'),
+    line(false, 'postgres_owner_provisioning', 'hunter2 s3cr3t'),
+    line(false, 'postgres_owner_provisioning', 'A'.repeat(41)),
+    line(false, 'postgres_owner_provisioning', 'x'.repeat(200)),
+    line(false, 'postgres_owner_provisioning', 'auth/user:hunter2'),
+    line(false, 'postgres_owner_provisioning', 'OWNER_MISSING token=abc'),
+    line(false, 'postgres_owner_provisioning', 'Error'),
+    line(false, 'secret_stage', 'UNKNOWN'),
+    line(false, 'stage_s3cr3t', 'UNKNOWN'),
+    line('s3cr3t', 'configuration', 'mysql://user:pw@db'),
+  ]
+  assert.deepEqual(logTimeline(hostile), [
+    'event super_admin_provision ok false stage postgres_owner_provisioning x7',
+    'event super_admin_provision ok false code UNKNOWN x2',
+    'event super_admin_provision stage configuration',
+  ])
+  assert.deepEqual(logTimeline([JSON.stringify({ event: 'super_admin_provision', ok: false, stage: 'configuration', code: 'CONFIGURATION_INVALID', blocking: false }),
+    JSON.stringify({ event: 'super_admin_provision', ok: false, stage: 'configuration', code: 'OWNER_INACTIVE', blocking: 'yes s3cr3t' })]),
+    ['event super_admin_provision ok false stage configuration code CONFIGURATION_INVALID blocking false',
+      'event super_admin_provision ok false stage configuration code OWNER_INACTIVE'])
+  // Other events keep their old output.
+  assert.deepEqual(logTimeline(['{"event":"api_listening","ok":true,"stage":"configuration","code":"X_Y"}']), ['event api_listening'])
+  assert.ok(!logSignals(hostile).concat(logTimeline(hostile)).some(text => secret.test(text)))
+})
+
+test('after the deploy is live, the newest owner provisioning event raises an error only when ok is false', () => {
+  const at = (s, event) => ({ timestamp: '2026-12-06T02:00:' + s + 'Z', message: JSON.stringify({ event: 'super_admin_provision', ...event }) })
+  const failed = at('05', { ok: false, stage: 'firebase_owner_lookup', code: 'REDIS_TIMEOUT', blocking: false })
+  const verified = at('09', { ok: true, stage: 'postgres_owner_provisioning', code: 'OWNER_VERIFIED' })
+  // Render pages newest first; the newest event decides.
+  assert.deepEqual(provisionAlert([verified, failed]), { level: 'ok', text: 'Owner provisioning ok true stage postgres_owner_provisioning code OWNER_VERIFIED' })
+  assert.deepEqual(provisionAlert([{ ...failed, timestamp: '2026-12-06T02:00:10Z' }, verified]), { level: 'error',
+    text: 'Owner provisioning failed after the deploy went live: ok false stage firebase_owner_lookup code REDIS_TIMEOUT blocking false' })
+  assert.deepEqual(provisionAlert([{ timestamp: '2026-12-06T02:00:01Z', message: '\x1b[31m{"event":"super_admin_provision","ok":false,"stage":"postgres_owner_provisioning","code":"OWNER_UID_MISMATCH"}\x1b[0m' },
+    { timestamp: '2026-12-06T02:00:02Z', message: '{"event":"api_listening"}' }]), { level: 'error',
+    text: 'Owner provisioning failed after the deploy went live: ok false stage postgres_owner_provisioning code OWNER_UID_MISMATCH' })
+  // RG-3: colour codes inside a value are stripped before the allowlist, not left to break it.
+  assert.deepEqual(provisionAlert([{ timestamp: '2026-12-06T02:00:01Z',
+    message: '{"event":"super_admin_provision","ok":false,"stage":"post\x1b[1mgres_owner_provisioning","code":"OWNER\x1b[31m_INACTIVE"}' }]),
+    { level: 'error', text: 'Owner provisioning failed after the deploy went live: ok false stage postgres_owner_provisioning code OWNER_INACTIVE' })
+  assert.deepEqual(provisionAlert([at('01', { ok: 's3cr3t', stage: 'secret_stage', code: 'https://user:hunter2@db' })]), { level: 'error',
+    text: 'Owner provisioning failed after the deploy went live: no allowlisted detail' })
+  for (const empty of [[], null, [{ message: '{"event":"api_listening"}' }]]) {
+    assert.deepEqual(provisionAlert(empty), { level: 'notice', text: 'Owner provisioning event not found in the new app log' })
+  }
+})
+
+test('the app timeline runs oldest first and collapses consecutive repeats', () => {
+  const at = (s, message) => ({ timestamp: '2026-12-06T01:00:' + s + 'Z', message, labels: [{ name: 'instance', value: 'srv-x-' + s.slice(0, 1) }] })
+  // Render returns pages newest first.
+  const logs = [
+    at('09', '==> Exited with status 1'),
+    at('08', '{"event":"shutdown_complete"}'),
+    at('07', '{"event":"redis_connection_ready"}'),
+    at('06', '{"event":"redis_connection_ready"}'),
+    at('05', '{"event":"redis_connection_ready"}'),
+    at('04', 'Error: P3009 migrate found failed migrations'),
+    at('03', '> kanagadhara-sweets@0.0.0 db:migrate'),
+  ]
+  assert.deepEqual(oldestFirst(logs).map(entry => entry.timestamp.slice(-3, -1)), ['03', '04', '05', '06', '07', '08', '09'])
+  assert.equal(logSummary('Render app log', logs), 'Render app log (7 lines, instances 1, oldest to newest): npm script db:migrate; ' +
+    'migration failure P3009; event redis_connection_ready x3; event shutdown_complete; render exit status 1 | codes P3009')
+  // Without timestamps the page order is reversed.
+  assert.deepEqual(oldestFirst([{ message: 'b' }, { message: 'a' }]).map(entry => entry.message), ['a', 'b'])
+  // 60 distinct entries: the first 15, a marker and the last 24.
+  const capped = logTimeline(Array.from({ length: 60 }, (_, i) => i % 2 ? 'Node.js v24.0.' + i : '> kanagadhara-sweets@1.0.0 build'))
+  assert.equal(capped.length, 40)
+  assert.equal(capped[15], '... 21 more')
+  assert.equal(capped.at(-1), 'node version v24.0.59')
+})
+
+test('log paging stops on no more pages, an empty page, a repeated cursor or the page cap', async () => {
+  const window = { startTime: '2026-12-06T01:00:00.000Z', endTime: '2026-12-06T01:10:00.000Z' }
+  const pageOf = (n, more = true) => ({ logs: [{ message: 'line ' + n }], hasMore: more,
+    nextStartTime: '2026-12-06T01:00:00.000Z', nextEndTime: new Date(Date.parse(window.endTime) - (n + 1) * 60_000).toISOString() })
+  let calls = []
+  const pager = pages => async w => { calls.push(w); return pages[calls.length - 1] }
+  assert.deepEqual(await readLogPages(pager([pageOf(0, false)]), window, 5), { logs: [{ message: 'line 0' }], pages: 1 })
+  calls = []
+  assert.equal((await readLogPages(pager([pageOf(0), { logs: [], hasMore: true }]), window, 5)).pages, 2)
+  calls = []
+  const result = await readLogPages(pager([0, 1, 2, 3, 4, 5, 6].map(n => pageOf(n))), window, 3)
+  assert.equal(result.pages, 3)
+  assert.equal(result.logs.length, 3)
+  assert.equal(calls[1].endTime, '2026-12-06T01:09:00.000Z')
+  calls = []
+  const stuck = { logs: [{ message: 'x' }], hasMore: true, nextStartTime: window.startTime, nextEndTime: window.endTime }
+  assert.equal((await readLogPages(pager([stuck, stuck]), window, 5)).pages, 1)
+  calls = []
+  assert.equal((await readLogPages(pager([{ logs: [{ message: 'x' }], hasMore: true, nextStartTime: 'bad' }]), window, 5)).pages, 1)
+})
+
+test('logs are read once Render has had 40 s to ingest them, never waiting more than 60 s', () => {
+  const now = Date.parse('2026-12-06T01:00:00Z')
+  assert.equal(ingestionDelay({ finishedAt: '2026-12-06T00:59:54Z' }, now), 34_000)
+  assert.equal(ingestionDelay({ finishedAt: '2026-12-06T00:58:00Z' }, now), 0)
+  assert.equal(ingestionDelay({ finishedAt: '2026-12-06T01:05:00Z' }, now), 60_000)
+  assert.equal(ingestionDelay({}, now), 40_000)
+})
+
+test('a simulated failing release emits at most eight notices', async () => {
+  const sha = c => c.repeat(40)
+  const deploy = { id: 'dep-current', createdAt: '2026-12-06T00:54:00Z', startedAt: '2026-12-06T00:54:10Z', finishedAt: '2026-12-06T00:55:30Z' }
+  const crowded = { logs: Array.from({ length: 100 }, (_, i) => ({ timestamp: new Date(Date.parse('2026-12-06T00:55:29Z') - i * 100).toISOString(),
+    message: i % 3 ? 'GET /health/ready 200 DATABASE_URL=mysql://user:hunter2@db' : 'Error: P3009 migrate found failed migrations',
+    labels: [{ name: 'instance', value: 'srv-x-' + (i % 2) }] })), hasMore: true,
+    nextStartTime: '2026-12-06T00:53:55Z', nextEndTime: '2026-12-06T00:55:00Z' }
+  const waits = []
+  let pages = 0
+  const notes = await renderDiagnostics(deploy, {
+    events: async () => [{ event: { type: 'server_failed', details: { reason: { nonZeroExit: 1 } } } }],
+    page: async () => { pages++; return { ...crowded, nextEndTime: new Date(Date.parse(crowded.nextEndTime) - pages * 1000).toISOString() } },
+    deployments: async () => [
+      { id: 'dep-current', status: 'update_failed', commit: { id: sha('7') } },
+      { id: 'dep-b', status: 'update_failed', commit: { id: sha('b') } },
+      { id: 'dep-a', status: 'update_failed', commit: { id: sha('a') } },
+      { id: 'dep-old', status: 'update_failed', commit: { id: sha('c') } },
+      { id: 'dep-live', status: 'live', commit: { id: sha('8') } },
+    ],
+    wait: async ms => { waits.push(ms) }, now: () => Date.parse('2026-12-06T00:56:00Z'),
+  })
+  // Plus the settings, live-before-release and deploy-started notices: 3 + 5 = 8.
+  assert.ok(notes.length <= 5, notes.join(' / '))
+  assert.equal(notes.length, 5)
+  assert.deepEqual(waits, [10_000])
+  assert.equal(pages, 3 + 5 + 5 + 5)
+  assert.equal(notes[0], 'Render events: server_failed nonZeroExit 1')
+  assert.match(notes[1], /^Render build log \(300 lines\): codes P3009 \| signals migration failure x102 P3009$/)
+  assert.match(notes[2], /^Render app log \(500 lines, instances 2, oldest to newest\): /)
+  // Oldest first: dep-old, then dep-a.
+  assert.match(notes[3], /^Render failed deploy ccccccc app log \(500 lines, instances 2, oldest to newest\): migration failure P3009 x170 \| codes P3009$/)
+  assert.match(notes[4], /^Render failed deploy aaaaaaa app log /)
+  assert.ok(!notes.some(note => secret.test(note) || note.includes('\n')))
+  const failing = await renderDiagnostics(deploy, { events: async () => { throw new Error('x') }, page: async () => { throw new Error('y') },
+    deployments: async () => [], wait: async () => {}, now: Date.now })
+  assert.deepEqual(failing, ['Render events unavailable', 'Render build log unavailable', 'Render app log unavailable'])
+})
+
+test('Render settings print flags only and stop a start command that skips the migration', () => {
+  const service = (startCommand, extra = {}) => ({ serviceDetails: { healthCheckPath: '/health/ready', plan: 'free', runtime: 'node', numInstances: 1,
+    envSpecificDetails: { startCommand, buildCommand: 'npm ci --include=dev && npm run build:api' }, ...extra } })
+  const settings = 'build documented (include=dev y, build:api y) | pre-deploy unset | health documented | plan free | runtime node | instances 1'
+  // Startup policy A: migrate, then the owner check, then the API.
+  assert.deepEqual(renderSettingsCheck(service('npm run db:migrate && npm run db:provision-admin && exec npm run start:api')), { startOk: true,
+    startWarning: undefined, line: 'Render settings: start documented (migrate y, provision y, start:api y, exec y) | ' + settings })
+  // Without exec it passes with a warning, so the owner's current command needs no change for release 1.
+  assert.equal(renderSettingsCheck(service('\nnpm run db:migrate && npm run db:provision-admin && exec npm run start:api\r\n')).startOk, true)
+  assert.deepEqual(renderSettingsCheck(service('npm run db:migrate  &&  npm run db:provision-admin &&  npm run start:api')), { startOk: true,
+    startWarning: 'Render start command should exec npm run start:api (graceful shutdown)',
+    line: 'Render settings: start documented (migrate y, provision y, start:api y, exec n) | ' + settings })
+  for (const bad of [
+    // The two-step form skips the owner check.
+    'npm run db:migrate && exec npm run start:api', 'npm run db:migrate && npm run start:api',
+    'npm run db: migrate && npm run db:provision-admin && exec npm run start:api', 'exec npm run start:api', 'npm run start:api && npm run db:migrate',
+    'npm run db:provision-admin && npm run db:migrate && exec npm run start:api', 'npm run db:migrate && exec npm run db:provision-admin && npm run start:api',
+    'npm run db:migrate; npm run db:provision-admin && npm run start:api', 'npm run db:migrate && npm run db:provision-admin; npm run start:api',
+    'npm run db:migrate && npm run db:provision-admin || npm run start:api', 'npm run db:migrate && npm run db:provision-admin & npm run start:api',
+    'npm run db:migrate || true && npm run db:provision-admin && npm run start:api', 'npm run db:migrate && npm run db:provision-admin || true && npm run start:api',
+    'npm run db:migrate && npm run db:provision-admin && npm run start:api && curl x',
+    // A prefix that turns the migration into an argument or skips it.
+    'echo npm run db:migrate && npm run db:provision-admin && exec npm run start:api',
+    'true || npm run db:migrate && npm run db:provision-admin && exec npm run start:api',
+    'A=x;true npm run db:migrate && npm run db:provision-admin && exec npm run start:api',
+    'npx prisma migrate deploy && npm run db:provision-admin && exec npm run start:api',
+    // RG-1: a line break ends the command in sh, so a bare exec would run and then the API whatever the owner check returned.
+    'npm run db:migrate && npm run db:provision-admin && exec\nnpm run start:api', 'npm run db:migrate && npm run db:provision-admin && exec\r\nnpm run start:api',
+    'npm run db:migrate && npm run db:provision-admin &&\nnpm run start:api', 'npm run db:migrate\n&& npm run db:provision-admin && npm run start:api']) {
+    const check = renderSettingsCheck(service(bad))
+    assert.equal(check.startOk, false, bad)
+    assert.equal(check.startWarning, undefined, bad)
+  }
+  const absent = renderSettingsCheck({ serviceDetails: {} })
+  // DV-1: a missing or non-string start command fails closed.
+  assert.deepEqual(absent, { startOk: false, startWarning: undefined,
+    line: 'Render settings: start not reported | build not reported | pre-deploy unset | health unset | plan unknown | runtime unknown | instances unknown' })
+  for (const odd of [undefined, null, '', '   ', 42, ['npm run db:migrate && npm run db:provision-admin && npm run start:api']]) {
+    const check = renderSettingsCheck(service(odd))
+    assert.equal(check.startOk, false, String(odd))
+    assert.match(check.line, /^Render settings: start not reported \| /)
+  }
+  const hostile = renderSettingsCheck(service('DATABASE_URL=mysql://user:hunter2@db npm run db:migrate && npm run db:provision-admin && exec npm run start:api',
+    { healthCheckPath: '/health?token=s3cr3t', plan: 'Pro Plan s3cr3t', runtime: 'node; hunter2', numInstances: '2' }))
+  // An env prefix is refused too: allowing VAR=value would also allow VAR=x;true.
+  assert.equal(hostile.startOk, false)
+  assert.equal(hostile.line, 'Render settings: start differs (migrate y, provision y, start:api y, exec y) | build documented (include=dev y, build:api y) | ' +
+    'pre-deploy unset | health differs | plan unknown | runtime unknown | instances unknown')
+  assert.ok(!secret.test(hostile.line))
+})
+
+test('colour-coded Render lines and bare errors still get labels', () => {
+  // DV-5: Render may wrap its own lines in ANSI colour codes.
+  assert.deepEqual(logTimeline(['\x1b[31m==> Exited with status 1\x1b[0m', '\x1b[1;33mError: secret hunter2 broke startup\x1b[0m',
+    'Error: P3009 migrate found failed migrations', 'Error: TRUSTED_PROXY_IPS requires explicit IP addresses.']),
+    ['render exit status 1', 'error class Error', 'migration failure P3009', 'TRUSTED_PROXY_IPS invalid'])
+  assert.deepEqual(logTimeline(['Uncaught Exception [ERR_X]: hunter2', '  Error: indented', 'AppError: x', 'Errors: none', 'NoError here']),
+    ['error class Exception', 'error class Error', 'error class AppError'])
+})
+
+test('v3 label patterns stay fast on hostile 200 KB lines', () => {
+  const lines = [
+    "==> Running '" + 'a'.repeat(200_000),
+    'Node.js v1.1.1' + ' '.repeat(200_000) + 'x',
+    '> kanagadhara-sweets@' + '1.'.repeat(100_000),
+    '  at ' + 'x'.repeat(200_000),
+    '  at ' + 'node_modules/'.repeat(15_000),
+    '  Uncaught ' + 'A'.repeat(200_000),
+    '"event":"' + 'a'.repeat(200_000),
+    '9'.repeat(200_000) + ' migrations found in ',
+  ]
+  for (const line of lines) {
+    const started = performance.now()
+    logSignals([line])
+    logTimeline([line])
     logTokens([line])
     const took = performance.now() - started
     assert.ok(took < 200, line.slice(0, 24) + ' took ' + Math.round(took) + ' ms')
