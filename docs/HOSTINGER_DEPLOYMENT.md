@@ -87,7 +87,7 @@ The first shop also needs the §3 blockers closed and the move in §13.2.
    | Package manager | npm (detected from `package-lock.json`) |
    | Build command | `npm ci --include=dev && npm run build` (B7). This installs exactly the lockfile with devDependencies, then runs `tsc -b`, `vite build`, `prisma generate` and the API compile. If the field refuses `&&`, set `npm run build` and add `NPM_CONFIG_INCLUDE=dev` to the variables. |
    | Output directory | Keep the preset default. After the first deploy, confirm the release folder holds both `dist/` and `server/dist/`. |
-   | Entry file / start command | `scripts/hostinger/start.mjs`, relative to the repository root. Where hPanel asks for a start command: `node scripts/hostinger/start.mjs`. On every start and restart it checks for Node 24.2 or newer, `NODE_ENV=production`, no `RENDER` variable and every required variable. It logs `preflight_ok` or `preflight_failed` with names only, then starts `server/dist/server/index.js`. |
+   | Entry file / start command | `scripts/hostinger/start.mjs`, relative to the repository root. Where hPanel asks for a start command: `node scripts/hostinger/start.mjs`. On every start and restart it checks for Node 24.2 or newer, `NODE_ENV=production`, no `RENDER` variable and every required variable. It logs `preflight_ok` or `preflight_failed` with names only. Then it runs `server/dist/server/provisionAdmin.js` as a child process, which provisions or verifies the owner from `SUPER_ADMIN_UID` and logs `super_admin_provision` (DK-13, the same step as the Render start command). Exit 0 starts `server/dist/server/index.js`; any other exit logs `owner_provision_failed` with the exit code only and stops before the API listens. The deadline lives inside `provisionAdmin`. |
    | Build variables | `NPM_CONFIG_IGNORE_SCRIPTS=true` (DK-2) and `VITE_SITE_URL=https://<host>`. Since 976b98b, every production build stops unless `VITE_SITE_URL` is the shop's own `https://` origin; it fails closed. |
    | `HOST`, `PORT` | Leave unset (§16 question 6). If `/health/live` fails on staging, look for a port-binding error in the runtime logs. |
 
@@ -463,7 +463,7 @@ It does not cover the real bucket upload (§9.1 step 4) or Hostinger's installed
 - [ ] hPanel shows the expected commit SHA as live.
 - [ ] `bash scripts/hostinger/check-site.sh https://<host>` passes. It includes `GET /health/ready` through Cloudflare (DK-10).
 - [ ] `https://<host>/health/ready` answers 200 through Cloudflare, so the database, Redis and the owner protection are ready.
-- [ ] The runtime log shows `preflight_ok`, `origin_lock enabled` (never `origin_lock disabled: <reason>` in production) and the expected `payments: off|test|live`.
+- [ ] The runtime log shows `preflight_ok`, `super_admin_provision` with `ok: true` (DK-13; on `ok: false` the API does not start, and the `code` says why), `origin_lock enabled` (never `origin_lock disabled: <reason>` in production) and the expected `payments: off|test|live`.
 - [ ] After any environment change, prove it worked with a request to an endpoint that depends on it.
 - [ ] Until Vercel is retired: set `VITE_SITE_URL=https://srikanagadharasweets.vercel.app` in Vercel before the next production build from `main`. Since 976b98b, the build stops without it, including the release job's `vercel build --prod`. The owner sets it in Vercel's Production environment before release 2.
 
