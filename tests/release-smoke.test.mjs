@@ -130,7 +130,7 @@ test('Render log signals print fixed labels, counts and allowlisted extras only'
     'api_listener_error x1 EADDRINUSE',
     'shutdown requested x2 SERVER_ERROR',
     'entrypoint missing x1 ERR_MODULE_NOT_FOUND index.js:42',
-    'command not found x1',
+    'command not found x1 prisma',
     'migrations completed x1',
   ])
   assert.ok(!lines.some(line => /secret|hunter2|lower_case|https|pw@/.test(line)))
@@ -163,4 +163,34 @@ test('P3009 follow-up inspects earlier failed deploys since the live one, oldest
   assert.deepEqual(failedDeploysToInspect(deploys, 'dep-current').map(item => item.id), ['dep-a', 'dep-b', 'dep-c', 'dep-d'])
   assert.deepEqual(failedDeploysToInspect(deploys.slice(0, 2), 'dep-current').map(item => item.id), ['dep-e'])
   assert.deepEqual(failedDeploysToInspect(null, 'dep-current'), [])
+})
+
+test('start-phase labels show how far the Render start got without printing hosts or other commands', () => {
+  const lines = logSignals([
+    '> kanagadhara-sweets@0.0.0 db:migrate',
+    'Loaded Prisma config from prisma.config.ts.',
+    'Datasource "db": PostgreSQL database "sks", schema "public" at "dpg-secret-host.oregon-postgres.render.com:5432"',
+    'sh: 1: prisma: not found',
+    'sh: 1: secretcmd: not found',
+    'bash: npx: command not found',
+  ])
+  assert.deepEqual(lines, [
+    'migrate command launched x1',
+    'prisma config loaded x1',
+    'prisma datasource line x1',
+    'command not found x3 prisma npx',
+  ])
+  assert.ok(!lines.some(line => /secret|dpg|render\.com|sks/.test(line)))
+})
+
+test('npm labels print only a safe script name or error code', () => {
+  assert.deepEqual(logSignals([
+    'npm error Missing script: "db:"',
+    'npm error code ELIFECYCLE',
+  ]), ['npm missing script x1 db:', 'npm error code x1 ELIFECYCLE'])
+  const dropped = logSignals([
+    'npm error Missing script: "db: migrate --url=postgres://u:pw@host"',
+    'npm ERR! code e-secret/value',
+  ])
+  assert.deepEqual(dropped, ['npm missing script x1', 'npm error code x1'])
 })
