@@ -31,9 +31,27 @@ Keep the existing `SUPER_ADMIN_UID` as the bootstrap owner. Keep the existing `D
 
 The Render Start Command is `npm run db:migrate && npm run db:provision-admin && exec npm run start:api`, so every start runs the owner check. The check reads the configured owner's Google identity and PostgreSQL record, and it writes only to bootstrap a database that has no owner.
 
-Admin rights are read from the database on every request, so the check is a consistency alarm, not enforcement. It stops startup only when the owner row contradicts `SUPER_ADMIN_UID`, with code `OWNER_UID_MISMATCH` or `OWNER_INACTIVE`. The `super_admin_provision` log line then shows `blocking: true`. Keep the service stopped and plan an owner-approved fix of the row or of `SUPER_ADMIN_UID`.
+Admin rights are read from the database on every request, so the check is a consistency alarm, not enforcement. It stops startup only when the owner row contradicts `SUPER_ADMIN_UID`, with code `OWNER_UID_MISMATCH` or `OWNER_INACTIVE`, or when a repair of the row is refused (see below). The `super_admin_provision` log line then shows `blocking: true`. Keep the service stopped and plan an owner-approved fix of the row or of `SUPER_ADMIN_UID`.
 
 Every other result logs `ok: false` with the stage, a safe code and `blocking: false`, and the API starts. That includes `OWNER_MISSING`, which fails safe because owner-only routes then refuse everyone, and it includes configuration, Firebase and database errors. A check that takes longer than 10 seconds logs `PROVISION_TIMEOUT`, and the API starts.
+
+### Recovering from OWNER_UID_MISMATCH
+
+`OWNER_UID_MISMATCH` means the owner row holds an earlier Firebase UID than `SUPER_ADMIN_UID`. If `SUPER_ADMIN_UID` is the right account, the next start can replace the row's UID once:
+
+1. In the Firebase console, open **Authentication > Users** and confirm that `SUPER_ADMIN_UID` is the UID of the owner's Google account. The check refuses a disabled or unverified account and one without Google sign-in.
+2. In the API service's environment, set `OWNER_UID_REPAIR` to the same value as `SUPER_ADMIN_UID`, then deploy.
+3. Look for `"code":"OWNER_UID_REPAIRED"` in the `super_admin_provision` log line. The API then starts.
+4. Delete `OWNER_UID_REPAIR` from the environment. It does nothing once the row matches, but don't leave it set.
+
+The repair runs in one transaction. It switches the owner-protection trigger off and writes the new UID to the owner row. It ends the earlier owner's sessions, clears that account's email and photo, and switches the trigger back on. It also revokes pending invitations the earlier UID sent and records **Administrator owner identity replaced** in the access log, with no UID or email. Other administrators keep their access.
+
+If anything fails, the transaction rolls back, nothing changes and startup stays blocked:
+- `OWNER_REPAIR_CONFLICT`: another administrator row already holds `SUPER_ADMIN_UID`. Plan an owner-approved fix of that row first.
+- `OWNER_REPAIR_DENIED`: the API's database user does not own the `Administrator` table, so it cannot switch the trigger. Run the repair start as the user that ran the migrations.
+- `OWNER_UID_MISMATCH` with stage `postgres_owner_repair`: the repair failed for another reason. Check the database, then deploy again.
+
+A repair still running after 10 seconds is rolled back, logs `PROVISION_TIMEOUT`, and the API starts with the mismatch in place. Deploy again and check the log. The repair is for PostgreSQL only; the MySQL branch needs its own port before the cutover.
 
 ## Rollback
 

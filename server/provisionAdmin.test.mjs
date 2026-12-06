@@ -29,11 +29,11 @@ function database(rows, failure) {
   return db
 }
 
-async function run(t, { lookup = async () => googleOwner, db = database([owner()]), deadlineMs } = {}) {
+async function run(t, { lookup = async () => googleOwner, db = database([owner()]), deadlineMs, source = env } = {}) {
   const lines = []
   t.mock.method(console, 'info', line => lines.push(['info', JSON.parse(line)]))
   t.mock.method(console, 'error', line => lines.push(['error', JSON.parse(line)]))
-  const proceed = await provision(env, lookup, () => db, deadlineMs)
+  const proceed = await provision(source, lookup, () => db, deadlineMs)
   return { proceed, lines, db }
 }
 const event = (ok, stage, code, blocking) => ({ event: 'super_admin_provision', ok, stage, code, blocking })
@@ -52,6 +52,15 @@ test('an owner row whose UID differs from SUPER_ADMIN_UID stops startup', async 
   const result = await run(t, { db: database([owner({ firebaseUid: 'someone-else' })]) })
   assert.equal(result.proceed, false)
   assert.deepEqual(result.lines, [['error', event(false, 'postgres_owner_provisioning', 'OWNER_UID_MISMATCH', true)]])
+  assert.equal(result.db.disconnected, true)
+})
+
+test('a repair that fails part way keeps the mismatch blocking startup', async t => {
+  // orders.postgres.test.mjs covers the repair itself; here the transaction fails with a transient error.
+  const db = Object.assign(database([owner({ firebaseUid: 'someone-else' })]), { $transaction: async () => { throw coded('P1001') } })
+  const result = await run(t, { db, source: { ...env, OWNER_UID_REPAIR: env.SUPER_ADMIN_UID } })
+  assert.equal(result.proceed, false)
+  assert.deepEqual(result.lines, [['error', event(false, 'postgres_owner_repair', 'OWNER_UID_MISMATCH', true)]])
   assert.equal(result.db.disconnected, true)
 })
 
