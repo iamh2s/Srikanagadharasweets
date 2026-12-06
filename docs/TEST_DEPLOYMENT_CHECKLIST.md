@@ -16,6 +16,8 @@
 | Start command | `npm run start:api` |
 | Health check path | `/health/ready` |
 
+On the Free plan, `.github/workflows/keep-warm.yml` requests `/health/live` every 5 minutes from 05:30 to 23:29 IST so visitors do not wait for a cold start. It stays inside the 750 free instance hours a month (about 560 hours). Delete that workflow after the move to Hostinger.
+
 If pre-deploy commands are unavailable for the service, run the migration from an authorized Render job or shell with the same database settings before releasing the service. For a new database, run `npm run db:provision-admin` once after migrations if the admin slot has not already been provisioned. Confirm the intended database and Firebase project before either command.
 
 - [ ] Set `APP_MODE=foundation`, `NODE_ENV=production`, and `HOST=0.0.0.0`. Let Render supply `PORT`.
