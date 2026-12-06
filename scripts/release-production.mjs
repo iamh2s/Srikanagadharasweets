@@ -139,7 +139,7 @@ const yn = value => value ? 'y' : 'n'
 // Labels with their own extras print only those; the rest share the code, Node error and source-line extras.
 // server/provisionAdmin.ts report(): {"event":"super_admin_provision","ok":…,"stage":…,"code":…}. Codes come from that file and
 // diagnosticErrorCode in server/security/authDiagnostics.ts; any value outside these forms prints nothing.
-const provisionStages = new Set(['configuration', 'firebase_owner_lookup', 'postgres_owner_provisioning'])
+const provisionStages = new Set(['configuration', 'firebase_owner_lookup', 'postgres_owner_provisioning', 'postgres_owner_repair'])
 const provisionCode = /^(?:[A-Z][A-Z0-9_]{1,39}|[a-z]{2,12}\/[a-z-]{2,40}|P\d{4}|[A-Z][A-Za-z]{2,40}Error)$/
 function provisionExtras(text) {
   const ok = text.match(/"ok":\s{0,3}(true|false)\b/)?.[1]
