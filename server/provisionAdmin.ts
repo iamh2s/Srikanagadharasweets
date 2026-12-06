@@ -54,6 +54,11 @@ export async function repairOwnerUid(db: Pick<PrismaClient, '$transaction'>, uid
       if (owner.firebaseUid === uid) return { ok: true, code: 'OWNER_VERIFIED' } as const
       if (await tx.administrator.count({ where: { firebaseUid: uid } })) return { ok: false, code: 'OWNER_REPAIR_CONFLICT' } as const
       const now = new Date()
+      // AdminPasskey.adminUid follows the UID by ON UPDATE CASCADE, so revoke the earlier identity's passkeys before they
+      // move to the new owner (audit RP-2).
+      const passkeys = await tx.adminPasskey.updateMany({
+        where: { adminUid: owner.firebaseUid, revokedAt: null }, data: { revokedAt: now },
+      })
       // Only the table owner may switch the owner-protection trigger, and it stays off inside this transaction alone.
       await tx.$executeRaw`ALTER TABLE "Administrator" DISABLE TRIGGER "Administrator_protect_owner"`
       // Older sessions end. The earlier account's mailbox and photo go; the admin screen reads the new identity.
@@ -62,15 +67,12 @@ export async function repairOwnerUid(db: Pick<PrismaClient, '$transaction'>, uid
         email: null, photoUrl: null, displayName: displayName?.slice(0, 120) ?? null,
       } })
       await tx.$executeRaw`ALTER TABLE "Administrator" ENABLE TRIGGER "Administrator_protect_owner"`
-      // AdminPasskey.adminUid follows the UID by ON UPDATE CASCADE, so the earlier identity's passkeys now carry the new UID.
-      // The conflict check above means no other passkey can, so revoke them all (audit RP-2).
-      await tx.adminPasskey.updateMany({ where: { adminUid: uid, revokedAt: null }, data: { revokedAt: now } })
       const revoked = await tx.adminInvitation.updateMany({
         where: { invitedBy: owner.firebaseUid, acceptedAt: null, revokedAt: null }, data: { revokedAt: now },
       })
       await tx.adminAuditEvent.create({ data: {
         actor: ownerRepairActor, action: 'Administrator owner identity replaced', reference: String(owner.id),
-        detail: 'Pending invitations revoked: ' + revoked.count, requestId: randomUUID(),
+        detail: 'Pending invitations revoked: ' + revoked.count + '; passkeys revoked: ' + passkeys.count, requestId: randomUUID(),
       } })
       return { ok: true, code: 'OWNER_UID_REPAIRED' } as const
     })
