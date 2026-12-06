@@ -10,7 +10,7 @@
 }
 .store-not-found .not-found-code {
   margin: 0;
-  color: #a3927c;
+  color: #746d5e;
   font: 650 clamp(5.5rem, 16vw, 8rem)/1 system-ui, sans-serif;
   letter-spacing: -.065em;
   user-select: none;

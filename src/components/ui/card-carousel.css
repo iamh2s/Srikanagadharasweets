@@ -104,21 +104,35 @@
 .category-carousel__dots {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 0;
 }
 
+/* A 24px target (WCAG 2.5.8); the visible dot is drawn by ::before at its original size. */
 .category-carousel__dot {
-  width: 7px;
-  height: 7px;
+  position: relative;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border: 0;
   border-radius: 99px;
-  background: #cdbd9a;
+  background: transparent;
   cursor: pointer;
+}
+
+.category-carousel__dot::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 7px;
+  height: 7px;
+  border-radius: 99px;
+  background: #cdbd9a;
+  transform: translate(-50%, -50%);
   transition: width 180ms ease, background 180ms ease;
 }
 
-.category-carousel__dot.is-active {
+.category-carousel__dot.is-active::before {
   width: 20px;
   background: #8b682d;
 }
@@ -159,6 +173,6 @@
   .category-carousel__slide,
   .category-carousel__image-button,
   .category-carousel__title,
-  .category-carousel__dot,
+  .category-carousel__dot::before,
   .category-carousel__shop { transition: none; }
 }

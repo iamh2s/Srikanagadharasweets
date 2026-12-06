@@ -26,3 +26,6 @@
   .store-welcome { max-height: 56vh; max-height: 56dvh; padding: .9rem 1rem; }
   .welcome-actions > * { flex: 1 1 auto; }
 }
+/* Room for the open panel: the page can scroll past it and focus scrolling stops above it. */
+html[data-store-welcome] { scroll-padding-bottom: var(--store-welcome-space, 0px); }
+html[data-store-welcome] body { padding-bottom: var(--store-welcome-space, 0px); }
