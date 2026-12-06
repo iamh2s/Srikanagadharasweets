@@ -170,7 +170,12 @@ function signalExtras(label, text) {
 }
 // Render may colour its own lines; colour codes would hide the ^ anchors.
 const plain = message => String(message).replace(/\x1b\[[0-9;]{0,20}m/g, '')
-const lineSignals = text => signalLabels.filter(([, pattern]) => pattern.test(text)).map(([label]) => [label, ...signalExtras(label, text)])
+function lineSignals(text) {
+  const signals = signalLabels.filter(([, pattern]) => pattern.test(text)).map(([label]) => [label, ...signalExtras(label, text)])
+  // A bare "Error:" counts only when nothing else explains the line: Prisma codes, config and module errors already have labels.
+  const bare = !signals.length && text.match(/^\s{0,8}(?:Uncaught )?(Error|Exception)(?: \[[A-Z0-9_]{1,40}\])?:/)?.[1]
+  return bare ? [['error class', bare]] : signals
+}
 export function logSignals(messages) {
   const signals = new Map()
   for (const message of Array.isArray(messages) ? messages : []) {
@@ -285,6 +290,8 @@ export async function renderDiagnostics(deploy, io) {
 }
 const documentedStart = 'npm run db:migrate && exec npm run start:api'
 const documentedBuild = 'npm ci --include=dev && npm run build:api'
+// docs/TEST_DEPLOYMENT_CHECKLIST.md
+const documentedHealth = '/health/ready'
 // Flags only: a command may hold an inline secret, so its text never prints.
 export function renderSettingsCheck(service) {
   const details = service?.serviceDetails ?? {}
@@ -293,11 +300,11 @@ export function renderSettingsCheck(service) {
   const start = command(specific.startCommand)
   const build = command(specific.buildCommand)
   const parts = []
-  let startOk = true
+  // Fails closed: the OpenAPI marks startCommand required for native runtimes, and only the documented && form passes.
+  const startOk = Boolean(start) && /\b(?:npm run db:migrate|prisma migrate deploy) && (?:exec )?npm run start:api$/.test(start)
   if (start) {
     const migrate = start.search(/npm run db:migrate\b|prisma migrate deploy\b/)
     const api = start.search(/npm run start:api\b/)
-    startOk = migrate >= 0 && api > migrate
     parts.push('start ' + (start === documentedStart ? 'documented' : 'differs') + ' (migrate ' + yn(migrate >= 0) +
       ', start:api ' + yn(api >= 0) + ', exec ' + yn(/\bexec\b/.test(start)) + ')')
   } else parts.push('start not reported')
@@ -305,7 +312,7 @@ export function renderSettingsCheck(service) {
     yn(/--include=dev\b/.test(build)) + ', build:api ' + yn(/npm run build:api\b/.test(build)) + ')' : 'build not reported')
   parts.push('pre-deploy ' + (command(specific.preDeployCommand) ? 'set' : 'unset'))
   const health = details.healthCheckPath
-  parts.push('health ' + (typeof health === 'string' && /^\/[a-z0-9/_-]{0,40}$/.test(health) ? health : health ? 'custom' : 'unset'))
+  parts.push('health ' + (health === documentedHealth ? 'documented' : health ? 'differs' : 'unset'))
   const name = value => /^[a-z_]{1,20}$/.test(value ?? '') ? value : 'unknown'
   parts.push('plan ' + name(details.plan), 'runtime ' + name(details.runtime ?? service?.runtime),
     'instances ' + (Number.isInteger(details.numInstances) && details.numInstances >= 0 && details.numInstances < 1000 ? details.numInstances : 'unknown'))
@@ -491,7 +498,7 @@ async function main() {
   renderOwner = /^[a-z]{3}-[a-z0-9]+$/i.test(service.ownerId ?? '') ? service.ownerId : ''
   const settingsCheck = renderSettingsCheck(service)
   notice(settingsCheck.line)
-  requireCondition(settingsCheck.startOk, 'Render start command must run npm run db:migrate before npm run start:api')
+  requireCondition(settingsCheck.startOk, 'Render start command is missing or does not run npm run db:migrate && npm run start:api')
   if (service.autoDeployTrigger !== 'off' && !(service.autoDeployTrigger === undefined && service.autoDeploy === 'no')) {
     await render('', 'PATCH', { autoDeployTrigger: 'off' })
   }

@@ -346,21 +346,39 @@ test('Render settings print flags only and stop a start command that skips the m
     envSpecificDetails: { startCommand, buildCommand: 'npm ci --include=dev && npm run build:api' }, ...extra } })
   assert.deepEqual(renderSettingsCheck(service('npm run db:migrate && exec npm run start:api')), { startOk: true,
     line: 'Render settings: start documented (migrate y, start:api y, exec y) | build documented (include=dev y, build:api y) | ' +
-      'pre-deploy unset | health /health/ready | plan free | runtime node | instances 1' })
+      'pre-deploy unset | health documented | plan free | runtime node | instances 1' })
   const differs = renderSettingsCheck(service('npm run db:migrate  &&  npm run start:api'))
   assert.equal(differs.startOk, true)
   assert.match(differs.line, /^Render settings: start differs \(migrate y, start:api y, exec n\)/)
-  for (const bad of ['npm run db: migrate && exec npm run start:api', 'exec npm run start:api', 'npm run start:api && npm run db:migrate']) {
+  // DV-2: only the documented && form passes; ; || & and trailing commands run start:api even after a failed migration.
+  for (const bad of ['npm run db: migrate && exec npm run start:api', 'exec npm run start:api', 'npm run start:api && npm run db:migrate',
+    'npm run db:migrate; npm run start:api', 'npm run db:migrate || npm run start:api', 'npm run db:migrate & npm run start:api',
+    'npm run db:migrate && npm run start:api && curl x', 'npm run db:migrate || true && npm run start:api']) {
     assert.equal(renderSettingsCheck(service(bad)).startOk, false, bad)
   }
   const absent = renderSettingsCheck({ serviceDetails: {} })
-  assert.deepEqual(absent, { startOk: true, line: 'Render settings: start not reported | build not reported | pre-deploy unset | health unset | plan unknown | runtime unknown | instances unknown' })
+  // DV-1: a missing or non-string start command fails closed.
+  assert.deepEqual(absent, { startOk: false, line: 'Render settings: start not reported | build not reported | pre-deploy unset | health unset | plan unknown | runtime unknown | instances unknown' })
+  for (const odd of [undefined, null, '', '   ', 42, ['npm run db:migrate && npm run start:api']]) {
+    const check = renderSettingsCheck(service(odd))
+    assert.equal(check.startOk, false, String(odd))
+    assert.match(check.line, /^Render settings: start not reported \| /)
+  }
   const hostile = renderSettingsCheck(service('DATABASE_URL=mysql://user:hunter2@db npm run db:migrate && exec npm run start:api',
     { healthCheckPath: '/health?token=s3cr3t', plan: 'Pro Plan s3cr3t', runtime: 'node; hunter2', numInstances: '2' }))
   assert.equal(hostile.startOk, true)
   assert.equal(hostile.line, 'Render settings: start differs (migrate y, start:api y, exec y) | build documented (include=dev y, build:api y) | ' +
-    'pre-deploy unset | health custom | plan unknown | runtime unknown | instances unknown')
+    'pre-deploy unset | health differs | plan unknown | runtime unknown | instances unknown')
   assert.ok(!secret.test(hostile.line))
+})
+
+test('colour-coded Render lines and bare errors still get labels', () => {
+  // DV-5: Render may wrap its own lines in ANSI colour codes.
+  assert.deepEqual(logTimeline(['\x1b[31m==> Exited with status 1\x1b[0m', '\x1b[1;33mError: secret hunter2 broke startup\x1b[0m',
+    'Error: P3009 migrate found failed migrations', 'Error: TRUSTED_PROXY_IPS requires explicit IP addresses.']),
+    ['render exit status 1', 'error class Error', 'migration failure P3009', 'TRUSTED_PROXY_IPS invalid'])
+  assert.deepEqual(logTimeline(['Uncaught Exception [ERR_X]: hunter2', '  Error: indented', 'AppError: x', 'Errors: none', 'NoError here']),
+    ['error class Exception', 'error class Error', 'error class AppError'])
 })
 
 test('v3 label patterns stay fast on hostile 200 KB lines', () => {
