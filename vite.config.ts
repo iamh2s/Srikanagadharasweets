@@ -2,10 +2,14 @@ import { defineConfig, loadEnv, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import { storefrontSeo } from './scripts/storefrontSeo'
 import cloudinaryAssets from './shared/cloudinary-media.json'
+import { optimizedCloudinaryImage } from './shared/cloudinaryMedia'
 
 function cloudinaryPlugin(): Plugin {
   const assets = Object.entries(cloudinaryAssets) as [string, string][]
-  const rewrite = (source: string) => assets.reduce((text, [path, url]) => text.replaceAll(path, url), source)
+  // "/brand/logo.webp?w=600" becomes a resized, compressed Cloudinary URL (f_auto/q_auto); a bare path stays as uploaded.
+  const rewrite = (source: string) => assets.reduce((text, [path, url]) => text
+    .replace(new RegExp(path.replaceAll('.', '\\.') + '\\?w=(\\d+)', 'g'), (_, width) => optimizedCloudinaryImage(path, Number(width)))
+    .replaceAll(path, url), source)
   return {
     name: 'cloudinary-storefront-assets',
     enforce: 'pre',

@@ -82,7 +82,7 @@ export function BrandMark({
       }}
     >
       <img
-        src="/brand/sri-kanagadhara-logo.webp"
+        src="/brand/sri-kanagadhara-logo.webp?w=600"
         alt="Sri Kanagadhara Sweets"
         width={300}
         height={300}

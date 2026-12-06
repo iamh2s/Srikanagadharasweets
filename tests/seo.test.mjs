@@ -165,6 +165,15 @@ test('built pages keep plain static copy out of the visible startup document', a
   }
 })
 
+test('brand images load resized and compressed, while the og:image stays an absolute URL', async () => {
+  const html = await artifact('index.html')
+  const resized = /https:\/\/res\.cloudinary\.com\/[^/"]+\/image\/upload\/c_limit,w_600\/q_auto\/f_auto\/v\d+\/[^"]*sri-kanagadhara-logo[^"]*/
+  assert.match(html, new RegExp('<link rel="icon" type="image/webp" href="' + resized.source))
+  assert.match(html, new RegExp('<img src="' + resized.source + '" alt="" width="135"'))
+  assert.doesNotMatch(html, /\?w=\d/, 'every ?w= path was rewritten')
+  assert.match(html, /<meta property="og:image" content="https:\/\/[^"]+"/)
+})
+
 test('production builds stop unless VITE_SITE_URL is the shop https origin', async () => {
   const root = fileURLToPath(new URL('..', import.meta.url))
   const outDir = await mkdtemp(join(tmpdir(), 'sks-site-url-'))
