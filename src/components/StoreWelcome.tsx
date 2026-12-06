@@ -83,11 +83,18 @@ export function StoreWelcome({ page }: { page: string }) {
     // Browsers apply scroll-padding only when they decide to scroll, and leave a control that is on
     // screen (or partly so) where it is, even under the panel or the sticky header. After their own scroll,
     // bring a control's top out from under the header, or lift it clear of the panel without passing the header.
+    let stopWatching = () => {}
     const reveal = (event: FocusEvent) => {
       const target = event.target
       if (!(target instanceof Element) || pinned(target)) return
+      stopWatching()
       const settle = () => {
         if (document.activeElement !== target) return
+        // A scroll-reveal animation can still be sliding the control into place: measure where it ends.
+        const sliding = document.getAnimations().filter(animation => animation.playState === 'running'
+          && animation.effect instanceof KeyframeEffect && animation.effect.target?.contains(target)
+          && animation.effect.getComputedTiming().iterations !== Infinity)
+        if (sliding.length) { void Promise.allSettled(sliding.map(animation => animation.finished)).then(settle); return }
         const box = target.getBoundingClientRect()
         const panelTop = aside.getBoundingClientRect().top
         if (box.bottom <= 0 || box.top >= window.innerHeight) return
@@ -96,10 +103,22 @@ export function StoreWelcome({ page }: { page: string }) {
         const lift = focusLift(box.top, box.bottom, panelTop, headerSpace)
         if (lift) window.scrollBy({ top: lift, behavior: 'instant' })
       }
-      window.setTimeout(settle, 0)
-      // A smooth scroll the browser started for this focus lands later: check again where it ends.
-      window.addEventListener('scrollend', settle, { once: true })
-      window.setTimeout(() => window.removeEventListener('scrollend', settle), 2000)
+      // Measure only once the page has stopped scrolling: the browser's smooth scroll for this focus can
+      // still be running, and a mid-scroll lift lands in the wrong place. Our own lift re-runs this once.
+      let timer = 0
+      const quiet = () => { window.clearTimeout(timer); timer = window.setTimeout(settle, 150) }
+      // A reveal animation can also start after the lift (the lift scrolls its section into view): check again when it ends.
+      const moved = (event: Event) => { if (event.target instanceof Element && event.target.contains(target)) quiet() }
+      const watch = (on: boolean) => {
+        const method = on ? 'addEventListener' : 'removeEventListener'
+        window[method]('scroll', quiet, { passive: true })
+        document[method]('transitionend', moved)
+        document[method]('animationend', moved)
+      }
+      quiet()
+      watch(true)
+      const stop = window.setTimeout(() => watch(false), 4000)
+      stopWatching = () => { watch(false); window.clearTimeout(timer); window.clearTimeout(stop) }
     }
     const observer = new ResizeObserver(reserve)
     observer.observe(aside)
@@ -110,6 +129,7 @@ export function StoreWelcome({ page }: { page: string }) {
       observer.disconnect()
       window.removeEventListener('resize', reserve)
       document.removeEventListener('focusin', reveal)
+      stopWatching()
       root.style.removeProperty('--store-welcome-space')
       delete root.dataset.storeWelcome
     }
