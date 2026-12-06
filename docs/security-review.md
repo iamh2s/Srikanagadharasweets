@@ -79,3 +79,77 @@ UNRESOLVED ISSUES: M-1 and M-2 are open. The PostgreSQL migration, concurrent bo
 BRANCH: codex/multiple-super-admins
 COMMIT HASH: Base 83815b9ee4556440cb01f0899afd5de4d3c619cd. Candidate c1d33d0aa82634954ed0c7c62a3bf9982052e528 plus uncommitted working-tree changes.
 RECOMMENDED NEXT ACTION: Backend fixes M-1. The owner decides M-2 (owner-only management and/or MFA step-up). Integration runs the PostgreSQL and Redis suites on disposable infrastructure. The auditor then retests the committed candidate before the owner authorizes merge.
+
+## Retest: Multiple Super Admin, release 1 (04d0998) · 5 December 2026
+
+AGENT NAME: Independent security auditor (ethical hacker)
+TASK: Retest the findings of the Multiple Super Admin review above for release 1. I retested on three exact commits of `codex/multiple-super-admins`: 4dcf971 (M-1, L-1, L-2), e971111 (M-2) and 04d0998 (R-1, M2-1 and R-3, which I raised during the first two retests). The review above stays unedited. This section replaces its retest status.
+STATUS:
+
+| Finding | Fixed in | Retest status |
+| --- | --- | --- |
+| M-1 Medium: pending invitations outlive their inviter's revocation | 4dcf971 | Fixed, retested: pass |
+| M-2 Medium: every non-owner Super Admin can manage access | e971111 | Fixed by owner-only management (the owner's decision, without an MFA step-up), retested: pass |
+| L-1 Low: Gmail addresses are not canonicalized | 4dcf971 | Fixed, retested: pass |
+| L-2 Low: no limit on pending invitations | 4dcf971 | Fixed with a cap of 10, retested: pass |
+| R-1 Low: the canonical mailbox key drops the domain | 04d0998 | Fixed, retested: pass |
+| M2-1 Low: acceptance doesn't require an owner-issued invitation | 04d0998 | Fixed, retested: pass |
+| R-3 Info: addresses whose mailbox name starts with `+` | 04d0998 | Fixed, retested: pass |
+| R-2 Info: the owner's own mailbox can be invited by mistake | Not changed | The invitation can never be used. It only takes one of the 10 slots for 24 hours. |
+| M2-2 Info: every Super Admin can read the access list | Not changed | Accepted. This matches the owner's decision. |
+| M2-3 Low: provisioning can skip silently on Node older than 24.2 | Not changed | Open. Owner: DevOps. |
+
+Step 1 (multiple Super Admins) is confirmed from a security standpoint. No Critical, High or Medium finding is open at 04d0998.
+
+FILES MODIFIED: docs/security-review.md
+IMPLEMENTATION SUMMARY: Verified in code at 04d0998 (server/infrastructure/superAdminManagement.ts, server/infrastructure/firebaseIdentity.ts, server/provisionAdmin.ts):
+- **M-1.** Revoking an administrator revokes that administrator's pending invitations in the same transaction and writes one audit event for each. Acceptance checks the inviter inside the serialized transaction.
+- **M-2.** Invite, reissue, revoke-invitation, revoke-account and restore-account all pass an `ownerOnly` guard. It answers `403 OWNER_REQUIRED` before input validation and before any Firebase directory lookup. Inside the transaction, `currentOwner` checks again for a recent sign-in, an active and unrevoked `SUPER_ADMIN`, the current session version and `isOwner`. The UI hides the controls from other administrators, and the server enforces the rule regardless.
+- **M2-1.** Acceptance refuses unless the inviter is the active, unrevoked owner with role `SUPER_ADMIN`. When the owner reissues an invitation, `invitedBy` becomes the owner. That is the supported way to revive an older invitation.
+- **L-1 and R-1.** `canonicalGmail` lowercases the address, removes dots and any `+tag` from the mailbox name, and keeps the domain. Duplicate checks compare it against every administrator and every invitation, and acceptance uses it to match pending invitations. The sign-in path accepts only a verified google.com identity whose directory email is an @gmail.com address. The inner acceptance function also refuses other domains.
+- **R-3.** The input schema refuses a mailbox name that starts with `+`, so no key can be empty.
+- **L-2.** At most 10 invitations can be pending. Creation and reissue both enforce the cap under the administrator lock and answer `409 ADMIN_INVITATION_LIMIT`.
+- **Provisioning.** `provisionAdmin.ts` only verifies an existing owner, or creates one when none exists, and fails closed.
+TESTS EXECUTED: Each round ran on a detached checkout of the exact commit:
+- `npx tsc -b` and `npm run test:api`.
+- `node --test server/orders.postgres.test.mjs` on a new disposable PostgreSQL database and disposable Redis.
+- The reviewer's own probe suite, kept outside the repository, on its own schema. At 04d0998 it has 9 tests:
+  - near-miss mailboxes and other domains cannot accept
+  - an invitation pinned to an existing account refuses a dot-variant impostor
+  - respelled duplicates of existing administrators are refused
+  - the revocation cascade, an out-of-band un-revoke, explicit reissue and inviter restoration
+  - a non-owner gets 403 on all five management routes, with no write and no directory lookup
+  - an invitation from an active non-owner is refused
+  - leading-`+` addresses get 400
+  - 15 concurrent invitations against the cap
+  - a reissue at the cap
+- Mutation checks on the compiled build at e971111 and 04d0998. I undid one fix at a time and restored the file each time, verified with `cmp`.
+TEST RESULTS:
+- **4dcf971.** test:api: 25 passed, 1 skipped. TypeScript exit 0. PostgreSQL and Redis suite: 7 of 7. Probes: 6 of 6. Under concurrency, exactly 10 invitations ended pending, and the other requests got 409.
+- **e971111.** test:api: 25 passed, 1 skipped. TypeScript exit 0. Suite: 7 of 7. Probes: 7 of 7.
+  - With both owner checks removed, Backend's invitation test and the probe both fail.
+  - With only the route guard removed, only the probe's no-lookup assertion fails, because the in-transaction check still refuses.
+- **04d0998.** test:api: 26 passed, 1 skipped (it needs Redis). TypeScript exit 0. Suite: 7 of 7. Probes: 9 of 9. Undoing M2-1, R-1 or R-3 makes both Backend's tests and the probe fail.
+SECURITY CONSIDERATIONS:
+- **Respelled addresses.** A different Google account cannot claim an invitation through a respelled address:
+  - acceptance requires a verified google.com identity whose provider email equals the account email
+  - Gmail gives one account per mailbox name, regardless of dots and `+tags`
+  - invitations to an account that already exists stay pinned to its UID
+- **Exposure of c1d33d0.** c1d33d0 reached `main` with M-1 and M-2 open. Its release job failed at the Render deploy step, so production stayed on 83815b9. This comes from the coordinating thread's check of the CI run; I did not probe production.
+  - Release 1 is the fast-forward 83815b9 → 04d0998.
+  - Its migration, 20261205000100, is additive and was reviewed in the c1d33d0 round.
+- **M2-3 Low.** On Node older than 24.2, `provisionAdmin.ts` falls back to comparing `process.argv[1]` with `import.meta.url`. From a symlinked release folder the two can differ, and provisioning is then skipped with exit 0. Run Node 24.2 or newer.
+- **Test gap (Info).** Only the reviewer probe pins near-miss acceptance, the cap under concurrency and the refusal before the directory lookup. QA may adopt those cases.
+UNRESOLVED ISSUES:
+- M2-3 (Low, DevOps) is open.
+- R-2 (Info) is unchanged.
+- The reviewer did not run the browser suite (`test:checkout:browser`); Tester covers it.
+- The reviewer did not test the deployed environment.
+BRANCH: codex/security-release-1-record (this record, from `main` 04d0998). Candidate: codex/multiple-super-admins.
+COMMIT HASH:
+- Candidates: 4dcf9718af99e18a8c41dfb2caf62b23daa18d8f, e97111181eb99fe6f7cfca9baadce25e7aa67053 and 04d09985c88d61202e4928daf1af7fbab2b8ab69.
+- First reviewed: c1d33d0aa82634954ed0c7c62a3bf9982052e528.
+- Production base: 83815b9ee4556440cb01f0899afd5de4d3c619cd.
+- Record: this documentation commit.
+RECOMMENDED NEXT ACTION: After release 1 deploys, the owner confirms that the Super Admin list shows only the owner and that no invitation is pending.
+SKILLS USED: agent-skills:security-and-hardening; agent-skills:code-review-and-quality (mutation checks); ponytail (full).
