@@ -523,9 +523,11 @@ test('a lost Razorpay order save is adopted by receipt, and racing attempts crea
   const again = await attempt(raced.id)
   assert.deepEqual([again.status, [(await again.json()).data.providerOrderId]], [200, orders(raced.id)])
 
-  // A crashed holder's expired lease lets the next attempt look up the receipt and create the order.
+  // A crashed holder's expired lease lets the next attempt look up the receipt and create the order. The lease is set
+  // on the database clock, as the route compares it there; a host clock ahead of the database would keep it live.
   const stale = await newOrder()
-  await db.commercePayment.create({ data: { orderId: stale.id, nextReconcileAt: new Date(Date.now() - 1000) } })
+  await db.commercePayment.create({ data: { orderId: stale.id } })
+  await db.$executeRaw`UPDATE "CommercePayment" SET "nextReconcileAt" = now() - interval '1 second' WHERE "orderId" = ${stale.id}::uuid`
   const resumed = await attempt(stale.id)
   assert.deepEqual([resumed.status, [(await resumed.json()).data.providerOrderId]], [201, orders(stale.id)])
 })
