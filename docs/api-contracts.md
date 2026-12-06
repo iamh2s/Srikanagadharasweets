@@ -28,6 +28,16 @@ The signature is verified before fetching and matching the provider capture. A s
 
 With `VITE_POSTGRES_CHECKOUT=1`, the storefront uses the authenticated order and payment endpoints and shows the saved order in customer history. Build that frontend with Firebase public web settings and point its same-origin API proxy at the foundation server. Enable the order and payment pilot flags first. The standard build keeps the original preview flow.
 
+Super Admin refunds use these routes:
+
+| Route | Statuses and codes |
+| --- | --- |
+| `GET /api/v1/admin/refunds` | 200 with captured orders, the amount still refundable and their latest refunds. |
+| `POST /api/v1/admin/refunds` with an `Idempotency-Key` header and `{orderId, amountPaise, reason}` | 201 when Razorpay confirms the new refund, 202 when it is saved but not yet confirmed. A same-key retry returns 200 with the saved refund, or 202 while it is still unconfirmed. 400 `INVALID_INPUT`. 409 `PAYMENT_UNAVAILABLE`, `REFUND_CHANGED` (the key was used for a different request) or `REFUND_LIMIT`. |
+| `POST /api/v1/admin/refunds/:id/check` | 200 with the refund's current state. 404 `REFUND_NOT_FOUND`. 409 `REFUND_CHECK_IN_PROGRESS` while another check of the same refund runs; try again shortly. 502 `REFUND_UNCONFIRMED` when Razorpay could not confirm it. |
+
+Both POST routes answer 503 `DEPENDENCY_UNAVAILABLE` with `Retry-After` when the database is busy. A retry with the same `Idempotency-Key` never creates a second refund.
+
 Super Admin `GET /api/v1/admin/payment-review` lists the latest 100 unresolved payment attempts and anomalies, including the scheduled check count. `POST /api/v1/admin/payment-review/:id/reconcile` checks Razorpay for capture on a known provider order and applies the same guarded transaction. Missing provider order IDs and multiple captures require manual investigation.
 
 The separate local worker can be started with `node --env-file=.env.foundation --run start:payment-reconciler` after building the API and deploying migrations. It checks pending orders first after 10 minutes, then at 15-minute intervals for up to 24 hours. Each sweep claims at most 10 attempts with known Razorpay IDs. A transient provider failure leaves the next check scheduled. Older and unbound attempts remain in admin review. Refunds are a separate workflow.

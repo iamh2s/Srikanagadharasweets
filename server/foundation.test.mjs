@@ -18,17 +18,25 @@ import { diagnosticErrorCode } from './dist/server/security/authDiagnostics.js'
 test('database errors that end before COMMIT get a 503 retry and a log-safe code', () => {
   const coded = (code, originalCode) => Object.assign(new Error('fixture'), { code },
     originalCode && { meta: { driverAdapterError: { cause: { originalCode } } } })
+  // The shapes Prisma 7.10.1 gives an expired transaction, one that never started, and one used after its COMMIT.
+  const transaction = (message, meta) => Object.assign(new Error('Transaction API error: ' + message), { code: 'P2028', meta })
   for (const [error, logged] of [
-    [coded('P2028'), 'P2028'], [coded('P2034'), 'P2034'], [coded('P2010', '57014'), 'PG_57014'],
-    [coded('P2039', '55P03'), 'PG_55P03'], [coded('P2010', '40P01'), 'PG_40P01'],
+    [transaction('A query cannot be executed on an expired transaction.', { timeout: 5000, timeTaken: 5004 }), 'P2028'],
+    [transaction('Unable to start a transaction in the given time.', {}), 'P2028'],
+    [coded('P2034'), 'P2034'], [coded('P2010', '57014'), 'PG_57014'],
+    [coded('P2010', '55P03'), 'PG_55P03'], [coded('P2010', '40P01'), 'PG_40P01'],
     [new Error('timeout exceeded when trying to connect'), 'PG_POOL_TIMEOUT'],
     [new Error('Connection terminated due to connection timeout'), 'PG_CONNECT_TIMEOUT'],
   ]) {
     assert.equal(isDependencyUnavailable(error), true, logged)
     assert.equal(diagnosticErrorCode(error), logged)
   }
-  // A constraint violation is not transient, and a client read timeout can follow a COMMIT the server applied.
-  for (const error of [coded('P2010', '23505'), new Error('Query read timeout')]) assert.equal(isDependencyUnavailable(error), false)
+  // A constraint violation is not transient, and a client read timeout or a closed transaction can follow a COMMIT
+  // the server applied (BZ-1).
+  for (const error of [coded('P2010', '23505'), new Error('Query read timeout'),
+    transaction('Transaction already closed: A query cannot be executed on a committed transaction.', { modelName: 'Customer' })]) {
+    assert.equal(isDependencyUnavailable(error), false)
+  }
 })
 
 test('foundation mode requires both service URLs and redacts invalid input', () => {

@@ -2,6 +2,7 @@ import { json, Router, type ErrorRequestHandler, type RequestHandler, type Respo
 import { z } from 'zod'
 import type { CommerceRefund, PrismaClient } from '../generated/prisma/client.js'
 import { requestRazorpay } from '../razorpayTest.js'
+import { isDependencyUnavailable } from './dependencyUnavailable.js'
 
 const identifier = z.uuid()
 const requestBody = z.strictObject({
@@ -131,7 +132,9 @@ export function commerceRefundRoutes(db: PrismaClient, adminOnly: RequestHandler
     if (!result.created && result.refund.providerRefundId) return res.json({ data: refundData(result.refund) })
     try {
       res.status(result.created ? 201 : 200).json({ data: refundData(await refresh(result.refund, result.providerId)) })
-    } catch {
+    } catch (error) {
+      // A busy database answers 503, and a same-key retry is safe; anything else leaves the saved request accepted.
+      if (isDependencyUnavailable(error)) throw error
       res.status(202).json({ data: refundData(result.refund) })
     }
   })
@@ -146,6 +149,7 @@ export function commerceRefundRoutes(db: PrismaClient, adminOnly: RequestHandler
     try {
       res.json({ data: refundData(await refresh(refund, refund.payment.providerPaymentId)) })
     } catch (error) {
+      if (isDependencyUnavailable(error)) throw error
       if (error instanceof RefundBusy) fail(res, 409, 'REFUND_CHECK_IN_PROGRESS', 'This refund is being checked. Try again shortly.')
       else fail(res, 502, 'REFUND_UNCONFIRMED', 'Could not confirm the refund with Razorpay.')
     }

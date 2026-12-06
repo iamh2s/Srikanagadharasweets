@@ -5,9 +5,8 @@ export const isRedisTimeout = (error: unknown) => error instanceof TimeoutError 
 
 export class DependencyUnavailable extends Error {}
 
-// P2028 (transaction expired or never started) and P2034 (write conflict) always end before COMMIT.
-// Prisma 7.10.1 queues its transaction timeout behind a COMMIT in flight, so P2028 never follows one.
-const databaseCodes = new Set(['P1001', 'P1002', 'P1017', 'P2021', 'P2022', 'P2024', 'P2028', 'P2034', 'P2037'])
+// P2034 (write conflict) always ends before COMMIT. P2028 is handled in databaseBusy().
+const databaseCodes = new Set(['P1001', 'P1002', 'P1017', 'P2021', 'P2022', 'P2024', 'P2034', 'P2037'])
 const redisErrors = new Set(['ClientOfflineError', 'ClientClosedError', 'ConnectionTimeoutError', 'SocketClosedUnexpectedlyError'])
 // PostgreSQL aborts the statement for these, so its transaction rolls back: statement timeout, lock timeout,
 // serialization failure, deadlock.
@@ -21,8 +20,13 @@ const connectTimeouts = new Map([
 // A log-safe code when the database was too busy to finish before COMMIT, so a retry is safe; '' otherwise.
 export function databaseBusy(error: unknown): string {
   if (!(error instanceof Error)) return ''
-  const state = (error as { meta?: { driverAdapterError?: { cause?: { originalCode?: unknown } } } }).meta
-    ?.driverAdapterError?.cause?.originalCode
+  const { code, meta } = error as { code?: unknown, meta?: { timeout?: unknown, driverAdapterError?: { cause?: { originalCode?: unknown } } } }
+  // P2028 is every transaction-API error. Only an expired transaction (meta.timeout) or one that never started ends
+  // before COMMIT; Prisma 7.10.1 queues its timeout behind a COMMIT in flight. A closed one can follow a COMMIT (BZ-1).
+  if (code === 'P2028') {
+    return typeof meta?.timeout === 'number' || error.message.includes('Unable to start a transaction in the given time') ? 'P2028' : ''
+  }
+  const state = meta?.driverAdapterError?.cause?.originalCode
   if (typeof state === 'string' && busySqlStates.has(state)) return 'PG_' + state
   return connectTimeouts.get(error.message) ?? ''
 }

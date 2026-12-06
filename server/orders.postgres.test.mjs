@@ -247,7 +247,7 @@ test('PostgreSQL serializes stock holds and applies verified Razorpay captures o
   assert.equal((await db.inventoryDay.findFirst()).stock, 1)
 })
 
-test('a busy payment row gives same-key refunds a 503 retry, and nothing reaches Razorpay', async t => {
+test('a busy payment or refund row gives same-key refunds a 503 retry, and nothing reaches Razorpay', async t => {
   const connectionString = process.env.SKS_ORDER_TEST_DATABASE_URL ?? ''
   const url = new URL(connectionString)
   assert.equal(url.hostname, '127.0.0.1')
@@ -267,11 +267,13 @@ test('a busy payment row gives same-key refunds a 503 retry, and nothing reaches
   await db.commercePayment.create({ data: { orderId: order.id, providerOrderId: 'order_fixturebusy', providerPaymentId: 'pay_fixturebusy',
     state: 'CAPTURED', verifiedAt: new Date() } })
   let refundCalls = 0
+  let refuseNext = false
   const provider = async (_url, init) => {
     if (!init.body) return Response.json({ entity: 'collection', items: [] })
+    if (refuseNext) { refuseNext = false; return new Response(null, { status: 503 }) }
     refundCalls++
     const { amount, receipt } = JSON.parse(init.body)
-    return Response.json({ id: 'rfnd_fixturebusy', payment_id: 'pay_fixturebusy', amount, receipt, currency: 'INR', status: 'pending' })
+    return Response.json({ id: 'rfnd_' + receipt.replaceAll('-', ''), payment_id: 'pay_fixturebusy', amount, receipt, currency: 'INR', status: 'pending' })
   }
   const payments = commercePaymentRoutes(db, (_req, res) => res.sendStatus(401),
     { keyId: 'rzp_test_fixture', keySecret: randomUUID(), webhookSecret: randomUUID() }, provider, Date.now,
@@ -281,9 +283,11 @@ test('a busy payment row gives same-key refunds a 503 retry, and nothing reaches
   t.after(() => new Promise(resolve => server.close(resolve)))
   await once(server, 'listening')
   const key = randomUUID()
-  const refund = () => fetch('http://127.0.0.1:' + server.address().port + '/api/v1/admin/refunds', { method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
-    body: JSON.stringify({ orderId: order.id, amountPaise: 16000, reason: 'CUSTOMER_REQUEST' }) })
+  const base = 'http://127.0.0.1:' + server.address().port + '/api/v1/admin/refunds'
+  const request = (idempotencyKey, amountPaise) => fetch(base, { method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+    body: JSON.stringify({ orderId: order.id, amountPaise, reason: 'CUSTOMER_REQUEST' }) })
+  const refund = () => request(key, 16000)
   await holder.query('BEGIN')
   await holder.query('SELECT 1 FROM "CommercePayment" WHERE "orderId" = $1 FOR UPDATE', [order.id])
   const busy = await Promise.all([refund(), refund()])
@@ -295,6 +299,22 @@ test('a busy payment row gives same-key refunds a 503 retry, and nothing reaches
   const retried = [await refund(), await refund()]
   assert.deepEqual(retried.map(response => response.status), [201, 200])
   assert.equal(refundCalls, 1)
+
+  // Razorpay refused this one, so its same-key retry and /check both run the claim. A locked refund row makes the
+  // claim time out: both answer 503 with Retry-After, and nothing reaches Razorpay.
+  const slowKey = randomUUID()
+  refuseNext = true
+  const accepted = await request(slowKey, 1000)
+  assert.equal(accepted.status, 202)
+  const { id } = (await accepted.json()).data
+  await holder.query('BEGIN')
+  await holder.query('SELECT 1 FROM "CommerceRefund" WHERE "id" = $1 FOR UPDATE', [id])
+  const claimBusy = [await request(slowKey, 1000), await fetch(base + '/' + id + '/check', { method: 'POST' })]
+  await holder.query('COMMIT')
+  assert.deepEqual(claimBusy.map(response => [response.status, response.headers.get('retry-after')]), [[503, '3'], [503, '3']])
+  assert.equal(refundCalls, 1)
+  const checked = await fetch(base + '/' + id + '/check', { method: 'POST' })
+  assert.deepEqual([checked.status, (await checked.json()).data.state, refundCalls], [200, 'PENDING', 2])
 })
 
 test('refunds look up their receipt before any POST, and one caller at a time talks to Razorpay', async t => {
