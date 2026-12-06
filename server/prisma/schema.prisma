@@ -292,6 +292,8 @@ model CustomerEnquiry {
   message    String
   location   Json?
   status     String    @default("New") @db.VarChar(16)
+  // 'contact' rows come from customers and are read-only; only 'admin' rows accept content edits.
+  source     String    @default("contact") @db.VarChar(16)
   createdAt  DateTime  @default(now()) @db.Timestamptz(3)
   archivedAt DateTime? @db.Timestamptz(3)
 

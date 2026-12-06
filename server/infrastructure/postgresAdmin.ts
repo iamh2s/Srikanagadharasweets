@@ -251,11 +251,12 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
     if (!input.success || !id.success) return adminFailure(res, 400, 'INVALID_INPUT', 'Check the contact details, topic and message.')
     const fields = { ...input.data, phone: input.data.phone ?? null }
     const result = await db.$transaction(async tx => {
-      const created = await tx.customerEnquiry.createMany({ data: { id: id.data, ...fields }, skipDuplicates: true })
+      const created = await tx.customerEnquiry.createMany({ data: { id: id.data, ...fields, source: 'admin' }, skipDuplicates: true })
       if (created.count) await recordAction(tx, res, 'Enquiry created', id.data)
       const data = await tx.customerEnquiry.findUniqueOrThrow({ where: { id: id.data } })
       const persisted = { name: data.name, email: data.email, phone: data.phone, subject: data.subject, message: data.message }
-      return { created: created.count > 0, data, matches: !data.archivedAt && isDeepStrictEqual(persisted, fields) }
+      return { created: created.count > 0, data,
+        matches: !data.archivedAt && data.source === 'admin' && isDeepStrictEqual(persisted, fields) }
     })
     if (!result.matches) return adminFailure(res, 409, 'ENQUIRY_CHANGED', 'The enquiry changed. Open a new form to create another.')
     res.status(result.created ? 201 : 200).json({ data: result.data })
@@ -267,12 +268,15 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
     const fields = input.data
     const statusEdit = 'status' in fields
     const data = await db.$transaction(async tx => {
-      const where = { id: id.data, archivedAt: null }
+      const open = { id: id.data, archivedAt: null }
+      // Customer enquiries keep their original words (audit R3-2); only status changes apply to them.
+      const where = statusEdit ? open : { ...open, source: 'admin' }
       const changed = await tx.customerEnquiry.updateMany({ where, data: statusEdit ? fields : { ...fields, phone: fields.phone ?? null } })
-      if (!changed.count) return
+      if (!changed.count) return !statusEdit && await tx.customerEnquiry.count({ where: open }) ? 'READ_ONLY' as const : undefined
       await recordAction(tx, res, statusEdit ? 'Enquiry status saved' : 'Enquiry edited', id.data, statusEdit ? fields.status : undefined)
       return tx.customerEnquiry.findUniqueOrThrow({ where })
     })
+    if (data === 'READ_ONLY') return adminFailure(res, 409, 'ENQUIRY_READ_ONLY', "Customer enquiries can't be edited. Change the status instead.")
     if (!data) return adminFailure(res, 404, 'NOT_FOUND', 'Enquiry unavailable.')
     res.json({ data })
   })
