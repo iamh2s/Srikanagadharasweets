@@ -402,7 +402,7 @@ test('concurrent verified bootstrap attempts provision exactly one owner', async
 })
 
 // A schema with every migration, an owner row holding an earlier UID, and access records that point at it.
-async function mismatchedOwner(t, prefix) {
+async function mismatchedOwner(t, prefix, { active = true } = {}) {
   const url = new URL(process.env.SKS_ORDER_TEST_DATABASE_URL)
   assert.equal(url.hostname, '127.0.0.1')
   assert.match(url.pathname, /^\/sks_order_test_[a-z0-9]+$/)
@@ -414,9 +414,11 @@ async function mismatchedOwner(t, prefix) {
   const migrations = new URL('./prisma/migrations/', import.meta.url)
   const revisions = (await readdir(migrations, { withFileTypes: true })).filter(entry => entry.isDirectory()).map(entry => entry.name).sort()
   for (const revision of revisions) await db.query(await readFile(new URL(revision + '/migration.sql', migrations), 'utf8'))
-  await db.query(`INSERT INTO "Administrator" ("firebaseUid", "isOwner", "email", "displayName", "photoUrl", "sessionVersion")
-    VALUES ('fixture-previous-owner', true, 'previous.owner@gmail.com', 'Previous Owner', 'https://fixture.example/p.png', 3),
-           ('fixture-second-admin', false, 'second.admin@gmail.com', 'Second Admin', NULL, 0)`)
+  await db.query(`INSERT INTO "Administrator" ("firebaseUid", "isOwner", "active", "email", "displayName", "photoUrl", "sessionVersion")
+    VALUES ('fixture-previous-owner', true, $1, 'previous.owner@gmail.com', 'Previous Owner', 'https://fixture.example/p.png', 3),
+           ('fixture-second-admin', false, true, 'second.admin@gmail.com', 'Second Admin', NULL, 0)`, [active])
+  await db.query(`INSERT INTO "AdminPasskey" ("id", "adminUid", "publicKey", "counter") VALUES
+    ('fixture-previous-key', 'fixture-previous-owner', '\\x00', 0), ('fixture-second-key', 'fixture-second-admin', '\\x00', 0)`)
   await db.query(`INSERT INTO "AdminInvitation" ("id", "email", "invitedBy", "expiresAt", "acceptedAt") VALUES
     (gen_random_uuid(), 'pending.owner.invite@gmail.com', 'fixture-previous-owner', now() + interval '1 day', NULL),
     (gen_random_uuid(), 'accepted.owner.invite@gmail.com', 'fixture-previous-owner', now() + interval '1 day', now()),
@@ -425,6 +427,7 @@ async function mismatchedOwner(t, prefix) {
     admins: (await db.query('SELECT * FROM "Administrator" ORDER BY "id"')).rows,
     invitations: (await db.query('SELECT "email", "revokedAt" FROM "AdminInvitation" ORDER BY "email"')).rows,
     audit: (await db.query('SELECT * FROM "AdminAuditEvent"')).rows,
+    passkeys: (await db.query('SELECT "id", "adminUid", "revokedAt" FROM "AdminPasskey" ORDER BY "id"')).rows,
     trigger: (await db.query(`SELECT "tgenabled" FROM pg_trigger WHERE "tgname" = 'Administrator_protect_owner'
       AND "tgrelid" = '"Administrator"'::regclass`)).rows[0].tgenabled,
   })
@@ -462,6 +465,11 @@ test('OWNER_UID_REPAIR replaces a mismatched owner UID once and the trigger prot
   assert.ok(owner.authNotBefore instanceof Date)
   // The earlier account's mailbox and photo go; the admin screen reads the new identity from Firebase.
   assert.deepEqual([owner.email, owner.photoUrl, owner.displayName], [null, null, 'New Owner'])
+  // ON UPDATE CASCADE moves the earlier identity's passkeys to the new UID, so the repair revokes them (audit RP-2).
+  assert.equal(owner.passkeyEpoch, before.admins[0].passkeyEpoch + 1)
+  assert.deepEqual(after.passkeys.map(key => [key.id, key.adminUid, key.revokedAt instanceof Date]), [
+    ['fixture-previous-key', 'fixture-new-owner', true], ['fixture-second-key', 'fixture-second-admin', false],
+  ])
   assert.deepEqual(second, before.admins[1])
   assert.deepEqual(after.invitations.map(invite => [invite.email, invite.revokedAt instanceof Date]), [
     ['accepted.owner.invite@gmail.com', false], ['pending.owner.invite@gmail.com', true], ['pending.second.invite@gmail.com', false],
@@ -475,6 +483,32 @@ test('OWNER_UID_REPAIR replaces a mismatched owner UID once and the trigger prot
   // Left set, the variable does nothing once the row matches.
   assert.deepEqual(await startup('fixture-new-owner'), { proceed: true, lines: provisionLine(true, 'postgres_owner_provisioning', 'OWNER_VERIFIED', false) })
   assert.deepEqual(await state(), after)
+})
+
+test('the owner repair never touches an inactive owner row (audit RP-5)', async t => {
+  // provisionVerifiedOwner reports the UID before the active flag, so only the repair's own re-check stops this.
+  const { state, startup } = await mismatchedOwner(t, 'owner_repair_inactive_', { active: false })
+  const before = await state()
+  assert.deepEqual(await startup('fixture-new-owner'), { proceed: false, lines: provisionLine(false, 'postgres_owner_repair', 'OWNER_INACTIVE', true) })
+  assert.deepEqual(await state(), before)
+})
+
+test('a repair that waits on a held Administrator lock gives up before the deadline and blocks', async t => {
+  const { schema, state, startup } = await mismatchedOwner(t, 'owner_repair_locked_')
+  const holder = new pg.Client({ connectionString: process.env.SKS_ORDER_TEST_DATABASE_URL, options: '-c search_path=' + schema })
+  await holder.connect()
+  t.after(() => holder.end())
+  await holder.query('BEGIN')
+  await holder.query('LOCK TABLE "Administrator" IN ROW EXCLUSIVE MODE')
+  const before = await state()
+  const started = Date.now()
+  const blocked = await startup('fixture-new-owner')
+  const elapsed = Date.now() - started
+  await holder.query('ROLLBACK')
+  assert.deepEqual(blocked, { proceed: false, lines: provisionLine(false, 'postgres_owner_repair', 'OWNER_UID_MISMATCH', true) })
+  // The lock timeout answers, not the 10 s deadline.
+  assert.ok(elapsed < 8_000, 'repair waited ' + elapsed + ' ms')
+  assert.deepEqual(await state(), before)
 })
 
 test('a missing or different OWNER_UID_REPAIR leaves a mismatched owner blocking startup', async t => {

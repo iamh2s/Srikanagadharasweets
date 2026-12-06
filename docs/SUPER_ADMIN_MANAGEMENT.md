@@ -44,12 +44,12 @@ Every other result logs `ok: false` with the stage, a safe code and `blocking: f
 3. Look for `"code":"OWNER_UID_REPAIRED"` in the `super_admin_provision` log line. The API then starts.
 4. Delete `OWNER_UID_REPAIR` from the environment. It does nothing once the row matches, but don't leave it set.
 
-The repair runs in one transaction. It switches the owner-protection trigger off and writes the new UID to the owner row. It ends the earlier owner's sessions, clears that account's email and photo, and switches the trigger back on. It also revokes pending invitations the earlier UID sent and records **Administrator owner identity replaced** in the access log, with no UID or email. Other administrators keep their access.
+The repair runs in one transaction. It switches the owner-protection trigger off and writes the new UID to the owner row. It ends the earlier owner's sessions, clears that account's email and photo, and switches the trigger back on. It also revokes that account's passkeys and the pending invitations the earlier UID sent and records **Administrator owner identity replaced** in the access log, with no UID or email. Other administrators keep their access.
 
 If anything fails, the transaction rolls back, nothing changes and startup stays blocked:
 - `OWNER_REPAIR_CONFLICT`: another administrator row already holds `SUPER_ADMIN_UID`. Plan an owner-approved fix of that row first.
 - `OWNER_REPAIR_DENIED`: the API's database user does not own the `Administrator` table, so it cannot switch the trigger. Run the repair start as the user that ran the migrations.
-- `OWNER_UID_MISMATCH` with stage `postgres_owner_repair`: the repair failed for another reason. Check the database, then deploy again.
+- `OWNER_UID_MISMATCH` with stage `postgres_owner_repair`: the repair failed for another reason. For example, another connection held a lock on the `Administrator` table for more than 3 seconds. Check the database, then deploy again.
 
 A repair still running after 10 seconds logs `OWNER_UID_MISMATCH` with stage `postgres_owner_repair`, the command exits and the transaction rolls back, so startup stays blocked. Deploy again and check the log. The repair is for PostgreSQL only; the MySQL branch needs its own port before the cutover.
 

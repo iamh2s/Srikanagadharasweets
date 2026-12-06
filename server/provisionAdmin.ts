@@ -42,6 +42,8 @@ const postgresCode = (error: unknown) => (error as { meta?: { driverAdapterError
 export async function repairOwnerUid(db: Pick<PrismaClient, '$transaction'>, uid: string, displayName?: string) {
   try {
     return await db.$transaction(async tx => {
+      // A held lock fails the repair well inside the 10 s deadline (audit RP-5); Prisma's timeout doesn't stop a lock wait.
+      await tx.$executeRaw`SET LOCAL lock_timeout = '3s'`
       // The administrator management lock, taken first so the trigger change below needs no stronger lock.
       await tx.$executeRaw`LOCK TABLE "Administrator" IN SHARE ROW EXCLUSIVE MODE`
       const owner = await tx.administrator.findFirst({
@@ -56,10 +58,13 @@ export async function repairOwnerUid(db: Pick<PrismaClient, '$transaction'>, uid
       await tx.$executeRaw`ALTER TABLE "Administrator" DISABLE TRIGGER "Administrator_protect_owner"`
       // Older sessions end. The earlier account's mailbox and photo go; the admin screen reads the new identity.
       await tx.administrator.update({ where: { id: owner.id }, data: {
-        firebaseUid: uid, sessionVersion: { increment: 1 }, authNotBefore: now,
+        firebaseUid: uid, sessionVersion: { increment: 1 }, authNotBefore: now, passkeyEpoch: { increment: 1 },
         email: null, photoUrl: null, displayName: displayName?.slice(0, 120) ?? null,
       } })
       await tx.$executeRaw`ALTER TABLE "Administrator" ENABLE TRIGGER "Administrator_protect_owner"`
+      // AdminPasskey.adminUid follows the UID by ON UPDATE CASCADE, so the earlier identity's passkeys now carry the new UID.
+      // The conflict check above means no other passkey can, so revoke them all (audit RP-2).
+      await tx.adminPasskey.updateMany({ where: { adminUid: uid, revokedAt: null }, data: { revokedAt: now } })
       const revoked = await tx.adminInvitation.updateMany({
         where: { invitedBy: owner.firebaseUid, acceptedAt: null, revokedAt: null }, data: { revokedAt: now },
       })
