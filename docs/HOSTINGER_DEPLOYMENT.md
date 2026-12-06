@@ -341,16 +341,16 @@ Access only covers requests that come through Cloudflare. The origin lock (§7.4
 ### 7.8 Razorpay (per shop, gate 4C)
 
 The owner chose Razorpay.
-1. **Keys.** The server variables are `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, and `PAYMENTS_LIVE`. Live mode needs all three of `PAYMENTS_LIVE=1`, `NODE_ENV=production` and an `rzp_live_` key; any mismatch refuses to start. Staging never sets `PAYMENTS_LIVE`. The owner types the values into hPanel personally. They never go into chat, files, commits or logs.
-2. **Staging uses `rzp_test_` keys only, with `CHECKOUT_STAGING=1`.** That mode also needs `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `APP_MODE=foundation`, `CATALOG_SOURCE=postgres`, `FIREBASE_PROJECT_ID`, and an `AUTH_ORIGIN` whose host contains `-staging.`. Live keys go only on the production app, with `PAYMENTS_LIVE=1` and a host without `-staging.`, and only after the auditor and the owner sign off. Setting both flags, or any mismatch, refuses to start. The startup log says `payments: off`, `test` or `live`; check that it says what you expect.
+1. **Keys.** The server variables are `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, and `PAYMENTS_LIVE`. Live mode needs `PAYMENTS_LIVE=1`, `NODE_ENV=production`, an `rzp_live_` key, and a `DATABASE_URL` database name without `staging` (OL-2); any mismatch refuses to start. Staging never sets `PAYMENTS_LIVE`. The owner types the values into hPanel personally. They never go into chat, files, commits or logs.
+2. **Staging uses `rzp_test_` keys only, with `CHECKOUT_STAGING=1`.** That mode also needs `RAZORPAY_KEY_SECRET`, `RAZORPAY_WEBHOOK_SECRET`, `APP_MODE=foundation`, `CATALOG_SOURCE=postgres`, `FIREBASE_PROJECT_ID`, an `AUTH_ORIGIN` whose host contains `-staging.`, and a `DATABASE_URL` database name containing `staging`, such as `u123456789_sks_staging` (OL-2: orders don't record the payment mode, so test cards must never reach the production database). Live keys go only on the production app, with `PAYMENTS_LIVE=1` and a host without `-staging.`, and only after the auditor and the owner sign off. Setting both flags, or any mismatch, refuses to start. The startup log says `payments: off`, `test` or `live`; check that it says what you expect.
 3. **Webhook.** The owner sets it in the Razorpay dashboard twice: once in Test Mode for staging and once in Live Mode for production.
    - URL: `https://<host>/api/v1/webhooks/razorpay`, or `https://<staging-host>/…` in Test Mode.
    - Event: `payment.captured`.
    - Secret: a long random string the owner makes (`openssl rand -hex 32`) and also pastes into `RAZORPAY_WEBHOOK_SECRET`.
    - The origin lock exempts this path, which is signature-verified (B4). `check-site.sh` proves a direct call with a bad signature gets the signature check's answer rather than the lock's 403. The webhook Skip rule in §7.2 keeps Cloudflare challenges off it.
 4. **Keep automatic capture ON**, Razorpay's default. The code treats an `authorized` payment as pending, so manual capture would leave orders unpaid.
-6. **Webhook rate limit.** Webhook requests are rate-limited on the socket address, because the lock strips `X-Forwarded-For` on exempt paths. So all Razorpay deliveries share one bucket. That is fine at our volume, and the reconcile cron catches any payment a dropped webhook misses.
-5. **Go-live check:** the owner places one real low-value order and refunds it. Both must show in the Razorpay dashboard, and the order in the admin.
+5. **Webhook rate limit (OL-1).** On the exempt webhook path, a request that Cloudflare signed with the lock header gets its `CF-Connecting-IP` as the client address, so each sender has its own bucket. Unsigned direct requests share the socket address's bucket, so they can't fill the one Razorpay's real webhooks use. The reconcile cron catches any payment a dropped webhook misses.
+6. **Go-live check:** the owner places one real low-value order and refunds it. Both must show in the Razorpay dashboard, and the order in the admin.
 
 ## 8. Cron jobs (D3)
 
@@ -418,7 +418,9 @@ CLIENT='docker exec -i sks-restore mariadb' CLIENT_CNF=/tmp/root.cnf bash script
 docker exec sks-restore mariadb --defaults-extra-file=/tmp/root.cnf restore_check -e 'SELECT COUNT(*) FROM <table>'
 docker rm -f sks-restore
 ```
-To restore onto Hostinger after data corruption, stream the SQL so no plain-text copy is written. The decrypted SQL never touches a disk: `bash scripts/hostinger/restore-db.sh <backup>.sql.gz.gpg - | ssh <user>@<server> 'mariadb --defaults-extra-file=~/ops/<shop>/db.cnf <new empty database>'`. `restore-db.sh` removes `DEFINER` clauses so the hPanel database user, which isn't SUPER, can create the triggers.
+To restore onto Hostinger after data corruption, stream the SQL so no plain-text copy is written. The decrypted SQL never touches a disk: `bash scripts/hostinger/restore-db.sh <backup>.sql.gz.gpg - | ssh <user>@<server> 'mariadb --defaults-extra-file=~/ops/<shop>/db.cnf <new empty database>'`. `restore-db.sh` removes `DEFINER` clauses so the hPanel database user, which isn't SUPER, can create the triggers. Dumps carry no `DROP TABLE` (DK-9), so a stream sent to a database that already has tables stops at the first `CREATE TABLE` and overwrites nothing.
+
+**Binary logging (MY-6):** a non-SUPER user can create the restored triggers only when binary logging is off or `log_bin_trust_function_creators=1`, as for the migrations (§12.3). The drill container and the kit test run with binary logging off; on Hostinger, confirm trust is 1 before a restore, or it fails with 1419 at the first trigger.
 
 1. Compare exact counts and the newest timestamps for orders, enquiries, customers and products with production at backup time.
 2. Record the date, the backup object, the elapsed time and the result.
@@ -431,10 +433,10 @@ To restore onto Hostinger after data corruption, stream the SQL so no plain-text
 - No unencrypted or temporary file stays on disk.
 - `CHECKSUM TABLE` is identical after the restore, and the trigger is restored.
 - utf8mb4 Tamil text, 4-byte characters (emoji) and a case-sensitive `utf8mb4_bin` key survive.
-- A streamed restore (`-`) by a user without SUPER, holding only `ALL` on its own database, works and owns the trigger. That is the Hostinger case.
-- A restore refuses to overwrite an existing database.
+- A streamed restore (`-`) by a user without SUPER, holding only `ALL` on its own database, works and owns the trigger. That is the Hostinger case, and it holds only with binary logging off or trust on (§9.2); the test container has binary logging off.
+- A restore refuses to overwrite an existing database, and a streamed restore into a database that already has tables stops and changes nothing (DK-9).
 
-Last run: 10 of 10 checks pass. A test with a fake old curl confirmed the `s3://` guard stops before dumping.
+Last run: 11 of 11 checks pass. A test with a fake old curl confirmed the `s3://` guard stops before dumping.
 
 It does not cover the real bucket upload (§9.1 step 4) or Hostinger's installed tools.
 
@@ -450,16 +452,17 @@ It does not cover the real bucket upload (§9.1 step 4) or Hostinger's installed
 2. The owner merges to `main`, which runs `verify` again.
 3. The owner fast-forwards `production` to a `main` commit whose `verify` run passed: `git push origin <sha>:refs/heads/production`. Hostinger then builds and deploys it.
 4. Protect `production`: require the `verify` check, and block force-pushes and deletion.
-5. **Migrations** must stay additive (expand, then contract), so an instant rollback can run on the newer schema. Confirm one of these on staging before relying on it:
-   - **(a) In the build:** a `build:hostinger` script runs `npm run build` and then `prisma migrate deploy`. This only works if Hostinger's build environment can reach the database.
-   - **(b) Over SSH**, from a server-side checkout of the target SHA, before fast-forwarding `production`: `PATH=/opt/alt/alt-nodejs24/root/bin:$PATH node --env-file=<migration env> --run db:migrate`.
+5. **Migrations** must stay additive (expand, then contract), so an instant rollback can run on the newer schema. Use option (b); confirm it on staging first:
+   - **(b) Over SSH (preferred)**, from a server-side checkout of the target SHA, before fast-forwarding `production`: `PATH=/opt/alt/alt-nodejs24/root/bin:$PATH node --env-file=<migration env> --run db:migrate`. **If it fails, stop:** don't fast-forward `production`, fix the cause (§12.3, migration failure), and rerun it. The old release keeps serving meanwhile.
+   - **(a) In the build:** a `build:hostinger` script runs `npm run build` and then `prisma migrate deploy`. Only a fallback: it needs Hostinger's build environment to reach the database, and a failed migration is harder to see and stop.
 
 **Release checklist**
 - [ ] hPanel → Deployments shows no deployment in progress.
 - [ ] If the release changes `server/prisma/migrations`, take a fresh backup by hand (`backup ok` today) before the migrations run, and confirm they are additive.
 - [ ] Fast-forward `production` and wait for the deployment to finish.
 - [ ] hPanel shows the expected commit SHA as live.
-- [ ] `bash scripts/hostinger/check-site.sh https://<host>` passes.
+- [ ] `bash scripts/hostinger/check-site.sh https://<host>` passes. It includes `GET /health/ready` through Cloudflare (DK-10).
+- [ ] `https://<host>/health/ready` answers 200 through Cloudflare, so the database, Redis and the owner protection are ready.
 - [ ] The runtime log shows `preflight_ok`, `origin_lock enabled` (never `origin_lock disabled: <reason>` in production) and the expected `payments: off|test|live`.
 - [ ] After any environment change, prove it worked with a request to an endpoint that depends on it.
 - [ ] Until Vercel is retired: set `VITE_SITE_URL=https://srikanagadharasweets.vercel.app` in Vercel before the next production build from `main`. Since 976b98b, the build stops without it, including the release job's `vercel build --prod`. The owner sets it in Vercel's Production environment before release 2.
@@ -479,7 +482,7 @@ It does not cover the real bucket upload (§9.1 step 4) or Hostinger's installed
 
 The owner picks the provider (O2). External monitors use the public URL, through Cloudflare, so they see what customers see. If hPanel offers its own health check, point it at `/health/live`, the one path the origin lock exempts. Every direct check must use **GET**: the lock exempts only `GET /health/live`, and a HEAD request gets 403 (OL-3).
 
-- [ ] **Readiness:** check `https://<host>/health/ready` through Cloudflare, never at the origin. `/health/ready` is locked, and only `/health/live` answers a direct request every 5 minutes and alert after 2 failures in a row. It catches database trouble, TLS errors such as Cloudflare 526, and origin-lock mismatches (403).
+- [ ] **Readiness:** check `https://<host>/health/ready` through Cloudflare every 5 minutes and alert after 2 failures in a row. Never check it at the origin: `/health/ready` is behind the lock, and only `/health/live` answers a direct request. It catches database trouble, TLS errors such as Cloudflare 526, and origin-lock mismatches (403).
 - [ ] **API:** check `https://<host>/api/v1/auth/captcha` every 5 minutes; expect 200 and `siteKey`. Every API request passes the Upstash-backed rate limiter, which fails closed. This check therefore catches an Upstash outage or a spent budget, which `/health/ready` may miss.
 - [ ] **Storefront:** a keyword check on `https://<host>/` every 5 minutes, for a fixed word from the home page.
 - [ ] **Origin lock:** check the temporary hostname (the direct origin) every 5 minutes; expect **403** on `/` and 200 on `/health/live`. Alert on anything else, because then the origin is open (H-2). After each deploy, look for `origin_lock enabled` in the runtime log.
@@ -547,8 +550,8 @@ Then `SKIP LOCKED` prints `id 1`. Any other error is a finding.
 - **Each real shop database, before its first migration (MY-6):** connect as that shop's app user and record the output of `SELECT @@log_bin, @@log_bin_trust_function_creators; SHOW GRANTS;` in the setup notes. Stop if either check fails:
   - `@@log_bin` is 1, `@@log_bin_trust_function_creators` is 0, and the grants show no SUPER. Get Hostinger to enable trust on the server before migrating; the setting is global, because `CREATE TRIGGER` would fail with 1419.
   - The grants on that shop's database include neither `TRIGGER` nor `ALL PRIVILEGES`. Fix the user's privileges in hPanel.
-- **Migration failure (MY-6).** The owner-protection triggers have their own migration, `20261206000001_owner_protection`, which runs right after `20261206000000_mysql_baseline`. Never run `prisma migrate resolve --applied` for either one: that marks it done while its triggers or constraints are missing, and readiness then refuses to start (`OWNER_PROTECTION_MISSING`).
-  - **`20261206000001_owner_protection` fails with 1419:** the baseline is already complete. Get Hostinger to set `log_bin_trust_function_creators=1`, then run `npx prisma migrate resolve --rolled-back 20261206000001_owner_protection` and run the migrations again. Each trigger has a `DROP TRIGGER IF EXISTS` before it, so the rerun is safe.
+- **Migration failure (MY-6).** The owner-protection triggers have their own migration, `20261206000001_owner_protection`, which runs right after `20261206000000_mysql_baseline`. Never run `prisma migrate resolve --applied` for either one: that marks it done while its triggers or constraints are missing. The API still starts, but `/health/ready` answers 503 (`OWNER_PROTECTION_MISSING`) until the protection exists.
+  - **`20261206000001_owner_protection` fails with 1419:** the baseline is already complete. Get Hostinger to set `log_bin_trust_function_creators=1`, then, from the server-side checkout you migrate from (§10, option (b)), run `PATH=/opt/alt/alt-nodejs24/root/bin:$PATH node --env-file=<migration env> node_modules/prisma/build/index.js migrate resolve --rolled-back 20261206000001_owner_protection` and run the migrations again the same way. Each trigger has a `DROP TRIGGER IF EXISTS` before it, so the rerun is safe.
   - **The baseline itself fails:** drop and recreate the empty database in hPanel, fix the cause, and run the migrations again. The baseline runs only on an empty database, so nothing is lost.
 - **`max_user_connections`:** pool sizes; `DATABASE_POOL_SIZE` and `JOB_DATABASE_POOL_SIZE` must fit below it.
 - **`max_allowed_packet`:** if it is under 32 MB, lower the offer-media limit.
@@ -578,7 +581,7 @@ The shops on one account also share one pool of CPU, RAM and NPROC, so a flood o
 - [ ] For the first shop, blockers B1 to B7 are closed. For every shop, §12.1 is done.
 - [ ] For the first shop, staging has passed:
   - `<staging-host>` runs with fictional data, its own Upstash database, Turnstile widget and origin-lock secret.
-  - Its `AUTH_ORIGIN` and `VITE_SITE_URL` are exactly `https://<shop>-staging.shakshagroupllp.in`. The code requires a staging host to contain `-staging.` and a live host not to. `AUTH_ORIGIN` must be an exact `https://` origin, because the catalog reconcile reads the shop origin from it.
+  - Its `AUTH_ORIGIN` and `VITE_SITE_URL` are exactly `https://<shop>-staging.shakshagroupllp.in`. The code requires a staging host to contain `-staging.` and a live host not to. Likewise its `DATABASE_URL` database name contains `staging` and production's doesn't (OL-2). `AUTH_ORIGIN` must be an exact `https://` origin, because the catalog reconcile reads the shop origin from it.
   - `check-site.sh` passes there, with `DIRECT_ORIGIN` and `ORIGIN_ADDR` set.
   - `tests/seo.test.mjs` and the browser checkout test pass against the staging build.
   - A staging backup has been taken and a restore drill done.
@@ -633,11 +636,10 @@ The store lives on `srikanagadharasweets.vercel.app` today, so **no existing DNS
    - `--apply` refuses a non-empty target, except with `--since`.
    - Then `--verify` per-table counts, hashes and paise totals.
 4. Do the §13.1 go-live steps 1 to 4.
-5. **Switch Vercel to a redirect.** Delete `vercel.json` from `main` in the switch change; its headers now live in Express (§6). Deploy a redirect-only configuration to the old Vercel project from its own branch: every path on `srikanagadharasweets.vercel.app` goes to the same path on `<host>` with **308**. A 308 keeps the method, so API POSTs from open tabs still work.
-   ```json
+5. **Switch Vercel to a redirect.** Delete `vercel.json` from `main` in the switch change; its headers now live in Express (§6). Deploy a redirect-only configuration to the old Vercel project from its own branch: every path on `srikanagadharasweets.vercel.app` goes to the same path on `<host>` with **308**.    ```json
    { "redirects": [ { "source": "/(.*)", "destination": "https://<host>/$1", "permanent": true } ] }
    ```
-   Vercel's `permanent: true` sends 308.
+   Vercel's `permanent: true` sends 308. API POSTs from tabs left open on the old host won't survive it: the new host is a different origin with its own cookies. That fails safe; don't add CORS for the old host. A reload moves the customer to `<host>`.
 6. Watch for 60 minutes. The owner decides go or no-go.
 
 **T+1 to T+14 days:** keep Render frozen and the redirect in place.
@@ -682,9 +684,9 @@ The store lives on `srikanagadharasweets.vercel.app` today, so **no existing DNS
 **Data corruption.** Restore into a new database, and keep the old one for investigation:
 1. Stop writes: put back the §7.5 block rule, or turn on the maintenance page.
 2. In hPanel, create a new database and its user.
-3. Stream the newest good backup into it from the owner's machine. Plain SQL then crosses the encrypted SSH channel and is never written to disk:
+3. Stream the newest good backup into it from the owner's machine with `restore-db.sh`'s `-` mode, which removes the `DEFINER` clauses the non-SUPER hPanel user can't restore (DK-8). Plain SQL then crosses the encrypted SSH channel and is never written to disk. Confirm trust is 1 first (§9.2):
    ```sh
-   gpg --decrypt <backup>.sql.gz.gpg | gzip -dc | ssh -p <ssh port> <user>@<ssh host> "mariadb --defaults-extra-file=/home/<user>/ops/<shop>/restore.cnf --default-character-set=utf8mb4 <new database>"
+   bash scripts/hostinger/restore-db.sh <backup>.sql.gz.gpg - | ssh -p <ssh port> <user>@<ssh host> "mariadb --defaults-extra-file=/home/<user>/ops/<shop>/restore.cnf --default-character-set=utf8mb4 <new database>"
    ```
    `restore.cnf` holds the new user's login, mode 600. Delete it afterwards.
 4. Point `DATABASE_URL` at the new database (saving redeploys), and run `check-site.sh`.

@@ -71,6 +71,17 @@ if [ -n "$a" ] && [ "$a" = "$b" ] && [ "$triggers" = 1 ]; then ok "streamed rest
 emoji=$(sql -N -e "SELECT name FROM shop_streamed.product WHERE sku = 'ks-1-250g'")
 if [ "$emoji" = 'Fixture mysore pak 🍬' ]; then ok "4-byte characters survive"; else bad "4-byte text changed: '$emoji'"; fi
 
+# DK-9: the dump has no DROP TABLE, so a stream sent to a database that already has tables stops and changes nothing.
+sql -e "INSERT INTO shop_streamed.product (name, price_paise, sku) VALUES ('Fixture newer row', 1, 'KS-NEWER')"
+before=$(sql -N -e "CHECKSUM TABLE shop_streamed.product" | awk '{print $2}')
+if bash "$here/restore-db.sh" "$backup" - | docker exec -i -e MYSQL_PWD="$rpw" "$box" mariadb -urestorer --default-character-set=utf8mb4 shop_streamed 2> /dev/null; then
+  bad "streamed restore into a database with tables did not stop"
+elif [ "$(sql -N -e "CHECKSUM TABLE shop_streamed.product" | awk '{print $2}')" = "$before" ]; then
+  ok "streamed restore into a database with tables stops and changes nothing"
+else
+  bad "streamed restore into a database with tables changed it"
+fi
+
 if CLIENT="docker exec -i $box mariadb" CLIENT_CNF=/tmp/root.cnf bash "$here/restore-db.sh" "$backup" shop_restored 2> /dev/null; then
   bad "restore overwrote an existing database"
 else

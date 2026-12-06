@@ -120,6 +120,8 @@ fetch "$site/api/v1/auth/captcha" > /dev/null
 if grep -qE '"siteKey":"[^"]+"' "$body"; then ok "CAPTCHA site key available"; else bad "CAPTCHA site key missing"; fi
 fetch "$site/api/v1/auth/me" > /dev/null
 if grep -q '"data":null' "$body"; then ok "guest session is empty"; else bad "unexpected guest session response"; fi
+# Through Cloudflare: database, Redis and owner protection ready (DK-10). The origin lock refuses it direct.
+is "GET /health/ready through Cloudflare" "$(fetch "$site/health/ready")" 200
 
 lock_check() {  # $1 base URL; the remaining arguments are curl options that bypass Cloudflare
   local base="$1"; shift

@@ -12,13 +12,14 @@ config="${1:?usage: backup-db.sh <config file>}"
 if [[ "$DEST" == s3://* && "$(curl --help all 2> /dev/null)" != *--aws-sigv4* ]]; then
   echo "s3:// destinations need a curl with --aws-sigv4 (7.75 or newer); nothing was dumped" >&2; exit 3
 fi
+# --skip-add-drop-table: a restore streamed into the wrong database stops at CREATE TABLE instead of overwriting (DK-9).
 # DUMP may name a wrapper (the restore test uses "docker exec -i <container> mariadb-dump"); left unquoted on purpose.
 DUMP="${DUMP:-$(command -v mariadb-dump || command -v mysqldump)}"
 work="${WORK_DIR:-$HOME/ops/$SHOP/tmp}"; mkdir -p "$work"
 file="$work/$SHOP-$(date -u +%Y%m%dT%H%M%SZ).sql.gz.gpg"
 trap 'rm -f "$file"' EXIT
 
-$DUMP --defaults-extra-file="$DB_CNF" --single-transaction --quick --routines --triggers --hex-blob --no-tablespaces "$DB_NAME" \
+$DUMP --defaults-extra-file="$DB_CNF" --single-transaction --quick --routines --triggers --hex-blob --no-tablespaces --skip-add-drop-table "$DB_NAME" \
   | gzip -9 \
   | gpg --batch --yes --trust-model always --recipient "$GPG_RECIPIENT" --encrypt --output "$file"
 
