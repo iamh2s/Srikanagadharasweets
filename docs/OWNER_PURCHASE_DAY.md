@@ -7,7 +7,7 @@ One page for the day you buy hosting. Details are in [HOSTINGER_DEPLOYMENT.md](H
 Ask Hostinger's pre-sales chat these three questions, and buy only if all three come back yes in writing. Save the answers for the team.
 - [ ] Does Cloud Startup run **Node.js 24.2 or newer** for a Node.js web app?
 - [ ] Can a cron job run **every minute** with a command (CLI cron)?
-- [ ] **Can my MySQL user create triggers?** That needs `log_bin_trust_function_creators` enabled, or a SUPER or TRIGGER grant. The shop's owner protection depends on database triggers, so a "no" here is a blocker (§12.3).
+- [ ] **With binary logging on, can my database user run CREATE TRIGGER without SUPER?** In other words, is `log_bin_trust_function_creators=1` on our database server, or is binary logging off? A TRIGGER grant alone is not enough. The shop's owner protection depends on database triggers, so a "no" here is a blocker (§12.3).
 
 ## 1. Buy (you do this; nobody else can)
 
