@@ -69,18 +69,21 @@ test('annotations stay on one line so a message cannot inject another workflow c
 
 test('Render log diagnostics keep only error codes and migration names', () => {
   const messages = [
-    'Error: P3009 migrate found failed migrations in the target database, 20261205000100_multiple_super_admins migration started at 2026-12-05',
+    'Error: P3009 migrate found failed migrations in the target database. The `20261205000100_multiple_super_admins` migration started at 2026-12-05',
     'Database error code: 42P07 relation exists; postgresql://user:hunter2@db.example/prod',
     'Error [ERR_MODULE_NOT_FOUND]: Cannot find package; connect ECONNREFUSED 10.0.0.1:5432 token=abcdef123',
     'password EXAMPLESECRETVALUE rejected',
-    'P3009 again',
+    "Error: P3009 again; code: 'P1001'",
+    'Migration name: 20261206000100_mariadb_baseline',
+    'Database error code: 1419 You do not have the SUPER privilege',
+    'connecting to mysql://app:Xk9-P2025-q@db and 20990101000000_not_a_migration_label in a URL',
     'connecting to mysql://app:x-ERR_SECRET9-y@db',
   ]
-  assert.deepEqual(logTokens(messages),
-    ['P3009', '20261205000100_multiple_super_admins', 'SQLSTATE 42P07', 'ERR_MODULE_NOT_FOUND', 'ECONNREFUSED'])
-  assert.ok(!logTokens(messages).some(token => /EXAMPLESECRETVALUE|ERR_SECRET9/.test(token)))
+  assert.deepEqual(logTokens(messages), ['P3009', '20261205000100_multiple_super_admins', 'database error 42P07',
+    'ERR_MODULE_NOT_FOUND', 'ECONNREFUSED', 'P1001', '20261206000100_mariadb_baseline', 'database error 1419'])
+  assert.ok(!logTokens(messages).some(token => /EXAMPLESECRETVALUE|P2025|not_a_migration|ERR_SECRET9/.test(token)))
   assert.deepEqual(logTokens(undefined), [])
-  assert.equal(logTokens(Array.from({ length: 30 }, (_, i) => 'P' + (1000 + i))).length, 20)
+  assert.equal(logTokens(Array.from({ length: 30 }, (_, i) => 'Error: P' + (1000 + i))).length, 20)
 })
 
 test('Render event diagnostics print only allowlisted reasons for this deploy', () => {
@@ -184,4 +187,26 @@ test('npm labels print only a safe script name or error code', () => {
     'npm ERR! code e-secret/value',
   ])
   assert.deepEqual(dropped, ['npm missing script x1', 'npm error code x1'])
+})
+
+test('hostile 200 KB log lines finish quickly (RR-6)', () => {
+  const lines = [
+    '> kanagadhara-sweets@' + 'a'.repeat(200_000),
+    '> kanagadhara-sweets@ '.repeat(9_000),
+    'sh: 1: '.repeat(28_000),
+    'Missing script: "'.repeat(11_000),
+    'npm error code '.repeat(13_000),
+    'Database error code:' + ' '.repeat(200_000),
+    '"event":' + ' '.repeat(200_000),
+    'Invalid server configuration: ' + 'A,'.repeat(100_000),
+    'redis ' + 'x'.repeat(200_000),
+    'Error: '.repeat(28_000),
+  ]
+  for (const line of lines) {
+    const started = performance.now()
+    logSignals([line])
+    logTokens([line])
+    const took = performance.now() - started
+    assert.ok(took < 200, line.slice(0, 24) + ' took ' + Math.round(took) + ' ms')
+  }
 })
