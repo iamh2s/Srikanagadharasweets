@@ -190,7 +190,7 @@ export function FeatherCursor() {
       <img
         ref={cursorRef}
         className="feather-cursor-image"
-        src="/brand/cursor-arrow.png"
+        src="/brand/cursor-arrow.png?w=192"
         alt=""
       />
       <span ref={heroArrowRef} className="feather-cursor-hero-arrow">➜</span>

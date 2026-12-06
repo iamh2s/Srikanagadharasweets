@@ -793,7 +793,7 @@ dialog.shopping-dialog::backdrop { background: transparent; }
   --module-cream: #fffaf0;
   color: #17302e;
   background-color: #fff7e8;
-  background-image: url("/brand/pattern.webp");
+  background-image: url("/brand/pattern.webp?w=1560");
   background-size: 780px auto;
   background-repeat: repeat;
   background-position: center top;
@@ -2139,7 +2139,7 @@ body {
 .site-shell:has(.ks-support) > main,
 .site-shell:has(.customer-commerce) > main {
   min-height: 100vh;
-  background: #fff7e8 url("/brand/pattern.webp") repeat center top / 780px auto scroll !important;
+  background: #fff7e8 url("/brand/pattern.webp?w=1560") repeat center top / 780px auto scroll !important;
 }
 .site-shell:not(.page-home) .module-page {
   min-height: 100vh;
