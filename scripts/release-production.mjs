@@ -120,11 +120,25 @@ const signalLabels = [
   ['startup killed', /SIGTERM|SIGKILL|signal: terminated/i],
   ['entrypoint missing', /MODULE_NOT_FOUND|ERR_MODULE_NOT_FOUND|Cannot find (?:module|package)/i],
   ['runtime exception', /(?:TypeError|ReferenceError|SyntaxError|FirebaseAppError|PrismaClient(?:KnownRequest|Initialization)Error):/i],
-  ['command not found', /command not found/],
+  // Render's /bin/sh is dash: "sh: 1: prisma: not found".
+  ['command not found', /command not found|\bsh: \d+: [A-Za-z0-9._-]{1,40}: not found/],
+  ['migrate command launched', /> kanagadhara-sweets@\S+ db:migrate/],
+  ['prisma config loaded', /Loaded Prisma config from/],
+  // This line carries the database host: the label prints, never extras.
+  ['prisma datasource line', /Datasource "db": PostgreSQL database/],
+  // e.g. an autocorrected start command "npm run db: migrate".
+  ['npm missing script', /Missing script: /],
+  ['npm error code', /npm (?:ERR!|error) code /],
   ['Redis ready', /redis_connection_ready/i],
   ['application readiness', /foundation_readiness/i],
 ]
 function signalExtras(label, text) {
+  if (label === 'prisma datasource line') return []
+  if (label === 'npm missing script') return [text.match(/Missing script: "([^"]*)"/)?.[1]].filter(name => /^[A-Za-z0-9:_-]{1,40}$/.test(name ?? ''))
+  if (label === 'npm error code') return [text.match(/npm (?:ERR!|error) code (\S+)/)?.[1]].filter(code => /^[A-Z0-9]{1,12}$/.test(code ?? ''))
+  if (label === 'command not found') {
+    return [text.match(/(?:\bsh: \d+: |^|\s)(prisma|node|npm|npx)(?:: not found|: command not found)/)?.[1]].filter(Boolean)
+  }
   const extras = [
     text.match(/(?:Error: |code: '?)(P\d{4})\b/)?.[1],
     text.match(/\b(EADDRINUSE|ERR_MODULE_NOT_FOUND)\b/)?.[1],
