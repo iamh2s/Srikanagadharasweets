@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { requestPromotion, smoke } from '../scripts/release-production.mjs'
+import { annotation, requestPromotion, smoke } from '../scripts/release-production.mjs'
 
 const origin = 'https://fixture.vercel.app'
 const admin = origin + '/adminofkanagadhara'
@@ -59,4 +59,10 @@ test('requires working storefront security, catalog, offers, CAPTCHA and anonymo
   await assert.rejects(smoke(origin), /Offers proxy/)
   csp = ''
   await assert.rejects(smoke(origin), /security policy/)
+})
+
+test('annotations stay on one line so a message cannot inject another workflow command', () => {
+  assert.equal(annotation('error', 'Release failed', 'Render deploy failed (build_failed)'),
+    '::error title=Release failed::Render deploy failed (build_failed)')
+  assert.equal(annotation('notice', 'Release', '100%\r\n::error::x'), '::notice title=Release::100%25%0D%0A::error::x')
 })
