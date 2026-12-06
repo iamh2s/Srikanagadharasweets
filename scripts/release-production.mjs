@@ -75,16 +75,91 @@ export function eventReasons(items, deployId) {
   return [...new Set(lines)].slice(0, 10)
 }
 // Only error codes and migration names leave the logs: Prisma, SQLSTATE and Node codes.
+const tokenPatterns = [
+  /\bP\d{4}\b/g,
+  /\b\d{14}_[a-z0-9_]{1,60}\b/g,
+  // Node's own forms only, so an ERR_ inside a URL or secret never prints (RR-5).
+  /(?:Error \[|code: '?)(ERR_[A-Z0-9_]{1,56})\b/g,
+  /\b(?:ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|EADDRINUSE|EACCES|EPERM|ENOENT|EPIPE|EHOSTUNREACH|ENETUNREACH|EAI_AGAIN|ENOMEM|EMFILE)\b/g,
+]
 export function logTokens(messages) {
   const found = new Set()
   for (const message of Array.isArray(messages) ? messages : []) {
     const text = String(message)
-    for (const pattern of [/\bP\d{4}\b/g, /\b\d{14}_[a-z0-9_]{1,60}\b/g, /\b(?:ERR_[A-Z0-9_]{1,56}|ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|EADDRINUSE|EACCES|EPERM|ENOENT|EPIPE|EHOSTUNREACH|ENETUNREACH|EAI_AGAIN|ENOMEM|EMFILE)\b/g]) {
-      for (const [token] of text.matchAll(pattern)) found.add(token)
+    for (const pattern of tokenPatterns) {
+      for (const match of text.matchAll(pattern)) found.add(match[1] ?? match[0])
     }
     for (const [, code] of text.matchAll(/Database error code:\s*`?([0-9A-Z]{5})\b/g)) found.add('SQLSTATE ' + code)
   }
   return [...found].slice(0, 20)
+}
+// Fixed labels, ported from scripts/inspect-render-failure.mjs (298fe29). Only the label, a count and allowlisted extras print.
+const signalLabels = [
+  ['migration applying 20261205000100', /Applying migration `?20261205000100_/],
+  ['migrations completed', /All migrations have been successfully applied|No pending migrations to apply/],
+  ['migration failure', /\bP(?:3005|3009|3014|3018)\b/],
+  ['database connectivity or authentication', /\bP(?:1000|1001|1002|1003|1010|1011|1017)\b/],
+  ['Redis unavailable', /redis_connection_(?:error|closed|timeout)|redis.{0,80}(?:ECONNREFUSED|ENOTFOUND)/i],
+  ['database schema missing', /column.{0,100} does not exist|relation.{0,100} does not exist|\bP202[12]\b/i],
+  ['DDL permission denied', /permission denied for (?:schema|table|sequence)|must be owner of (?:table|relation|sequence)|insufficient_privilege|\b42501\b/i],
+  ['SQL constraint conflict', /already exists|violates check constraint|duplicate key value|\b23(?:505|514)\b/i],
+  ['database lock timeout', /could not obtain lock|canceling statement due to lock timeout|\b55P03\b/i],
+  ['health check timeout', /health check.{0,80}(?:failed|timed out)|no open ports detected|port scan timeout/i],
+  ['npm dependency installation', /npm (?:ERR!|error).{0,75}(?:ERESOLVE|EBADENGINE|E401|E403|E404|ECONNRESET|ETIMEDOUT)/i],
+  ['compiler error', /\berror TS\d{4}\b/],
+  ['out of memory or disk', /out of memory|JavaScript heap|ENOSPC|Killed\b/i],
+  ['startup command launched', /Running .{0,15}npm run start:api|> kanagadhara-sweets@.+ start:api/i],
+  ['Invalid server configuration', /Invalid server configuration/],
+  ['TRUSTED_PROXY_IPS invalid', /TRUSTED_PROXY_IPS requires explicit IP addresses/],
+  ['owner provisioning failed', /Super Admin provisioning failed|Existing Super Admin cannot be replaced/i],
+  ['Firebase check', /firebase_admin_check|auth:check-firebase/i],
+  ['api_listening', /"event":\s*"api_listening"/],
+  ['api_listener_error', /"event":\s*"api_listener_error"/],
+  ['shutdown requested', /Shutdown requested:/],
+  ['process exited', /exited with (?:status|code)|exit status|exit code/i],
+  ['startup killed', /SIGTERM|SIGKILL|signal: terminated/i],
+  ['entrypoint missing', /MODULE_NOT_FOUND|ERR_MODULE_NOT_FOUND|Cannot find (?:module|package)/i],
+  ['runtime exception', /(?:TypeError|ReferenceError|SyntaxError|FirebaseAppError|PrismaClient(?:KnownRequest|Initialization)Error):/i],
+  ['command not found', /command not found/],
+  ['Redis ready', /redis_connection_ready/i],
+  ['application readiness', /foundation_readiness/i],
+]
+function signalExtras(label, text) {
+  const extras = [
+    text.match(/(?:Error: |code: '?)(P\d{4})\b/)?.[1],
+    text.match(/\b(EADDRINUSE|ERR_MODULE_NOT_FOUND)\b/)?.[1],
+    text.match(/server\/dist\/server\/([A-Za-z0-9_/-]{1,60}\.js):(\d{1,5})\b/)?.slice(1).join(':'),
+  ]
+  if (label === 'shutdown requested') extras.push(text.match(/Shutdown requested: (SIGTERM|SIGINT|SERVER_ERROR)\b/)?.[1])
+  // Env names are public in docs/ENVIRONMENT_VARIABLES.md; anything else in the list is dropped.
+  if (label === 'Invalid server configuration') {
+    extras.push(...(text.match(/Invalid server configuration: ([^\r\n]*)/)?.[1] ?? '').split(/,\s*/)
+      .filter(name => /^[A-Z][A-Z0-9_]{1,40}$/.test(name)).slice(0, 12))
+  }
+  return extras.filter(Boolean)
+}
+export function logSignals(messages) {
+  const signals = new Map()
+  for (const message of Array.isArray(messages) ? messages : []) {
+    const text = String(message)
+    for (const [label, pattern] of signalLabels) {
+      if (!pattern.test(text)) continue
+      const entry = signals.get(label) ?? { count: 0, extras: new Set() }
+      entry.count++
+      for (const extra of signalExtras(label, text)) if (entry.extras.size < 16) entry.extras.add(extra)
+      signals.set(label, entry)
+    }
+  }
+  return [...signals].map(([label, { count, extras }]) => [label, 'x' + count, ...extras].join(' '))
+}
+// Logs around one deploy: from 15 s before it started to 25 s after it finished, newest first.
+export function logWindow(deploy, now = Date.now()) {
+  const start = Date.parse(deploy?.startedAt ?? deploy?.createdAt)
+  const finished = Date.parse(deploy?.finishedAt)
+  return {
+    startTime: new Date(Number.isNaN(start) ? now - 3_600_000 : start - 15_000).toISOString(),
+    endTime: new Date(Math.min(now, Number.isNaN(finished) ? now : finished + 25_000)).toISOString(),
+  }
 }
 const failure = (prefix, error) => {
   console.error(prefix + describe(error))
@@ -202,19 +277,38 @@ async function main() {
     catch { return false }
   })
   // Diagnostics only: never fail or change the release outcome.
-  async function renderDetail(id, createdAt) {
-    const since = isoTime(createdAt) === 'unknown' ? new Date(Date.now() - 3_600_000).toISOString() : isoTime(createdAt)
+  // Prints codes and fixed-label signals for one log type in the deploy's window; returns the codes.
+  async function renderLogs(deploy, type, prefix) {
+    try {
+      const query = new URLSearchParams({ ownerId: renderOwner, resource: env.RENDER_SERVICE_ID, type,
+        direction: 'backward', limit: '100', ...logWindow(deploy) })
+      const logs = await read('https://api.render.com/v1/logs?' + query, { label: 'Render logs', token: env.RENDER_API_KEY })
+      const messages = logs?.logs?.map(entry => entry.message)
+      const tokens = logTokens(messages)
+      notice(prefix + type + ' log codes: ' + (tokens.length ? tokens.join(', ') : 'none'))
+      for (const line of logSignals(messages)) notice(prefix + type + ' log: ' + line)
+      return tokens
+    } catch {
+      notice(prefix + type + ' log detail unavailable')
+      return []
+    }
+  }
+  async function renderDetail(deploy) {
+    const since = isoTime(deploy.createdAt) === 'unknown' ? new Date(Date.now() - 3_600_000).toISOString() : isoTime(deploy.createdAt)
     try {
       const events = await render('/events?limit=100&startTime=' + encodeURIComponent(since))
-      for (const line of eventReasons(events, id)) notice('Render event: ' + line)
+      for (const line of eventReasons(events, deploy.id)) notice('Render event: ' + line)
     } catch { notice('Render detail unavailable (events)') }
+    await renderLogs(deploy, 'build', 'Render ')
+    const appTokens = await renderLogs(deploy, 'app', 'Render ')
+    if (!appTokens.includes('P3009')) return
+    // P3009 means an earlier attempt recorded the failed migration: its window holds the real SQL error.
     try {
-      const query = new URLSearchParams({ ownerId: renderOwner, resource: env.RENDER_SERVICE_ID, startTime: since,
-        endTime: new Date().toISOString(), direction: 'forward', limit: '100' })
-      const logs = await read('https://api.render.com/v1/logs?' + query, { label: 'Render logs', token: env.RENDER_API_KEY })
-      const tokens = logTokens(logs?.logs?.map(entry => entry.message))
-      notice('Render log codes: ' + (tokens.length ? tokens.join(', ') : 'none'))
-    } catch { notice('Render detail unavailable (logs)') }
+      const deploys = await renderDeployments()
+      const live = deploys.findIndex(item => item.status === 'live')
+      const first = deploys.slice(0, live < 0 ? deploys.length : live).filter(item => item.status === 'update_failed').at(-1)
+      if (first && first.id !== deploy.id && fullSha(first.commit?.id)) await renderLogs(first, 'app', 'Render first failed deploy ' + first.commit.id.slice(0, 7) + ' ')
+    } catch { notice('Render detail unavailable (first failed deploy)') }
   }
   let renderOwner = ''
   async function waitRender(id, expectedSha) {
@@ -223,7 +317,7 @@ async function main() {
       const item = await render('/deploys/' + id)
       if (item.status === 'live') return item
       const status = /^[a-z_]{1,40}$/.test(item.status ?? '') ? item.status : 'unknown'
-      if (!renderPending.has(item.status)) await renderDetail(id, item.createdAt)
+      if (!renderPending.has(item.status)) await renderDetail({ ...item, id })
       requireCondition(renderPending.has(item.status), 'Render deployment failed or ended before going live (' + status + ')')
       return false
     })
