@@ -2,6 +2,13 @@
 
 One page for the day you buy hosting. Details are in [HOSTINGER_DEPLOYMENT.md](HOSTINGER_DEPLOYMENT.md), cited as §. Never paste a password, key or secret into chat, email or a file. Type it straight into the website that needs it, and keep a copy in your password manager.
 
+## 0. Before you buy: get written answers from Hostinger
+
+Ask Hostinger's pre-sales chat these three questions, and buy only if all three come back yes in writing. Save the answers for the team.
+- [ ] Does Cloud Startup run **Node.js 24.2 or newer** for a Node.js web app?
+- [ ] Can a cron job run **every minute** with a command (CLI cron)?
+- [ ] **Can my MySQL user create triggers?** That needs `log_bin_trust_function_creators` enabled, or a SUPER or TRIGGER grant. The shop's owner protection depends on database triggers, so a "no" here is a blocker (§12.3).
+
 ## 1. Buy (you do this; nobody else can)
 
 - [ ] **Hostinger Cloud Startup.** Choose the length of contract you prefer.
