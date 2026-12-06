@@ -154,7 +154,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
     const timeout = setTimeout(() => {
       replies.delete(next)
       reject(new Error('Chrome command timed out: ' + method + ' ' + (params.expression ?? '')))
-    }, 5000)
+    }, method === 'Page.navigate' ? 20_000 : 5000) // navigate answers only once the first document commits, which a cold server can delay
     replies.set(next, { resolve, reject, timeout })
     ws.send(JSON.stringify({ id: next, method, params }))
   })
