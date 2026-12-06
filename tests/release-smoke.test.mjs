@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { annotation, requestPromotion, smoke } from '../scripts/release-production.mjs'
+import { annotation, eventReasons, logTokens, requestPromotion, smoke } from '../scripts/release-production.mjs'
 
 const origin = 'https://fixture.vercel.app'
 const admin = origin + '/adminofkanagadhara'
@@ -65,4 +65,30 @@ test('annotations stay on one line so a message cannot inject another workflow c
   assert.equal(annotation('error', 'Release failed', 'Render deploy failed (build_failed)'),
     '::error title=Release failed::Render deploy failed (build_failed)')
   assert.equal(annotation('notice', 'Release', '100%\r\n::error::x'), '::notice title=Release::100%25%0D%0A::error::x')
+})
+
+test('Render log diagnostics keep only error codes and migration names', () => {
+  const messages = [
+    'Error: P3009 migrate found failed migrations in the target database, 20261205000100_multiple_super_admins migration started at 2026-12-05',
+    'Database error code: 42P07 relation exists; postgresql://user:hunter2@db.example/prod',
+    'Error [ERR_MODULE_NOT_FOUND]: Cannot find package; connect ECONNREFUSED 10.0.0.1:5432 token=abcdef123',
+    'P3009 again',
+  ]
+  assert.deepEqual(logTokens(messages),
+    ['P3009', '20261205000100_multiple_super_admins', 'SQLSTATE 42P07', 'ERR_MODULE_NOT_FOUND', 'ECONNREFUSED'])
+  assert.deepEqual(logTokens(undefined), [])
+  assert.equal(logTokens(Array.from({ length: 30 }, (_, i) => 'P' + (1000 + i))).length, 20)
+})
+
+test('Render event diagnostics print only allowlisted reasons for this deploy', () => {
+  const events = [
+    { event: { type: 'deploy_started', details: { deployId: 'dep-a', trigger: { manual: true } } } },
+    { event: { type: 'server_failed', details: { reason: { nonZeroExit: 1, unhealthy: 'secret text here', oomKilled: { memoryLimit: '512Mi' } } } } },
+    { event: { type: 'deploy_ended', details: { deployId: 'dep-a', deployStatus: 'failed', reason: { failure: { timedOutSeconds: 900 } } } } },
+    { event: { type: 'deploy_ended', details: { deployId: 'dep-other', deployStatus: 'succeeded' } } },
+    { event: { type: 'Bad Type!', details: {} } },
+  ]
+  assert.deepEqual(eventReasons(events, 'dep-a'),
+    ['server_failed nonZeroExit 1 oomKilled unhealthy', 'deploy_ended failed failure timedOutSeconds 900'])
+  assert.deepEqual(eventReasons(null, 'dep-a'), [])
 })
