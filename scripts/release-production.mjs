@@ -49,6 +49,14 @@ export function httpsOrigin(value) {
 
 const requireCondition =(condition, message) => { if (!condition) throw new ReleaseError(message) }
 const describe = error => error instanceof ReleaseError ? error.message : 'Unexpected release error. Inspect the failed step.'
+// GitHub shows these in the run summary without a sign-in. Only our own fixed messages go in: never CLI output, env values or URLs.
+export const annotation = (level, title, text) =>
+  '::' + level + ' title=' + title + '::' + String(text).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A')
+const notice = text => { console.log(text); console.log(annotation('notice', 'Release', text)) }
+const failure = (prefix, error) => {
+  console.error(prefix + describe(error))
+  console.log(annotation('error', 'Release failed', prefix + describe(error)))
+}
 const fullSha = value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value)
 const deploymentId = deployment => deployment.id ?? deployment.uid
 
@@ -65,6 +73,8 @@ async function read(url, { label, token, method = 'GET', body } = {}) {
     throw new ReleaseError(label + ' network request failed')
   }
   requireCondition(response.ok, label + ' returned HTTP ' + response.status)
+  // Render's POST /deploys may answer 202 "Queued" with no body; callers that use it handle null.
+  if (response.status === 202) { await response.body?.cancel(); return null }
   try { return await response.json() }
   catch { throw new ReleaseError(label + ' returned an invalid response') }
 }
@@ -163,12 +173,21 @@ async function main() {
     const deployment = await until('Render deploy', 900_000, async () => {
       const item = await render('/deploys/' + id)
       if (item.status === 'live') return item
-      requireCondition(renderPending.has(item.status), 'Render deployment failed or ended before going live')
+      const status = /^[a-z_]{1,40}$/.test(item.status ?? '') ? item.status : 'unknown'
+      requireCondition(renderPending.has(item.status), 'Render deployment failed or ended before going live (' + status + ')')
       return false
     })
     requireCondition(deployment.commit?.id === expectedSha, 'Render live commit differs from the expected commit')
+    notice('Render deploy ' + id + ' is live')
     await checkReady()
     console.log('Render live commit and foundation readiness verified (PostgreSQL and Redis): ' + expectedSha)
+  }
+  async function startRender() {
+    const created = await render('/deploys', 'POST', { commitId: sha })
+    const deploy = created ?? await until('Render queued deploy lookup', 60_000, async () =>
+      (await renderDeployments()).find(d => d.commit?.id === sha && (renderPending.has(d.status) || d.status === 'live')))
+    notice('Render deploy ' + deploy.id + ' started (' + (created ? 'created' : 'queued') + ')')
+    return deploy
   }
   const cliEnv = { ...env, VERCEL_TELEMETRY_DISABLED: '1', CI: '1' }
   delete cliEnv.RELEASE_GITHUB_TOKEN
@@ -257,7 +276,7 @@ async function main() {
       await unlink(scanConfig).catch(() => {})
       await rmdir(scanDir).catch(() => {})
     }
-    console.log('Vercel production build prepared from the tested checkout')
+    notice('Vercel production build prepared from the tested checkout')
   }
 
   if ((await mainHead()).object?.sha !== sha) {
@@ -277,7 +296,7 @@ async function main() {
   let candidate
   let promotionMayBePending = false
   try {
-    const target = active[0] ?? (backendChange ? await render('/deploys', 'POST', { commitId: sha }) : priorRender)
+    const target = active[0] ?? (backendChange ? await startRender() : priorRender)
     await waitRender(target.id, sha)
     if (priorVercel.meta?.releaseSha === sha) {
       await smoke(storefront)
@@ -303,11 +322,12 @@ async function main() {
     await requestPromotion(vercelUrl('/v10/projects/' + env.VERCEL_PROJECT_ID + '/promote/' + deploymentId(candidate)), env.VERCEL_TOKEN)
     await until('Vercel production alias', 120_000, async () => deploymentId(await vercelDeployment(storefrontHost)) === deploymentId(candidate))
     promotionMayBePending = false
+    notice('Vercel deployment promoted to production')
     await smoke(storefront)
     console.log('Vercel production commit and storefront API connectivity verified: ' + sha)
   } catch (error) {
     if (error instanceof PromotionRejected) promotionMayBePending = false
-    console.error('Release failed: ' + describe(error))
+    failure('Release failed: ', error)
     try {
       const liveFrontend = await vercelDeployment(storefrontHost)
       if (candidate && deploymentId(liveFrontend) === deploymentId(candidate)) {
@@ -331,10 +351,10 @@ async function main() {
         }
       }
     } catch (recoveryError) {
-      console.error('Recovery requires attention: ' + describe(recoveryError))
+      failure('Recovery requires attention: ', recoveryError)
     }
     process.exitCode = 1
   }
 }
 
-if (import.meta.main) main().catch(error => { console.error(describe(error)); process.exitCode = 1 })
+if (import.meta.main) main().catch(error => { failure('Release failed: ', error); process.exitCode = 1 })
