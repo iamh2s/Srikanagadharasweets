@@ -259,6 +259,9 @@ test('the owner provisioning event prints ok, an allowlisted stage and a safe co
     [false, 'postgres_owner_provisioning', 'P1001'],
     [false, 'postgres_owner_provisioning', 'PrismaClientInitializationError'],
     [false, 'configuration', 'CONFIGURATION_INVALID'],
+    [true, 'postgres_owner_repair', 'OWNER_UID_REPAIRED'],
+    [false, 'postgres_owner_repair', 'OWNER_REPAIR_CONFLICT'],
+    [false, 'postgres_owner_repair', 'OWNER_REPAIR_DENIED'],
     [true, 'postgres_owner_provisioning', 'OWNER_VERIFIED'],
   ]
   const expected = allowed.map(([ok, stage, code]) => 'event super_admin_provision ok ' + ok + ' stage ' + stage + ' code ' + code)
