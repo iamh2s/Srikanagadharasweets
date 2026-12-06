@@ -91,17 +91,17 @@ const blocksStartup = (code: string) =>
 // Resolves true when startup may continue.
 export async function provision(source = process.env, lookupOwner = firebaseOwner, openDatabase = ownerDatabase, deadlineMs = 10_000) {
   let stage = 'configuration'
-  let reported = false
+  let proceed: boolean | undefined
   const report = (ok: boolean, code: string) => {
-    const blocking = !ok && blocksStartup(code)
-    // The first outcome wins, so a result that arrives after the deadline changes nothing.
-    if (!reported) {
-      reported = true
+    // The first outcome wins: a later error, deadline or late answer neither logs again nor overrules it (audit PP-1).
+    if (proceed === undefined) {
+      const blocking = !ok && blocksStartup(code)
+      proceed = !blocking
       const entry = JSON.stringify({ event: 'super_admin_provision', ok, stage, code, blocking })
       if (ok) console.info(entry)
       else console.error(entry)
     }
-    return !blocking
+    return proceed
   }
   async function check() {
     try {

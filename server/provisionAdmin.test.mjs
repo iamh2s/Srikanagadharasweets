@@ -115,6 +115,17 @@ test('a check that outlives the deadline is logged once as PROVISION_TIMEOUT and
   assert.equal(result.lines.length, 1)
 })
 
+test('a blocking owner result stays blocking when disconnecting fails or hangs (PP-1)', async t => {
+  const mismatch = () => database([owner({ firebaseUid: 'someone-else' })])
+  const failing = Object.assign(mismatch(), { $disconnect: async () => { throw coded('P1017') } })
+  const hanging = Object.assign(mismatch(), { $disconnect: () => new Promise(() => {}) })
+  for (const db of [failing, hanging]) {
+    const result = await run(t, { db, deadlineMs: 50 })
+    assert.equal(result.proceed, false)
+    assert.deepEqual(result.lines, [['error', event(false, 'postgres_owner_provisioning', 'OWNER_UID_MISMATCH', true)]])
+  }
+})
+
 test('the command exits 0 at the 10 s deadline even while a Firebase socket hangs', { timeout: 90_000 }, async t => {
   // A server that accepts connections and never answers stands in for a stalled Google endpoint.
   const sockets = new Set()
