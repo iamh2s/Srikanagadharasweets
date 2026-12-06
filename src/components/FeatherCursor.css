@@ -1,7 +1,14 @@
+/* The OS draws a CSS cursor, so it never lags the pointer. ?no-inline keeps the images out of the render-blocking CSS. */
 @media (hover: hover) and (pointer: fine) {
-  body.feather-cursor-enabled:not(:has(.shopping-dialog[open])),
-  body.feather-cursor-enabled:not(:has(.shopping-dialog[open])) * {
-    cursor: none !important;
+  body.feather-cursor-enabled,
+  body.feather-cursor-enabled * {
+    cursor: url(./cursor-feather.png?no-inline) 7 2, auto !important;
+    cursor: image-set(url(./cursor-feather.png?no-inline) 1x, url(./cursor-feather-2x.png?no-inline) 2x) 7 2, auto !important;
+  }
+
+  body.feather-cursor-enabled :is(.portal-carousel, .portal-carousel *) {
+    cursor: url(./cursor-hero-arrow.png?no-inline) 12 21, pointer !important;
+    cursor: image-set(url(./cursor-hero-arrow.png?no-inline) 1x, url(./cursor-hero-arrow-2x.png?no-inline) 2x) 12 21, pointer !important;
   }
 
   body.feather-cursor-enabled :is(input, textarea, [contenteditable='true']) {
@@ -15,43 +22,6 @@
   inset: 0;
   overflow: hidden;
   pointer-events: none;
-}
-
-.feather-cursor-image {
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 96px;
-  height: 64px;
-  max-width: none;
-  opacity: 0;
-  pointer-events: none;
-  will-change: transform, opacity;
-}
-
-.feather-cursor-hero-arrow {
-  position: fixed;
-  top: 0;
-  left: 0;
-  z-index: 2;
-  display: flex;
-  height: 50px;
-  align-items: center;
-  padding: 0 17px;
-  border: 2px solid #e8c85e;
-  border-radius: 999px;
-  /* background: rgba(5, 57, 48, .94); */
-  box-shadow: 0 5px 18px rgba(2, 28, 24, .45), 0 0 14px rgba(232, 200, 94, .42);
-  color: #fff7da;
-  font-family: Arial, sans-serif !important;
-  font-size: 46px;
-  font-weight: 900;
-  letter-spacing: 0;
-  line-height: 1;
-  opacity: 0;
-  pointer-events: none;
-  text-shadow: 0 1px 5px rgba(0, 0, 0, .55);
-  will-change: transform, opacity;
 }
 
 .feather-cursor-effect {
