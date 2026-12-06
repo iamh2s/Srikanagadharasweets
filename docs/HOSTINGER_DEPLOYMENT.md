@@ -149,6 +149,7 @@ Use the template [`scripts/hostinger/env.template`](../scripts/hostinger/env.tem
 | Firebase authorized domains | Exactly `<host>`, plus `<staging-host>` where staging signs in. Never the apex domain and never Hostinger temporary hostnames (L-H2). |
 | `TRUSTED_PROXY_IPS` | The Hostinger proxy hop IPs from §16 question 6, comma-separated. Never Cloudflare ranges (D5). |
 | `ORIGIN_LOCK_SECRET` | Generate with `openssl rand -hex 32`. At least 32 characters; production refuses to start without it. Unique per shop, and also entered in that shop's Cloudflare rule (§7.4). |
+| `RENDER` | Never set it on Hostinger. It turns off the origin-lock startup requirement (OL-3), and `start.mjs` refuses to start while it is set. |
 | `STOREFRONT_DIST` | `dist`, the Vite output that Express serves (B3). |
 
 **Separate credentials per shop** (H-3), so one leak can be revoked on its own:
@@ -239,7 +240,7 @@ Resolve `dist/` from the compiled file in `server/dist/server/`, not from the wo
 ### 7.1 Zone settings (once)
 
 1. Add `shakshagroupllp.in` to Cloudflare (free plan) and set the registrar's nameservers to Cloudflare.
-2. **SSL/TLS → Full (strict).** Never use Flexible. It sends origin traffic unencrypted and causes redirect loops.
+2. **SSL/TLS → Full (strict).** Never use Flexible. It sends origin traffic unencrypted, so the `X-SKS-Origin-Lock` secret would cross the internet in clear text (OL-3), and it causes redirect loops.
 3. Turn on **Always Use HTTPS** and set the minimum TLS version to 1.2.
    - Leave Cloudflare's own HSTS off until every subdomain serves HTTPS (M-H5). The app already sends HSTS for its own host.
 4. Turn off **Rocket Loader** and **Email Address Obfuscation**. Both rewrite pages, and Rocket Loader's script is blocked by the CSP.
@@ -280,7 +281,7 @@ On the free plan, the rate-limiting rule can only match on the path, and both it
 
 ### 7.4 Origin lock (per shop, H-2)
 
-1. Generate the secret with `openssl rand -hex 32`. Save it as the shop's `ORIGIN_LOCK_SECRET` in hPanel and in the password manager.
+1. Generate the secret with `openssl rand -hex 32`. The server checks only that it has at least 32 characters, so never type a word or reuse another secret (OL-3). Save it as the shop's `ORIGIN_LOCK_SECRET` in hPanel and paste the same value into the rule in step 2. Keep it nowhere else: if it is lost, generate a new one and replace it in both places.
 2. In Cloudflare, go to **Rules → Transform Rules → Request Header Transform Rules → Create rule**:
    - Name: `origin-lock <shop>`.
    - If incoming requests match: custom filter expression `(http.host eq "<host>")`.
@@ -466,7 +467,7 @@ It does not cover the real bucket upload (§9.1 step 4) or Hostinger's installed
 
 ## 11. Monitoring and alerts checklist
 
-The owner picks the provider (O2). External monitors use the public URL, through Cloudflare, so they see what customers see. If hPanel offers its own health check, point it at `/health/live`, the one path the origin lock exempts.
+The owner picks the provider (O2). External monitors use the public URL, through Cloudflare, so they see what customers see. If hPanel offers its own health check, point it at `/health/live`, the one path the origin lock exempts. Every direct check must use **GET**: the lock exempts only `GET /health/live`, and a HEAD request gets 403 (OL-3).
 
 - [ ] **Readiness:** check `https://<host>/health/ready` through Cloudflare, never at the origin. `/health/ready` is locked, and only `/health/live` answers a direct request every 5 minutes and alert after 2 failures in a row. It catches database trouble, TLS errors such as Cloudflare 526, and origin-lock mismatches (403).
 - [ ] **API:** check `https://<host>/api/v1/auth/captcha` every 5 minutes; expect 200 and `siteKey`. Every API request passes the Upstash-backed rate limiter, which fails closed. This check therefore catches an Upstash outage or a spent budget, which `/health/ready` may miss.

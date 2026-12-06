@@ -44,7 +44,7 @@ You don't need these today. Each one goes into **hPanel → the shop's website �
 |---|---|
 | `DATABASE_URL` | The shop's own database and user, created in hPanel |
 | `REDIS_URL` | The shop's own Upstash database |
-| `ORIGIN_LOCK_SECRET` | You generate it; the same value also goes into the shop's Cloudflare rule (§7.4) |
+| `ORIGIN_LOCK_SECRET` | You generate it with `openssl rand -hex 32`; the same value also goes into the shop's Cloudflare rule (§7.4). The exception to the password-manager rule: keep no other copy. If it is lost, generate a new one and replace it in both places. |
 | `TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` | The shop's Cloudflare Turnstile widget |
 | `FIREBASE_PROJECT_ID`, `SUPER_ADMIN_UID`, `VITE_FIREBASE_*` | Firebase |
 | `CLOUDINARY_*` | Cloudinary |
