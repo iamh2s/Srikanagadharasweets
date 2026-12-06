@@ -918,7 +918,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
       {section === 'Overview' && <>
         {checkoutStatus && <section className="ks-admin-panel">
           <div className="ks-admin-panel-title"><h2>Checkout and payments</h2><Link to={adminPath + '/orders'}>View orders <ArrowRight size={14} /></Link></div>
-          <p>{checkoutStatus}</p>
+          <p className="ks-admin-note">{checkoutStatus}</p>
         </section>}
         <div className="ks-admin-metrics">{[
           {
@@ -942,7 +942,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
       {section === 'Offers' && <SpecialOffersAdmin csrfToken={csrfToken} />}
       {section === 'Products' && <section className="ks-admin-panel">
         <div className="ks-admin-panel-title"><h2>{persistent ? 'Managed catalog' : 'Storefront catalog'}</h2>{!archived && <button className="ks-admin-primary" type="button" disabled={persistent && !categoryRows.length} onClick={() => setProductEdit(null)}>Add product</button>}</div>
-        {operating.catalogSource === 'bundled' && <p>The public storefront uses its bundled catalog. Changes here take effect on the storefront after the PostgreSQL catalog switch.</p>}
+        {operating.catalogSource === 'bundled' && <p className="ks-admin-note">The public storefront uses its bundled catalog. Changes here take effect on the storefront after the PostgreSQL catalog switch.</p>}
         {persistent && catalogStatus === 'ready' && !categoryRows.length && !categoryError && <p>Create a category before adding products. <button type="button" className="ks-admin-edit" onClick={() => setCategoryEdit(null)}>Add category</button></p>}
         <div className="ks-admin-tools"><label>Find a product<span className="ks-admin-search"><Search size={16} /><input name="product-search" type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search by name" /></span></label>
           <label>Category<select name="product-category-filter" value={category} onChange={(e) => setCategory(e.target.value)}><option value="">All categories</option>{categoryRows.map((c) => <option key={c.name} value={c.name}>{categoryNames[c.name]}</option>)}</select></label>
@@ -966,7 +966,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
           <button type="button" className="ks-admin-edit ks-admin-remove" disabled={removing || orderArchived || orderStatus !== 'ready' || !orders.length}
             onClick={() => void removeRecords('orders')}>Archive all orders</button>
         </div></div>
-        {checkoutStatus && <p>{checkoutStatus}</p>}
+        {checkoutStatus && <p className="ks-admin-note">{checkoutStatus}</p>}
         <div className="ks-admin-tools">
           {persistent && <label className="ks-admin-checkbox"><input type="checkbox" checked={orderArchived} disabled={removing}
             onChange={event => { setOrderCursor(null); setOrderArchived(event.target.checked) }} /> Archived orders</label>}
