@@ -4,8 +4,19 @@ import { firebaseSignInEnabled } from '../data/firebaseConfig'
 import { analyticsAvailable, analyticsNotice, cookieChoice, saveCookieChoice, type CookieChoice } from '../data/cookiePreference'
 import './StoreWelcome.css'
 
-// Matches the sticky header's scroll-padding-top in index.css.
-const headerSpace = 100
+// Scrolling the page never moves a control inside a fixed or sticky box (the header, drawers, this panel).
+function pinned(element: Element | null): boolean {
+  for (; element; element = element.parentElement) {
+    if (/^(fixed|sticky)$/.test(getComputedStyle(element).position)) return true
+  }
+  return false
+}
+
+// How far to scroll so a focused control clears the sticky header and the panel. A control under the
+// header comes down first; one under the panel goes up, but never so far its top passes under the header.
+export function focusLift(top: number, bottom: number, panelTop: number, headerSpace: number) {
+  return top < headerSpace ? top - headerSpace : Math.max(0, Math.min(bottom - panelTop + 8, top - headerSpace))
+}
 
 function welcomed() {
   try { return Boolean(sessionStorage.getItem('sks-welcomed')) } catch { return false }
@@ -70,18 +81,25 @@ export function StoreWelcome({ page }: { page: string }) {
     const root = document.documentElement
     const reserve = () => root.style.setProperty('--store-welcome-space', Math.ceil(window.innerHeight - aside.getBoundingClientRect().top) + 8 + 'px')
     // Browsers apply scroll-padding only when they decide to scroll, and leave a control that is on
-    // screen (or partly so) where it is, even under the panel. After their own scroll, lift the page by
-    // the overlap, but never so far that the control's top passes under the sticky header.
+    // screen (or partly so) where it is, even under the panel or the sticky header. After their own scroll,
+    // bring a control's top out from under the header, or lift it clear of the panel without passing the header.
     const reveal = (event: FocusEvent) => {
       const target = event.target
-      if (!(target instanceof Element) || aside.contains(target)) return
-      window.setTimeout(() => {
+      if (!(target instanceof Element) || pinned(target)) return
+      const settle = () => {
+        if (document.activeElement !== target) return
         const box = target.getBoundingClientRect()
         const panelTop = aside.getBoundingClientRect().top
-        if (box.bottom <= panelTop || box.top >= window.innerHeight) return
-        const lift = Math.min(box.bottom - panelTop + 8, box.top - headerSpace)
-        if (lift > 0) window.scrollBy({ top: lift, behavior: 'instant' })
-      }, 0)
+        if (box.bottom <= 0 || box.top >= window.innerHeight) return
+        // The sticky header's height, which the Navbar keeps in scroll-padding-top.
+        const headerSpace = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0
+        const lift = focusLift(box.top, box.bottom, panelTop, headerSpace)
+        if (lift) window.scrollBy({ top: lift, behavior: 'instant' })
+      }
+      window.setTimeout(settle, 0)
+      // A smooth scroll the browser started for this focus lands later: check again where it ends.
+      window.addEventListener('scrollend', settle, { once: true })
+      window.setTimeout(() => window.removeEventListener('scrollend', settle), 2000)
     }
     const observer = new ResizeObserver(reserve)
     observer.observe(aside)

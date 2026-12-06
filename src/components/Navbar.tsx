@@ -247,6 +247,29 @@ export function Navbar({
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
   const menuToggle = useRef<HTMLButtonElement>(null)
   const [isScrolled, setIsScrolled] = useState(false)
+  const header = useRef<HTMLElement>(null)
+
+  // Keep focused and linked-to content below the sticky bar and its overhanging logo (WCAG 2.4.11).
+  // index.css reads --ks-header-space as the page's scroll-padding-top.
+  useEffect(() => {
+    const bar = header.current
+    if (!bar) return
+    const root = document.documentElement
+    const measure = () => {
+      const box = bar.getBoundingClientRect()
+      const logo = bar.querySelector('.ks-brand')?.getBoundingClientRect().bottom ?? 0
+      root.style.setProperty('--ks-header-space', Math.ceil((parseFloat(getComputedStyle(bar).top) || 0) + Math.max(box.bottom, logo) - box.top) + 8 + 'px')
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(bar)
+    window.addEventListener('resize', measure)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', measure)
+      root.style.removeProperty('--ks-header-space')
+    }
+  }, [])
 
   useEffect(() => {
     const onScroll = () => setIsScrolled(window.scrollY > 10)
@@ -353,7 +376,7 @@ export function Navbar({
   )
 
   return (
-    <header className={`ks-header${isScrolled ? ' is-scrolled' : ''}`}>
+    <header ref={header} className={`ks-header${isScrolled ? ' is-scrolled' : ''}`}>
      
 
       <div className="ks-nav-outer">

@@ -48,6 +48,8 @@ type StoreOrder = {
 }
 type Inquiry = {
   id: string; name: string; email: string; subject: string; message: string; status: string; createdAt: string
+  // Customer enquiries ('contact', or no source) are status-only; only admin-created ones can be edited.
+  source?: 'contact' | 'admin'
   phone?: string | null
   location?: { country?: string; state?: string; city?: string; pincode?: string } | null
 }
@@ -415,7 +417,7 @@ function SpecialOffersAdmin({ csrfToken }: { csrfToken: string }) {
   </section>
 }
 
-function Queue({ items, stages, update, remove, restore, pending, archived, edit }: {
+export function Queue({ items, stages, update, remove, restore, pending, archived, edit }: {
   items: Inquiry[]; stages: readonly string[]; update: (id: string, stage: string) => void
   remove: (id: string) => void; restore: (id: string) => void; pending: boolean; archived: boolean
   edit?: (item: Inquiry) => void
@@ -438,7 +440,7 @@ function Queue({ items, stages, update, remove, restore, pending, archived, edit
       <div className="ks-admin-record-actions">
         {archived ? <button className="ks-admin-edit" type="button" disabled={pending}
           onClick={() => restore(item.id)}>Restore</button> : <>
-        {edit && <button className="ks-admin-edit" type="button" disabled={pending} onClick={() => edit(item)}>Edit</button>}
+        {edit && item.source === 'admin' && <button className="ks-admin-edit" type="button" disabled={pending} onClick={() => edit(item)}>Edit</button>}
         <select name={`inquiry-status-${item.id}`} value={item.status} disabled={pending} aria-label={`Status for ${item.subject}`} onChange={(e) => update(item.id, e.target.value)}>{stages.map((s) => <option key={s}>{s}</option>)}</select>
         <button className="ks-admin-edit ks-admin-remove" type="button" disabled={pending}
           aria-label={`Remove enquiry ${item.id}`} onClick={() => remove(item.id)}>Archive</button></>}
