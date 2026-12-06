@@ -194,3 +194,25 @@ test('npm labels print only a safe script name or error code', () => {
   ])
   assert.deepEqual(dropped, ['npm missing script x1', 'npm error code x1'])
 })
+
+test('hostile 200 KB log lines finish quickly (RR-6)', () => {
+  const lines = [
+    '> kanagadhara-sweets@' + 'a'.repeat(200_000),
+    '> kanagadhara-sweets@ '.repeat(9_000),
+    'sh: 1: '.repeat(28_000),
+    'Missing script: "'.repeat(11_000),
+    'npm error code '.repeat(13_000),
+    'Database error code:' + ' '.repeat(200_000),
+    '"event":' + ' '.repeat(200_000),
+    'Invalid server configuration: ' + 'A,'.repeat(100_000),
+    'redis ' + 'x'.repeat(200_000),
+    'Error: '.repeat(28_000),
+  ]
+  for (const line of lines) {
+    const started = performance.now()
+    logSignals([line])
+    logTokens([line])
+    const took = performance.now() - started
+    assert.ok(took < 200, line.slice(0, 24) + ' took ' + Math.round(took) + ' ms')
+  }
+})

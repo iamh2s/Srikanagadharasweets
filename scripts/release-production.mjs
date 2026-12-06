@@ -86,7 +86,7 @@ export function eventReasons(items, deployId) {
 const tokenPatterns = [
   [/(?:Error: |code: '?)(P\d{4})\b/g, ''],
   [/(?:Migration name: |The `)(\d{14}_[a-z0-9_]{1,60})\b/g, ''],
-  [/Database error code:\s*`?([0-9A-Z]{4,5})\b/g, 'database error '],
+  [/Database error code:\s{0,5}`?([0-9A-Z]{4,5})\b/g, 'database error '],
   // Node's own forms only, so an ERR_ inside a URL or secret never prints (RR-5).
   [/(?:Error \[|code: '?)(ERR_[A-Z0-9_]{1,56})\b/g, ''],
   [/\b(ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|EADDRINUSE|EACCES|EPERM|ENOENT|EPIPE|EHOSTUNREACH|ENETUNREACH|EAI_AGAIN|ENOMEM|EMFILE)\b/g, ''],
@@ -115,21 +115,21 @@ const signalLabels = [
   ['npm dependency installation', /npm (?:ERR!|error).{0,75}(?:ERESOLVE|EBADENGINE|E401|E403|E404|ECONNRESET|ETIMEDOUT)/i],
   ['compiler error', /\berror TS\d{4}\b/],
   ['out of memory or disk', /out of memory|JavaScript heap|ENOSPC|Killed\b/i],
-  ['startup command launched', /Running .{0,15}npm run start:api|> kanagadhara-sweets@.+ start:api/i],
+  ['startup command launched', /Running .{0,15}npm run start:api|> kanagadhara-sweets@\S{1,40} start:api/i],
   ['Invalid server configuration', /Invalid server configuration/],
   ['TRUSTED_PROXY_IPS invalid', /TRUSTED_PROXY_IPS requires explicit IP addresses/],
   ['owner provisioning failed', /Super Admin provisioning failed|Existing Super Admin cannot be replaced/i],
   ['Firebase check', /firebase_admin_check|auth:check-firebase/i],
-  ['api_listening', /"event":\s*"api_listening"/],
-  ['api_listener_error', /"event":\s*"api_listener_error"/],
+  ['api_listening', /"event":\s{0,3}"api_listening"/],
+  ['api_listener_error', /"event":\s{0,3}"api_listener_error"/],
   ['shutdown requested', /Shutdown requested:/],
   ['process exited', /exited with (?:status|code)|exit status|exit code/i],
   ['startup killed', /SIGTERM|SIGKILL|signal: terminated/i],
   ['entrypoint missing', /MODULE_NOT_FOUND|ERR_MODULE_NOT_FOUND|Cannot find (?:module|package)/i],
   ['runtime exception', /(?:TypeError|ReferenceError|SyntaxError|FirebaseAppError|PrismaClient(?:KnownRequest|Initialization)Error):/i],
   // Render's /bin/sh is dash: "sh: 1: prisma: not found".
-  ['command not found', /command not found|\bsh: \d+: [A-Za-z0-9._-]{1,40}: not found/],
-  ['migrate command launched', /> kanagadhara-sweets@\S+ db:migrate/],
+  ['command not found', /command not found|\bsh: \d{1,5}: [A-Za-z0-9._-]{1,40}: not found/],
+  ['migrate command launched', /> kanagadhara-sweets@\S{1,40} db:migrate/],
   ['prisma config loaded', /Loaded Prisma config from/],
   // This line carries the database host: the label prints, never extras.
   ['prisma datasource line', /Datasource "db": PostgreSQL database/],
@@ -141,10 +141,10 @@ const signalLabels = [
 ]
 function signalExtras(label, text) {
   if (label === 'prisma datasource line') return []
-  if (label === 'npm missing script') return [text.match(/Missing script: "([^"]*)"/)?.[1]].filter(name => /^[A-Za-z0-9:_-]{1,40}$/.test(name ?? ''))
-  if (label === 'npm error code') return [text.match(/npm (?:ERR!|error) code (\S+)/)?.[1]].filter(code => /^[A-Z0-9]{1,12}$/.test(code ?? ''))
+  if (label === 'npm missing script') return [text.match(/Missing script: "([^"]{0,60})"/)?.[1]].filter(name => /^[A-Za-z0-9:_-]{1,40}$/.test(name ?? ''))
+  if (label === 'npm error code') return [text.match(/npm (?:ERR!|error) code (\S{1,40})/)?.[1]].filter(code => /^[A-Z0-9]{1,12}$/.test(code ?? ''))
   if (label === 'command not found') {
-    return [text.match(/(?:\bsh: \d+: |^|\s)(prisma|node|npm|npx)(?:: not found|: command not found)/)?.[1]].filter(Boolean)
+    return [text.match(/(?:\bsh: \d{1,5}: |^|\s)(prisma|node|npm|npx)(?:: not found|: command not found)/)?.[1]].filter(Boolean)
   }
   const extras = [
     text.match(/(?:Error: |code: '?)(P\d{4})\b/)?.[1],
@@ -154,7 +154,7 @@ function signalExtras(label, text) {
   if (label === 'shutdown requested') extras.push(text.match(/Shutdown requested: (SIGTERM|SIGINT|SERVER_ERROR)\b/)?.[1])
   // Env names are public in docs/ENVIRONMENT_VARIABLES.md; anything else in the list is dropped.
   if (label === 'Invalid server configuration') {
-    extras.push(...(text.match(/Invalid server configuration: ([^\r\n]*)/)?.[1] ?? '').split(/,\s*/)
+    extras.push(...(text.match(/Invalid server configuration: ([^\r\n]{0,600})/)?.[1] ?? '').split(/,\s*/)
       .filter(name => /^[A-Z][A-Z0-9_]{1,40}$/.test(name)).slice(0, 12))
   }
   return extras.filter(Boolean)
@@ -443,7 +443,7 @@ async function main() {
       const detail = String(error?.stderr ?? '')
       const cause = /permission denied/i.test(detail) ? 'permission denied'
         : /pull rate limit|toomanyrequests|manifest unknown/i.test(detail) ? 'scanner image unavailable'
-        : /config.*(?:invalid|error)|failed to load config/i.test(detail) ? 'invalid scanner configuration'
+        : /config.{0,80}(?:invalid|error)|failed to load config/i.test(detail) ? 'invalid scanner configuration'
         : error?.killed ? 'timeout' : 'scanner execution failed'
       throw new ReleaseError('Vercel production artifact scan stopped: ' + cause)
     } finally {
