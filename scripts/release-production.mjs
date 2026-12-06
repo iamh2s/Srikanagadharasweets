@@ -81,15 +81,20 @@ export function eventReasons(items, deployId) {
   }
   return [...new Set(lines)].slice(0, 10)
 }
-// Only error codes and migration names leave the logs: Prisma, SQLSTATE and Node codes.
+// Only error codes and migration names leave the logs, each anchored to the text Prisma or Node prints around it,
+// so a code-shaped piece of a URL or password never matches.
+const tokenPatterns = [
+  [/(?:Error: |code: '?)(P\d{4})\b/g, ''],
+  [/(?:Migration name: |The `)(\d{14}_[a-z0-9_]{1,60})\b/g, ''],
+  [/Database error code:\s*`?([0-9A-Z]{4,5})\b/g, 'database error '],
+  [/\b(ERR_[A-Z0-9_]{1,56}|ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|EADDRINUSE|EACCES|EPERM|ENOENT|EPIPE|EHOSTUNREACH|ENETUNREACH|EAI_AGAIN|ENOMEM|EMFILE)\b/g, ''],
+]
 export function logTokens(messages) {
   const found = new Set()
   for (const message of Array.isArray(messages) ? messages : []) {
-    const text = String(message)
-    for (const pattern of [/\bP\d{4}\b/g, /\b\d{14}_[a-z0-9_]{1,60}\b/g, /\b(?:ERR_[A-Z0-9_]{1,56}|ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|EADDRINUSE|EACCES|EPERM|ENOENT|EPIPE|EHOSTUNREACH|ENETUNREACH|EAI_AGAIN|ENOMEM|EMFILE)\b/g]) {
-      for (const [token] of text.matchAll(pattern)) found.add(token)
+    for (const [pattern, label] of tokenPatterns) {
+      for (const [, token] of String(message).matchAll(pattern)) found.add(label + token)
     }
-    for (const [, code] of text.matchAll(/Database error code:\s*`?([0-9A-Z]{5})\b/g)) found.add('SQLSTATE ' + code)
   }
   return [...found].slice(0, 20)
 }

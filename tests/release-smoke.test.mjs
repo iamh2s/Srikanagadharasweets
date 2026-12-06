@@ -75,17 +75,20 @@ test('annotations stay on one line so a message cannot inject another workflow c
 
 test('Render log diagnostics keep only error codes and migration names', () => {
   const messages = [
-    'Error: P3009 migrate found failed migrations in the target database, 20261205000100_multiple_super_admins migration started at 2026-12-05',
+    'Error: P3009 migrate found failed migrations in the target database. The `20261205000100_multiple_super_admins` migration started at 2026-12-05',
     'Database error code: 42P07 relation exists; postgresql://user:hunter2@db.example/prod',
     'Error [ERR_MODULE_NOT_FOUND]: Cannot find package; connect ECONNREFUSED 10.0.0.1:5432 token=abcdef123',
     'password EXAMPLESECRETVALUE rejected',
-    'P3009 again',
+    "Error: P3009 again; code: 'P1001'",
+    'Migration name: 20261206000100_mariadb_baseline',
+    'Database error code: 1419 You do not have the SUPER privilege',
+    'connecting to mysql://app:Xk9-P2025-q@db and 20990101000000_not_a_migration_label in a URL',
   ]
-  assert.deepEqual(logTokens(messages),
-    ['P3009', '20261205000100_multiple_super_admins', 'SQLSTATE 42P07', 'ERR_MODULE_NOT_FOUND', 'ECONNREFUSED'])
-  assert.ok(!logTokens(messages).some(token => token.includes('EXAMPLESECRETVALUE')))
+  assert.deepEqual(logTokens(messages), ['P3009', '20261205000100_multiple_super_admins', 'database error 42P07',
+    'ERR_MODULE_NOT_FOUND', 'ECONNREFUSED', 'P1001', '20261206000100_mariadb_baseline', 'database error 1419'])
+  assert.ok(!logTokens(messages).some(token => /EXAMPLESECRETVALUE|P2025|not_a_migration/.test(token)))
   assert.deepEqual(logTokens(undefined), [])
-  assert.equal(logTokens(Array.from({ length: 30 }, (_, i) => 'P' + (1000 + i))).length, 20)
+  assert.equal(logTokens(Array.from({ length: 30 }, (_, i) => 'Error: P' + (1000 + i))).length, 20)
 })
 
 test('Render event diagnostics print only allowlisted reasons for this deploy', () => {
