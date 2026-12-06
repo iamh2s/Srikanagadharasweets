@@ -302,6 +302,10 @@ test('after the deploy is live, the newest owner provisioning event raises an er
   assert.deepEqual(provisionAlert([{ timestamp: '2026-12-06T02:00:01Z', message: '\x1b[31m{"event":"super_admin_provision","ok":false,"stage":"postgres_owner_provisioning","code":"OWNER_UID_MISMATCH"}\x1b[0m' },
     { timestamp: '2026-12-06T02:00:02Z', message: '{"event":"api_listening"}' }]), { level: 'error',
     text: 'Owner provisioning failed after the deploy went live: ok false stage postgres_owner_provisioning code OWNER_UID_MISMATCH' })
+  // RG-3: colour codes inside a value are stripped before the allowlist, not left to break it.
+  assert.deepEqual(provisionAlert([{ timestamp: '2026-12-06T02:00:01Z',
+    message: '{"event":"super_admin_provision","ok":false,"stage":"post\x1b[1mgres_owner_provisioning","code":"OWNER\x1b[31m_INACTIVE"}' }]),
+    { level: 'error', text: 'Owner provisioning failed after the deploy went live: ok false stage postgres_owner_provisioning code OWNER_INACTIVE' })
   assert.deepEqual(provisionAlert([at('01', { ok: 's3cr3t', stage: 'secret_stage', code: 'https://user:hunter2@db' })]), { level: 'error',
     text: 'Owner provisioning failed after the deploy went live: no allowlisted detail' })
   for (const empty of [[], null, [{ message: '{"event":"api_listening"}' }]]) {
@@ -408,6 +412,7 @@ test('Render settings print flags only and stop a start command that skips the m
   assert.deepEqual(renderSettingsCheck(service('npm run db:migrate && npm run db:provision-admin && exec npm run start:api')), { startOk: true,
     startWarning: undefined, line: 'Render settings: start documented (migrate y, provision y, start:api y, exec y) | ' + settings })
   // Without exec it passes with a warning, so the owner's current command needs no change for release 1.
+  assert.equal(renderSettingsCheck(service('\nnpm run db:migrate && npm run db:provision-admin && exec npm run start:api\r\n')).startOk, true)
   assert.deepEqual(renderSettingsCheck(service('npm run db:migrate  &&  npm run db:provision-admin &&  npm run start:api')), { startOk: true,
     startWarning: 'Render start command should exec npm run start:api (graceful shutdown)',
     line: 'Render settings: start documented (migrate y, provision y, start:api y, exec n) | ' + settings })
@@ -424,7 +429,10 @@ test('Render settings print flags only and stop a start command that skips the m
     'echo npm run db:migrate && npm run db:provision-admin && exec npm run start:api',
     'true || npm run db:migrate && npm run db:provision-admin && exec npm run start:api',
     'A=x;true npm run db:migrate && npm run db:provision-admin && exec npm run start:api',
-    'npx prisma migrate deploy && npm run db:provision-admin && exec npm run start:api']) {
+    'npx prisma migrate deploy && npm run db:provision-admin && exec npm run start:api',
+    // RG-1: a line break ends the command in sh, so a bare exec would run and then the API whatever the owner check returned.
+    'npm run db:migrate && npm run db:provision-admin && exec\nnpm run start:api', 'npm run db:migrate && npm run db:provision-admin && exec\r\nnpm run start:api',
+    'npm run db:migrate && npm run db:provision-admin &&\nnpm run start:api', 'npm run db:migrate\n&& npm run db:provision-admin && npm run start:api']) {
     const check = renderSettingsCheck(service(bad))
     assert.equal(check.startOk, false, bad)
     assert.equal(check.startWarning, undefined, bad)

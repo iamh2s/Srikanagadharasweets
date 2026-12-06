@@ -325,7 +325,10 @@ export function renderSettingsCheck(service) {
   const parts = []
   // Fails closed: the OpenAPI marks startCommand required for native runtimes. Only the documented command passes, compared
   // whole, with or without exec; the two-step form is refused because it skips the owner check.
-  const startOk = start === documentedStart || start === documentedStart.replace(' exec ', ' ')
+  // RG-1: a line break ends a command in sh ("exec<LF>npm run start:api" runs a bare exec, then the API regardless), so any
+  // CR or LF inside the command fails closed before whitespace is collapsed.
+  const multiline = typeof specific.startCommand === 'string' && /[\r\n]/.test(specific.startCommand.trim())
+  const startOk = !multiline && (start === documentedStart || start === documentedStart.replace(' exec ', ' '))
   const startWarning = startOk && start !== documentedStart ? 'Render start command should exec npm run start:api (graceful shutdown)' : undefined
   if (start) {
     const migrate = start.search(/npm run db:migrate\b|prisma migrate deploy\b/)
@@ -494,10 +497,15 @@ async function main() {
   // Reports only: never fails the release or rolls it back.
   async function provisionCheck(deploy) {
     try {
-      const { logs } = await readLogPages(window => read('https://api.render.com/v1/logs?' + new URLSearchParams({ ownerId: renderOwner,
+      const appLog = async () => (await readLogPages(window => read('https://api.render.com/v1/logs?' + new URLSearchParams({ ownerId: renderOwner,
         resource: env.RENDER_SERVICE_ID, type: 'app', direction: 'backward', limit: '100', ...window }), { label: 'Render logs', token: env.RENDER_API_KEY }),
-        { startTime: logWindow(deploy).startTime, endTime: new Date().toISOString() }, 5)
-      const alert = provisionAlert(logs)
+        { startTime: logWindow(deploy).startTime, endTime: new Date().toISOString() }, 5)).logs
+      let alert = provisionAlert(await appLog())
+      // RG-2: the event may not be ingested yet; give Render its usual delay and read once more.
+      if (alert.level === 'notice') {
+        await sleep(ingestionDelay(deploy))
+        alert = provisionAlert(await appLog())
+      }
       if (alert.level === 'error') { console.error(alert.text); console.log(annotation('error', 'Owner provisioning', alert.text)) }
       else if (alert.level === 'notice') notice(alert.text)
       else console.log(alert.text)
