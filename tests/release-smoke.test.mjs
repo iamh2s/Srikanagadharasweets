@@ -353,7 +353,10 @@ test('Render settings print flags only and stop a start command that skips the m
   // DV-2: only the documented && form passes; ; || & and trailing commands run start:api even after a failed migration.
   for (const bad of ['npm run db: migrate && exec npm run start:api', 'exec npm run start:api', 'npm run start:api && npm run db:migrate',
     'npm run db:migrate; npm run start:api', 'npm run db:migrate || npm run start:api', 'npm run db:migrate & npm run start:api',
-    'npm run db:migrate && npm run start:api && curl x', 'npm run db:migrate || true && npm run start:api']) {
+    'npm run db:migrate && npm run start:api && curl x', 'npm run db:migrate || true && npm run start:api',
+    // A prefix that turns the migration into an argument or skips it.
+    'echo npm run db:migrate && exec npm run start:api', 'true || npm run db:migrate && exec npm run start:api',
+    'A=x;true npm run db:migrate && exec npm run start:api', 'npx prisma migrate status && npm run db:migrate && npm run start:api']) {
     assert.equal(renderSettingsCheck(service(bad)).startOk, false, bad)
   }
   const absent = renderSettingsCheck({ serviceDetails: {} })
@@ -366,7 +369,9 @@ test('Render settings print flags only and stop a start command that skips the m
   }
   const hostile = renderSettingsCheck(service('DATABASE_URL=mysql://user:hunter2@db npm run db:migrate && exec npm run start:api',
     { healthCheckPath: '/health?token=s3cr3t', plan: 'Pro Plan s3cr3t', runtime: 'node; hunter2', numInstances: '2' }))
-  assert.equal(hostile.startOk, true)
+  // An env prefix is refused too: allowing VAR=value would also allow VAR=x;true.
+  assert.equal(hostile.startOk, false)
+  assert.equal(renderSettingsCheck(service('npx prisma migrate deploy && exec npm run start:api')).startOk, true)
   assert.equal(hostile.line, 'Render settings: start differs (migrate y, start:api y, exec y) | build documented (include=dev y, build:api y) | ' +
     'pre-deploy unset | health differs | plan unknown | runtime unknown | instances unknown')
   assert.ok(!secret.test(hostile.line))

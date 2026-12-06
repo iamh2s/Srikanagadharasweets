@@ -300,8 +300,9 @@ export function renderSettingsCheck(service) {
   const start = command(specific.startCommand)
   const build = command(specific.buildCommand)
   const parts = []
-  // Fails closed: the OpenAPI marks startCommand required for native runtimes, and only the documented && form passes.
-  const startOk = Boolean(start) && /\b(?:npm run db:migrate|prisma migrate deploy) && (?:exec )?npm run start:api$/.test(start)
+  // Fails closed: the OpenAPI marks startCommand required for native runtimes. Only the documented && form passes,
+  // anchored at both ends, so no prefix (echo, true ||, VAR=x;) can skip the migration.
+  const startOk = Boolean(start) && /^(?:npm run db:migrate|(?:npx )?prisma migrate deploy) && (?:exec )?npm run start:api$/.test(start)
   if (start) {
     const migrate = start.search(/npm run db:migrate\b|prisma migrate deploy\b/)
     const api = start.search(/npm run start:api\b/)
