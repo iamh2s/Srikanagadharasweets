@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { Prisma, type PrismaClient } from '../generated/prisma/client.js'
 import { requestRazorpay, verifiesRazorpaySignature } from '../razorpayTest.js'
 import { commerceRefundRoutes } from './commerceRefunds.js'
+import { isDependencyUnavailable } from './dependencyUnavailable.js'
 
 const orderId = z.string().regex(/^order_[A-Za-z0-9]{1,64}$/)
 const paymentId = z.string().regex(/^pay_[A-Za-z0-9]{1,64}$/)
@@ -157,20 +158,40 @@ export function commercePaymentRoutes(
     if (!order) return fail(res, 404, 'ORDER_NOT_FOUND', 'Order unavailable.')
     if (order.payment?.providerOrderId) return res.json({ data: describe(order) })
     if (order.heldUntil.getTime() <= now()) return fail(res, 409, 'HOLD_EXPIRED', 'This stock hold has expired.')
-    const inserted = await db.commercePayment.createMany({ data: { orderId: order.id }, skipDuplicates: true })
-    if (!inserted.count) {
-      const latest = await owned(order.id, res.locals.customerUid)
-      if (latest?.payment?.providerOrderId) return res.json({ data: describe(latest) })
-      return fail(res, 409, 'PAYMENT_UNCONFIRMED', 'The provider order is not confirmed yet.')
-    }
+    const fresh = (await db.commercePayment.createMany({ data: { orderId: order.id }, skipDuplicates: true })).count === 1
+    // Until an order is bound, nextReconcileAt is the creation lease (the reconciler reads only PENDING rows). Only its
+    // holder may create a Razorpay order, so racing attempts create at most one. Set and compared on the DB clock.
+    const [claim] = await db.$queryRaw<{ until: Date }[]>`
+      UPDATE "CommercePayment" SET "nextReconcileAt" = now() + interval '30 seconds'
+      WHERE "orderId" = ${order.id}::uuid AND "state" = 'CREATING' AND "providerOrderId" IS NULL
+        AND ("nextReconcileAt" IS NULL OR "nextReconcileAt" <= now())
+      RETURNING "nextReconcileAt" AS "until"`
+    let sent = false
     try {
-      const gateway = providerOrder.parse(await provider('orders', { amount: order.totalPaise, currency: 'INR', receipt: order.id }))
+      // A row we did not just create may already have a Razorpay order whose save was lost: find it by receipt first.
+      // shortcut: the receipt filter of GET /orders is documented only; verify it on the test API once the owner's keys arrive.
+      const listed = fresh && claim ? [] : z.object({ items: z.array(z.unknown()) })
+        .parse(await provider('orders?receipt=' + order.id)).items
+      let gateway = listed.map(item => providerOrder.safeParse(item).data).find(item => item?.receipt === order.id)
+      if (!gateway && !claim) return fail(res, 409, 'PAYMENT_UNCONFIRMED', 'The provider order is not confirmed yet.')
+      if (!gateway) {
+        sent = true
+        gateway = providerOrder.parse(await provider('orders', { amount: order.totalPaise, currency: 'INR', receipt: order.id }))
+      }
       if (gateway.amount !== order.totalPaise || gateway.receipt !== order.id) throw new Error('Provider order mismatch.')
-      const payment = await db.commercePayment.update({ where: { orderId: order.id }, data: {
+      await db.commercePayment.updateMany({ where: { orderId: order.id, state: 'CREATING', providerOrderId: null }, data: {
         providerOrderId: gateway.id, state: 'PENDING', nextReconcileAt: new Date(now() + firstReconcileDelay),
       } })
-      res.status(201).json({ data: describe({ ...order, payment }) })
-    } catch {
+      const latest = await owned(order.id, res.locals.customerUid)
+      if (!latest?.payment?.providerOrderId) throw new Error('Provider order not bound.')
+      res.status(sent && latest.payment.providerOrderId === gateway.id ? 201 : 200).json({ data: describe(latest) })
+    } catch (error) {
+      // Keep the lease once a create was sent: its outcome is unknown, and the next attempt looks it up by receipt.
+      if (claim && !sent) {
+        await db.commercePayment.updateMany({ where: { orderId: order.id, providerOrderId: null, nextReconcileAt: claim.until },
+          data: { nextReconcileAt: null } }).catch(() => undefined)
+      }
+      if (isDependencyUnavailable(error)) throw error
       fail(res, 502, 'PAYMENT_UNCONFIRMED', 'The provider order could not be confirmed.')
     }
   })

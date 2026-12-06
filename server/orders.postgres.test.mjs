@@ -434,6 +434,87 @@ test('refunds look up their receipt before any POST, and one caller at a time ta
   assert.equal(await db.commerceRefund.count({ where: { orderId: order.id, checkingUntil: { not: null } } }), 0)
 })
 
+test('a lost Razorpay order save is adopted by receipt, and racing attempts create one order', { timeout: 30_000 }, async t => {
+  const connectionString = process.env.SKS_ORDER_TEST_DATABASE_URL ?? ''
+  const url = new URL(connectionString)
+  assert.equal(url.hostname, '127.0.0.1')
+  assert.match(url.pathname, /^\/sks_order_test_[a-z0-9]+$/)
+  // Production uses a 1500 ms statement timeout; 300 ms keeps the test quick.
+  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString, statement_timeout: 300 }) })
+  const holder = new pg.Client({ connectionString })
+  await holder.connect()
+  const catalog = catalogDatabase(':memory:')
+  let hold
+  let release = () => {}
+  t.after(async () => { release(); await holder.end(); await db.$disconnect(); catalog.close() })
+  const customer = await db.customer.create({ data: { firebaseUid: 'fixture-attempt-' + randomUUID() } })
+  const newOrder = () => db.commerceOrder.create({ data: {
+    customerId: customer.id, idempotencyKey: randomUUID(), intentHash: '0'.repeat(64), dispatchDate: new Date('2026-12-10'),
+    deliverySlot: 'morning', deliveryAddress: {}, subtotalPaise: 23000, deliveryPaise: 0, totalPaise: 23000,
+    heldUntil: new Date(Date.now() + 60_000), expiresAt: new Date(Date.now() + 120_000),
+  } })
+  const lostSave = await newOrder()
+  const raced = await newOrder()
+  // A fake Razorpay order ledger with the documented receipt filter. The next create can lock the payment row before it
+  // replies, so saving the order ID times out, or wait for the test (hold).
+  const ledger = []
+  let lockOnCreate = false
+  const provider = async (url, init) => {
+    const receipt = new URL(url).searchParams.get('receipt')
+    if (receipt) return Response.json({ entity: 'collection', items: ledger.filter(order => order.receipt === receipt) })
+    if (!url.endsWith('/orders')) return new Response(null, { status: 404 })
+    await hold
+    // Unique per receipt and per create, so reruns on one database never collide on providerOrderId.
+    const body = JSON.parse(init.body)
+    const order = { ...body, id: 'order_' + body.receipt.replaceAll('-', '') + ledger.length }
+    ledger.push(order)
+    if (lockOnCreate) {
+      lockOnCreate = false
+      await holder.query('BEGIN')
+      await holder.query('SELECT 1 FROM "CommercePayment" WHERE "orderId" = $1 FOR UPDATE', [order.receipt])
+    }
+    return Response.json(order)
+  }
+  const payments = commercePaymentRoutes(db, (_req, res, next) => { res.locals.customerUid = customer.firebaseUid; next() },
+    { keyId: 'rzp_test_fixture', keySecret: randomUUID(), webhookSecret: randomUUID() }, provider, Date.now,
+    (_req, res) => res.sendStatus(403))
+  const server = createApp(undefined, catalog, false, undefined, async () => true, undefined, undefined, undefined, payments)
+    .listen(0, '127.0.0.1')
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  await once(server, 'listening')
+  const attempt = orderId => fetch('http://127.0.0.1:' + server.address().port + '/api/v1/payments/attempts', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ orderId }) })
+  const orders = orderId => ledger.filter(order => order.receipt === orderId).map(order => order.id)
+
+  // Razorpay creates the order, but saving its ID times out on a locked row: 503. The retry finds the order by
+  // receipt and adopts it, even inside the first request's lease, and creates nothing.
+  lockOnCreate = true
+  const busy = await attempt(lostSave.id)
+  await holder.query('COMMIT')
+  assert.deepEqual([busy.status, busy.headers.get('retry-after')], [503, '3'])
+  assert.equal((await db.commercePayment.findUniqueOrThrow({ where: { orderId: lostSave.id } })).providerOrderId, null)
+  const adopted = await attempt(lostSave.id)
+  assert.deepEqual([adopted.status, [(await adopted.json()).data.providerOrderId]], [200, orders(lostSave.id)])
+
+  // Two racing first attempts: the one without the claim finds no order yet and answers 409. One order is created.
+  hold = new Promise(resolve => { release = resolve })
+  const racing = [attempt(raced.id), attempt(raced.id)]
+  const loser = await Promise.race(racing)
+  assert.deepEqual([loser.status, (await loser.json()).error.code], [409, 'PAYMENT_UNCONFIRMED'])
+  release()
+  hold = undefined
+  const winner = (await Promise.all(racing)).find(response => response !== loser)
+  assert.deepEqual([winner.status, [(await winner.json()).data.providerOrderId]], [201, orders(raced.id)])
+  const again = await attempt(raced.id)
+  assert.deepEqual([again.status, [(await again.json()).data.providerOrderId]], [200, orders(raced.id)])
+
+  // A crashed holder's expired lease lets the next attempt look up the receipt and create the order.
+  const stale = await newOrder()
+  await db.commercePayment.create({ data: { orderId: stale.id, nextReconcileAt: new Date(Date.now() - 1000) } })
+  const resumed = await attempt(stale.id)
+  assert.deepEqual([resumed.status, [(await resumed.json()).data.providerOrderId]], [201, orders(stale.id)])
+})
+
 test('identity adapter synchronizes customer records and stores sessions with expiry', {
   skip: !process.env.SKS_RATE_LIMIT_TEST_REDIS_URL && 'requires disposable Redis',
 }, async t => {
