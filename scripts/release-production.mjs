@@ -79,7 +79,7 @@ export function logTokens(messages) {
   const found = new Set()
   for (const message of Array.isArray(messages) ? messages : []) {
     const text = String(message)
-    for (const pattern of [/\bP\d{4}\b/g, /\b\d{14}_[a-z0-9_]{1,60}\b/g, /\b(?:ERR_[A-Z_]{1,40}|E[A-Z]{3,20})\b/g]) {
+    for (const pattern of [/\bP\d{4}\b/g, /\b\d{14}_[a-z0-9_]{1,60}\b/g, /\b(?:ERR_[A-Z0-9_]{1,56}|ECONNREFUSED|ECONNRESET|ENOTFOUND|ETIMEDOUT|EADDRINUSE|EACCES|EPERM|ENOENT|EPIPE|EHOSTUNREACH|ENETUNREACH|EAI_AGAIN|ENOMEM|EMFILE)\b/g]) {
       for (const [token] of text.matchAll(pattern)) found.add(token)
     }
     for (const [, code] of text.matchAll(/Database error code:\s*`?([0-9A-Z]{5})\b/g)) found.add('SQLSTATE ' + code)

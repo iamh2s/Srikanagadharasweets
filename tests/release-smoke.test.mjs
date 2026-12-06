@@ -72,10 +72,12 @@ test('Render log diagnostics keep only error codes and migration names', () => {
     'Error: P3009 migrate found failed migrations in the target database, 20261205000100_multiple_super_admins migration started at 2026-12-05',
     'Database error code: 42P07 relation exists; postgresql://user:hunter2@db.example/prod',
     'Error [ERR_MODULE_NOT_FOUND]: Cannot find package; connect ECONNREFUSED 10.0.0.1:5432 token=abcdef123',
+    'password EXAMPLESECRETVALUE rejected',
     'P3009 again',
   ]
   assert.deepEqual(logTokens(messages),
     ['P3009', '20261205000100_multiple_super_admins', 'SQLSTATE 42P07', 'ERR_MODULE_NOT_FOUND', 'ECONNREFUSED'])
+  assert.ok(!logTokens(messages).some(token => token.includes('EXAMPLESECRETVALUE')))
   assert.deepEqual(logTokens(undefined), [])
   assert.equal(logTokens(Array.from({ length: 30 }, (_, i) => 'P' + (1000 + i))).length, 20)
 })
