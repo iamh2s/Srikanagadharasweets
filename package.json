@@ -22,7 +22,7 @@
     "start:payment-reconciler": "node server/dist/server/reconcilePayments.js",
     "dev:api": "npm run build:api && npm run start:api",
     "start:api": "node server/dist/server/index.js",
-    "test:api": "npm run build:api && node --test server/catalog.test.mjs server/adminSession.test.mjs server/foundation.test.mjs server/specialOffers.test.mjs",
+    "test:api": "npm run build:api && node --test server/catalog.test.mjs server/adminSession.test.mjs server/foundation.test.mjs server/specialOffers.test.mjs server/provisionAdmin.test.mjs",
     "test": "npm run test:api && node --test tests/saved-bag.test.mjs tests/analytics-consent.test.mjs tests/storefront-a11y.test.mjs"
   },
   "dependencies": {
