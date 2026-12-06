@@ -137,6 +137,16 @@ const signalLabels = [
 ]
 const yn = value => value ? 'y' : 'n'
 // Labels with their own extras print only those; the rest share the code, Node error and source-line extras.
+// server/provisionAdmin.ts report(): {"event":"super_admin_provision","ok":…,"stage":…,"code":…}. Codes come from that file and
+// diagnosticErrorCode in server/security/authDiagnostics.ts; any value outside these forms prints nothing.
+const provisionStages = new Set(['configuration', 'firebase_owner_lookup', 'postgres_owner_provisioning'])
+const provisionCode = /^(?:[A-Z][A-Z0-9_]{1,39}|[a-z]{2,12}\/[a-z-]{2,40}|P\d{4}|[A-Z][A-Za-z]{2,40}Error)$/
+function provisionExtras(text) {
+  const ok = text.match(/"ok":\s{0,3}(true|false)\b/)?.[1]
+  const stage = text.match(/"stage":\s{0,3}"([a-z_]{1,40})"/)?.[1]
+  const code = text.match(/"code":\s{0,3}"([^"\\]{1,60})"/)?.[1]
+  return [ok && 'ok ' + ok, provisionStages.has(stage) && 'stage ' + stage, provisionCode.test(code ?? '') && 'code ' + code]
+}
 const ownExtras = {
   'render running': text => ['migrate ' + yn(/db:migrate|prisma migrate/.test(text)), 'start:api ' + yn(/start:api/.test(text)),
     'node ' + yn(/\bnode\b/.test(text)), 'exec ' + yn(/\bexec\b/.test(text))],
@@ -145,7 +155,8 @@ const ownExtras = {
   'npm script': text => [text.match(/^> kanagadhara-sweets@[0-9.]{1,20} ([a-z:-]{1,30})/)?.[1]],
   'prisma datasource line': () => [],
   'prisma migrations found': text => [text.match(/\b(\d{1,4}) migrations? found in/)?.[1]],
-  'event': text => [text.match(/"event":\s{0,3}"([a-z_]{1,40})"/)?.[1], text.match(/\b(EADDRINUSE|ERR_MODULE_NOT_FOUND)\b/)?.[1]],
+  'event': text => [text.match(/"event":\s{0,3}"([a-z_]{1,40})"/)?.[1], text.match(/\b(EADDRINUSE|ERR_MODULE_NOT_FOUND)\b/)?.[1],
+    ...(/"event":\s{0,3}"super_admin_provision"/.test(text) ? provisionExtras(text) : [])],
   'error class': text => [text.match(/^\s{0,8}(?:Uncaught )?([A-Z][A-Za-z]{2,40}(?:Error|Exception))/)?.[1]],
   'stack frame': text => [text.match(/server\/dist\/server\/([A-Za-z0-9_/-]{1,60}\.js):(\d{1,5})\b/)?.slice(1).join(':'),
     text.match(/node_modules\/((?:@[a-z0-9-]{1,40}\/)?[a-z0-9._-]{1,60})\//)?.[1]],

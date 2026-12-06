@@ -250,6 +250,42 @@ test('v3 labels print fixed names and allowlisted extras only, even on hostile l
   assert.ok(!timeline.concat(logSignals(lines)).some(line => secret.test(line)), timeline.join('; '))
 })
 
+test('the owner provisioning event prints ok, an allowlisted stage and a safe code only', () => {
+  const line = (ok, stage, code) => JSON.stringify({ event: 'super_admin_provision', ok, stage, code })
+  const allowed = [
+    [false, 'postgres_owner_provisioning', 'OWNER_UID_MISMATCH'],
+    [false, 'firebase_owner_lookup', 'app/invalid-credential'],
+    [false, 'firebase_owner_lookup', 'auth/user-not-found'],
+    [false, 'postgres_owner_provisioning', 'P1001'],
+    [false, 'postgres_owner_provisioning', 'PrismaClientInitializationError'],
+    [false, 'configuration', 'CONFIGURATION_INVALID'],
+    [true, 'postgres_owner_provisioning', 'OWNER_VERIFIED'],
+  ]
+  const expected = allowed.map(([ok, stage, code]) => 'event super_admin_provision ok ' + ok + ' stage ' + stage + ' code ' + code)
+  // P1001 also keeps its existing connectivity label.
+  expected.splice(3, 0, 'database connectivity or authentication')
+  assert.deepEqual(logTimeline(allowed.map(entry => line(...entry))), expected)
+  const hostile = [
+    line(false, 'postgres_owner_provisioning', 'https://user:hunter2@dpg-x.render.com/db'),
+    line(false, 'postgres_owner_provisioning', 'hunter2 s3cr3t'),
+    line(false, 'postgres_owner_provisioning', 'A'.repeat(41)),
+    line(false, 'postgres_owner_provisioning', 'x'.repeat(200)),
+    line(false, 'postgres_owner_provisioning', 'auth/user:hunter2'),
+    line(false, 'postgres_owner_provisioning', 'OWNER_MISSING token=abc'),
+    line(false, 'postgres_owner_provisioning', 'Error'),
+    line(false, 'stage_s3cr3t', 'UNKNOWN'),
+    line('s3cr3t', 'configuration', 'mysql://user:pw@db'),
+  ]
+  assert.deepEqual(logTimeline(hostile), [
+    'event super_admin_provision ok false stage postgres_owner_provisioning x7',
+    'event super_admin_provision ok false code UNKNOWN',
+    'event super_admin_provision stage configuration',
+  ])
+  // Other events keep their old output.
+  assert.deepEqual(logTimeline(['{"event":"api_listening","ok":true,"stage":"configuration","code":"X_Y"}']), ['event api_listening'])
+  assert.ok(!logSignals(hostile).concat(logTimeline(hostile)).some(text => secret.test(text)))
+})
+
 test('the app timeline runs oldest first and collapses consecutive repeats', () => {
   const at = (s, message) => ({ timestamp: '2026-12-06T01:00:' + s + 'Z', message, labels: [{ name: 'instance', value: 'srv-x-' + s.slice(0, 1) }] })
   // Render returns pages newest first.
