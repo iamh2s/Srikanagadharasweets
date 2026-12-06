@@ -51,7 +51,7 @@ If anything fails, the transaction rolls back, nothing changes and startup stays
 - `OWNER_REPAIR_DENIED`: the API's database user does not own the `Administrator` table, so it cannot switch the trigger. Run the repair start as the user that ran the migrations.
 - `OWNER_UID_MISMATCH` with stage `postgres_owner_repair`: the repair failed for another reason. Check the database, then deploy again.
 
-A repair still running after 10 seconds is rolled back, logs `PROVISION_TIMEOUT`, and the API starts with the mismatch in place. Deploy again and check the log. The repair is for PostgreSQL only; the MySQL branch needs its own port before the cutover.
+A repair still running after 10 seconds logs `OWNER_UID_MISMATCH` with stage `postgres_owner_repair`, the command exits and the transaction rolls back, so startup stays blocked. Deploy again and check the log. The repair is for PostgreSQL only; the MySQL branch needs its own port before the cutover.
 
 ## Rollback
 

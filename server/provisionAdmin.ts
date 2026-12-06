@@ -129,8 +129,10 @@ export async function provision(source = process.env, lookupOwner = firebaseOwne
       return report(false, stage === 'configuration' ? 'CONFIGURATION_INVALID' : diagnosticErrorCode(error))
     }
   }
+  // The repair stage starts only after a mismatch is found, so a repair cut off by the deadline still blocks startup.
+  const timeout = () => report(false, stage === 'postgres_owner_repair' ? 'OWNER_UID_MISMATCH' : 'PROVISION_TIMEOUT')
   let timer: NodeJS.Timeout | undefined
-  const deadline = new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(report(false, 'PROVISION_TIMEOUT')), deadlineMs) })
+  const deadline = new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(timeout()), deadlineMs) })
   try {
     return await Promise.race([check(), deadline])
   } finally {
