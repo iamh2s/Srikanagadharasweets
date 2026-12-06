@@ -12,11 +12,10 @@
 | --- | --- |
 | Root directory | Repository root containing package.json and server/ |
 | Build command | `npm ci --include=dev && npm run build:api` |
-| Pre-deploy command | `npm run db:migrate` |
-| Start command | `npm run db:provision-admin && exec npm run start:api` |
+| Start command | `npm run db:migrate && npm run db:provision-admin && exec npm run start:api` |
 | Health check path | `/health/ready` |
 
-If pre-deploy commands are unavailable for the service, as on Render Free, use the single Start Command `npm run db:migrate && npm run db:provision-admin && exec npm run start:api`. The owner check runs on every start and creates the owner in a new database (see [SUPER_ADMIN_MANAGEMENT.md](SUPER_ADMIN_MANAGEMENT.md)). Confirm the intended database and Firebase project before the first start.
+The release gate accepts only this three-step Start Command, so don't split the migration into a pre-deploy command. Every start applies pending migrations, then runs the owner check, which creates the owner in a new database (see [SUPER_ADMIN_MANAGEMENT.md](SUPER_ADMIN_MANAGEMENT.md)). Confirm the intended database and Firebase project before the first start.
 
 - [ ] Set `APP_MODE=foundation`, `NODE_ENV=production`, and `HOST=0.0.0.0`. Let Render supply `PORT`.
 - [ ] Set `DATABASE_URL` and `REDIS_URL` to addresses reachable from the Render service. For same-region Render datastores, use the internal URLs. Set `DIRECT_URL` only when migrations need a separate direct PostgreSQL connection to the same database.
@@ -51,7 +50,7 @@ Production uses these GitHub Actions repository secret names.
 - RENDER_API_KEY and RENDER_SERVICE_ID identify the existing Render API service. The API identity needs permission to read, update automatic deploy settings, deploy, and roll back that service.
 - VERCEL_TOKEN, VERCEL_ORG_ID and VERCEL_PROJECT_ID identify the existing Vercel project. The token needs permission to read the project and deployment, pull production build settings, deploy, promote, and roll back.
 
-Vercel Git deployments are disabled in vercel.json. The release verifies that Render automatic deployment is off and disables it through the API if it has drifted. Keep the Render migration command and production service settings configured separately. Preserve manual deployment pauses outside the workflow.
+Vercel Git deployments are disabled in vercel.json. The release verifies that Render automatic deployment is off and disables it through the API if it has drifted. Keep the Render Start Command, which runs the migrations, and the production service settings configured separately. Preserve manual deployment pauses outside the workflow.
 
 The pipeline builds and scans the Vercel production artifact from the verified checkout. The scanner recognizes the exact public Firebase web key from production settings only in the built JavaScript. Other credential checks still apply. It deploys the exact SHA to Render first and waits for that SHA and foundation readiness, which checks PostgreSQL and Redis. It then uploads the matching Vercel build without assigning the production domain, verifies deployment metadata, promotes it, and checks the public storefront, product API, CAPTCHA settings, and signed-out session endpoint. If Vercel Deployment Protection blocks unauthenticated checks of the staged URL, public HTTP verification runs after promotion with automatic rollback on failure.
 
