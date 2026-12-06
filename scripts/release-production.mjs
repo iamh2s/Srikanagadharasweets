@@ -159,6 +159,14 @@ export function logSignals(messages) {
   }
   return [...signals].map(([label, { count, extras }]) => [label, 'x' + count, ...extras].join(' '))
 }
+// update_failed deploys newer than the live one (the list is newest first), oldest first, without the current one; at most 4.
+export function failedDeploysToInspect(deploys, currentId) {
+  const list = Array.isArray(deploys) ? deploys : []
+  const live = list.findIndex(item => item?.status === 'live')
+  return list.slice(0, live < 0 ? list.length : live)
+    .filter(item => item?.status === 'update_failed' && item.id !== currentId && fullSha(item.commit?.id))
+    .reverse().slice(0, 4)
+}
 // Logs around one deploy: from 15 s before it started to 25 s after it finished, newest first.
 export function logWindow(deploy, now = Date.now()) {
   const start = Date.parse(deploy?.startedAt ?? deploy?.createdAt)
@@ -309,13 +317,13 @@ async function main() {
     await renderLogs(deploy, 'build', 'Render ')
     const appTokens = await renderLogs(deploy, 'app', 'Render ')
     if (!appTokens.includes('P3009')) return
-    // P3009 means an earlier attempt recorded the failed migration: its window holds the real SQL error.
+    // P3009 means an earlier attempt recorded the failed migration: the attempt that printed P3018 holds the real SQL error.
     try {
-      const deploys = await renderDeployments()
-      const live = deploys.findIndex(item => item.status === 'live')
-      const first = deploys.slice(0, live < 0 ? deploys.length : live).filter(item => item.status === 'update_failed').at(-1)
-      if (first && first.id !== deploy.id && fullSha(first.commit?.id)) await renderLogs(first, 'app', 'Render first failed deploy ' + first.commit.id.slice(0, 7) + ' ')
-    } catch { notice('Render detail unavailable (first failed deploy)') }
+      for (const failed of failedDeploysToInspect(await renderDeployments(), deploy.id)) {
+        const tokens = await renderLogs(failed, 'app', 'Render failed deploy ' + failed.commit.id.slice(0, 7) + ' ')
+        if (tokens.includes('P3018')) break
+      }
+    } catch { notice('Render detail unavailable (earlier failed deploys)') }
   }
   let renderOwner = ''
   async function waitRender(id, expectedSha) {
