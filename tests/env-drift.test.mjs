@@ -9,9 +9,16 @@ const NAME = '[A-Z][A-Z0-9_]{1,60}'
 
 // Keys of the zod schema object in server/config/environment.ts: "  NAME: z...".
 export const schemaNames = source => new Set([...source.matchAll(new RegExp('^ {2}(' + NAME + '):\\s{0,4}z\\.', 'gm'))].map(m => m[1]))
-// process.env.NAME and process.env['NAME'] outside comments, and not as part of a path or longer identifier.
-export const processEnvNames = source => new Set([...source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1')
-  .matchAll(new RegExp('(?<![\\w./])process\\.env(?:\\.(' + NAME + ')|\\[[\'"](' + NAME + ')[\'"]\\])', 'g'))].map(m => m[1] ?? m[2]))
+// process.env.NAME, process.env['NAME'] and const { NAME, NAME: alias } = process.env, outside comments, and not as part
+// of a path or longer identifier.
+export const processEnvNames = source => {
+  const code = source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1')
+  const direct = [...code.matchAll(new RegExp('(?<![\\w./])process\\.env(?:\\.(' + NAME + ')|\\[[\'"](' + NAME + ')[\'"]\\])', 'g'))]
+    .map(m => m[1] ?? m[2])
+  const destructured = [...code.matchAll(/\b(?:const|let|var)\s{1,10}\{([^{}]{1,800})\}\s{0,10}=\s{0,10}process\.env\b(?!\s{0,10}\.)/g)]
+    .flatMap(m => m[1].split(',').map(key => key.trim().match(new RegExp('^(' + NAME + ')(?![\\w])'))?.[1]).filter(Boolean))
+  return new Set([...direct, ...destructured])
+}
 // import.meta.env.VITE_NAME in the storefront: hPanel injects these at build time from the same template.
 export const storefrontNames = source => new Set([...source.matchAll(/(?<![\w./])import\.meta\.env\.(VITE_[A-Z0-9_]{1,60})\b/g)].map(m => m[1]))
 // Backticked names in a doc, alone or as NAME=value.
@@ -69,8 +76,13 @@ test('the parsers take names only, never values, comments or look-alikes', () =>
     "const url = 'https://x.example/process.env.NOT_IN_URL'",
     'const lower = process.env.lowercase_name',
     'const dynamic = process.env[key]',
+    // DK-12: destructured reads, as in server/referenceNotifications.ts.
+    'const { GMAIL_SMTP_USER: user, TWILIO_AUTH_TOKEN,',
+    '  lower_case, DEFAULTED = "x", ...rest } = process.env',
+    'const { NOT_FROM_ENV } = config',
+    '// const { COMMENTED_DESTRUCTURE } = process.env',
   ].join('\n')
-  assert.deepEqual([...processEnvNames(server)].sort(), ['BRACKET_NAME', 'REAL_NAME'])
+  assert.deepEqual([...processEnvNames(server)].sort(), ['BRACKET_NAME', 'DEFAULTED', 'GMAIL_SMTP_USER', 'REAL_NAME', 'TWILIO_AUTH_TOKEN'])
   assert.deepEqual([...storefrontNames("import.meta.env.VITE_SITE_URL; import.meta.env.DEV; x.import.meta.env.VITE_NOPE; import.meta.env.SECRET_KEY")], ['VITE_SITE_URL'])
   assert.deepEqual([...schemaNames("export const s = z.object({\n  GOOD_NAME: z.string(),\n  notEnv: z.string(),\n    NESTED: z.string(),\n})")], ['GOOD_NAME'])
   const template = [
