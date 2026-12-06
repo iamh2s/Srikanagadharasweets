@@ -40,7 +40,14 @@ export async function requestPromotion(url, token) {
   throw new ReleaseError(message)
 }
 
-const requireCondition = (condition, message) => { if (!condition) throw new ReleaseError(message) }
+// Same rule as the storefront build (scripts/storefrontSeo.ts), so a bad value fails here with a clear message.
+export function httpsOrigin(value) {
+  if (!value || !URL.canParse(value)) return false
+  const url = new URL(value)
+  return url.protocol === 'https:' && !url.username && !url.password && url.pathname === '/' && !url.search && !url.hash
+}
+
+const requireCondition =(condition, message) => { if (!condition) throw new ReleaseError(message) }
 const describe = error => error instanceof ReleaseError ? error.message : 'Unexpected release error. Inspect the failed step.'
 const fullSha = value => typeof value === 'string' && /^[a-f0-9]{40}$/.test(value)
 const deploymentId = deployment => deployment.id ?? deployment.uid
@@ -211,6 +218,7 @@ async function main() {
     requireCondition(/^AIza[0-9A-Za-z_-]{35}$/.test(publicFirebaseKey ?? '') &&
       ['VITE_FIREBASE_AUTH_DOMAIN', 'VITE_FIREBASE_PROJECT_ID', 'VITE_FIREBASE_APP_ID'].every(name => settings[name]),
       'Vercel production Firebase web configuration is incomplete')
+    requireCondition(httpsOrigin(settings.VITE_SITE_URL), 'Vercel production VITE_SITE_URL is missing or not https')
     await cli('build', '--prod')
     const scanDir = await mkdtemp(join(tmpdir(), 'sks-production-scan-'))
     const scanConfig = join(scanDir, 'gitleaks.toml')

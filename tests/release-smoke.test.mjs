@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { requestPromotion, smoke } from '../scripts/release-production.mjs'
+import { httpsOrigin, requestPromotion, smoke } from '../scripts/release-production.mjs'
 
 const origin = 'https://fixture.vercel.app'
 const admin = origin + '/adminofkanagadhara'
@@ -59,4 +59,10 @@ test('requires working storefront security, catalog, offers, CAPTCHA and anonymo
   await assert.rejects(smoke(origin), /Offers proxy/)
   csp = ''
   await assert.rejects(smoke(origin), /security policy/)
+})
+
+test('VITE_SITE_URL preflight accepts only an https origin, like the storefront build', () => {
+  for (const ok of ['https://srikanagadharasweets.vercel.app', 'https://shop.shakshagroupllp.in/']) assert.equal(httpsOrigin(ok), true, ok)
+  for (const bad of [undefined, '', 'srikanagadharasweets.vercel.app', 'http://shop.example', 'https://shop.example/path',
+    'https://shop.example/?q=1', 'https://shop.example/#x', 'https://user:pw@shop.example']) assert.equal(httpsOrigin(bad), false, String(bad))
 })
