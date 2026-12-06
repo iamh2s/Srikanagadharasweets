@@ -8,7 +8,10 @@ import { acceptAdminInvitation, normaliseAdminEmail, type GoogleDirectory } from
 import type { createFoundation } from './foundation.js'
 
 const sessionKey = (digest: string) => 'sks:auth:session:' + digest
-const ownerKey = (uid: string) => 'sks:auth:owner:' + createHash('sha256').update(uid).digest('hex')
+// One live session per UID and scope, so an admin and a storefront session coexist (audit R3-1).
+// Customer sessions keep the pre-scope key so live storefront sessions survive the deploy.
+const ownerKey = (uid: string, role: Session['role']) =>
+  'sks:auth:owner:' + (role === 'superAdmin' ? 'admin:' : '') + createHash('sha256').update(uid).digest('hex')
 const idleTtl = (session: Session) => Math.min(session.expiresAt - Date.now(),
   sessionIdleMs(session.role))
 const invalidTokenCodes = new Set([
@@ -147,7 +150,7 @@ export function firebaseIdentity(prisma: PrismaClient, redis: ReturnType<typeof 
       async issue(digest, session) {
         await redis.multi()
           .set(sessionKey(digest), JSON.stringify(session), { PX: idleTtl(session) })
-          .set(ownerKey(session.uid), digest, { PX: session.expiresAt - Date.now() })
+          .set(ownerKey(session.uid, session.role), digest, { PX: session.expiresAt - Date.now() })
           .exec()
       },
       async read(digest, renewIdle = true) {
@@ -156,14 +159,14 @@ export function firebaseIdentity(prisma: PrismaClient, redis: ReturnType<typeof 
         if (!record) return null
         const session = JSON.parse(record) as Session
         const ttl = idleTtl(session)
-        if (ttl <= 0 || await redis.get(ownerKey(session.uid)) !== digest) return null
+        if (ttl <= 0 || await redis.get(ownerKey(session.uid, session.role)) !== digest) return null
         if (renewIdle) return await redis.pExpire(key, ttl) ? session : null
         const checkedAt = Date.now()
         const remaining = await redis.pTTL(key)
         return remaining > 0 ? { ...session, idleExpiresAt: Math.min(session.expiresAt, checkedAt + remaining) } : null
       },
       async remove(digest) { await redis.del(sessionKey(digest)) },
-      async revokeAll(uid) { await redis.del(ownerKey(uid)) },
+      async revokeAll(uid) { await redis.del([ownerKey(uid, 'customer'), ownerKey(uid, 'superAdmin')]) },
     },
   }
 }

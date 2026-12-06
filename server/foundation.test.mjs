@@ -132,6 +132,8 @@ test('Firebase session boundary checks origins, account status, verified Google 
     'fixture-phone-token-ok': claims('owner', { provider: 'phone', emailVerified: false, phone: '+16505550123' }),
     'fixture-phone-no-number': claims('customer', { provider: 'phone', phone: undefined }),
     'fixture-token-unverified': claims('customer', { emailVerified: false }),
+    // A separate UID, so this sign-in doesn't replace the 'customer' session used later on.
+    'fixture-auto-token-ok': claims('auto-customer'),
   }
   const profiles = new Map()
   let adminMapping = 'active'
@@ -151,7 +153,11 @@ test('Firebase session boundary checks origins, account status, verified Google 
     revokeFirebase: async uid => { revoked.add(uid) },
     allowSignIn: async () => true,
     sessions: {
-      issue: async (digest, session) => { byDigest.set(digest, session) },
+      // Same rule as the Redis store: one live session per UID and role.
+      issue: async (digest, session) => {
+        for (const [key, other] of byDigest) if (other.uid === session.uid && other.role === session.role) byDigest.delete(key)
+        byDigest.set(digest, session)
+      },
       read: async (digest, renewIdle) => {
         sessionReads.push(renewIdle)
         return byDigest.get(digest) ?? null
@@ -253,7 +259,7 @@ test('Firebase session boundary checks origins, account status, verified Google 
     assert.equal((await login(token, 'admin')).status, 403)
   }
   assert.equal((await login('fixture-phone-no-number', 'auto')).status, 401)
-  const automaticCustomer = await login('fixture-customer-token-ok', 'auto')
+  const automaticCustomer = await login('fixture-auto-token-ok', 'auto')
   assert.equal(automaticCustomer.status, 200)
   assert.equal((await automaticCustomer.json()).data.role, 'customer')
   assert.equal((await admin(cookie(automaticCustomer))).status, 403)

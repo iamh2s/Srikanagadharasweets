@@ -279,6 +279,60 @@ test('identity adapter synchronizes customer records and stores sessions with ex
   assert.equal(await identity.sessions.read(next), null)
 })
 
+test('one UID keeps an admin and a storefront session in Redis, and a revoke ends both (audit R3-1)', {
+  skip: !process.env.SKS_RATE_LIMIT_TEST_REDIS_URL && 'requires disposable Redis',
+}, async t => {
+  const database = new URL(process.env.SKS_ORDER_TEST_DATABASE_URL)
+  const redisUrl = new URL(process.env.SKS_RATE_LIMIT_TEST_REDIS_URL)
+  assert.equal(database.hostname, '127.0.0.1')
+  assert.match(database.pathname, /^\/sks_order_test_[a-z0-9]+$/)
+  assert.equal(redisUrl.hostname, '127.0.0.1')
+  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: database.href }) })
+  const redis = createClient({ url: redisUrl.href, disableOfflineQueue: true, socket: { reconnectStrategy: false } })
+  const catalog = catalogDatabase(':memory:')
+  const origin = 'https://fixture.example.invalid'
+  const uid = 'fixture-scope-' + randomUUID()
+  await db.administrator.create({ data: { firebaseUid: uid } })
+  const network = randomUUID()
+  const services = firebaseIdentity(db, redis, 'fixture-session-scope')
+  const auth = identityRoutes({
+    ...services, allowSignIn: ip => services.allowSignIn(network + ':' + ip), revokeFirebase: async () => {},
+    verify: async () => ({ uid, email: 'fixture.scope@gmail.com', provider: 'google.com', emailVerified: true, mfa: false,
+      authTime: Math.floor(Date.now() / 1000) }),
+    account: async () => ({ disabled: false, validAfter: 0 }),
+  }, { authOrigin: origin, secure: true, captcha: { siteKey: 'fixture', verify: async token => token === 'fixture-proof' } })
+  const server = createApp(200, catalog, false, undefined, undefined, auth.router).listen(0, '127.0.0.1')
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve))
+    if (redis.isOpen) redis.destroy()
+    await db.$disconnect()
+    catalog.close()
+  })
+  await once(server, 'listening')
+  await redis.connect()
+  const endpoint = 'http://127.0.0.1:' + server.address().port + '/api/v1/auth'
+  const headers = { Origin: origin, 'X-SKS-Auth': '1', 'Content-Type': 'application/json' }
+  const signIn = async intent => {
+    const response = await fetch(endpoint + '/session', { method: 'POST', headers,
+      body: JSON.stringify({ idToken: randomUUID(), intent, captchaToken: 'fixture-proof' }) })
+    assert.equal(response.status, 200)
+    return { ...headers, Cookie: response.headers.get('set-cookie').split(';')[0], 'X-CSRF-Token': (await response.json()).data.csrfToken }
+  }
+  const adminStatus = async session => (await fetch(endpoint + '/admin', { headers: session })).status
+  const storefront = async session => (await (await fetch(endpoint + '/me?intent=customer', { headers: session })).json()).data
+  const firstAdmin = await signIn('admin')
+  assert.equal(await adminStatus(firstAdmin), 200)
+  const customer = await signIn('customer')
+  assert.equal(await adminStatus(firstAdmin), 200)
+  const secondAdmin = await signIn('admin')
+  assert.equal((await storefront(customer))?.role, 'customer')
+  assert.equal(await adminStatus(secondAdmin), 200)
+  assert.equal(await adminStatus(firstAdmin), 403)
+  assert.equal((await fetch(endpoint + '/session/revoke?intent=customer', { method: 'POST', headers: customer })).status, 204)
+  assert.equal(await adminStatus(secondAdmin), 403)
+  assert.equal(await storefront(customer), null)
+})
+
 test('foundation readiness tracks PostgreSQL and Redis outages while liveness stays up', { skip: !process.env.SKS_RATE_LIMIT_TEST_REDIS_URL && 'requires disposable Redis' }, async t => {
   const database = new URL(process.env.SKS_ORDER_TEST_DATABASE_URL)
   const redis = new URL(process.env.SKS_RATE_LIMIT_TEST_REDIS_URL)
