@@ -10,6 +10,7 @@ let hero
 let categories
 let shopping
 let announcements
+let welcome
 
 before(async () => {
   vite = await createServer({
@@ -24,6 +25,7 @@ before(async () => {
   categories = await vite.ssrLoadModule('/src/components/ui/card-carousel.tsx')
   shopping = await vite.ssrLoadModule('/src/components/ShoppingOverlays.tsx')
   announcements = await vite.ssrLoadModule('/src/components/AnnouncementBar.tsx')
+  welcome = await vite.ssrLoadModule('/src/components/StoreWelcome.tsx')
 })
 
 after(async () => { await vite?.close() })
@@ -65,6 +67,15 @@ test('cart quantity changes are announced with the new quantity and subtotal', (
     standalone: true, cart, cartCount: 2, cartTotal: 360, onClose: () => {}, onUpdateQuantity: () => {}, onBrowse: () => {},
   })))
   assert.match(html, /<p class="sr-only" role="status"><\/p>/, 'the live region is present before any change')
+})
+
+test('a focused control is scrolled clear of the sticky header and the welcome panel', () => {
+  const header = 145, panelTop = 600
+  assert.equal(welcome.focusLift(300, 400, panelTop, header), 0, 'already clear')
+  assert.equal(welcome.focusLift(550, 640, panelTop, header), 48, 'lifted 8px above the panel')
+  assert.equal(welcome.focusLift(90, 200, panelTop, header), -55, 'brought down from under the header')
+  assert.equal(welcome.focusLift(200, 900, panelTop, header), 55, 'too tall to fit: stops with its top at the header')
+  assert.equal(welcome.focusLift(90, 900, panelTop, header), -55, 'too tall, under both: its top shows first')
 })
 
 test('the announcement marquee has a pause control and keeps its text for screen readers', () => {

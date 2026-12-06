@@ -12,7 +12,7 @@
 
 * { box-sizing: border-box; }
 .store-captcha { width: 100%; min-width: 0; }
-html { scroll-behavior: smooth; scroll-padding-top: 100px; }
+html { scroll-behavior: smooth; scroll-padding-top: var(--ks-header-space, 100px); }
 body {
   margin: 0;
   min-width: 0;
@@ -544,7 +544,7 @@ dialog.shopping-dialog::backdrop { background: transparent; }
   .footer-contact { grid-column: 2 / 4; }
 }
 @media (max-width: 560px) {
-  html { scroll-padding-top: 78px; }
+  html { scroll-padding-top: var(--ks-header-space, 78px); }
   .announcement { padding: 5px 8px; }
   .announcement > span:nth-child(3), .announcement-divider { display: none; }
   .announcement a { margin-left: 4px; font-size: 8px; }
