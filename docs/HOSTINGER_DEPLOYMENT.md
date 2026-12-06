@@ -464,6 +464,7 @@ It does not cover the real bucket upload (§9.1 step 4) or Hostinger's installed
 - [ ] `bash scripts/hostinger/check-site.sh https://<host>` passes. It includes `GET /health/ready` through Cloudflare (DK-10).
 - [ ] `https://<host>/health/ready` answers 200 through Cloudflare, so the database, Redis and the owner protection are ready.
 - [ ] The runtime log shows `preflight_ok`, `super_admin_provision` with `ok: true` (DK-13; on `ok: false` the API does not start, and the `code` says why), `origin_lock enabled` (never `origin_lock disabled: <reason>` in production) and the expected `payments: off|test|live`.
+- [ ] On `code: OWNER_UID_MISMATCH`, follow "Owner UID repair on MySQL (RP-4)" in `docs/MYSQL_MIGRATION_PLAN.md` §3 (on `codex/mysql-foundation`, 3087185). The PostgreSQL `OWNER_UID_REPAIR` startup repair does not apply on MySQL or MariaDB. Run the steps in one `mysql` or `mariadb` client session opened with `--skip-reconnect`, as the database user that ran the migrations. Never use phpMyAdmin for it.
 - [ ] After any environment change, prove it worked with a request to an endpoint that depends on it.
 - [ ] Until Vercel is retired: set `VITE_SITE_URL=https://srikanagadharasweets.vercel.app` in Vercel before the next production build from `main`. Since 976b98b, the build stops without it, including the release job's `vercel build --prod`. The owner sets it in Vercel's Production environment before release 2.
 
@@ -641,6 +642,7 @@ The store lives on `srikanagadharasweets.vercel.app` today, so **no existing DNS
    ```
    Vercel's `permanent: true` sends 308. API POSTs from tabs left open on the old host won't survive it: the new host is a different origin with its own cookies. That fails safe; don't add CORS for the old host. A reload moves the customer to `<host>`.
 6. Watch for 60 minutes. The owner decides go or no-go.
+7. On go, delete `.github/workflows/keep-warm.yml` from `main`. It only keeps the Render Free API awake. If the cutover is rolled back to Render (§14.2), restore it.
 
 **T+1 to T+14 days:** keep Render frozen and the redirect in place.
 
@@ -704,6 +706,7 @@ The store lives on `srikanagadharasweets.vercel.app` today, so **no existing DNS
 |---|---|---|
 | `scripts/release-production.mjs`, with `tests/release-smoke.test.mjs`, which imports it, and the `inspect-stage` and `release` jobs in `.github/workflows/security.yml`. `verify` stays. | Render and Vercel release orchestration. `security.yml` is a shared file, so the coordinating thread assigns one editor. | After cutover |
 | `scripts/inspect-vercel-stage.mjs` | A Vercel-only staged-deployment check | With the `security.yml` edit |
+| `.github/workflows/keep-warm.yml` | It pings the Render Free API so it doesn't sleep. | At go (T0 step 7) |
 | `vercel.json` | Its headers move into Express (§6). Delete it from `main` in the switch change, and serve the old hostname from a redirect-only deployment (§13.2). | At the switch (T0 step 5) |
 | GitHub secrets `RENDER_API_KEY`, `RENDER_SERVICE_ID`, `VERCEL_TOKEN`, `VERCEL_ORG_ID` and `VERCEL_PROJECT_ID` | No longer used. Revoke them at the providers too. | T+14 days |
 | The Render and Vercel sections in `README.md`, `read.md` and `docs/ENVIRONMENT_VARIABLES.md` | They would drift from reality. | After cutover |
