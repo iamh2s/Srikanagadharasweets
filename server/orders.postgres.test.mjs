@@ -344,8 +344,10 @@ test('refunds look up their receipt before any POST, and one caller at a time ta
     deliverySlot: 'morning', deliveryAddress: {}, subtotalPaise: 23000, deliveryPaise: 0, totalPaise: 23000,
     heldUntil: new Date(Date.now() + 60_000), expiresAt: new Date(Date.now() + 120_000),
   } })
-  await db.commercePayment.create({ data: { orderId: order.id, providerOrderId: 'order_fixtureledger',
-    providerPaymentId: 'pay_fixtureledger', state: 'CAPTURED', verifiedAt: new Date() } })
+  // Unique provider IDs, so the test can run again on the same database.
+  const suffix = randomUUID().replaceAll('-', '')
+  await db.commercePayment.create({ data: { orderId: order.id, providerOrderId: 'order_' + suffix,
+    providerPaymentId: 'pay_' + suffix, state: 'CAPTURED', verifiedAt: new Date() } })
   // A fake Razorpay ledger. It refuses a duplicate receipt, and the next POSTs can fail before (refuse) or after
   // (lose) it records the refund, or wait for the test (hold).
   const ledger = []
@@ -355,13 +357,13 @@ test('refunds look up their receipt before any POST, and one caller at a time ta
   let hold
   let release = () => {}
   const provider = async (url, init) => {
-    if (url.endsWith('/payments/pay_fixtureledger/refunds?count=100')) return Response.json({ entity: 'collection', items: ledger })
-    if (url.endsWith('/payments/pay_fixtureledger/refund')) {
+    if (url.endsWith('/payments/pay_' + suffix + '/refunds?count=100')) return Response.json({ entity: 'collection', items: ledger })
+    if (url.endsWith('/payments/pay_' + suffix + '/refund')) {
       posts++
       if (refuse > 0) { refuse--; return new Response(null, { status: 503 }) }
       const { amount, receipt } = JSON.parse(init.body)
       if (ledger.some(item => item.receipt === receipt)) return new Response(null, { status: 400 })
-      const item = { id: 'rfnd_ledger' + (ledger.length + 1), payment_id: 'pay_fixtureledger', amount, receipt, currency: 'INR', status: 'pending' }
+      const item = { id: 'rfnd_' + suffix + (ledger.length + 1), payment_id: 'pay_' + suffix, amount, receipt, currency: 'INR', status: 'pending' }
       ledger.push(item)
       await hold
       if (lose > 0) { lose--; throw new TypeError('fetch failed') }
@@ -391,7 +393,7 @@ test('refunds look up their receipt before any POST, and one caller at a time ta
   const [refused, unsent] = await reply(await request(sentKey))
   assert.deepEqual([refused, unsent.state, unsent.providerRefundId], [202, 'UNCONFIRMED', null])
   const [retried, sent] = await reply(await request(sentKey))
-  assert.deepEqual([retried, sent.id, sent.state, sent.providerRefundId], [200, unsent.id, 'PENDING', 'rfnd_ledger1'])
+  assert.deepEqual([retried, sent.id, sent.state, sent.providerRefundId], [200, unsent.id, 'PENDING', 'rfnd_' + suffix + 1])
   assert.equal('checkingUntil' in sent, false)
   assert.equal(posts, 2)
 
@@ -401,7 +403,7 @@ test('refunds look up their receipt before any POST, and one caller at a time ta
   assert.deepEqual([lost, unknown.providerRefundId, ledger.length], [202, null, 2])
   await dayOld(unknown.id)
   const [found, recorded] = await reply(await check(unknown.id))
-  assert.deepEqual([found, recorded.state, recorded.providerRefundId], [200, 'PENDING', 'rfnd_ledger2'])
+  assert.deepEqual([found, recorded.state, recorded.providerRefundId], [200, 'PENDING', 'rfnd_' + suffix + 2])
   assert.equal(posts, 3)
 
   // Past 24 hours with nothing at Razorpay, a check or a same-key retry only looks.
