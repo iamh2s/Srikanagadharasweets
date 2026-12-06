@@ -307,6 +307,7 @@ export function ContactPage() {
         <section
           className="cs-message"
           aria-labelledby="cs-message-title"
+          data-clarity-mask="True"
         >
 
           <h2 id="cs-message-title">

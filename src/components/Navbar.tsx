@@ -337,7 +337,7 @@ export function Navbar({
     }
   }, [])
   const accountIcon = (
-    <a className="ks-icon-button ks-account-icon" href="/account" title="Your account"
+    <a className="ks-icon-button ks-account-icon" href="/account" title="Your account" data-clarity-mask="True"
       aria-label="Your account" aria-current={page === 'account' ? 'page' : undefined}
       onClick={event => {
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return

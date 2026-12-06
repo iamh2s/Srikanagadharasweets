@@ -26,12 +26,16 @@ function Storefront() {
   return <RouterProvider router={router} />
 }
 
+// Re-check on every navigation, so moving into admin reloads the page without trackers.
+router.subscribe(({ location }) => configureAnalytics(location.pathname))
+
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <Storefront />
   </React.StrictMode>,
 )
 
-configureAnalytics()
-window.addEventListener('sks-cookie-choice', configureAnalytics)
-window.addEventListener('storage', configureAnalytics)
+const syncAnalytics = () => configureAnalytics()
+syncAnalytics()
+window.addEventListener('sks-cookie-choice', syncAnalytics)
+window.addEventListener('storage', syncAnalytics)
