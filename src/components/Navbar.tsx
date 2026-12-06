@@ -245,6 +245,7 @@ export function Navbar({
     setExpandedId(id)
   }
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const menuToggle = useRef<HTMLButtonElement>(null)
   const [isScrolled, setIsScrolled] = useState(false)
 
   useEffect(() => {
@@ -269,8 +270,11 @@ export function Navbar({
     if (!mobileMenuOpen && !searchOpen) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || (event.target instanceof Element && event.target.closest('dialog[open]'))) return
-      if (mobileMenuOpen) setMobileMenuOpen(false)
-      else if (searchOpen) onSearchToggle()
+      if (mobileMenuOpen) {
+        // The panel unmounts, so focus inside it would fall to the page body: return it to the toggle.
+        if (insideMobilePanel(document.activeElement) || document.activeElement === document.body) menuToggle.current?.focus()
+        setMobileMenuOpen(false)
+      } else if (searchOpen) onSearchToggle()
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
@@ -366,6 +370,7 @@ export function Navbar({
             <div className="ks-nav-left">
               <button
                 type="button"
+                ref={menuToggle}
                 className="ks-icon-button ks-menu-toggle"
                 aria-label={mobileMenuOpen ? 'Close menu' : 'Open menu'}
                 aria-expanded={mobileMenuOpen}
@@ -452,6 +457,8 @@ export function Navbar({
             type="button"
             className="ks-mobile-backdrop"
             aria-label="Close navigation menu"
+            // A pointer target only: keyboard users close the menu with the toggle or Escape.
+            tabIndex={-1}
             onClick={() => setMobileMenuOpen(false)}
           />
           <nav className="ks-mobile-panel" id="ks-mobile-navigation" aria-label="Mobile navigation">

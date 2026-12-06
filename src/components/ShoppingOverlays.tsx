@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowRight, Minus, Plus, ShoppingBag, X } from 'lucide-react'
 import { storeContactEmail, storeEmailLink } from '../data/storeContact'
 import { Link } from 'react-router-dom'
@@ -12,6 +12,13 @@ export type CartLine = {
   product: Product
   weight: Weight
   quantity: number
+}
+
+/** What a screen reader hears after a quantity button (WCAG 4.1.3): the line's new quantity and the subtotal. */
+export function cartStatusText(cart: CartLine[], changed: { id: number; weight: Weight; name: string } | null, cartTotal: number) {
+  if (!changed) return ''
+  const line = cart.find(item => item.product.id === changed.id && item.weight === changed.weight)
+  return (line ? `${changed.name}, quantity ${line.quantity}.` : `${changed.name} removed.`) + ` Subtotal ${formatPrice(cartTotal)}.`
 }
 
 type CartDrawerProps = {
@@ -66,6 +73,11 @@ export function CartDrawer({
   onUpdateQuantity,
   onBrowse,
 }: CartDrawerProps & { standalone?: boolean }) {
+  const [changed, setChanged] = useState<{ id: number; weight: Weight; name: string } | null>(null)
+  const change = (line: CartLine, delta: number) => {
+    setChanged({ id: line.product.id, weight: line.weight, name: line.product.name })
+    onUpdateQuantity(line.product.id, line.weight, delta)
+  }
   const orderItems = cart.map(({ product, weight, quantity }) =>
     `${quantity} × ${product.name} (${product.id < 0 ? 'Offer' : weight}) — ${formatPrice(product.prices[weight] * quantity)}`,
   )
@@ -90,6 +102,8 @@ export function CartDrawer({
           </div>
           {standalone ? <Link className="text-link" to="/shop-all#catalog">Shop all</Link> : <button className="icon-button" aria-label="Close cart" autoFocus onClick={onClose}><X size={20} /></button>}
         </div>
+        {/* Always rendered, so the live region exists before the first change is announced. */}
+        <p className="sr-only" role="status">{cartStatusText(cart, changed, cartTotal)}</p>
         {cart.length === 0 ? (
           <div className="empty-cart">
             <ShoppingBag size={34} />
@@ -113,7 +127,7 @@ export function CartDrawer({
                     <div className="quantity-control">
                       <button
                         aria-label={`Remove one ${line.product.name}`}
-                        onClick={() => onUpdateQuantity(line.product.id, line.weight, -1)}
+                        onClick={() => change(line, -1)}
                       >
                         <Minus size={13} />
                       </button>
@@ -121,7 +135,7 @@ export function CartDrawer({
                       <button
                         aria-label={`Add one ${line.product.name}`}
                         disabled={line.product.inStock === false}
-                        onClick={() => onUpdateQuantity(line.product.id, line.weight, 1)}
+                        onClick={() => change(line, 1)}
                       >
                         <Plus size={13} />
                       </button>

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode } from 'react'
+import { Pause, Play } from 'lucide-react'
 import { heroImageSources } from '../../../shared/cloudinaryMedia'
 import { usePrefersReducedMotion } from '../usePrefersReducedMotion'
 import './portal-carousel.css'
@@ -25,6 +26,13 @@ const FADE_MS = 700
 
 const wrapIndex = (index: number, count: number) => ((index % count) + count) % count
 
+/**
+ * The slideshow moves on by itself only while it is on screen and not paused. Until the visitor presses
+ * pause or play (pausedChoice null), reduced motion counts as paused (WCAG 2.2.2, 2.3.3).
+ */
+export const autoplays = (count: number, visible: boolean, pausedChoice: boolean | null, reducedMotion: boolean) =>
+  count > 1 && visible && !(pausedChoice ?? reducedMotion)
+
 export default function PortalCarousel({
   images,
   children,
@@ -38,6 +46,9 @@ export default function PortalCarousel({
   const [active, setActive] = useState(0)
   const [previous, setPrevious] = useState<number | null>(null)
   const [visible, setVisible] = useState(false)
+  // null until the visitor presses pause or play; reduced motion starts the slideshow paused.
+  const [pausedChoice, setPausedChoice] = useState<boolean | null>(null)
+  const paused = pausedChoice ?? motionOff
   const carouselRef = useRef<HTMLElement>(null)
 
   const current = count ? wrapIndex(active, count) : 0
@@ -53,13 +64,13 @@ export default function PortalCarousel({
   // Auto-advance. The effect restarts whenever the current slide changes,
   // so every slide gets the full duration, including after a manual click.
   useEffect(() => {
-    if (count < 2 || !visible) return
+    if (!autoplays(count, visible, pausedChoice, motionOff)) return
     const timer = window.setTimeout(() => {
       setPrevious(current)
       setActive(wrapIndex(current + 1, count))
     }, slideDuration)
     return () => window.clearTimeout(timer)
-  }, [current, count, slideDuration, visible])
+  }, [current, count, slideDuration, visible, pausedChoice, motionOff])
 
   // Keep the outgoing slide mounted (still zooming) until its fade finishes.
   useEffect(() => {
@@ -87,7 +98,7 @@ export default function PortalCarousel({
   if (!count) return null
 
   const currentImage = images[current]
-  const sectionClass = ['portal-carousel', motionOff && 'portal-carousel--static']
+  const sectionClass = ['portal-carousel', motionOff && 'portal-carousel--static', paused && 'portal-carousel--paused']
     .filter(Boolean)
     .join(' ')
 
@@ -139,7 +150,19 @@ export default function PortalCarousel({
         )}
       </div>
 
-      <p className="sr-only" aria-live="polite">
+      {count > 1 && (
+        <button
+          type="button"
+          className="portal-carousel__toggle"
+          aria-label={paused ? 'Play slideshow' : 'Pause slideshow'}
+          onClick={() => setPausedChoice(!paused)}
+        >
+          {paused ? <Play size={18} aria-hidden="true" /> : <Pause size={18} aria-hidden="true" />}
+        </button>
+      )}
+
+      {/* Announced only while paused, so autoplay does not interrupt screen readers every few seconds. */}
+      <p className="sr-only" aria-live={paused ? 'polite' : 'off'}>
         {`Product ${current + 1} of ${count}: ${currentImage.title ?? currentImage.alt ?? ''}`}
       </p>
     </section>

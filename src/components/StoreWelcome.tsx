@@ -1,8 +1,11 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { firebaseSignInEnabled } from '../data/firebaseConfig'
 import { analyticsAvailable, analyticsNotice, cookieChoice, saveCookieChoice, type CookieChoice } from '../data/cookiePreference'
 import './StoreWelcome.css'
+
+// Matches the sticky header's scroll-padding-top in index.css.
+const headerSpace = 100
 
 function welcomed() {
   try { return Boolean(sessionStorage.getItem('sks-welcomed')) } catch { return false }
@@ -15,6 +18,7 @@ export function StoreWelcome({ page }: { page: string }) {
     firebaseSignInEnabled && !welcomed() ? 'checking' : 'complete',
   )
   const [settings, setSettings] = useState(false)
+  const panel = useRef<HTMLElement>(null)
   const accountPage = page.startsWith('account')
   useEffect(() => {
     const open = () => setSettings(true)
@@ -56,9 +60,44 @@ export function StoreWelcome({ page }: { page: string }) {
   const invite = accountGate === 'required' && !dismissed && !accountPage
   const waitingForAccount = accountGate === 'checking' && !dismissed && !accountPage
   const verificationInProgress = accountPage && firebaseSignInEnabled && accountGate !== 'complete'
-  if (waitingForAccount || verificationInProgress) return null
-  if (!settings && (page === 'privacy' || page === 'payment/status' || (choice && !invite))) return null
-  return <aside className="store-welcome" aria-label="Shopping and cookie preferences">
+  const shown = !waitingForAccount && !verificationInProgress
+    && (settings || !(page === 'privacy' || page === 'payment/status' || (choice && !invite)))
+  useEffect(() => {
+    const aside = panel.current
+    if (!shown || !aside) return
+    // While the panel is open, reserve its height at the bottom of the page so a focused link
+    // is never hidden under it (WCAG 2.4.11). The CSS reads --store-welcome-space.
+    const root = document.documentElement
+    const reserve = () => root.style.setProperty('--store-welcome-space', Math.ceil(window.innerHeight - aside.getBoundingClientRect().top) + 8 + 'px')
+    // Browsers apply scroll-padding only when they decide to scroll, and leave a control that is on
+    // screen (or partly so) where it is, even under the panel. After their own scroll, lift the page by
+    // the overlap, but never so far that the control's top passes under the sticky header.
+    const reveal = (event: FocusEvent) => {
+      const target = event.target
+      if (!(target instanceof Element) || aside.contains(target)) return
+      window.setTimeout(() => {
+        const box = target.getBoundingClientRect()
+        const panelTop = aside.getBoundingClientRect().top
+        if (box.bottom <= panelTop || box.top >= window.innerHeight) return
+        const lift = Math.min(box.bottom - panelTop + 8, box.top - headerSpace)
+        if (lift > 0) window.scrollBy({ top: lift, behavior: 'instant' })
+      }, 0)
+    }
+    const observer = new ResizeObserver(reserve)
+    observer.observe(aside)
+    window.addEventListener('resize', reserve)
+    document.addEventListener('focusin', reveal)
+    root.dataset.storeWelcome = 'open'
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', reserve)
+      document.removeEventListener('focusin', reveal)
+      root.style.removeProperty('--store-welcome-space')
+      delete root.dataset.storeWelcome
+    }
+  }, [shown])
+  if (!shown) return null
+  return <aside ref={panel} className="store-welcome" aria-label="Shopping and cookie preferences">
     {invite && <section aria-labelledby="welcome-account">
       <h2 id="welcome-account">Account verification</h2>
       <p>Sign in or create an account to verify your details and use saved checkout information. You can also continue as a guest.</p>
