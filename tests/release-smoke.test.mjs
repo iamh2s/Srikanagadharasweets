@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { annotation, buildSummary, eventReasons, failedDeploysToInspect, ingestionDelay, logSignals, logSummary, logTimeline, logTokens, logWindow,
-  oldestFirst, readLogPages, renderDiagnostics, renderSettingsCheck, requestPromotion, smoke } from '../scripts/release-production.mjs'
+  oldestFirst, provisionAlert, readLogPages, renderDiagnostics, renderSettingsCheck, requestPromotion, smoke } from '../scripts/release-production.mjs'
 
 const origin = 'https://fixture.vercel.app'
 const admin = origin + '/adminofkanagadhara'
@@ -273,17 +273,40 @@ test('the owner provisioning event prints ok, an allowlisted stage and a safe co
     line(false, 'postgres_owner_provisioning', 'auth/user:hunter2'),
     line(false, 'postgres_owner_provisioning', 'OWNER_MISSING token=abc'),
     line(false, 'postgres_owner_provisioning', 'Error'),
+    line(false, 'secret_stage', 'UNKNOWN'),
     line(false, 'stage_s3cr3t', 'UNKNOWN'),
     line('s3cr3t', 'configuration', 'mysql://user:pw@db'),
   ]
   assert.deepEqual(logTimeline(hostile), [
     'event super_admin_provision ok false stage postgres_owner_provisioning x7',
-    'event super_admin_provision ok false code UNKNOWN',
+    'event super_admin_provision ok false code UNKNOWN x2',
     'event super_admin_provision stage configuration',
   ])
+  assert.deepEqual(logTimeline([JSON.stringify({ event: 'super_admin_provision', ok: false, stage: 'configuration', code: 'CONFIGURATION_INVALID', blocking: false }),
+    JSON.stringify({ event: 'super_admin_provision', ok: false, stage: 'configuration', code: 'OWNER_INACTIVE', blocking: 'yes s3cr3t' })]),
+    ['event super_admin_provision ok false stage configuration code CONFIGURATION_INVALID blocking false',
+      'event super_admin_provision ok false stage configuration code OWNER_INACTIVE'])
   // Other events keep their old output.
   assert.deepEqual(logTimeline(['{"event":"api_listening","ok":true,"stage":"configuration","code":"X_Y"}']), ['event api_listening'])
   assert.ok(!logSignals(hostile).concat(logTimeline(hostile)).some(text => secret.test(text)))
+})
+
+test('after the deploy is live, the newest owner provisioning event raises an error only when ok is false', () => {
+  const at = (s, event) => ({ timestamp: '2026-12-06T02:00:' + s + 'Z', message: JSON.stringify({ event: 'super_admin_provision', ...event }) })
+  const failed = at('05', { ok: false, stage: 'firebase_owner_lookup', code: 'REDIS_TIMEOUT', blocking: false })
+  const verified = at('09', { ok: true, stage: 'postgres_owner_provisioning', code: 'OWNER_VERIFIED' })
+  // Render pages newest first; the newest event decides.
+  assert.deepEqual(provisionAlert([verified, failed]), { level: 'ok', text: 'Owner provisioning ok true stage postgres_owner_provisioning code OWNER_VERIFIED' })
+  assert.deepEqual(provisionAlert([{ ...failed, timestamp: '2026-12-06T02:00:10Z' }, verified]), { level: 'error',
+    text: 'Owner provisioning failed after the deploy went live: ok false stage firebase_owner_lookup code REDIS_TIMEOUT blocking false' })
+  assert.deepEqual(provisionAlert([{ timestamp: '2026-12-06T02:00:01Z', message: '\x1b[31m{"event":"super_admin_provision","ok":false,"stage":"postgres_owner_provisioning","code":"OWNER_UID_MISMATCH"}\x1b[0m' },
+    { timestamp: '2026-12-06T02:00:02Z', message: '{"event":"api_listening"}' }]), { level: 'error',
+    text: 'Owner provisioning failed after the deploy went live: ok false stage postgres_owner_provisioning code OWNER_UID_MISMATCH' })
+  assert.deepEqual(provisionAlert([at('01', { ok: 's3cr3t', stage: 'secret_stage', code: 'https://user:hunter2@db' })]), { level: 'error',
+    text: 'Owner provisioning failed after the deploy went live: no allowlisted detail' })
+  for (const empty of [[], null, [{ message: '{"event":"api_listening"}' }]]) {
+    assert.deepEqual(provisionAlert(empty), { level: 'notice', text: 'Owner provisioning event not found in the new app log' })
+  }
 })
 
 test('the app timeline runs oldest first and collapses consecutive repeats', () => {
@@ -380,35 +403,46 @@ test('a simulated failing release emits at most eight notices', async () => {
 test('Render settings print flags only and stop a start command that skips the migration', () => {
   const service = (startCommand, extra = {}) => ({ serviceDetails: { healthCheckPath: '/health/ready', plan: 'free', runtime: 'node', numInstances: 1,
     envSpecificDetails: { startCommand, buildCommand: 'npm ci --include=dev && npm run build:api' }, ...extra } })
-  assert.deepEqual(renderSettingsCheck(service('npm run db:migrate && exec npm run start:api')), { startOk: true,
-    line: 'Render settings: start documented (migrate y, start:api y, exec y) | build documented (include=dev y, build:api y) | ' +
-      'pre-deploy unset | health documented | plan free | runtime node | instances 1' })
-  const differs = renderSettingsCheck(service('npm run db:migrate  &&  npm run start:api'))
-  assert.equal(differs.startOk, true)
-  assert.match(differs.line, /^Render settings: start differs \(migrate y, start:api y, exec n\)/)
-  // DV-2: only the documented && form passes; ; || & and trailing commands run start:api even after a failed migration.
-  for (const bad of ['npm run db: migrate && exec npm run start:api', 'exec npm run start:api', 'npm run start:api && npm run db:migrate',
-    'npm run db:migrate; npm run start:api', 'npm run db:migrate || npm run start:api', 'npm run db:migrate & npm run start:api',
-    'npm run db:migrate && npm run start:api && curl x', 'npm run db:migrate || true && npm run start:api',
+  const settings = 'build documented (include=dev y, build:api y) | pre-deploy unset | health documented | plan free | runtime node | instances 1'
+  // Startup policy A: migrate, then the owner check, then the API.
+  assert.deepEqual(renderSettingsCheck(service('npm run db:migrate && npm run db:provision-admin && exec npm run start:api')), { startOk: true,
+    startWarning: undefined, line: 'Render settings: start documented (migrate y, provision y, start:api y, exec y) | ' + settings })
+  // Without exec it passes with a warning, so the owner's current command needs no change for release 1.
+  assert.deepEqual(renderSettingsCheck(service('npm run db:migrate  &&  npm run db:provision-admin &&  npm run start:api')), { startOk: true,
+    startWarning: 'Render start command should exec npm run start:api (graceful shutdown)',
+    line: 'Render settings: start documented (migrate y, provision y, start:api y, exec n) | ' + settings })
+  for (const bad of [
+    // The two-step form skips the owner check.
+    'npm run db:migrate && exec npm run start:api', 'npm run db:migrate && npm run start:api',
+    'npm run db: migrate && npm run db:provision-admin && exec npm run start:api', 'exec npm run start:api', 'npm run start:api && npm run db:migrate',
+    'npm run db:provision-admin && npm run db:migrate && exec npm run start:api', 'npm run db:migrate && exec npm run db:provision-admin && npm run start:api',
+    'npm run db:migrate; npm run db:provision-admin && npm run start:api', 'npm run db:migrate && npm run db:provision-admin; npm run start:api',
+    'npm run db:migrate && npm run db:provision-admin || npm run start:api', 'npm run db:migrate && npm run db:provision-admin & npm run start:api',
+    'npm run db:migrate || true && npm run db:provision-admin && npm run start:api', 'npm run db:migrate && npm run db:provision-admin || true && npm run start:api',
+    'npm run db:migrate && npm run db:provision-admin && npm run start:api && curl x',
     // A prefix that turns the migration into an argument or skips it.
-    'echo npm run db:migrate && exec npm run start:api', 'true || npm run db:migrate && exec npm run start:api',
-    'A=x;true npm run db:migrate && exec npm run start:api', 'npx prisma migrate status && npm run db:migrate && npm run start:api']) {
-    assert.equal(renderSettingsCheck(service(bad)).startOk, false, bad)
+    'echo npm run db:migrate && npm run db:provision-admin && exec npm run start:api',
+    'true || npm run db:migrate && npm run db:provision-admin && exec npm run start:api',
+    'A=x;true npm run db:migrate && npm run db:provision-admin && exec npm run start:api',
+    'npx prisma migrate deploy && npm run db:provision-admin && exec npm run start:api']) {
+    const check = renderSettingsCheck(service(bad))
+    assert.equal(check.startOk, false, bad)
+    assert.equal(check.startWarning, undefined, bad)
   }
   const absent = renderSettingsCheck({ serviceDetails: {} })
   // DV-1: a missing or non-string start command fails closed.
-  assert.deepEqual(absent, { startOk: false, line: 'Render settings: start not reported | build not reported | pre-deploy unset | health unset | plan unknown | runtime unknown | instances unknown' })
-  for (const odd of [undefined, null, '', '   ', 42, ['npm run db:migrate && npm run start:api']]) {
+  assert.deepEqual(absent, { startOk: false, startWarning: undefined,
+    line: 'Render settings: start not reported | build not reported | pre-deploy unset | health unset | plan unknown | runtime unknown | instances unknown' })
+  for (const odd of [undefined, null, '', '   ', 42, ['npm run db:migrate && npm run db:provision-admin && npm run start:api']]) {
     const check = renderSettingsCheck(service(odd))
     assert.equal(check.startOk, false, String(odd))
     assert.match(check.line, /^Render settings: start not reported \| /)
   }
-  const hostile = renderSettingsCheck(service('DATABASE_URL=mysql://user:hunter2@db npm run db:migrate && exec npm run start:api',
+  const hostile = renderSettingsCheck(service('DATABASE_URL=mysql://user:hunter2@db npm run db:migrate && npm run db:provision-admin && exec npm run start:api',
     { healthCheckPath: '/health?token=s3cr3t', plan: 'Pro Plan s3cr3t', runtime: 'node; hunter2', numInstances: '2' }))
   // An env prefix is refused too: allowing VAR=value would also allow VAR=x;true.
   assert.equal(hostile.startOk, false)
-  assert.equal(renderSettingsCheck(service('npx prisma migrate deploy && exec npm run start:api')).startOk, true)
-  assert.equal(hostile.line, 'Render settings: start differs (migrate y, start:api y, exec y) | build documented (include=dev y, build:api y) | ' +
+  assert.equal(hostile.line, 'Render settings: start differs (migrate y, provision y, start:api y, exec y) | build documented (include=dev y, build:api y) | ' +
     'pre-deploy unset | health differs | plan unknown | runtime unknown | instances unknown')
   assert.ok(!secret.test(hostile.line))
 })
