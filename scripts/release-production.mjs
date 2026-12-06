@@ -145,7 +145,18 @@ function provisionExtras(text) {
   const ok = text.match(/"ok":\s{0,3}(true|false)\b/)?.[1]
   const stage = text.match(/"stage":\s{0,3}"([a-z_]{1,40})"/)?.[1]
   const code = text.match(/"code":\s{0,3}"([^"\\]{1,60})"/)?.[1]
-  return [ok && 'ok ' + ok, provisionStages.has(stage) && 'stage ' + stage, provisionCode.test(code ?? '') && 'code ' + code]
+  const blocking = text.match(/"blocking":\s{0,3}(true|false)\b/)?.[1]
+  return [ok && 'ok ' + ok, provisionStages.has(stage) && 'stage ' + stage, provisionCode.test(code ?? '') && 'code ' + code,
+    blocking && 'blocking ' + blocking]
+}
+const isProvisionEvent = text => /"event":\s{0,3}"super_admin_provision"/.test(text)
+// Auditor condition 4: after the deploy is live, an ok:false owner check is reported, never rolled back (the code may be transient).
+export function provisionAlert(logs) {
+  const newest = oldestFirst(logs).map(entry => plain(entry?.message ?? '')).filter(isProvisionEvent).at(-1)
+  if (newest === undefined) return { level: 'notice', text: 'Owner provisioning event not found in the new app log' }
+  const extras = provisionExtras(newest).filter(Boolean)
+  return extras[0] === 'ok true' ? { level: 'ok', text: 'Owner provisioning ' + extras.join(' ') }
+    : { level: 'error', text: 'Owner provisioning failed after the deploy went live: ' + (extras.join(' ') || 'no allowlisted detail') }
 }
 const ownExtras = {
   'render running': text => ['migrate ' + yn(/db:migrate|prisma migrate/.test(text)), 'start:api ' + yn(/start:api/.test(text)),
@@ -156,7 +167,7 @@ const ownExtras = {
   'prisma datasource line': () => [],
   'prisma migrations found': text => [text.match(/\b(\d{1,4}) migrations? found in/)?.[1]],
   'event': text => [text.match(/"event":\s{0,3}"([a-z_]{1,40})"/)?.[1], text.match(/\b(EADDRINUSE|ERR_MODULE_NOT_FOUND)\b/)?.[1],
-    ...(/"event":\s{0,3}"super_admin_provision"/.test(text) ? provisionExtras(text) : [])],
+    ...(isProvisionEvent(text) ? provisionExtras(text) : [])],
   'error class': text => [text.match(/^\s{0,8}(?:Uncaught )?([A-Z][A-Za-z]{2,40}(?:Error|Exception))/)?.[1]],
   'stack frame': text => [text.match(/server\/dist\/server\/([A-Za-z0-9_/-]{1,60}\.js):(\d{1,5})\b/)?.slice(1).join(':'),
     text.match(/node_modules\/((?:@[a-z0-9-]{1,40}\/)?[a-z0-9._-]{1,60})\//)?.[1]],
@@ -181,7 +192,12 @@ function signalExtras(label, text) {
 }
 // Render may colour its own lines; colour codes would hide the ^ anchors.
 const plain = message => String(message).replace(/\x1b\[[0-9;]{0,20}m/g, '')
-const lineSignals = text => signalLabels.filter(([, pattern]) => pattern.test(text)).map(([label]) => [label, ...signalExtras(label, text)])
+function lineSignals(text) {
+  const signals = signalLabels.filter(([, pattern]) => pattern.test(text)).map(([label]) => [label, ...signalExtras(label, text)])
+  // A bare "Error:" counts only when nothing else explains the line: Prisma codes, config and module errors already have labels.
+  const bare = !signals.length && text.match(/^\s{0,8}(?:Uncaught )?(Error|Exception)(?: \[[A-Z0-9_]{1,40}\])?:/)?.[1]
+  return bare ? [['error class', bare]] : signals
+}
 export function logSignals(messages) {
   const signals = new Map()
   for (const message of Array.isArray(messages) ? messages : []) {
@@ -294,8 +310,11 @@ export async function renderDiagnostics(deploy, io) {
   } catch { notes.push('Render earlier failed deploys unavailable') }
   return notes
 }
-const documentedStart = 'npm run db:migrate && exec npm run start:api'
+// Startup policy A (docs/SUPER_ADMIN_MANAGEMENT.md): the owner check runs between the migration and the API at every start.
+const documentedStart = 'npm run db:migrate && npm run db:provision-admin && exec npm run start:api'
 const documentedBuild = 'npm ci --include=dev && npm run build:api'
+// docs/TEST_DEPLOYMENT_CHECKLIST.md
+const documentedHealth = '/health/ready'
 // Flags only: a command may hold an inline secret, so its text never prints.
 export function renderSettingsCheck(service) {
   const details = service?.serviceDetails ?? {}
@@ -304,23 +323,28 @@ export function renderSettingsCheck(service) {
   const start = command(specific.startCommand)
   const build = command(specific.buildCommand)
   const parts = []
-  let startOk = true
+  // Fails closed: the OpenAPI marks startCommand required for native runtimes. Only the documented command passes, compared
+  // whole, with or without exec; the two-step form is refused because it skips the owner check.
+  // RG-1: a line break ends a command in sh ("exec<LF>npm run start:api" runs a bare exec, then the API regardless), so any
+  // CR or LF inside the command fails closed before whitespace is collapsed.
+  const multiline = typeof specific.startCommand === 'string' && /[\r\n]/.test(specific.startCommand.trim())
+  const startOk = !multiline && (start === documentedStart || start === documentedStart.replace(' exec ', ' '))
+  const startWarning = startOk && start !== documentedStart ? 'Render start command should exec npm run start:api (graceful shutdown)' : undefined
   if (start) {
     const migrate = start.search(/npm run db:migrate\b|prisma migrate deploy\b/)
     const api = start.search(/npm run start:api\b/)
-    startOk = migrate >= 0 && api > migrate
-    parts.push('start ' + (start === documentedStart ? 'documented' : 'differs') + ' (migrate ' + yn(migrate >= 0) +
-      ', start:api ' + yn(api >= 0) + ', exec ' + yn(/\bexec\b/.test(start)) + ')')
+    parts.push('start ' + (startOk ? 'documented' : 'differs') + ' (migrate ' + yn(migrate >= 0) +
+      ', provision ' + yn(/npm run db:provision-admin\b/.test(start)) + ', start:api ' + yn(api >= 0) + ', exec ' + yn(/\bexec\b/.test(start)) + ')')
   } else parts.push('start not reported')
   parts.push(build ? 'build ' + (build === documentedBuild ? 'documented' : 'differs') + ' (include=dev ' +
     yn(/--include=dev\b/.test(build)) + ', build:api ' + yn(/npm run build:api\b/.test(build)) + ')' : 'build not reported')
   parts.push('pre-deploy ' + (command(specific.preDeployCommand) ? 'set' : 'unset'))
   const health = details.healthCheckPath
-  parts.push('health ' + (typeof health === 'string' && /^\/[a-z0-9/_-]{0,40}$/.test(health) ? health : health ? 'custom' : 'unset'))
+  parts.push('health ' + (health === documentedHealth ? 'documented' : health ? 'differs' : 'unset'))
   const name = value => /^[a-z_]{1,20}$/.test(value ?? '') ? value : 'unknown'
   parts.push('plan ' + name(details.plan), 'runtime ' + name(details.runtime ?? service?.runtime),
     'instances ' + (Number.isInteger(details.numInstances) && details.numInstances >= 0 && details.numInstances < 1000 ? details.numInstances : 'unknown'))
-  return { line: 'Render settings: ' + parts.join(' | '), startOk }
+  return { line: 'Render settings: ' + parts.join(' | '), startOk, startWarning }
 }
 const failure = (prefix, error) => {
   console.error(prefix + describe(error))
@@ -468,6 +492,24 @@ async function main() {
     console.log('Render deploy ' + id + ' is live')
     await checkReady()
     console.log('Render live commit and foundation readiness verified (PostgreSQL and Redis): ' + expectedSha)
+    await provisionCheck(deployment)
+  }
+  // Reports only: never fails the release or rolls it back.
+  async function provisionCheck(deploy) {
+    try {
+      const appLog = async () => (await readLogPages(window => read('https://api.render.com/v1/logs?' + new URLSearchParams({ ownerId: renderOwner,
+        resource: env.RENDER_SERVICE_ID, type: 'app', direction: 'backward', limit: '100', ...window }), { label: 'Render logs', token: env.RENDER_API_KEY }),
+        { startTime: logWindow(deploy).startTime, endTime: new Date().toISOString() }, 5)).logs
+      let alert = provisionAlert(await appLog())
+      // RG-2: the event may not be ingested yet; give Render its usual delay and read once more.
+      if (alert.level === 'notice') {
+        await sleep(ingestionDelay(deploy))
+        alert = provisionAlert(await appLog())
+      }
+      if (alert.level === 'error') { console.error(alert.text); console.log(annotation('error', 'Owner provisioning', alert.text)) }
+      else if (alert.level === 'notice') notice(alert.text)
+      else console.log(alert.text)
+    } catch { notice('Owner provisioning check unavailable') }
   }
   async function startRender() {
     const created = await render('/deploys', 'POST', { commitId: sha })
@@ -502,7 +544,8 @@ async function main() {
   renderOwner = /^[a-z]{3}-[a-z0-9]+$/i.test(service.ownerId ?? '') ? service.ownerId : ''
   const settingsCheck = renderSettingsCheck(service)
   notice(settingsCheck.line)
-  requireCondition(settingsCheck.startOk, 'Render start command must run npm run db:migrate before npm run start:api')
+  if (settingsCheck.startWarning) console.log(annotation('warning', 'Release', settingsCheck.startWarning))
+  requireCondition(settingsCheck.startOk, 'Render start command is missing or is not npm run db:migrate && npm run db:provision-admin && npm run start:api')
   if (service.autoDeployTrigger !== 'off' && !(service.autoDeployTrigger === undefined && service.autoDeploy === 'no')) {
     await render('', 'PATCH', { autoDeployTrigger: 'off' })
   }
