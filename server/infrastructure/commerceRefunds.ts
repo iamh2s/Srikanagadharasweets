@@ -1,7 +1,7 @@
 import { json, Router, type ErrorRequestHandler, type RequestHandler, type Response } from 'express'
 import { z } from 'zod'
 import type { CommerceRefund, PrismaClient } from '../generated/prisma/client.js'
-import { requestRazorpay } from '../razorpayTest.js'
+import { receiptMatch, requestRazorpay } from '../razorpayTest.js'
 import { isDependencyUnavailable } from './dependencyUnavailable.js'
 
 const identifier = z.uuid()
@@ -41,6 +41,7 @@ export function commerceRefundRoutes(db: PrismaClient, adminOnly: RequestHandler
       WHERE "id" = ${refund.id}::uuid AND ("checkingUntil" IS NULL OR "checkingUntil" <= now())
       RETURNING "checkingUntil" AS until`
     if (!claim) throw new RefundBusy()
+    let unsaved = false
     try {
       const current = await db.commerceRefund.findUniqueOrThrow({ where: { id: refund.id } })
       if (current.state === 'PROCESSED' || current.state === 'FAILED') return current
@@ -52,10 +53,13 @@ export function commerceRefundRoutes(db: PrismaClient, adminOnly: RequestHandler
         // shortcut: reads the payment's latest 100 refunds; a payment with more refunds needs skip paging.
         const listed = z.object({ items: z.array(z.unknown()) }).parse(await requestRazorpay(request, keyId, keySecret,
           'payments/' + providerPaymentId + '/refunds?count=100')).items
-        gateway = listed.map(item => refundResult.safeParse(item).data).find(item => item?.receipt === current.id)
-        if (!gateway && now() - current.createdAt.getTime() >= 24 * 60 * 60_000) return current
-        gateway ??= refundResult.parse(await requestRazorpay(request, keyId, keySecret, 'payments/' + providerPaymentId + '/refund',
-          { amount: current.amountPaise, receipt: current.id }, { 'X-Refund-Idempotency': current.id }))
+        gateway = receiptMatch(listed, current.id, item => refundResult.parse(item))
+        if (!gateway) {
+          if (now() - current.createdAt.getTime() >= 24 * 60 * 60_000) return current
+          unsaved = true
+          gateway = refundResult.parse(await requestRazorpay(request, keyId, keySecret, 'payments/' + providerPaymentId + '/refund',
+            { amount: current.amountPaise, receipt: current.id }, { 'X-Refund-Idempotency': current.id }))
+        }
       }
       if (gateway.payment_id !== providerPaymentId || gateway.amount !== current.amountPaise ||
         gateway.receipt !== current.id || (current.providerRefundId && current.providerRefundId !== gateway.id)) {
@@ -66,11 +70,15 @@ export function commerceRefundRoutes(db: PrismaClient, adminOnly: RequestHandler
           OR: [{ providerRefundId: null }, { providerRefundId: gateway.id }] },
         data: { providerRefundId: gateway.id, state: outcome[gateway.status] },
       })
+      unsaved = false
       return await db.commerceRefund.findUniqueOrThrow({ where: { id: current.id } })
     } finally {
-      // Release only our own lease. If this fails, the lease runs out by itself.
-      await db.$executeRaw`UPDATE "CommerceRefund" SET "checkingUntil" = NULL
-        WHERE "id" = ${refund.id}::uuid AND "checkingUntil" = ${claim.until}`.catch(() => undefined)
+      // A POST whose outcome is not saved keeps the lease until it runs out: Razorpay may list the refund late, and the
+      // next caller looks it up first (audit RL-2). Otherwise release only our own lease; if that fails, it runs out.
+      if (!unsaved) {
+        await db.$executeRaw`UPDATE "CommerceRefund" SET "checkingUntil" = NULL
+          WHERE "id" = ${refund.id}::uuid AND "checkingUntil" = ${claim.until}`.catch(() => undefined)
+      }
     }
   }
 

@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { json, raw, Router, type ErrorRequestHandler, type RequestHandler, type Response } from 'express'
 import { z } from 'zod'
 import { Prisma, type PrismaClient } from '../generated/prisma/client.js'
-import { requestRazorpay, verifiesRazorpaySignature } from '../razorpayTest.js'
+import { receiptMatch, requestRazorpay, verifiesRazorpaySignature } from '../razorpayTest.js'
 import { commerceRefundRoutes } from './commerceRefunds.js'
 import { isDependencyUnavailable } from './dependencyUnavailable.js'
 
@@ -172,7 +172,7 @@ export function commercePaymentRoutes(
       // shortcut: the receipt filter of GET /orders is documented only; verify it on the test API once the owner's keys arrive.
       const listed = fresh && claim ? [] : z.object({ items: z.array(z.unknown()) })
         .parse(await provider('orders?receipt=' + order.id)).items
-      let gateway = listed.map(item => providerOrder.safeParse(item).data).find(item => item?.receipt === order.id)
+      let gateway = receiptMatch(listed, order.id, item => providerOrder.parse(item))
       if (!gateway && !claim) return fail(res, 409, 'PAYMENT_UNCONFIRMED', 'The provider order is not confirmed yet.')
       if (!gateway) {
         sent = true

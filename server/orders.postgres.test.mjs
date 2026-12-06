@@ -313,13 +313,14 @@ test('a busy payment or refund row gives same-key refunds a 503 retry, and nothi
   assert.deepEqual([first.status, refundCalls], [201, 1])
   assert.deepEqual([(await refund()).status, refundCalls], [200, 1])
 
-  // Razorpay refused this one, so its same-key retry and /check both run the claim. A locked refund row makes the
-  // claim time out: both answer 503 with Retry-After, and nothing reaches Razorpay.
+  // Razorpay refused this one, so once its lease runs out, its same-key retry and /check both run the claim. A locked
+  // refund row makes the claim time out: both answer 503 with Retry-After, and nothing reaches Razorpay.
   const slowKey = randomUUID()
   refuseNext = true
   const accepted = await request(slowKey, 1000)
   assert.equal(accepted.status, 202)
   const { id } = (await accepted.json()).data
+  await db.$executeRaw`UPDATE "CommerceRefund" SET "checkingUntil" = now() - interval '1 second' WHERE "id" = ${id}::uuid`
   await holder.query('BEGIN')
   await holder.query('SELECT 1 FROM "CommerceRefund" WHERE "id" = $1 FOR UPDATE', [id])
   const claimBusy = [await request(slowKey, 1000), await fetch(base + '/' + id + '/check', { method: 'POST' })]
@@ -387,20 +388,24 @@ test('refunds look up their receipt before any POST, and one caller at a time ta
   const lease = (id, seconds) => db.$executeRaw`UPDATE "CommerceRefund"
     SET "checkingUntil" = now() + make_interval(secs => ${seconds}) WHERE "id" = ${id}::uuid`
 
-  // G2: Razorpay refused the first POST, so a same-key retry sends it.
+  // G2: Razorpay refused the first POST, so once its lease runs out (RL-2), a same-key retry sends it.
   const sentKey = randomUUID()
   refuse = 1
   const [refused, unsent] = await reply(await request(sentKey))
   assert.deepEqual([refused, unsent.state, unsent.providerRefundId], [202, 'UNCONFIRMED', null])
+  await lease(unsent.id, -1)
   const [retried, sent] = await reply(await request(sentKey))
   assert.deepEqual([retried, sent.id, sent.state, sent.providerRefundId], [200, unsent.id, 'PENDING', 'rfnd_' + suffix + 1])
   assert.equal('checkingUntil' in sent, false)
   assert.equal(posts, 2)
 
-  // G1: Razorpay recorded a refund but its reply was lost. A check a day later finds it by receipt and sends nothing.
+  // G1: Razorpay recorded a refund but its reply was lost. RL-2: the sender keeps its lease, so a check right away
+  // calls nothing. A check a day later finds it by receipt and sends nothing.
   lose = 1
   const [lost, unknown] = await reply(await request(randomUUID()))
   assert.deepEqual([lost, unknown.providerRefundId, ledger.length], [202, null, 2])
+  assert.deepEqual([(await check(unknown.id)).status, posts], [409, 3])
+  await lease(unknown.id, -1)
   await dayOld(unknown.id)
   const [found, recorded] = await reply(await check(unknown.id))
   assert.deepEqual([found, recorded.state, recorded.providerRefundId], [200, 'PENDING', 'rfnd_' + suffix + 2])
@@ -410,6 +415,7 @@ test('refunds look up their receipt before any POST, and one caller at a time ta
   const staleKey = randomUUID()
   refuse = 1
   const [, stale] = await reply(await request(staleKey))
+  await lease(stale.id, -1)
   await dayOld(stale.id)
   for (const response of [await check(stale.id), await request(staleKey)]) {
     const [status, row] = await reply(response)
@@ -420,6 +426,7 @@ test('refunds look up their receipt before any POST, and one caller at a time ta
   // Two racing checks: one holds the claim through its POST, the other gets 409 and calls nothing.
   refuse = 1
   const [, raced] = await reply(await request(randomUUID()))
+  await lease(raced.id, -1)
   hold = new Promise(resolve => { release = resolve })
   const checks = [check(raced.id), check(raced.id)]
   const loser = await Promise.race(checks)
@@ -444,6 +451,18 @@ test('refunds look up their receipt before any POST, and one caller at a time ta
   await lease(orphan.id, -1)
   const [resumed, revived] = await reply(await check(orphan.id))
   assert.deepEqual([resumed, revived.state, posts], [200, 'PENDING', 8])
+
+  // RL-1: a listed refund with our receipt that fails the schema, or a second one, stops the check before any POST.
+  refuse = 1
+  const [, odd] = await reply(await request(randomUUID()))
+  await lease(odd.id, -1)
+  const listed = { id: 'rfnd_' + suffix + 'odd', payment_id: 'pay_' + suffix, amount: 1000, receipt: odd.id, currency: 'INR' }
+  ledger.push({ ...listed, status: 'unknown' })
+  assert.deepEqual([(await check(odd.id)).status, posts], [502, 9])
+  ledger.splice(-1, 1, { ...listed, status: 'pending' }, { ...listed, id: 'rfnd_' + suffix + 'twin', status: 'pending' })
+  assert.deepEqual([(await check(odd.id)).status, posts], [502, 9])
+  assert.equal((await db.commerceRefund.findUniqueOrThrow({ where: { id: odd.id } })).state, 'UNCONFIRMED')
+  ledger.splice(-2)
 
   assert.equal(new Set(ledger.map(item => item.receipt)).size, ledger.length)
   assert.equal(await db.commerceRefund.count({ where: { orderId: order.id, checkingUntil: { not: null } } }), 0)
@@ -530,6 +549,13 @@ test('a lost Razorpay order save is adopted by receipt, and racing attempts crea
   await db.$executeRaw`UPDATE "CommercePayment" SET "nextReconcileAt" = now() - interval '1 second' WHERE "orderId" = ${stale.id}::uuid`
   const resumed = await attempt(stale.id)
   assert.deepEqual([resumed.status, [(await resumed.json()).data.providerOrderId]], [201, orders(stale.id)])
+
+  // RL-1: a listed order with our receipt that fails the schema stops the attempt before any create.
+  const odd = await newOrder()
+  await db.commercePayment.create({ data: { orderId: odd.id } })
+  ledger.push({ id: 'order_' + odd.id.replaceAll('-', '') + 'x', amount: 23000, currency: 'USD', receipt: odd.id })
+  const blocked = await attempt(odd.id)
+  assert.deepEqual([blocked.status, orders(odd.id).length], [502, 1])
 })
 
 test('identity adapter synchronizes customer records and stores sessions with expiry', {
