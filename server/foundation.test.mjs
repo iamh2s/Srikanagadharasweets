@@ -12,6 +12,24 @@ import { customerOrderRoutes } from './dist/server/infrastructure/customerOrders
 import { identityRoutes } from './dist/server/security/identity.js'
 import { canonicalGmail, normaliseAdminEmail } from './dist/server/infrastructure/superAdminManagement.js'
 import { turnstile } from './dist/server/security/turnstile.js'
+import { isDependencyUnavailable } from './dist/server/infrastructure/dependencyUnavailable.js'
+import { diagnosticErrorCode } from './dist/server/security/authDiagnostics.js'
+
+test('database errors that end before COMMIT get a 503 retry and a log-safe code', () => {
+  const coded = (code, originalCode) => Object.assign(new Error('fixture'), { code },
+    originalCode && { meta: { driverAdapterError: { cause: { originalCode } } } })
+  for (const [error, logged] of [
+    [coded('P2028'), 'P2028'], [coded('P2034'), 'P2034'], [coded('P2010', '57014'), 'PG_57014'],
+    [coded('P2039', '55P03'), 'PG_55P03'], [coded('P2010', '40P01'), 'PG_40P01'],
+    [new Error('timeout exceeded when trying to connect'), 'PG_POOL_TIMEOUT'],
+    [new Error('Connection terminated due to connection timeout'), 'PG_CONNECT_TIMEOUT'],
+  ]) {
+    assert.equal(isDependencyUnavailable(error), true, logged)
+    assert.equal(diagnosticErrorCode(error), logged)
+  }
+  // A constraint violation is not transient, and a client read timeout can follow a COMMIT the server applied.
+  for (const error of [coded('P2010', '23505'), new Error('Query read timeout')]) assert.equal(isDependencyUnavailable(error), false)
+})
 
 test('foundation mode requires both service URLs and redacts invalid input', () => {
   assert.equal(readEnvironment({}).APP_MODE, 'preview')
