@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { annotation, eventReasons, logSignals, logTokens, logWindow, requestPromotion, smoke } from '../scripts/release-production.mjs'
+import { annotation, eventReasons, failedDeploysToInspect, logSignals, logTokens, logWindow, requestPromotion, smoke } from '../scripts/release-production.mjs'
 
 const origin = 'https://fixture.vercel.app'
 const admin = origin + '/adminofkanagadhara'
@@ -135,4 +135,23 @@ test('Render log window spans the deploy from 15 s before start to 25 s after fi
   assert.deepEqual(logWindow({ createdAt: '2026-12-06T00:59:00Z' }, now),
     { startTime: '2026-12-06T00:58:45.000Z', endTime: '2026-12-06T01:00:00.000Z' })
   assert.deepEqual(logWindow({}, now), { startTime: '2026-12-06T00:00:00.000Z', endTime: '2026-12-06T01:00:00.000Z' })
+})
+
+test('P3009 follow-up inspects earlier failed deploys since the live one, oldest first, at most four', () => {
+  const sha = c => c.repeat(40)
+  const deploys = [
+    { id: 'dep-current', status: 'update_failed', commit: { id: sha('7') } },
+    { id: 'dep-e', status: 'update_failed', commit: { id: sha('e') } },
+    { id: 'dep-canceled', status: 'canceled', commit: { id: sha('c') } },
+    { id: 'dep-d', status: 'update_failed', commit: { id: sha('d') } },
+    { id: 'dep-bad', status: 'update_failed', commit: { id: 'not-a-sha' } },
+    { id: 'dep-c', status: 'update_failed', commit: { id: sha('3') } },
+    { id: 'dep-b', status: 'update_failed', commit: { id: sha('b') } },
+    { id: 'dep-a', status: 'update_failed', commit: { id: sha('a') } },
+    { id: 'dep-live', status: 'live', commit: { id: sha('8') } },
+    { id: 'dep-old', status: 'update_failed', commit: { id: sha('0') } },
+  ]
+  assert.deepEqual(failedDeploysToInspect(deploys, 'dep-current').map(item => item.id), ['dep-a', 'dep-b', 'dep-c', 'dep-d'])
+  assert.deepEqual(failedDeploysToInspect(deploys.slice(0, 2), 'dep-current').map(item => item.id), ['dep-e'])
+  assert.deepEqual(failedDeploysToInspect(null, 'dep-current'), [])
 })
