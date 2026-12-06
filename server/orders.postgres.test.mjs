@@ -244,6 +244,55 @@ test('PostgreSQL serializes stock holds and applies verified Razorpay captures o
   assert.equal((await db.inventoryDay.findFirst()).stock, 1)
 })
 
+test('a busy payment row gives same-key refunds a 503 retry, and nothing reaches Razorpay', async t => {
+  const connectionString = process.env.SKS_ORDER_TEST_DATABASE_URL ?? ''
+  const url = new URL(connectionString)
+  assert.equal(url.hostname, '127.0.0.1')
+  assert.match(url.pathname, /^\/sks_order_test_[a-z0-9]+$/)
+  // Production uses a 1500 ms statement timeout; 300 ms keeps the test quick.
+  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString, statement_timeout: 300 }) })
+  const holder = new pg.Client({ connectionString })
+  await holder.connect()
+  const catalog = catalogDatabase(':memory:')
+  t.after(async () => { await holder.end(); await db.$disconnect(); catalog.close() })
+  const customer = await db.customer.create({ data: { firebaseUid: 'fixture-busy-' + randomUUID() } })
+  const order = await db.commerceOrder.create({ data: {
+    customerId: customer.id, idempotencyKey: randomUUID(), intentHash: '0'.repeat(64), dispatchDate: new Date('2026-12-10'),
+    deliverySlot: 'morning', deliveryAddress: {}, subtotalPaise: 23000, deliveryPaise: 0, totalPaise: 23000,
+    heldUntil: new Date(Date.now() + 60_000), expiresAt: new Date(Date.now() + 120_000),
+  } })
+  await db.commercePayment.create({ data: { orderId: order.id, providerOrderId: 'order_fixturebusy', providerPaymentId: 'pay_fixturebusy',
+    state: 'CAPTURED', verifiedAt: new Date() } })
+  let refundCalls = 0
+  const provider = async (_url, init) => {
+    refundCalls++
+    const { amount, receipt } = JSON.parse(init.body)
+    return Response.json({ id: 'rfnd_fixturebusy', payment_id: 'pay_fixturebusy', amount, receipt, currency: 'INR', status: 'pending' })
+  }
+  const payments = commercePaymentRoutes(db, (_req, res) => res.sendStatus(401),
+    { keyId: 'rzp_test_fixture', keySecret: randomUUID(), webhookSecret: randomUUID() }, provider, Date.now,
+    (_req, res, next) => { res.locals.adminUid = 'fixture-admin'; next() })
+  const server = createApp(undefined, catalog, false, undefined, async () => true, undefined, undefined, undefined, payments)
+    .listen(0, '127.0.0.1')
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  await once(server, 'listening')
+  const key = randomUUID()
+  const refund = () => fetch('http://127.0.0.1:' + server.address().port + '/api/v1/admin/refunds', { method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
+    body: JSON.stringify({ orderId: order.id, amountPaise: 16000, reason: 'CUSTOMER_REQUEST' }) })
+  await holder.query('BEGIN')
+  await holder.query('SELECT 1 FROM "CommercePayment" WHERE "orderId" = $1 FOR UPDATE', [order.id])
+  const busy = await Promise.all([refund(), refund()])
+  await holder.query('COMMIT')
+  assert.deepEqual(busy.map(response => [response.status, response.headers.get('retry-after')]), [[503, '3'], [503, '3']])
+  assert.equal((await busy[0].json()).error.code, 'DEPENDENCY_UNAVAILABLE')
+  assert.equal(await db.commerceRefund.count({ where: { idempotencyKey: key } }), 0)
+  assert.equal(refundCalls, 0)
+  const retried = [await refund(), await refund()]
+  assert.deepEqual(retried.map(response => response.status), [201, 200])
+  assert.equal(refundCalls, 1)
+})
+
 test('identity adapter synchronizes customer records and stores sessions with expiry', {
   skip: !process.env.SKS_RATE_LIMIT_TEST_REDIS_URL && 'requires disposable Redis',
 }, async t => {
