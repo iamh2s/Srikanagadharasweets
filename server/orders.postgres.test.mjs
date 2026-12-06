@@ -556,6 +556,10 @@ const provisionLine = (ok, stage, code, blocking) => [{ event: 'super_admin_prov
 
 test('OWNER_UID_REPAIR replaces a mismatched owner UID once and the trigger protects the new UID', async t => {
   const { db, state, startup } = await mismatchedOwner(t, 'owner_repair_')
+  // Audit R18: a passkey revoked before the repair keeps its original revokedAt and isn't counted again.
+  const earlierRevocation = new Date('2026-01-02T03:04:05.678Z')
+  await db.query(`INSERT INTO "AdminPasskey" ("id", "adminUid", "publicKey", "counter", "revokedAt")
+    VALUES ('fixture-revoked-key', 'fixture-previous-owner', '\\x00', 0, $1)`, [earlierRevocation])
   const before = await state()
   const repaired = await startup('fixture-new-owner')
   assert.deepEqual(repaired, { proceed: true, lines: provisionLine(true, 'postgres_owner_repair', 'OWNER_UID_REPAIRED', false) })
@@ -571,8 +575,10 @@ test('OWNER_UID_REPAIR replaces a mismatched owner UID once and the trigger prot
   // ON UPDATE CASCADE moves the earlier identity's passkeys to the new UID, so the repair revokes them (audit RP-2).
   assert.equal(owner.passkeyEpoch, before.admins[0].passkeyEpoch + 1)
   assert.deepEqual(after.passkeys.map(key => [key.id, key.adminUid, key.revokedAt instanceof Date]), [
-    ['fixture-previous-key', 'fixture-new-owner', true], ['fixture-second-key', 'fixture-second-admin', false],
+    ['fixture-previous-key', 'fixture-new-owner', true], ['fixture-revoked-key', 'fixture-new-owner', true],
+    ['fixture-second-key', 'fixture-second-admin', false],
   ])
+  assert.deepEqual(after.passkeys[1].revokedAt, earlierRevocation)
   assert.deepEqual(second, before.admins[1])
   assert.deepEqual(after.invitations.map(invite => [invite.email, invite.revokedAt instanceof Date]), [
     ['accepted.owner.invite@gmail.com', false], ['pending.owner.invite@gmail.com', true], ['pending.second.invite@gmail.com', false],
