@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { annotation, eventReasons, httpsOrigin, logTokens, requestPromotion, smoke } from '../scripts/release-production.mjs'
+import { annotation, eventReasons, httpsOrigin, logSignals, logTokens, logWindow, requestPromotion, smoke } from '../scripts/release-production.mjs'
 
 const origin = 'https://fixture.vercel.app'
 const admin = origin + '/adminofkanagadhara'
@@ -83,10 +83,11 @@ test('Render log diagnostics keep only error codes and migration names', () => {
     'Migration name: 20261206000100_mariadb_baseline',
     'Database error code: 1419 You do not have the SUPER privilege',
     'connecting to mysql://app:Xk9-P2025-q@db and 20990101000000_not_a_migration_label in a URL',
+    'connecting to mysql://app:x-ERR_SECRET9-y@db',
   ]
   assert.deepEqual(logTokens(messages), ['P3009', '20261205000100_multiple_super_admins', 'database error 42P07',
     'ERR_MODULE_NOT_FOUND', 'ECONNREFUSED', 'P1001', '20261206000100_mariadb_baseline', 'database error 1419'])
-  assert.ok(!logTokens(messages).some(token => /EXAMPLESECRETVALUE|P2025|not_a_migration/.test(token)))
+  assert.ok(!logTokens(messages).some(token => /EXAMPLESECRETVALUE|P2025|not_a_migration|ERR_SECRET9/.test(token)))
   assert.deepEqual(logTokens(undefined), [])
   assert.equal(logTokens(Array.from({ length: 30 }, (_, i) => 'Error: P' + (1000 + i))).length, 20)
 })
@@ -102,4 +103,45 @@ test('Render event diagnostics print only allowlisted reasons for this deploy', 
   assert.deepEqual(eventReasons(events, 'dep-a'),
     ['server_failed nonZeroExit 1 oomKilled unhealthy', 'deploy_ended failed failure timedOutSeconds 900'])
   assert.deepEqual(eventReasons(null, 'dep-a'), [])
+})
+
+test('Render log signals print fixed labels, counts and allowlisted extras only', () => {
+  const messages = [
+    'Applying migration `20261205000100_multiple_super_admins`',
+    'Error: P3018 A migration failed to apply. Database error code: 1419 secret-text',
+    'Error: P3009 migrate found failed migrations',
+    'Error: Invalid server configuration: DATABASE_URL, REDIS_URL, lower_case, https://user:pw@host',
+    'Error: TRUSTED_PROXY_IPS requires explicit IP addresses.',
+    '{"event":"api_listening","port":10000}',
+    '{"event":"api_listener_error","code":"EADDRINUSE"}',
+    '\n[API] Shutdown requested: SERVER_ERROR',
+    '[API] Shutdown requested: hunter2',
+    'Error [ERR_MODULE_NOT_FOUND]: Cannot find module at file:///app/server/dist/server/index.js:42:7',
+    'sh: 1: prisma: command not found',
+    'No pending migrations to apply.',
+  ]
+  const lines = logSignals(messages)
+  assert.deepEqual(lines, [
+    'migration applying 20261205000100 x1',
+    'migration failure x2 P3018 P3009',
+    'Invalid server configuration x1 DATABASE_URL REDIS_URL',
+    'TRUSTED_PROXY_IPS invalid x1',
+    'api_listening x1',
+    'api_listener_error x1 EADDRINUSE',
+    'shutdown requested x2 SERVER_ERROR',
+    'entrypoint missing x1 ERR_MODULE_NOT_FOUND index.js:42',
+    'command not found x1',
+    'migrations completed x1',
+  ])
+  assert.ok(!lines.some(line => /secret|hunter2|lower_case|https|pw@/.test(line)))
+  assert.deepEqual(logSignals(undefined), [])
+})
+
+test('Render log window spans the deploy from 15 s before start to 25 s after finish', () => {
+  const now = Date.parse('2026-12-06T01:00:00Z')
+  assert.deepEqual(logWindow({ createdAt: '2026-12-06T00:50:00Z', startedAt: '2026-12-06T00:54:10Z', finishedAt: '2026-12-06T00:55:30Z' }, now),
+    { startTime: '2026-12-06T00:53:55.000Z', endTime: '2026-12-06T00:55:55.000Z' })
+  assert.deepEqual(logWindow({ createdAt: '2026-12-06T00:59:00Z' }, now),
+    { startTime: '2026-12-06T00:58:45.000Z', endTime: '2026-12-06T01:00:00.000Z' })
+  assert.deepEqual(logWindow({}, now), { startTime: '2026-12-06T00:00:00.000Z', endTime: '2026-12-06T01:00:00.000Z' })
 })
