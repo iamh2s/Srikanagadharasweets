@@ -88,13 +88,17 @@ export function StoreWelcome({ page }: { page: string }) {
       const target = event.target
       if (!(target instanceof Element) || pinned(target)) return
       stopWatching()
+      // Cleared when the watch ends, so a pending wait for an animation can't lift the page afterwards.
+      let active = true
       const settle = () => {
-        if (document.activeElement !== target) return
+        if (!active || document.activeElement !== target) return
         // A scroll-reveal animation can still be sliding the control into place: measure where it ends.
         const sliding = document.getAnimations().filter(animation => animation.playState === 'running'
           && animation.effect instanceof KeyframeEffect && animation.effect.target?.contains(target)
           && animation.effect.getComputedTiming().iterations !== Infinity)
         if (sliding.length) { void Promise.allSettled(sliding.map(animation => animation.finished)).then(settle); return }
+        // The browser's focus scroll is over, so any later scroll is the user's: stop following scrolls.
+        window.removeEventListener('scroll', quiet)
         const box = target.getBoundingClientRect()
         const panelTop = aside.getBoundingClientRect().top
         if (box.bottom <= 0 || box.top >= window.innerHeight) return
@@ -104,7 +108,7 @@ export function StoreWelcome({ page }: { page: string }) {
         if (lift) window.scrollBy({ top: lift, behavior: 'instant' })
       }
       // Measure only once the page has stopped scrolling: the browser's smooth scroll for this focus can
-      // still be running, and a mid-scroll lift lands in the wrong place. Our own lift re-runs this once.
+      // still be running, and a mid-scroll lift lands in the wrong place.
       let timer = 0
       const quiet = () => { window.clearTimeout(timer); timer = window.setTimeout(settle, 150) }
       // A reveal animation can also start after the lift (the lift scrolls its section into view): check again when it ends.
@@ -117,8 +121,8 @@ export function StoreWelcome({ page }: { page: string }) {
       }
       quiet()
       watch(true)
-      const stop = window.setTimeout(() => watch(false), 4000)
-      stopWatching = () => { watch(false); window.clearTimeout(timer); window.clearTimeout(stop) }
+      const stop = window.setTimeout(() => { active = false; watch(false) }, 4000)
+      stopWatching = () => { active = false; watch(false); window.clearTimeout(timer); window.clearTimeout(stop) }
     }
     const observer = new ResizeObserver(reserve)
     observer.observe(aside)

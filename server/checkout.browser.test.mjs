@@ -6,6 +6,7 @@ import { mkdtemp, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import express from 'express'
 import { PrismaPg } from '@prisma/adapter-pg'
 import { PrismaClient } from './dist/server/generated/prisma/client.js'
@@ -21,6 +22,61 @@ import { firebaseIdentity } from './dist/server/infrastructure/firebaseIdentity.
 import { identityRoutes } from './dist/server/security/identity.js'
 
 const pause = () => new Promise(resolve => setTimeout(resolve, 100))
+
+async function openChrome(t) {
+  const profile = await mkdtemp(join(tmpdir(), 'sks-browser-pilot-'))
+  const chrome = spawn(process.env.SKS_TEST_CHROME, ['--headless=new', '--remote-debugging-port=0',
+    '--user-data-dir=' + profile, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true })
+  t.after(() => { chrome.kill() })
+  let startupError
+  chrome.once('error', error => { startupError = error.code ?? error.name })
+  let startupOutput = ''
+  chrome.stderr.setEncoding('utf8').on('data', chunk => {
+    startupOutput = (startupOutput + chunk).slice(-3000)
+  })
+  const startupDeadline = Date.now() + 20_000
+  let port
+  while (!port && !startupError && chrome.exitCode === null && chrome.signalCode === null && Date.now() < startupDeadline) {
+    try { port = (await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).trim().split(/\s+/)[0] }
+    catch { await pause() }
+  }
+  assert.ok(port, ['Chrome DevTools did not start', startupError ?? chrome.exitCode ?? chrome.signalCode ?? 'timeout',
+    startupOutput.trim()].filter(Boolean).join('\n'))
+  const [page] = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json()
+  const ws = new WebSocket(page.webSocketDebuggerUrl)
+  t.after(() => ws.close())
+  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject })
+  const replies = new Map()
+  ws.onmessage = ({ data }) => {
+    const message = JSON.parse(data)
+    const reply = replies.get(message.id)
+    if (!reply) return
+    replies.delete(message.id)
+    clearTimeout(reply.timeout)
+    if (message.error) reply.reject(new Error(message.error.message))
+    else reply.resolve(message.result)
+  }
+  let id = 0
+  const send = (method, params = {}) => new Promise((resolve, reject) => {
+    const next = ++id
+    const timeout = setTimeout(() => {
+      replies.delete(next)
+      reject(new Error('Chrome command timed out: ' + method + ' ' + (params.expression ?? '')))
+    }, method === 'Page.navigate' ? 20_000 : 5000) // navigate answers only once the first document commits, which a cold server can delay
+    replies.set(next, { resolve, reject, timeout })
+    ws.send(JSON.stringify({ id: next, method, params }))
+  })
+  async function run(expression) {
+    const result = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })
+    if (result?.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text)
+    return result?.result?.value
+  }
+  async function wait(expression) {
+    for (let i = 0; i < 120; i++) { if (await run(expression)) return; await pause() }
+    throw new Error('Expected browser state: ' + expression)
+  }
+  return { ws, send, run, wait }
+}
 
 test('configured checkout and the admin review queue work in Chrome using disposable services', { timeout: 90_000 }, async t => {
   const connectionString = process.env.SKS_ORDER_TEST_DATABASE_URL ?? ''
@@ -116,57 +172,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
       { sku: 'KS-1-1kg', weightGrams: 1000, pricePaise: 64000 },
     ] },
   } })
-  const profile = await mkdtemp(join(tmpdir(), 'sks-browser-pilot-'))
-  const chrome = spawn(process.env.SKS_TEST_CHROME, ['--headless=new', '--remote-debugging-port=0',
-    '--user-data-dir=' + profile, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true })
-  t.after(() => { chrome.kill() })
-  let startupError
-  chrome.once('error', error => { startupError = error.code ?? error.name })
-  let startupOutput = ''
-  chrome.stderr.setEncoding('utf8').on('data', chunk => {
-    startupOutput = (startupOutput + chunk).slice(-3000)
-  })
-  const startupDeadline = Date.now() + 20_000
-  let port
-  while (!port && !startupError && chrome.exitCode === null && chrome.signalCode === null && Date.now() < startupDeadline) {
-    try { port = (await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).trim().split(/\s+/)[0] }
-    catch { await pause() }
-  }
-  assert.ok(port, ['Chrome DevTools did not start', startupError ?? chrome.exitCode ?? chrome.signalCode ?? 'timeout',
-    startupOutput.trim()].filter(Boolean).join('\n'))
-  const [page] = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json()
-  const ws = new WebSocket(page.webSocketDebuggerUrl)
-  t.after(() => ws.close())
-  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject })
-  const replies = new Map()
-  ws.onmessage = ({ data }) => {
-    const message = JSON.parse(data)
-    const reply = replies.get(message.id)
-    if (!reply) return
-    replies.delete(message.id)
-    clearTimeout(reply.timeout)
-    if (message.error) reply.reject(new Error(message.error.message))
-    else reply.resolve(message.result)
-  }
-  let id = 0
-  const send = (method, params = {}) => new Promise((resolve, reject) => {
-    const next = ++id
-    const timeout = setTimeout(() => {
-      replies.delete(next)
-      reject(new Error('Chrome command timed out: ' + method + ' ' + (params.expression ?? '')))
-    }, method === 'Page.navigate' ? 20_000 : 5000) // navigate answers only once the first document commits, which a cold server can delay
-    replies.set(next, { resolve, reject, timeout })
-    ws.send(JSON.stringify({ id: next, method, params }))
-  })
-  async function run(expression) {
-    const result = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })
-    if (result?.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text)
-    return result?.result?.value
-  }
-  async function wait(expression) {
-    for (let i = 0; i < 120; i++) { if (await run(expression)) return; await pause() }
-    throw new Error('Expected browser state: ' + expression)
-  }
+  const { ws, send, run, wait } = await openChrome(t)
   let confirmations = 0
   const evaluateResponse = ws.onmessage
   ws.onmessage = event => {
@@ -329,4 +335,56 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   assert.equal(await run("fetch('/api/v1/auth/me').then(async response => (await response.json()).data.role)"), 'customer')
   await send('Page.navigate', { url: origin + '/adminofkanagadhara' })
   await wait("document.body?.innerText.includes('Continue with Google')")
+})
+
+test('the welcome panel lifts a focused control clear of it, then leaves wheel scrolling alone', { timeout: 60_000 }, async t => {
+  assert.ok(process.env.SKS_TEST_CHROME)
+  const dist = resolve('server/data/checkout-browser-dist')
+  const web = express()
+  web.use(express.static(dist))
+  web.get(/.*/, (_req, res) => res.sendFile(join(dist, 'index.html')))
+  const server = web.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => new Promise(resolve => {
+    server.close(resolve)
+    server.closeAllConnections()
+  }))
+  const { send, run, wait } = await openChrome(t)
+  await send('Emulation.setFocusEmulationEnabled', { enabled: true }) // otherwise the headless page fires no focusin
+  await send('Emulation.setDeviceMetricsOverride', { width: 844, height: 390, deviceScaleFactor: 1, mobile: false })
+  await send('Page.navigate', { url: 'http://127.0.0.1:' + server.address().port + '/' })
+  await wait("Boolean(document.querySelector('.store-welcome') && document.querySelector('.bestsellers-view-all'))")
+  const link = "document.querySelector('.bestsellers-view-all').getBoundingClientRect()"
+  const panelTop = "document.querySelector('.store-welcome').getBoundingClientRect().top"
+  // Half of "View all products" under the panel, again until its section's reveal animation stops moving it.
+  let offset
+  while (Math.abs(offset = await run(`${link}.top + ${link}.height / 2 - ${panelTop}`)) > 1) {
+    await run(`scrollBy({ top: ${offset}, behavior: 'instant' })`)
+    await delay(1000)
+  }
+  // preventScroll: the browser leaves the control half hidden, so only the panel's lift can clear it (WCAG 2.4.11).
+  await run("document.querySelector('.bestsellers-view-all').focus({ preventScroll: true })")
+  await wait(`${link}.bottom <= ${panelTop} && ${link}.top >= parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop)`)
+  await run("window.positions = []; addEventListener('scroll', () => positions.push(scrollY))")
+  async function wheel() {
+    await run('positions = [scrollY]')
+    for (let notch = 0; notch < 11; notch++) {
+      await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 700, y: 150, deltaX: 0, deltaY: 100 })
+      await delay(250) // longer than the 150 ms the lift waits for scrolling to stop
+    }
+    await delay(500)
+    const positions = await run('positions')
+    let peak = positions[0], back = 0
+    for (const y of positions) { peak = Math.max(peak, y); back = Math.max(back, peak - y) }
+    return { start: positions[0], travel: positions.at(-1) - positions[0], back }
+  }
+  const open = await wheel() // inside the 4 s the focus watch lasts
+  await run("[...document.querySelectorAll('.store-welcome button')].find(button => button.textContent === 'Continue as guest')?.click()")
+  await run("[...document.querySelectorAll('.store-welcome button')].find(button => button.textContent === 'Essential only').click()")
+  await wait("!document.querySelector('.store-welcome')")
+  await run(`scrollTo({ top: ${open.start}, behavior: 'instant' })`)
+  const closed = await wheel()
+  assert.ok(closed.travel > 500, 'the wheel moved the page ' + closed.travel + ' px')
+  assert.ok(Math.abs(open.travel - closed.travel) <= 10, `the page moved ${open.travel} px with the panel open, ${closed.travel} px with it closed`)
+  assert.ok(open.back <= 2, `the page was pulled back ${open.back} px`)
 })
