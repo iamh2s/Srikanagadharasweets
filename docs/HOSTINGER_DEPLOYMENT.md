@@ -163,6 +163,16 @@ Use the template [`scripts/hostinger/env.template`](../scripts/hostinger/env.tem
 
 **Operator shell only:** `DIRECT_URL` and `CATALOG_RECONCILE_DATABASE_URL`. Use them in an SSH session or in a cron env file, never on the website. The template ends with the variables that must never be set in production.
 
+### Hostinger-only variables
+
+These names in `env.template` are for Hostinger's build or the kit, not for the API, so [ENVIRONMENT_VARIABLES.md](ENVIRONMENT_VARIABLES.md) does not list them. `tests/env-drift.test.mjs` reads this table: any other template name must be one the server or the storefront build reads.
+
+| Name | Why |
+|---|---|
+| `NPM_CONFIG_IGNORE_SCRIPTS` | npm reads it during hPanel's build, so dependency install scripts never run (DK-2). |
+| `NPM_CONFIG_INCLUDE` | npm reads it only if hPanel's build command field refuses `--include=dev` (B7). |
+| `STOREFRONT_DIST` | The storefront folder that Express serves (B3). `scripts/hostinger/start.mjs` requires it. |
+
 ## 6. Routing, headers and caching (B3, Frontend A–E)
 
 **Node serves the storefront files**, not LiteSpeed, for three reasons:
