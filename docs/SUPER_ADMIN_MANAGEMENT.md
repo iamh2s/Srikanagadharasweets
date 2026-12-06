@@ -29,7 +29,11 @@ Keep the existing `SUPER_ADMIN_UID` as the bootstrap owner. Keep the existing `D
 3. Check Render readiness and run `npm run auth:check-firebase -- --check-admin-access` from an authenticated operator environment. Verify the original owner can sign in and the management API rejects a guest.
 4. Promote the matching frontend on Vercel through the approved release workflow. Verify invitation and revocation with a designated test administrator and confirm the intended audit entries.
 
-On startup, `npm run db:provision-admin` verifies the configured owner's Google identity and existing PostgreSQL record. It writes only when bootstrapping a database with no owner. If startup stops here, the `super_admin_provision` log includes the failing stage and a safe error code.
+The Render Start Command is `npm run db:migrate && npm run db:provision-admin && exec npm run start:api`, so every start runs the owner check. The check reads the configured owner's Google identity and PostgreSQL record, and it writes only to bootstrap a database that has no owner.
+
+Admin rights are read from the database on every request, so the check is a consistency alarm, not enforcement. It stops startup only when the owner row contradicts `SUPER_ADMIN_UID`, with code `OWNER_UID_MISMATCH` or `OWNER_INACTIVE`. The `super_admin_provision` log line then shows `blocking: true`. Keep the service stopped and plan an owner-approved fix of the row or of `SUPER_ADMIN_UID`.
+
+Every other result logs `ok: false` with the stage, a safe code and `blocking: false`, and the API starts. That includes `OWNER_MISSING`, which fails safe because owner-only routes then refuse everyone, and it includes configuration, Firebase and database errors. A check that takes longer than 10 seconds logs `PROVISION_TIMEOUT`, and the API starts.
 
 ## Rollback
 

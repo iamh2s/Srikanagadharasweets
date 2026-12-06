@@ -13,10 +13,10 @@
 | Root directory | Repository root containing package.json and server/ |
 | Build command | `npm ci --include=dev && npm run build:api` |
 | Pre-deploy command | `npm run db:migrate` |
-| Start command | `npm run start:api` |
+| Start command | `npm run db:provision-admin && exec npm run start:api` |
 | Health check path | `/health/ready` |
 
-If pre-deploy commands are unavailable for the service, run the migration from an authorized Render job or shell with the same database settings before releasing the service. For a new database, run `npm run db:provision-admin` once after migrations if the admin slot has not already been provisioned. Confirm the intended database and Firebase project before either command.
+If pre-deploy commands are unavailable for the service, as on Render Free, use the single Start Command `npm run db:migrate && npm run db:provision-admin && exec npm run start:api`. The owner check runs on every start and creates the owner in a new database (see [SUPER_ADMIN_MANAGEMENT.md](SUPER_ADMIN_MANAGEMENT.md)). Confirm the intended database and Firebase project before the first start.
 
 - [ ] Set `APP_MODE=foundation`, `NODE_ENV=production`, and `HOST=0.0.0.0`. Let Render supply `PORT`.
 - [ ] Set `DATABASE_URL` and `REDIS_URL` to addresses reachable from the Render service. For same-region Render datastores, use the internal URLs. Set `DIRECT_URL` only when migrations need a separate direct PostgreSQL connection to the same database.
