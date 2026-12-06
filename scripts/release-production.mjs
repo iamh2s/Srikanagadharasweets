@@ -88,13 +88,22 @@ export function logTokens(messages) {
   const found = new Set()
   for (const message of Array.isArray(messages) ? messages : []) {
     for (const [pattern, label] of tokenPatterns) {
-      for (const [, token] of String(message).matchAll(pattern)) found.add(label + token)
+      for (const [, token] of plain(message).matchAll(pattern)) found.add(label + token)
     }
   }
   return [...found].slice(0, 20)
 }
-// Fixed labels, ported from scripts/inspect-render-failure.mjs (298fe29). Only the label, a count and allowlisted extras print.
+// Fixed labels, first ported from scripts/inspect-render-failure.mjs (298fe29). Only the label, a count and allowlisted extras print.
+// Every repeat before a later literal is bounded (RR-6).
 const signalLabels = [
+  ['render running', /^==> Running '/],
+  ['render exit status', /==> Exited with status \d{1,3}\b/],
+  ['node version', /^Node\.js v\d{1,2}\.\d{1,3}\.\d{1,3}\s{0,8}$/],
+  ['npm script', /^> kanagadhara-sweets@[0-9.]{1,20} [a-z:-]{1,30}\s{0,8}$/],
+  ['prisma config loaded', /Loaded Prisma config from/],
+  // This line carries the database host: the label prints, never extras.
+  ['prisma datasource line', /Datasource "db": [A-Za-z]{1,20} database/],
+  ['prisma migrations found', /\b\d{1,4} migrations? found in (?:[a-z]{1,20}\/)?prisma\/migrations/],
   ['migration applying 20261205000100', /Applying migration `?20261205000100_/],
   ['migrations completed', /All migrations have been successfully applied|No pending migrations to apply/],
   ['migration failure', /\bP(?:3005|3009|3014|3018)\b/],
@@ -108,37 +117,44 @@ const signalLabels = [
   ['npm dependency installation', /npm (?:ERR!|error).{0,75}(?:ERESOLVE|EBADENGINE|E401|E403|E404|ECONNRESET|ETIMEDOUT)/i],
   ['compiler error', /\berror TS\d{4}\b/],
   ['out of memory or disk', /out of memory|JavaScript heap|ENOSPC|Killed\b/i],
-  ['startup command launched', /Running .{0,15}npm run start:api|> kanagadhara-sweets@\S{1,40} start:api/i],
   ['Invalid server configuration', /Invalid server configuration/],
   ['TRUSTED_PROXY_IPS invalid', /TRUSTED_PROXY_IPS requires explicit IP addresses/],
   ['owner provisioning failed', /Super Admin provisioning failed|Existing Super Admin cannot be replaced/i],
   ['Firebase check', /firebase_admin_check|auth:check-firebase/i],
-  ['api_listening', /"event":\s{0,3}"api_listening"/],
-  ['api_listener_error', /"event":\s{0,3}"api_listener_error"/],
+  // Covers api_listening, api_listener_error, foundation_readiness, redis_connection_*, super_admin_provision and the rest.
+  ['event', /"event":\s{0,3}"[a-z_]{1,40}"/],
   ['shutdown requested', /Shutdown requested:/],
-  ['process exited', /exited with (?:status|code)|exit status|exit code/i],
   ['startup killed', /SIGTERM|SIGKILL|signal: terminated/i],
+  ['error class', /^\s{0,8}(?:Uncaught )?[A-Z][A-Za-z]{2,40}(?:Error|Exception)(?: \[[A-Z0-9_]{1,40}\])?:/],
+  ['unhandled error event', /Unhandled 'error' event/],
   ['entrypoint missing', /MODULE_NOT_FOUND|ERR_MODULE_NOT_FOUND|Cannot find (?:module|package)/i],
-  ['runtime exception', /(?:TypeError|ReferenceError|SyntaxError|FirebaseAppError|PrismaClient(?:KnownRequest|Initialization)Error):/i],
+  ['stack frame', /^\s{0,8}at .{0,300}?(?:server\/dist\/server\/[A-Za-z0-9_/-]{1,60}\.js:\d{1,5}|node_modules\/)/],
   // Render's /bin/sh is dash: "sh: 1: prisma: not found".
   ['command not found', /command not found|\bsh: \d{1,5}: [A-Za-z0-9._-]{1,40}: not found/],
-  ['migrate command launched', /> kanagadhara-sweets@\S{1,40} db:migrate/],
-  ['prisma config loaded', /Loaded Prisma config from/],
-  // This line carries the database host: the label prints, never extras.
-  ['prisma datasource line', /Datasource "db": PostgreSQL database/],
   // e.g. an autocorrected start command "npm run db: migrate".
   ['npm missing script', /Missing script: /],
   ['npm error code', /npm (?:ERR!|error) code /],
-  ['Redis ready', /redis_connection_ready/i],
-  ['application readiness', /foundation_readiness/i],
 ]
+const yn = value => value ? 'y' : 'n'
+// Labels with their own extras print only those; the rest share the code, Node error and source-line extras.
+const ownExtras = {
+  'render running': text => ['migrate ' + yn(/db:migrate|prisma migrate/.test(text)), 'start:api ' + yn(/start:api/.test(text)),
+    'node ' + yn(/\bnode\b/.test(text)), 'exec ' + yn(/\bexec\b/.test(text))],
+  'render exit status': text => [text.match(/==> Exited with status (\d{1,3})\b/)?.[1]],
+  'node version': text => [text.match(/^Node\.js (v\d{1,2}\.\d{1,3}\.\d{1,3})/)?.[1]],
+  'npm script': text => [text.match(/^> kanagadhara-sweets@[0-9.]{1,20} ([a-z:-]{1,30})/)?.[1]],
+  'prisma datasource line': () => [],
+  'prisma migrations found': text => [text.match(/\b(\d{1,4}) migrations? found in/)?.[1]],
+  'event': text => [text.match(/"event":\s{0,3}"([a-z_]{1,40})"/)?.[1], text.match(/\b(EADDRINUSE|ERR_MODULE_NOT_FOUND)\b/)?.[1]],
+  'error class': text => [text.match(/^\s{0,8}(?:Uncaught )?([A-Z][A-Za-z]{2,40}(?:Error|Exception))/)?.[1]],
+  'stack frame': text => [text.match(/server\/dist\/server\/([A-Za-z0-9_/-]{1,60}\.js):(\d{1,5})\b/)?.slice(1).join(':'),
+    text.match(/node_modules\/((?:@[a-z0-9-]{1,40}\/)?[a-z0-9._-]{1,60})\//)?.[1]],
+  'npm missing script': text => [text.match(/Missing script: "([^"]{0,60})"/)?.[1]].filter(name => /^[A-Za-z0-9:_-]{1,40}$/.test(name ?? '')),
+  'npm error code': text => [text.match(/npm (?:ERR!|error) code (\S{1,40})/)?.[1]].filter(code => /^[A-Z0-9]{1,12}$/.test(code ?? '')),
+  'command not found': text => [text.match(/(?:\bsh: \d{1,5}: |^|\s)(prisma|node|npm|npx)(?:: not found|: command not found)/)?.[1]],
+}
 function signalExtras(label, text) {
-  if (label === 'prisma datasource line') return []
-  if (label === 'npm missing script') return [text.match(/Missing script: "([^"]{0,60})"/)?.[1]].filter(name => /^[A-Za-z0-9:_-]{1,40}$/.test(name ?? ''))
-  if (label === 'npm error code') return [text.match(/npm (?:ERR!|error) code (\S{1,40})/)?.[1]].filter(code => /^[A-Z0-9]{1,12}$/.test(code ?? ''))
-  if (label === 'command not found') {
-    return [text.match(/(?:\bsh: \d{1,5}: |^|\s)(prisma|node|npm|npx)(?:: not found|: command not found)/)?.[1]].filter(Boolean)
-  }
+  if (ownExtras[label]) return ownExtras[label](text).filter(Boolean)
   const extras = [
     text.match(/(?:Error: |code: '?)(P\d{4})\b/)?.[1],
     text.match(/\b(EADDRINUSE|ERR_MODULE_NOT_FOUND)\b/)?.[1],
@@ -152,29 +168,65 @@ function signalExtras(label, text) {
   }
   return extras.filter(Boolean)
 }
+// Render may colour its own lines; colour codes would hide the ^ anchors.
+const plain = message => String(message).replace(/\x1b\[[0-9;]{0,20}m/g, '')
+const lineSignals = text => signalLabels.filter(([, pattern]) => pattern.test(text)).map(([label]) => [label, ...signalExtras(label, text)])
 export function logSignals(messages) {
   const signals = new Map()
   for (const message of Array.isArray(messages) ? messages : []) {
-    const text = String(message)
-    for (const [label, pattern] of signalLabels) {
-      if (!pattern.test(text)) continue
+    for (const [label, ...extras] of lineSignals(plain(message))) {
       const entry = signals.get(label) ?? { count: 0, extras: new Set() }
       entry.count++
-      for (const extra of signalExtras(label, text)) if (entry.extras.size < 16) entry.extras.add(extra)
+      for (const extra of extras) if (entry.extras.size < 16) entry.extras.add(extra)
       signals.set(label, entry)
     }
   }
   return [...signals].map(([label, { count, extras }]) => [label, 'x' + count, ...extras].join(' '))
 }
-// update_failed deploys newer than the live one (the list is newest first), oldest first, without the current one; at most 4.
+// Labels in log order (messages oldest first), repeats collapsed to "label xN". Over 40, keep the start and the end.
+export function logTimeline(messages) {
+  const entries = []
+  for (const message of Array.isArray(messages) ? messages : []) {
+    for (const signal of lineSignals(plain(message))) {
+      const text = signal.join(' ')
+      if (entries.at(-1)?.text === text) entries.at(-1).count++
+      else entries.push({ text, count: 1 })
+    }
+  }
+  const lines = entries.map(({ text, count }) => count > 1 ? text + ' x' + count : text)
+  return lines.length <= 40 ? lines : [...lines.slice(0, 15), '... ' + (lines.length - 39) + ' more', ...lines.slice(-24)]
+}
+// Render pages backward, newest first: sort by timestamp when every entry has one, else reverse.
+export function oldestFirst(logs) {
+  const list = Array.isArray(logs) ? logs : []
+  const indexed = list.map((entry, index) => ({ entry, index, time: Date.parse(entry?.timestamp) }))
+  if (indexed.some(item => Number.isNaN(item.time))) return list.slice().reverse()
+  return indexed.sort((a, b) => a.time - b.time || b.index - a.index).map(item => item.entry)
+}
+const instanceCount = logs => new Set(logs.flatMap(entry => (Array.isArray(entry?.labels) ? entry.labels : [])
+  .filter(label => label?.name === 'instance' && typeof label.value === 'string').map(label => label.value))).size
+export function logSummary(title, logs) {
+  const ordered = oldestFirst(logs)
+  const messages = ordered.map(entry => entry?.message)
+  const codes = logTokens(messages)
+  return title + ' (' + ordered.length + ' lines, instances ' + instanceCount(ordered) + ', oldest to newest): ' +
+    (logTimeline(messages).join('; ') || 'no labels') + ' | codes ' + (codes.join(', ') || 'none')
+}
+export function buildSummary(logs) {
+  const messages = oldestFirst(logs).map(entry => entry?.message)
+  const codes = logTokens(messages)
+  return 'Render build log (' + messages.length + ' lines): codes ' + (codes.join(', ') || 'none') +
+    ' | signals ' + (logSignals(messages).join('; ') || 'none')
+}
+// update_failed deploys newer than the live one (the list is newest first), oldest first, without the current one; at most 2.
 export function failedDeploysToInspect(deploys, currentId) {
   const list = Array.isArray(deploys) ? deploys : []
   const live = list.findIndex(item => item?.status === 'live')
   return list.slice(0, live < 0 ? list.length : live)
     .filter(item => item?.status === 'update_failed' && item.id !== currentId && fullSha(item.commit?.id))
-    .reverse().slice(0, 4)
+    .reverse().slice(0, 2)
 }
-// Logs around one deploy: from 15 s before it started to 25 s after it finished, newest first.
+// Logs around one deploy: from 15 s before it started to 25 s after it finished.
 export function logWindow(deploy, now = Date.now()) {
   const start = Date.parse(deploy?.startedAt ?? deploy?.createdAt)
   const finished = Date.parse(deploy?.finishedAt)
@@ -182,6 +234,82 @@ export function logWindow(deploy, now = Date.now()) {
     startTime: new Date(Number.isNaN(start) ? now - 3_600_000 : start - 15_000).toISOString(),
     endTime: new Date(Math.min(now, Number.isNaN(finished) ? now : finished + 25_000)).toISOString(),
   }
+}
+// Render ingests the last crash lines a little after the deploy fails: wait until 40 s past finishedAt, at most 60 s.
+export function ingestionDelay(deploy, now = Date.now()) {
+  const finished = Date.parse(deploy?.finishedAt)
+  return Math.min(60_000, Math.max(0, (Number.isNaN(finished) ? now : finished) + 40_000 - now))
+}
+// Pages backward through one window; stops on no more pages, an empty page, a bad or repeated cursor, or the page cap.
+export async function readLogPages(fetchPage, window, maxPages) {
+  const logs = []
+  let pages = 0
+  while (pages < maxPages) {
+    const page = await fetchPage(window)
+    pages++
+    const items = Array.isArray(page?.logs) ? page.logs : []
+    logs.push(...items)
+    const next = { startTime: isoTime(page?.nextStartTime), endTime: isoTime(page?.nextEndTime) }
+    if (!items.length || page.hasMore !== true || next.startTime === 'unknown' || next.endTime === 'unknown' ||
+      (next.startTime === window.startTime && next.endTime === window.endTime)) break
+    window = next
+  }
+  return { logs, pages }
+}
+// One notice per group, at most five: events, build log, app log and up to two earlier failed deploys.
+export async function renderDiagnostics(deploy, io) {
+  const notes = []
+  try {
+    notes.push('Render events: ' + (eventReasons(await io.events(), deploy.id).join('; ') || 'none'))
+  } catch { notes.push('Render events unavailable') }
+  await io.wait(ingestionDelay(deploy, io.now()))
+  const read = async (target, type, maxPages) => {
+    try { return (await readLogPages(window => io.page(type, window), logWindow(target, io.now()), maxPages)).logs }
+    catch { return null }
+  }
+  const build = await read(deploy, 'build', 3)
+  notes.push(build ? buildSummary(build) : 'Render build log unavailable')
+  const app = await read(deploy, 'app', 5)
+  notes.push(app ? logSummary('Render app log', app) : 'Render app log unavailable')
+  if (!app || !logTokens(app.map(entry => entry?.message)).includes('P3009')) return notes
+  // P3009 means an earlier attempt recorded the failed migration: the attempt that printed P3018 holds the real SQL error.
+  try {
+    for (const failed of failedDeploysToInspect(await io.deployments(), deploy.id)) {
+      const title = 'Render failed deploy ' + failed.commit.id.slice(0, 7) + ' app log'
+      const logs = await read(failed, 'app', 5)
+      notes.push(logs ? logSummary(title, logs) : title + ' unavailable')
+      if (logs && logTokens(logs.map(entry => entry?.message)).includes('P3018')) break
+    }
+  } catch { notes.push('Render earlier failed deploys unavailable') }
+  return notes
+}
+const documentedStart = 'npm run db:migrate && exec npm run start:api'
+const documentedBuild = 'npm ci --include=dev && npm run build:api'
+// Flags only: a command may hold an inline secret, so its text never prints.
+export function renderSettingsCheck(service) {
+  const details = service?.serviceDetails ?? {}
+  const specific = details.envSpecificDetails ?? {}
+  const command = value => typeof value === 'string' && value.trim() ? value.trim().replace(/\s+/g, ' ') : undefined
+  const start = command(specific.startCommand)
+  const build = command(specific.buildCommand)
+  const parts = []
+  let startOk = true
+  if (start) {
+    const migrate = start.search(/npm run db:migrate\b|prisma migrate deploy\b/)
+    const api = start.search(/npm run start:api\b/)
+    startOk = migrate >= 0 && api > migrate
+    parts.push('start ' + (start === documentedStart ? 'documented' : 'differs') + ' (migrate ' + yn(migrate >= 0) +
+      ', start:api ' + yn(api >= 0) + ', exec ' + yn(/\bexec\b/.test(start)) + ')')
+  } else parts.push('start not reported')
+  parts.push(build ? 'build ' + (build === documentedBuild ? 'documented' : 'differs') + ' (include=dev ' +
+    yn(/--include=dev\b/.test(build)) + ', build:api ' + yn(/npm run build:api\b/.test(build)) + ')' : 'build not reported')
+  parts.push('pre-deploy ' + (command(specific.preDeployCommand) ? 'set' : 'unset'))
+  const health = details.healthCheckPath
+  parts.push('health ' + (typeof health === 'string' && /^\/[a-z0-9/_-]{0,40}$/.test(health) ? health : health ? 'custom' : 'unset'))
+  const name = value => /^[a-z_]{1,20}$/.test(value ?? '') ? value : 'unknown'
+  parts.push('plan ' + name(details.plan), 'runtime ' + name(details.runtime ?? service?.runtime),
+    'instances ' + (Number.isInteger(details.numInstances) && details.numInstances >= 0 && details.numInstances < 1000 ? details.numInstances : 'unknown'))
+  return { line: 'Render settings: ' + parts.join(' | '), startOk }
 }
 const failure = (prefix, error) => {
   console.error(prefix + describe(error))
@@ -298,39 +426,21 @@ async function main() {
     try { return (await read(renderOrigin + '/health/ready', { label: 'Render readiness' })).status === 'ready' }
     catch { return false }
   })
-  // Diagnostics only: never fail or change the release outcome.
-  // Prints codes and fixed-label signals for one log type in the deploy's window; returns the codes.
-  async function renderLogs(deploy, type, prefix) {
-    try {
-      const query = new URLSearchParams({ ownerId: renderOwner, resource: env.RENDER_SERVICE_ID, type,
-        direction: 'backward', limit: '100', ...logWindow(deploy) })
-      const logs = await read('https://api.render.com/v1/logs?' + query, { label: 'Render logs', token: env.RENDER_API_KEY })
-      const messages = logs?.logs?.map(entry => entry.message)
-      const tokens = logTokens(messages)
-      notice(prefix + type + ' log codes: ' + (tokens.length ? tokens.join(', ') : 'none'))
-      for (const line of logSignals(messages)) notice(prefix + type + ' log: ' + line)
-      return tokens
-    } catch {
-      notice(prefix + type + ' log detail unavailable')
-      return []
-    }
-  }
+  // Diagnostics only: never fail or change the release outcome. Runs once, so a failed rollback adds no notices.
+  let diagnosed = false
   async function renderDetail(deploy) {
+    if (diagnosed) return
+    diagnosed = true
     const since = isoTime(deploy.createdAt) === 'unknown' ? new Date(Date.now() - 3_600_000).toISOString() : isoTime(deploy.createdAt)
     try {
-      const events = await render('/events?limit=100&startTime=' + encodeURIComponent(since))
-      for (const line of eventReasons(events, deploy.id)) notice('Render event: ' + line)
-    } catch { notice('Render detail unavailable (events)') }
-    await renderLogs(deploy, 'build', 'Render ')
-    const appTokens = await renderLogs(deploy, 'app', 'Render ')
-    if (!appTokens.includes('P3009')) return
-    // P3009 means an earlier attempt recorded the failed migration: the attempt that printed P3018 holds the real SQL error.
-    try {
-      for (const failed of failedDeploysToInspect(await renderDeployments(), deploy.id)) {
-        const tokens = await renderLogs(failed, 'app', 'Render failed deploy ' + failed.commit.id.slice(0, 7) + ' ')
-        if (tokens.includes('P3018')) break
-      }
-    } catch { notice('Render detail unavailable (earlier failed deploys)') }
+      const notes = await renderDiagnostics(deploy, {
+        events: () => render('/events?limit=100&startTime=' + encodeURIComponent(since)),
+        page: (type, window) => read('https://api.render.com/v1/logs?' + new URLSearchParams({ ownerId: renderOwner,
+          resource: env.RENDER_SERVICE_ID, type, direction: 'backward', limit: '100', ...window }), { label: 'Render logs', token: env.RENDER_API_KEY }),
+        deployments: renderDeployments, wait: sleep, now: Date.now,
+      })
+      for (const note of notes) notice(note)
+    } catch { notice('Render detail unavailable') }
   }
   let renderOwner = ''
   async function waitRender(id, expectedSha) {
@@ -344,7 +454,7 @@ async function main() {
       return false
     })
     requireCondition(deployment.commit?.id === expectedSha, 'Render live commit differs from the expected commit')
-    notice('Render deploy ' + id + ' is live')
+    console.log('Render deploy ' + id + ' is live')
     await checkReady()
     console.log('Render live commit and foundation readiness verified (PostgreSQL and Redis): ' + expectedSha)
   }
@@ -379,6 +489,9 @@ async function main() {
     service.repo?.replace(/\.git\/?$/, '').replace(/\/$/, '').toLowerCase() === ('https://github.com/' + repository).toLowerCase() &&
     service.serviceDetails?.url?.replace(/\/$/, '') === renderOrigin, 'Render secret points to a different service or branch')
   renderOwner = /^[a-z]{3}-[a-z0-9]+$/i.test(service.ownerId ?? '') ? service.ownerId : ''
+  const settingsCheck = renderSettingsCheck(service)
+  notice(settingsCheck.line)
+  requireCondition(settingsCheck.startOk, 'Render start command must run npm run db:migrate before npm run start:api')
   if (service.autoDeployTrigger !== 'off' && !(service.autoDeployTrigger === undefined && service.autoDeploy === 'no')) {
     await render('', 'PATCH', { autoDeployTrigger: 'off' })
   }
@@ -442,7 +555,7 @@ async function main() {
       await unlink(scanConfig).catch(() => {})
       await rmdir(scanDir).catch(() => {})
     }
-    notice('Vercel production build prepared from the tested checkout')
+    console.log('Vercel production build prepared from the tested checkout')
   }
 
   if ((await mainHead()).object?.sha !== sha) {
@@ -455,8 +568,8 @@ async function main() {
   const recentRender = await renderDeployments()
   const priorRender = recentRender.find(d => d.status === 'live')
   requireCondition(priorRender && fullSha(priorRender.commit?.id), 'No previous live Render commit available for recovery')
-  notice('Render live before release: ' + priorRender.commit.id + ' (' + (/^dep-[a-z0-9-]+$/i.test(priorRender.id ?? '') ? priorRender.id : 'unknown') + ')')
-  notice('Render recent deploys: ' + recentRender.slice(0, 10).map(d =>
+  // One notice: GitHub keeps at most 10 per step, and a failing release must stay within 8.
+  notice('Render live before release: ' + priorRender.commit.id + ' (' + (/^dep-[a-z0-9-]+$/i.test(priorRender.id ?? '') ? priorRender.id : 'unknown') + ') | recent: ' + recentRender.slice(0, 10).map(d =>
     (fullSha(d.commit?.id) ? d.commit.id.slice(0, 7) : 'unknown') + ':' + word(d.status) + ':' + isoTime(d.createdAt)).join(' '))
   const active = recentRender.filter(d => renderPending.has(d.status))
   requireCondition(active.length <= 1 && active.every(d => d.commit?.id === sha), 'Another Render deployment is already in progress')
