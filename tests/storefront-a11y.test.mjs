@@ -152,6 +152,8 @@ test('About opens its own page, and the contact and help page no longer carries 
   assert.match(info, /<textarea[^>]* name="message"[^>]* maxLength="1500"[^>]* required=""/)
   assert.match(info, /class="ks-field-hint">0 \/ 1500 characters</)
   assert.equal(info.match(/class="ks-field-error"/g).length, info.match(/<(input|select|textarea) /g).length, 'every control has its error line')
+  const grievance = renderToString(createElement(MemoryRouter, null, createElement(InfoPage, { page: 'grievance' })))
+  assert.match(grievance, /<textarea[^>]* name="details"[^>]* data-missing="Describe what happened"/, 'not "Enter your what happened"')
 })
 
 test('a field links its label, required star, hint and error line to its control', async () => {

@@ -15,7 +15,7 @@ import { Field, RequiredNote } from '../components/Field'
 const startLocation: LocationValues = { country: 'India', state: '', city: '', pincode: '' }
 
 // A required message box with its character count as the hint.
-function MessageField({ label, name, max }: { label: string; name: string; max: number }) {
+function MessageField({ label, name, max, missing }: { label: string; name: string; max: number; missing?: string }) {
   const [length, setLength] = useState(0)
   const box = useRef<HTMLTextAreaElement>(null)
   // The count goes back to 0 when the form is cleared after sending.
@@ -25,7 +25,7 @@ function MessageField({ label, name, max }: { label: string; name: string; max: 
     return () => form?.removeEventListener('reset', clear)
   }, [])
   return <Field label={label} hint={`${length} / ${max} characters`}>
-    <textarea ref={box} name={name} rows={5} maxLength={max} required onInput={event => setLength(event.currentTarget.value.length)} />
+    <textarea ref={box} name={name} rows={5} maxLength={max} required data-missing={missing} onInput={event => setLength(event.currentTarget.value.length)} />
   </Field>
 }
 
@@ -119,7 +119,8 @@ function EnquiryForm({ topic }: { topic: Topic }) {
             <Field label="Approximate quantity"><input name="quantity" type="number" required min="1" step="1" inputMode="numeric" /></Field>
             <Field label="Preferred date"><input name="date" type="date" /></Field>
           </div> : <Field label="Order reference"><input name="reference" maxLength={80} /></Field>}
-          <MessageField label={isGift ? 'Products, pack sizes and delivery' : 'What happened'} name="details" max={1200} />
+          <MessageField label={isGift ? 'Products, pack sizes and delivery' : 'What happened'} name="details" max={1200}
+            missing={isGift ? 'Enter the products, pack sizes and delivery you need' : 'Describe what happened'} />
         </fieldset>
         <p>{inquiryInboxEnabled ? 'We’ll use your email address to reply.' : storeContactEmail ? 'Review the draft in your email app before sending.' : 'Email enquiries are currently unavailable. Prepare a draft to copy and keep on your device.'}</p>
         {inquiryInboxEnabled && <div className="ks-info-captcha">{captcha.widget}</div>}
