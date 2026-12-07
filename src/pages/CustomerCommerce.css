@@ -32,7 +32,6 @@
 .customer-commerce .cc-grid,
 .customer-commerce .cc-stack,
 .customer-commerce .cc-panel,
-.customer-commerce .cc-fields,
 .customer-commerce .cc-hub,
 .customer-commerce .cc-hub a,
 .customer-commerce .cc-notice,
@@ -153,100 +152,8 @@
   background: none !important;
 }
 
-/* =====================================================
-   FORM FIELD LAYOUT
-===================================================== */
-
-.customer-commerce .cc-fields {
-  display: grid;
-
-  grid-template-columns:
-    repeat(2, minmax(0, 1fr));
-
-  gap: 12px 16px;
-
-  background: none !important;
-}
-
-.customer-commerce .cc-stack,
-.customer-commerce label {
+.customer-commerce .cc-stack {
   min-width: 0;
-}
-
-.customer-commerce .cc-wide {
-  grid-column: 1 / -1;
-}
-
-/* =====================================================
-   FORM LABELS
-===================================================== */
-
-.customer-commerce label {
-  display: grid;
-
-  gap: 6px;
-
-  font-size: 0.9rem;
-
-  margin: 0 0 14px;
-}
-
-/* =====================================================
-   INPUTS, SELECT AND TEXTAREA
-===================================================== */
-
-.customer-commerce input:not([type="checkbox"]),
-.customer-commerce select,
-.customer-commerce textarea {
-  width: 100%;
-  min-width: 0;
-
-  box-sizing: border-box;
-
-  padding: 10px;
-
-  font: inherit;
-
-  border: 1px solid #ad9e85;
-  border-radius: 2px;
-
-  color: inherit;
-
-  background: none !important;
-  background-color: transparent !important;
-  background-image: none !important;
-
-  box-shadow: none !important;
-}
-
-/* Keep dropdown options readable */
-
-.customer-commerce select option {
-  color: var(--cocoa, #3b2924);
-  background-color: var(--cream, #fffaf0);
-}
-
-/* Textarea */
-
-.customer-commerce textarea {
-  min-height: 5rem;
-}
-
-/* Placeholder */
-
-.customer-commerce input::placeholder,
-.customer-commerce textarea::placeholder {
-  color: #897c6c;
-}
-
-/* Input focus */
-
-.customer-commerce input:focus,
-.customer-commerce select:focus,
-.customer-commerce textarea:focus {
-  background: none !important;
-
-  border-color: #286549;
 }
 
 /* =====================================================
@@ -256,6 +163,7 @@
 .customer-commerce .cc-check {
   display: flex;
   align-items: center;
+  min-height: 44px;
 
   gap: 8px;
 }
@@ -482,31 +390,8 @@
 
 @media (max-width: 500px) {
 
-  .customer-commerce .cc-fields {
-    grid-template-columns: 1fr;
-
-    gap: 0;
-  }
-
   .customer-commerce .button {
     white-space: normal;
-  }
-}
-
-/* =====================================================
-   TOUCH DEVICE OPTIMIZATION
-===================================================== */
-
-@media (pointer: coarse) {
-
-  .customer-commerce :is(
-    input:not([type="checkbox"]),
-    select,
-    textarea
-  ) {
-    font-size: 16px;
-
-    min-height: 44px;
   }
 }
 
@@ -560,14 +445,12 @@
   gap: 1rem;
 }
 
-.cc-account-card :is(.button, input, select) {
+.cc-account-card .button {
   width: 100%;
   min-height: 44px;
   box-sizing: border-box;
 }
 
-.customer-commerce .cc-account-card label { margin: 0; }
-.customer-commerce .cc-account-card input { border-radius: 6px; }
 .cc-account-card .button { justify-content: center; }
 .cc-account-card .cc-account-divider {
   display: flex;

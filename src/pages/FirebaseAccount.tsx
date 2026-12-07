@@ -9,6 +9,7 @@ import {
 import { app } from '../firebase'
 import LoginCaptcha from '../components/LoginCaptcha'
 import AdminAvatar from '../components/AdminAvatar'
+import { Field, RequiredNote } from '../components/Field'
 import { UserRound } from 'lucide-react'
 import { postgresCheckoutEnabled } from './PostgresCheckoutPayment'
 import PaymentReview from './PaymentReview'
@@ -231,11 +232,15 @@ export default function FirebaseAccount({ admin = false, renderAdmin, wrapSignIn
         <button type="button" className="cc-link" disabled={busy} onClick={() => void logout(true)}>Sign out all sessions</button>
         {admin && postgresCheckoutEnabled && session && <PaymentReview csrfToken={session.csrfToken} />}
         {!admin && <Link className="cc-link" to="/account/orders">View order history</Link>}
-      </div> : mfa ? <form onSubmit={confirmMfa}>
-        <label>Authenticator<select name="factor">{mfa.hints.filter(hint => hint.factorId === TotpMultiFactorGenerator.FACTOR_ID).map(hint =>
-          <option key={hint.uid} value={hint.uid}>{hint.displayName ?? 'Authenticator app'}</option>)}</select></label>
-        <label>Authenticator code<input name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required /></label>
-        <button className="button button-primary" disabled={busy || !canSignIn}>Verify code</button>
+      </div> : mfa ? <form className="ks-form" onSubmit={confirmMfa}>
+        <RequiredNote />
+        <Field label="Authenticator"><select name="factor">{mfa.hints.filter(hint => hint.factorId === TotpMultiFactorGenerator.FACTOR_ID).map(hint =>
+          <option key={hint.uid} value={hint.uid}>{hint.displayName ?? 'Authenticator app'}</option>)}</select></Field>
+        <Field label="Authenticator code">
+          <input name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required
+            data-error="Enter the 6-digit code from your authenticator app" />
+        </Field>
+        <button className="button button-primary" type="submit" disabled={busy || !canSignIn} aria-busy={busy}>{busy ? 'Verifying…' : 'Verify code'}</button>
         <button className="cc-link" type="button" disabled={busy} onClick={() => setMfa(null)}>Cancel</button>
       </form> : <div className="cc-stack">
         <button type="button" className="button button-primary" disabled={busy || !canSignIn} onClick={() => void authenticate(async () => {
