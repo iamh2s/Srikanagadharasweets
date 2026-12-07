@@ -1,4 +1,4 @@
-/* About, contact and help on one page: information on the left, the enquiry form on the right (one column below 1024 px). */
+/* Contact and help on one page: information on the left, the enquiry form on the right (one column below 1024 px). */
 .ks-info { width: min(1200px, calc(100% - 32px)); margin: 0 auto; padding: clamp(24px, 4vw, 56px) 0 clamp(40px, 6vw, 80px); color: var(--cocoa, #332923); }
 .ks-info h1, .ks-info h2 { color: var(--maroon, #542426); font-family: var(--serif, Georgia, serif); line-height: 1.15; }
 .ks-info h1 { font-size: clamp(2rem, 5vw, 3.4rem); margin: 0 0 18px; }
@@ -19,15 +19,6 @@
 .ks-info-grid { display: grid; gap: clamp(28px, 4vw, 44px); margin-top: clamp(24px, 4vw, 40px); }
 .ks-info-grid > * { min-width: 0; }
 .ks-info-grid section { scroll-margin-top: 12px; }
-
-.ks-info-kicker { margin: 0 0 6px; color: #8a5d14; font-size: 0.8rem; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; }
-.ks-info-about h2 { font-size: clamp(1.8rem, 4.6vw, 2.6rem); }
-.ks-info-about em { color: #8a5d14; }
-.ks-info-signature { font-style: italic; }
-.ks-info-values { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; margin: 18px 0 0; padding: 0; list-style: none; }
-.ks-info-values li { padding: 16px; border: 1px solid var(--line, #dacbb9); border-radius: 8px; background: #fffdf8; }
-.ks-info-values svg { color: #174a39; margin-bottom: 6px; }
-.ks-info-values p { margin: 0; font-size: 0.95rem; }
 
 .ks-info-details { display: grid; gap: 14px; margin: 16px 0 0; padding: 0; list-style: none; }
 .ks-info-details li { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 12px; align-items: start; }
@@ -83,5 +74,7 @@
   .ks-info .ks-support-form :is(input, textarea, select), .ks-info .ks-support-draft textarea { font-size: max(16px, 1rem); }
 }
 
-/* The site sets every h3 large; the cards and topic entries here need a smaller one. */
+/* The site sets every h3 large; the topic entries here need a smaller one. */
 .site-shell .ks-info h3 { font-size: clamp(17px, 1.6vw, 19px) !important; }
+/* The site's h2 size is too large for the topic titles on phones; the summary keeps its 44 px tap height. */
+@media (max-width: 599px) { .site-shell .ks-info-help summary h2 { font-size: 1.2rem !important; } }

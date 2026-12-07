@@ -112,3 +112,34 @@ test('the page loader is a polite status with the logo and its line, and never t
   assert.doesNotMatch(html, /tabindex|<button|<a /i)
   assert.doesNotMatch(html, /Please wait…/, 'the slow line waits 2 s')
 })
+
+test('About opens its own page, and the contact and help page no longer carries it', async () => {
+  const { AboutPage } = await vite.ssrLoadModule('/src/pages/AboutPage.tsx')
+  // The enquiry client reads the host name when it loads; a hosted name keeps the static inbox switch.
+  globalThis.window = { location: { hostname: 'shop.test' } }
+  const { InfoPage } = await vite.ssrLoadModule('/src/pages/InfoPage.tsx').finally(() => { delete globalThis.window })
+  const about = renderToString(createElement(MemoryRouter, null, createElement(AboutPage)))
+  assert.match(about, /<h1>Some recipes carry <em>memories.<\/em><\/h1>/)
+  assert.deepEqual(about.match(/<h[1-6]/g).map(tag => Number(tag[2])), [1, 2, 3, 3, 3, 3, 2, 2], 'one h1, no skipped levels')
+  const images = about.match(/<img [^>]*>/g)
+  assert.ok(images.every(img => /width="\d+"/.test(img) && /height="\d+"/.test(img)), 'every picture keeps its room')
+  for (const group of ['start', 'end']) {
+    const plates = about.match(new RegExp(`<div class="ks-about-plates ks-about-plates--${group}" aria-hidden="true">(.*?)</div>`))[1]
+    assert.equal(plates.match(/<img [^>]*alt=""/g).length, 3, 'three decorative plates in each hidden group')
+  }
+  assert.deepEqual(images.slice(0, 6).map(img => img.includes('loading="lazy"')), [false, false, true, false, false, true],
+    'the plates shown only from 960 px load lazily, so phones skip them')
+  const cutouts = images.filter(img => img.includes('ks-about-cutout'))
+  assert.equal(cutouts.length, 5, 'four story steps and the gifting band each have a cut-out')
+  assert.ok(cutouts.every(img => /alt="[^"]{8,}"/.test(img) && /srcSet="[^"]+ 480w/i.test(img) && img.includes('loading="lazy"')),
+    'the cut-outs describe themselves, offer sizes and load lazily')
+  const sources = images.map(img => img.match(/src="([^"]+)"/)[1])
+  assert.equal(new Set(sources).size, sources.length, 'no picture repeats on the page')
+  const { aboutPhotos } = await vite.ssrLoadModule('/src/pages/about/photos.ts')
+  const paths = [...aboutPhotos.plates, ...Object.values(aboutPhotos.story).map(photo => photo.path), aboutPhotos.giving.path]
+  assert.equal(new Set(paths).size, 11, 'each photo is used once, and no cut-out is a hero plate')
+  for (const route of ['/shop-all', '/contact', '/bulk-enquiry']) assert.match(about, new RegExp(`href="${route}"`))
+  const info = renderToString(createElement(MemoryRouter, null, createElement(InfoPage, { page: 'contact' })))
+  assert.match(info, /<h1>Contact and help<\/h1>/)
+  assert.doesNotMatch(info, /A note from our family|href="\/our-story"/)
+})

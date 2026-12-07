@@ -53,6 +53,9 @@ test('special offers page includes the signature selection and custom combo deta
 
 test('aliases point to their preferred URL and private pages stay outside the sitemap', async () => {
   assert.match(await htmlFor('/about'), /rel="canonical" href="[^"]+\/our-story"/)
+  // About is its own page again, with its own title, apart from the contact and help page.
+  assert.match(await htmlFor('/our-story'), /<title>Our Story[^<]*<\/title>/)
+  assert.doesNotMatch(await htmlFor('/contact'), /<title>Our Story/)
   for (const file of ['private.html', '404.html']) {
     assert.match(await artifact(file), /name="robots" content="noindex/)
   }

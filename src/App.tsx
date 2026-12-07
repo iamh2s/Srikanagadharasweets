@@ -57,6 +57,7 @@ import {
 
 const CustomerCommerce = lazy(() => import('./pages/CustomerCommerce').then(module => ({ default: module.CustomerCommerce })))
 const InfoPage = lazy(() => import('./pages/InfoPage').then(module => ({ default: module.InfoPage })))
+const AboutPage = lazy(() => import('./pages/AboutPage').then(module => ({ default: module.AboutPage })))
 const ProductDetailPage = lazy(() => import('./pages/ProductDetailPage').then(module => ({ default: module.ProductDetailPage })))
 const NotFoundPage = lazy(() => import('./pages/NotFoundPage').then(module => ({ default: module.NotFoundPage })))
 const ModulePages = lazy(() => import('./pages/ModulePages').then(module => ({ default: module.ModulePages })))
@@ -83,8 +84,8 @@ const supportRoutes = [
   'festival-preorders',
 ]
 
-// About, contact and every help topic share one page.
-const infoRoutes = ['our-story', 'contact', ...supportRoutes]
+// Contact and every help topic share one page.
+const infoRoutes = ['contact', ...supportRoutes]
 
 const serviceRoutes = [
   'stores',
@@ -602,6 +603,8 @@ function App() {
             />
           ) : infoRoutes.includes(page) ? (
             <InfoPage page={page} />
+          ) : page === 'our-story' ? (
+            <AboutPage />
           ) : serviceRoutes.includes(page) ? (
             <ServicePage page={page} />
           ) : page === 'cart' ? (

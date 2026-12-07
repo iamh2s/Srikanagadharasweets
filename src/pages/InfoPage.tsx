@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
-import { ArrowRight, Clock3, Copy, Heart, Leaf, Mail, MapPin, Phone } from 'lucide-react'
+import { ArrowRight, Clock3, Copy, Mail, MapPin, Phone } from 'lucide-react'
 import { storeAddress, storeContactEmail, storeEmailLink, storePhone, storePhoneHref } from '../data/storeContact'
 import './InfoPage.css'
 import { topics, type Topic } from '../../shared/supportTopics'
@@ -222,16 +222,10 @@ function GeneralForm() {
   </>
 }
 
-const values = [
-  { icon: Leaf, title: 'Honest ingredients', text: 'We start with ingredients chosen for flavour, freshness, and the care they deserve.' },
-  { icon: Clock3, title: 'Time-honoured craft', text: 'Good things take patience. We hold close to the methods that make every bite familiar.' },
-  { icon: Heart, title: 'Made for sharing', text: 'Every box is prepared with one simple thought: who will you share it with?' },
-]
-
 // Every info route opens this page; its form follows the route.
 const formTopics: Record<string, string> = { 'bulk-enquiry': 'bulk-enquiry', 'festival-preorders': 'festival-preorders', grievance: 'grievance' }
 
-// About, contact details and every help topic on one page: information on the left, the enquiry form on the right.
+// Contact details and every help topic on one page: information on the left, the enquiry form on the right.
 export function InfoPage({ page }: { page: string }) {
   const formTopic = formTopics[page]
   const root = useRef<HTMLElement>(null)
@@ -240,43 +234,27 @@ export function InfoPage({ page }: { page: string }) {
   useEffect(() => {
     // Scroll a frame after this render is painted: scrolling in the same frame as new content counts as a layout shift.
     let frame = window.requestAnimationFrame(() => { frame = window.requestAnimationFrame(() => {
-      const target = root.current?.querySelector<HTMLElement>(
-        page === 'our-story' ? '#info-about-title' : page === 'contact' ? '#info-contact-title' : `#info-${page} > summary`)
+      const target = root.current?.querySelector<HTMLElement>(page === 'contact' ? '#info-contact-title' : `#info-${page} > summary`)
       if (!target) return
       target.focus({ preventScroll: true })
-      // About is the first section: open at the top, with the page heading and section links, when its heading fits there.
-      if (page === 'our-story' && target.getBoundingClientRect().bottom + window.scrollY <= window.innerHeight) window.scrollTo({ top: 0, behavior: 'instant' })
+      // Contact is the first section: open at the top, with the page heading and section links, when its heading fits there.
+      if (page === 'contact' && target.getBoundingClientRect().bottom + window.scrollY <= window.innerHeight) window.scrollTo({ top: 0, behavior: 'instant' })
       else (target.closest('section, details') ?? target).scrollIntoView({ block: 'start', behavior: 'instant' })
     }) })
     return () => window.cancelAnimationFrame(frame)
   }, [page])
 
-  const chips = [['our-story', 'About'], ['contact', 'Contact'], ...Object.entries(topics).map(([route, topic]) => [route, topic.title])]
+  const chips = [['contact', 'Contact'], ...Object.entries(topics).map(([route, topic]) => [route, topic.title])]
 
   return (
     <article className="ks-info" id="module-content" ref={root}>
       <header className="ks-info-head">
-        <h1>About, contact and help</h1>
+        <h1>Contact and help</h1>
         <nav aria-label="On this page" className="ks-info-chips">
           {chips.map(([route, label]) => <Link key={route} to={'/' + route} aria-current={route === page ? 'page' : undefined}>{label}</Link>)}
         </nav>
       </header>
       <div className="ks-info-grid">
-        <section className="ks-info-about" aria-labelledby="info-about-title">
-          <p className="ks-info-kicker">A note from our family</p>
-          <h2 id="info-about-title" tabIndex={-1}>Some recipes carry <em>memories.</em></h2>
-          <p>At Kanagadhara, sweetness has never been just about taste. It is the first box opened at a family gathering,
-            the treat tucked into a visit, and the last piece someone saves for you.</p>
-          <p className="ks-info-signature">Made with warmth, <b>Kanagadhara</b></p>
-          <ul className="ks-info-values">
-            {values.map(({ icon: Icon, title, text }) => <li key={title}>
-              <Icon size={22} strokeWidth={1.5} aria-hidden="true" />
-              <h3>{title}</h3>
-              <p>{text}</p>
-            </li>)}
-          </ul>
-        </section>
-
         <section className="ks-info-contact" aria-labelledby="info-contact-title">
           <h2 id="info-contact-title" tabIndex={-1}>Contact us</h2>
           <p>Planning a gift, choosing sweets for a celebration, or checking on an order? Tell us how we can help.</p>
