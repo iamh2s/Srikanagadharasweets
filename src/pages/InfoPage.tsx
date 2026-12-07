@@ -7,7 +7,11 @@ import { topics, type Topic } from '../../shared/supportTopics'
 import { checkEnquiryContact, inquiryInboxEnabled, sendInquiry } from '../data/inquiryClient'
 import { reportFieldError } from '../data/formValidation'
 import { useInquiryCaptcha } from '../components/InquiryCaptcha'
-import { LocationFields, submittedLocation } from '../components/LocationFields'
+import { LocationFields, submittedLocation, type LocationValues } from '../components/LocationFields'
+import { PhoneField, fullPhone } from '../components/PhoneField'
+
+// Both forms start in India, so the phone field opens with the fixed +91.
+const startLocation: LocationValues = { country: 'India', state: '', city: '', pincode: '' }
 
 function EnquiryForm({ topic }: { topic: Topic }) {
   const isGift = topic.request === 'bulk' || topic.request === 'festival'
@@ -15,7 +19,7 @@ function EnquiryForm({ topic }: { topic: Topic }) {
   const [draft, setDraft] = useState('')
   const [copyStatus, setCopyStatus] = useState('')
   const [sending, setSending] = useState(false)
-  const [locationVersion, setLocationVersion] = useState(0)
+  const [place, setPlace] = useState(startLocation)
   const requestKey = useRef<string | null>(null)
   const draftField = useRef<HTMLTextAreaElement>(null)
   const captcha = useInquiryCaptcha()
@@ -41,7 +45,7 @@ function EnquiryForm({ topic }: { topic: Topic }) {
     if (!details) return reportFieldError(form, 'details', 'Enter the details of your enquiry.')
     if (inquiryInboxEnabled && !checkEnquiryContact(form, name, email)) return
     const location = submittedLocation(values)
-    const phone = String(values.get('phone') ?? '').trim()
+    const phone = fullPhone(String(values.get('phone') ?? '').trim(), location.country)
     const body = [
       isGift && `Approximate quantity: ${values.get('quantity')}`,
       isGift && values.get('date') && `Preferred date: ${values.get('date')}`,
@@ -59,7 +63,7 @@ function EnquiryForm({ topic }: { topic: Topic }) {
         setCopyStatus('Enquiry sent. Reference ' + reference)
         requestKey.current = null
         form.reset()
-        setLocationVersion(version => version + 1)
+        setPlace(startLocation)
       } catch (error) { setCopyStatus(error instanceof Error ? error.message : 'The enquiry could not be sent.') }
       finally { captcha.reset(); setSending(false) }
       return
@@ -82,11 +86,8 @@ function EnquiryForm({ topic }: { topic: Topic }) {
           <label>Your name<input name="name" maxLength={100} autoComplete="name" required /></label>
           <label>Email address<input name="email" type="email" maxLength={254} autoComplete="email" required /></label>
         </div>}
-        <label>Mobile number with country code
-          <input name="phone" type="tel" autoComplete="tel" required={inquiryInboxEnabled}
-            pattern="\+[1-9][0-9]{7,14}" maxLength={16} placeholder="+91" />
-        </label>
-        <LocationFields key={locationVersion} className="ks-support-fields" />
+        <PhoneField country={place.country} required={inquiryInboxEnabled} />
+        <LocationFields value={place} change={setPlace} className="ks-support-fields" />
         {isGift ? (
           <div className="ks-support-fields">
             <label>Approximate quantity<input name="quantity" type="number" required min="1" step="1" /></label>
@@ -116,7 +117,7 @@ function GeneralForm() {
   const [draft, setDraft] = useState<{ subject: string; body: string } | null>(null)
   const [status, setStatus] = useState('')
   const [sending, setSending] = useState(false)
-  const [locationVersion, setLocationVersion] = useState(0)
+  const [place, setPlace] = useState(startLocation)
   const requestKey = useRef<string | null>(null)
   const preview = useRef<HTMLTextAreaElement>(null)
   const captcha = useInquiryCaptcha()
@@ -127,6 +128,7 @@ function GeneralForm() {
     const fields = new FormData(form)
     const location = submittedLocation(fields)
     const value = (name: string) => String(fields.get(name) ?? '').trim()
+    const phone = fullPhone(value('phone'), location.country)
 
     if (!value('message')) return reportFieldError(form, 'message', 'Please enter your message.')
     if ((inquiryInboxEnabled || storeContactEmail) && !checkEnquiryContact(form, value('name'), value('email'))) return
@@ -138,19 +140,19 @@ function GeneralForm() {
       try {
         requestKey.current ??= crypto.randomUUID()
         const reference = await sendInquiry({ name: value('name'), email: value('email'),
-          phone: value('phone') || undefined,
+          phone: phone || undefined,
           subject: value('topic'), message: value('message'), location }, requestKey.current, captcha.token)
         setStatus('Enquiry sent. Reference ' + reference)
         requestKey.current = null
         form.reset()
-        setLocationVersion(version => version + 1)
+        setPlace(startLocation)
       } catch (error) {
         setStatus(error instanceof Error ? error.message : 'The enquiry could not be sent.')
       } finally { captcha.reset(); setSending(false) }
       return
     }
 
-    const contact = [value('name'), value('email'), value('phone')].filter(Boolean).join(' · ')
+    const contact = [value('name'), value('email'), phone].filter(Boolean).join(' · ')
     setDraft({
       subject: value('topic'),
       body: [value('message'), contact,
@@ -186,11 +188,8 @@ function GeneralForm() {
             <input name="email" type="email" autoComplete="email" maxLength={254} required={inquiryInboxEnabled || Boolean(storeContactEmail)} />
           </label>
         </div>
-        <label>Mobile number with country code
-          <input name="phone" type="tel" autoComplete="tel" required={inquiryInboxEnabled}
-            pattern="\+[1-9][0-9]{7,14}" maxLength={16} placeholder="+91" />
-        </label>
-        <LocationFields key={locationVersion} className="ks-support-fields" />
+        <PhoneField country={place.country} required={inquiryInboxEnabled} />
+        <LocationFields value={place} change={setPlace} className="ks-support-fields" />
         <label>Enquiry topic
           <select name="topic" defaultValue="General enquiry">
             {['General enquiry', 'Product information', 'Gifting and bulk orders', 'Order support'].map(topic =>

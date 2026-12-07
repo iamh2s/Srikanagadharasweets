@@ -142,4 +142,39 @@ test('About opens its own page, and the contact and help page no longer carries 
   const info = renderToString(createElement(MemoryRouter, null, createElement(InfoPage, { page: 'contact' })))
   assert.match(info, /<h1>Contact and help<\/h1>/)
   assert.doesNotMatch(info, /A note from our family|href="\/our-story"/)
+  // The forms start with India, so the phone field opens with the fixed +91.
+  assert.match(info, /name="country"[^>]*value="India"/)
+  assert.match(info, /class="ks-phone-prefix"[^>]*>\+91</)
+})
+
+test('an Indian mobile number keeps only its 10 digits, however it is typed or pasted', async () => {
+  const { cleanIndianMobile } = await vite.ssrLoadModule('/src/components/PhoneField.tsx')
+  for (const typed of ['9876543210', '+91 98765 43210', '+91-98765-43210', '919876543210', '098765 43210', ' 98765-43210 ']) {
+    assert.equal(cleanIndianMobile(typed), '9876543210', typed)
+  }
+  assert.equal(cleanIndianMobile('91987654'), '91987654', 'a short number keeps its 91 so the pattern can flag it')
+  assert.equal(cleanIndianMobile('09876'), '09876')
+})
+
+test('the phone field shows a fixed +91 for India and the full international field elsewhere', async () => {
+  const { PhoneField, fullPhone } = await vite.ssrLoadModule('/src/components/PhoneField.tsx')
+  for (const country of ['India', ' india ', '']) {
+    const html = renderToString(createElement(PhoneField, { country }))
+    assert.match(html, /<span class="ks-phone-prefix"[^>]*>\+91<\/span>/, `fixed prefix for "${country}"`)
+    assert.match(html, /Mobile number/)
+    assert.doesNotMatch(html, /with country code/)
+    assert.match(html, /pattern="\[6-9\]\[0-9\]\{9\}"/)
+    assert.match(html, /inputMode="numeric"/)
+    assert.match(html, /autoComplete="tel-national"/)
+    assert.equal(html.match(/<input /g).length, 1, 'the prefix is text, not a second field')
+  }
+  const abroad = renderToString(createElement(PhoneField, { country: 'Singapore' }))
+  assert.doesNotMatch(abroad, /ks-phone-prefix/)
+  assert.match(abroad, /Mobile number with country code/)
+  assert.match(abroad, /pattern="\\\+\[1-9\]\[0-9\]\{7,14\}"/)
+  assert.match(abroad, /placeholder="\+"/)
+  assert.equal(fullPhone('9876543210', 'India'), '+919876543210')
+  assert.equal(fullPhone('9876543210', ''), '+919876543210')
+  assert.equal(fullPhone('+6591234567', 'Singapore'), '+6591234567')
+  assert.equal(fullPhone('', 'India'), '', 'an empty optional number stays empty')
 })

@@ -8,6 +8,7 @@ import TestPayment, { readCheckout } from './TestPayment'
 import { firebaseSignInEnabled } from '../data/firebaseConfig'
 import { PostgresCheckoutPayment, postgresCheckoutEnabled, authWrite } from './PostgresCheckoutPayment'
 import { LocationFields } from '../components/LocationFields'
+import { PhoneField } from '../components/PhoneField'
 import StoreLoading from '../components/StoreLoading'
 import { reportFieldError, validFormEmail } from '../data/formValidation'
 import './CustomerCommerce.css'
@@ -214,7 +215,7 @@ function CustomerCheckout({ cart, cartTotal, profile }: Bag & { profile: Checkou
     </Panel> : <form onSubmit={review}><Panel title="Contact and delivery">
       <fieldset className="cc-checkout-fields" disabled={busy}>
       <button type="button" className="cc-link" onClick={() => { setAddress(sampleAddress); setContact(value => value || '9000000000') }}>Fill sample details</button>
-      <label>Contact number (+91)<input name="contact" autoComplete="tel-national" type="tel" inputMode="numeric" required minLength={10} maxLength={10} pattern="[6-9][0-9]{9}" title="Enter a 10-digit Indian mobile number" value={contact} onChange={e => setContact(e.target.value)} /></label>
+      <PhoneField label="Contact number" name="contact" required value={contact} onChange={setContact} />
       <label>Email address<input name="email" type="email" autoComplete="email" maxLength={254} required value={email} onChange={e => setEmail(e.target.value)} /></label>
       <AddressFields value={address} change={setAddress} />
       <label className="cc-check"><input name="remember-checkout-details" type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} />Save these details to my account for next time</label>
