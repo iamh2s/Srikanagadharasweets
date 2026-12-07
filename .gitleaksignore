@@ -1,3 +1,5 @@
-# Reviewed false positives (commit:file:rule:line). Only environment-variable references, no secret values.
+# Reviewed false positives (commit:file:rule:line). None holds a secret value.
 # backup-db.sh passes the bucket key from backup.env to curl --user "${S3_KEY_ID:?}:${S3_SECRET:?}".
 2c8b4b83b24ec184d452fe34a03ceb6549cbf078:scripts/hostinger/backup-db.sh:curl-auth-user:27
+# announcementClient.ts line 3 holds the public localStorage key name for the announcement bar, not a secret.
+7efc38d10d0cdfa3b46ddfaea07b6a57b6be8834:src/data/announcementClient.ts:generic-api-key:3
