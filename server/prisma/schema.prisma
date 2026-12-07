@@ -287,6 +287,16 @@ model AdminAuditEvent {
   @@index([action, occurredAt, id])
 }
 
+// The storefront announcement bar: at most one row (id 1, enforced by a CHECK). No row means the shared defaults.
+// version is the edit check; updatedBy is the admin uid and is never returned publicly.
+model AnnouncementBar {
+  id        Int      @id @default(1)
+  messages  Json
+  version   Int
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  updatedBy String   @db.VarChar(128)
+}
+
 model CustomerEnquiry {
   id         String    @id @db.Uuid
   name       String    @db.VarChar(100)

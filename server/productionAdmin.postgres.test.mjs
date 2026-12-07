@@ -16,6 +16,8 @@ import { postgresCatalog } from './dist/server/infrastructure/postgresCatalog.js
 import { postgresEnquiries } from './dist/server/infrastructure/postgresEnquiries.js'
 import { reconcileCatalog } from './dist/server/reconcileCatalog.js'
 import { identityRoutes } from './dist/server/security/identity.js'
+import { announcementStore } from './dist/server/infrastructure/announcements.js'
+import { defaultAnnouncements } from './dist/shared/announcements.js'
 
 test('media policy rejects private and reserved destinations and reuses owned Cloudinary assets', async () => {
   for (const ip of ['127.0.0.1', '169.254.169.254', '10.0.0.1', '100.64.0.1', '192.168.0.1', '::1', '::ffff:127.0.0.1', '224.0.0.1']) {
@@ -297,4 +299,108 @@ test('catalog reconciliation dry-run, atomic seed, rerun and field conflicts', a
   assert.equal(conflict.applied, false)
   assert.deepEqual(conflict.conflicts, [{ target: 'product 22', fields: ['variants'] }])
   assert.equal((await db.productVariant.findUniqueOrThrow({ where: { sku: 'KS-22-250g' } })).pricePaise, 18000)
+})
+
+test('admins edit the announcement bar with a version check; the public list never shows who saved it', async t => {
+  const connectionString = new URL(process.env.SKS_ORDER_TEST_DATABASE_URL)
+  assert.equal(connectionString.hostname, '127.0.0.1')
+  assert.match(connectionString.pathname, /^\/sks_order_test_[a-z0-9]+$/)
+  const redisUrl = new URL(process.env.SKS_RATE_LIMIT_TEST_REDIS_URL)
+  assert.equal(redisUrl.hostname, '127.0.0.1')
+  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: connectionString.href }) })
+  const redis = createClient({ url: redisUrl.href })
+  const owner = 'admin-fixture-' + randomUUID()
+  const shopper = 'customer-fixture-' + randomUUID()
+  const store = foundationSpecialOfferStore(db)
+  const catalog = catalogDatabase(':memory:', store)
+  t.after(async () => { if (redis.isOpen) redis.destroy(); await db.$disconnect(); catalog.close() })
+  await redis.connect()
+  await db.administrator.create({ data: { firebaseUid: owner } })
+  await db.announcementBar.deleteMany() // the disposable database may hold an earlier run's row
+  const origin = 'https://store.example.invalid'
+  const session = identityRoutes({ ...firebaseIdentity(db, redis, 'fixture-admin', undefined, true),
+    async allowSignIn() { return true }, // this test covers the announcement guards, not the sign-in limit
+    async verify(token) {
+      const uid = token === 'known-admin-token-fixture' ? owner : token === 'known-customer-token-fixture' ? shopper : null
+      return uid && { uid, provider: 'google.com', authTime: Math.floor(Date.now() / 1000), emailVerified: true, mfa: false }
+    },
+    async account() { return { disabled: false, validAfter: 0 } },
+  }, { authOrigin: origin, secure: true, captcha: { siteKey: 'fixture', async verify(token) { return token === 'fixture' } } })
+  const server = createApp(240, catalog, false, undefined, async () => true, session.router, postgresCatalog(db),
+    undefined, undefined, undefined, false, session.customerOnly, undefined, false, undefined,
+    { admin: postgresAdminRoutes(db, store, session.adminOnly), enquiries: postgresEnquiries(db), origin },
+    announcementStore(db)).listen(0, '127.0.0.1')
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  await once(server, 'listening')
+  const base = 'http://127.0.0.1:' + server.address().port + '/api/v1'
+  async function signIn(intent) {
+    const r = await fetch(base + '/auth/session', { method: 'POST', headers: { Origin: origin, 'X-SKS-Auth': '1', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ intent, idToken: 'known-' + intent + '-token-fixture', captchaToken: 'fixture' }) })
+    assert.equal(r.status, 200)
+    return { Cookie: r.headers.get('set-cookie').split(';')[0], 'X-CSRF-Token': (await r.json()).data.csrfToken, Origin: origin, 'X-SKS-Auth': '1' }
+  }
+  const staff = await signIn('admin')
+  const customer = await signIn('customer')
+  const put = (body, headers = staff) => fetch(base + '/admin/announcements', { method: 'PUT',
+    headers: { ...headers, 'Content-Type': 'application/json' }, body: typeof body === 'string' ? body : JSON.stringify(body) })
+  const admin = async (headers = staff) => {
+    const r = await fetch(base + '/admin/announcements', { headers, cache: 'no-store' })
+    return [r.status, r.headers.get('cache-control'), r.status === 200 ? (await r.json()).data : (await r.json()).error.code]
+  }
+  const shown = async () => (await (await fetch(base + '/announcements')).json()).data
+  const saves = () => db.adminAuditEvent.count({ where: { action: 'Announcement bar saved', actor: owner } })
+
+  // Never saved: the defaults, version 0.
+  assert.deepEqual(await admin(), [200, 'no-store', { messages: [...defaultAnnouncements], version: 0, updatedAt: null }])
+  assert.deepEqual(await shown(), { messages: [...defaultAnnouncements] })
+
+  // The first save stores the trimmed list as version 1 and writes one audit event.
+  const first = await put({ messages: ['  Diwali boxes are here  ', '<b>hi</b>'], version: 0 })
+  assert.equal(first.status, 200)
+  const saved = (await first.json()).data
+  assert.deepEqual([saved.messages, saved.version], [['Diwali boxes are here', '<b>hi</b>'], 1])
+  assert.ok(!Number.isNaN(Date.parse(saved.updatedAt)))
+  assert.deepEqual(await admin(), [200, 'no-store', saved])
+  const publicResponse = await fetch(base + '/announcements')
+  assert.equal(publicResponse.headers.get('cache-control'), 'public, max-age=60')
+  const publicBody = await publicResponse.text()
+  assert.deepEqual(JSON.parse(publicBody), { data: { messages: ['Diwali boxes are here', '<b>hi</b>'] } })
+  assert.ok(!publicBody.includes(owner))
+  assert.equal(await saves(), 1)
+
+  // A stale version, or a second first save, is refused and changes nothing.
+  for (const version of [0, 2]) {
+    const stale = await put({ messages: ['Someone else'], version })
+    assert.deepEqual([stale.status, (await stale.json()).error.code], [409, 'ANNOUNCEMENTS_CHANGED'])
+  }
+  assert.deepEqual((await admin())[2], saved)
+
+  // Invalid lists get 400 INVALID_INPUT and change nothing, U+2028 included.
+  for (const messages of [[], Array(9).fill('a'), ['x'.repeat(91)], ['a\nb'], ['a\u2028b'], ['a\u0007b'], [42], ['   ']]) {
+    const refused = await put({ messages, version: 1 })
+    assert.deepEqual([refused.status, (await refused.json()).error.code], [400, 'INVALID_INPUT'], JSON.stringify(messages))
+  }
+  for (const body of ['{"messages":["a"],"version":1,"extra":true}', '{"messages":["a"]}', 'not json',
+    JSON.stringify({ messages: Array(8).fill('é'.repeat(90)), version: 1, pad: 'x'.repeat(4096) })]) {
+    const refused = await put(body)
+    assert.equal((await refused.json()).error.code, 'INVALID_INPUT', body.slice(0, 40))
+  }
+  assert.equal((await put(JSON.stringify({ messages: ['a'], version: 1, pad: 'x'.repeat(4096) }))).status, 413)
+
+  // Writes are refused, as for offers, without an admin session, from another origin or without the CSRF token.
+  for (const headers of [{}, customer, { ...staff, Origin: 'https://other.example.invalid' }, { ...staff, 'X-CSRF-Token': 'invalid' }]) {
+    assert.equal((await put({ messages: ['Refused'], version: 1 }, headers)).status, 403)
+  }
+  assert.deepEqual((await admin({}))[0], 403)
+  assert.deepEqual((await admin())[2], saved)
+  assert.equal(await saves(), 1)
+
+  // The next save names version 1; two racing first saves on an empty table give one 200 and one 409.
+  const second = await put({ messages: Array.from({ length: 8 }, (_, i) => 'Message ' + (i + 1)), version: 1 })
+  assert.deepEqual([second.status, (await second.json()).data.version], [200, 2])
+  await db.announcementBar.deleteMany()
+  const racing = await Promise.all([put({ messages: ['One'], version: 0 }), put({ messages: ['Two'], version: 0 })])
+  assert.deepEqual(racing.map(r => r.status).sort(), [200, 409])
+  assert.equal((await admin())[2].version, 1)
+  assert.equal(await saves(), 3)
 })

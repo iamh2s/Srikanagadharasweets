@@ -14,6 +14,7 @@ import { identityRoutes } from './security/identity.js'
 import { turnstile } from './security/turnstile.js'
 import { postgresAdminRoutes } from './infrastructure/postgresAdmin.js'
 import { postgresEnquiries } from './infrastructure/postgresEnquiries.js'
+import { announcementStore } from './infrastructure/announcements.js'
 import { postgresCatalog } from './infrastructure/postgresCatalog.js'
 import { customerOrderRoutes } from './infrastructure/customerOrders.js'
 import { commercePaymentRoutes } from './infrastructure/commercePayments.js'
@@ -235,6 +236,7 @@ const app = createApp(
   enableTestOrders,
   { captcha, store: rateLimitStore('sks:rate:inquiries:') },
   persistentManagement,
+  foundation ? announcementStore(foundation.prisma) : undefined,
 )
 
 // ======================================================

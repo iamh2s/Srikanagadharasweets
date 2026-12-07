@@ -9,6 +9,7 @@ import { type Prisma, type PrismaClient } from '../generated/prisma/client.js'
 import { adminCatalog, adminFailure, identifier, managementJson, noStore, recheckAdmin, recordAction, strongId } from './adminCatalog.js'
 import { superAdminRoutes, type GoogleDirectory } from './superAdminManagement.js'
 import { AdminMediaError, adminMedia } from './adminMedia.js'
+import { announcementAdminRoutes, announcementStore } from './announcements.js'
 
 const day = z.iso.date()
 const adminEnquiryInput = enquiryInput.omit({ location: true })
@@ -58,6 +59,7 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
   router.get('/workspace', (_req, res) => res.json({ data: { source: 'postgres', ...(directory && { administratorManagement: true }), ...status } }))
   router.use(adminCatalog(db, media, adminOnly))
   if (directory) router.use(superAdminRoutes(db, directory))
+  router.use(announcementAdminRoutes(announcementStore(db), adminOnly))
 
   router.get('/offers', async (_req, res) => res.json({ data: await offers.list(true) }))
   router.get('/offer-media/:id', async (req, res) => {
