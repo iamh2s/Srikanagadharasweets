@@ -90,7 +90,11 @@ test('location errors return their response request ID and successful location l
     assert.equal(response.headers.get('cache-control'), 'no-store')
   }
   const countries = await fetch(api + '/locations/countries')
-  assert.ok((await countries.json()).data.some(item => item.code === 'IN'))
+  const list = (await countries.json()).data
+  const country = code => list.find(item => item.code === code)
+  assert.equal(country('IN').dial, '91')
+  assert.equal(country('US').dial, '1')
+  assert.equal('dial' in country('BV'), false, 'a code that is not a valid dialling code is left out')
 })
 
 test('limits rapid requests with consistent errors', async () => {

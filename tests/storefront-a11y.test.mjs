@@ -226,8 +226,43 @@ test('the phone field shows a fixed +91 for India and the full international fie
   assert.match(abroad, /placeholder="\+6591234567"/, 'the placeholder is an example, not a prompt')
   assert.match(renderToString(createElement(PhoneField, { country: 'India' })), /class="ks-field-hint">10 digits, after the fixed \+91</,
     'the hint carries the +91 to screen readers')
-  assert.equal(fullPhone('9876543210', 'India'), '+919876543210')
-  assert.equal(fullPhone('9876543210', ''), '+919876543210')
-  assert.equal(fullPhone('+6591234567', 'Singapore'), '+6591234567')
-  assert.equal(fullPhone('', 'India'), '', 'an empty optional number stays empty')
+  assert.equal(fullPhone('9876543210', '91'), '+919876543210')
+  assert.equal(fullPhone('7700900123', '44'), '+447700900123')
+  assert.equal(fullPhone('+6591234567'), '+6591234567', 'an international number is sent as typed')
+  assert.equal(fullPhone('', '91'), '', 'an empty optional number stays empty')
+})
+
+test('a national number drops its separators, a typed country code and one trunk 0', async () => {
+  const { cleanNationalNumber } = await vite.ssrLoadModule('/src/components/PhoneField.tsx')
+  assert.equal(cleanNationalNumber('07700 900123', '44', 'GB'), '7700900123')
+  assert.equal(cleanNationalNumber('0044 7700 900123', '44', 'GB'), '7700900123')
+  assert.equal(cleanNationalNumber('+44 (0)7700 900123', '44', 'GB'), '7700900123')
+  assert.equal(cleanNationalNumber('+1 (415) 555-0123', '1', 'US'), '4155550123')
+  assert.equal(cleanNationalNumber('+39 06 1234 5678', '39', 'IT'), '0612345678', 'Italy keeps its leading 0')
+})
+
+test('the national number fits a full number of 8 to 15 digits around the dialling code', async () => {
+  const { nationalLength } = await vite.ssrLoadModule('/src/components/PhoneField.tsx')
+  assert.deepEqual(nationalLength('1'), { min: 7, max: 14 })
+  assert.deepEqual(nationalLength('971'), { min: 5, max: 12 })
+})
+
+test('the phone field shows each country\'s dialling code, and the international field without one', async () => {
+  const { PhoneField } = await vite.ssrLoadModule('/src/components/PhoneField.tsx')
+  const { loadCountries } = await vite.ssrLoadModule('/src/data/countries.ts')
+  const realFetch = globalThis.fetch
+  globalThis.fetch = async () => new Response(JSON.stringify({ data: [
+    { name: 'India', code: 'IN', dial: '91' }, { name: 'United Kingdom', code: 'GB', dial: '44' }, { name: 'Bouvet Island', code: 'BV' },
+  ] }))
+  try { await loadCountries() } finally { globalThis.fetch = realFetch }
+  const uk = renderToString(createElement(PhoneField, { country: 'United Kingdom' }))
+  assert.match(uk, /<span class="ks-field-prefix"[^>]*>\+44<\/span>/)
+  assert.match(uk, /pattern="\[0-9\]\{6,13\}"/)
+  assert.match(uk, /class="ks-field-hint">6 to 13 digits, after the fixed \+44</)
+  assert.match(uk, /data-dial="44"/)
+  assert.doesNotMatch(uk, /with country code/)
+  assert.match(renderToString(createElement(PhoneField, { country: 'India' })), /\+91<\/span>/)
+  const bouvet = renderToString(createElement(PhoneField, { country: 'Bouvet Island' }))
+  assert.doesNotMatch(bouvet, /ks-field-prefix"/)
+  assert.match(bouvet, /Mobile number with country code/)
 })

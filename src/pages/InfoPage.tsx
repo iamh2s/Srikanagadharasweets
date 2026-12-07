@@ -8,7 +8,7 @@ import { checkEnquiryContact, inquiryInboxEnabled, sendInquiry } from '../data/i
 import { reportFieldError } from '../data/formValidation'
 import { useInquiryCaptcha } from '../components/InquiryCaptcha'
 import { LocationFields, submittedLocation, type LocationValues } from '../components/LocationFields'
-import { PhoneField, fullPhone } from '../components/PhoneField'
+import { PhoneField, submittedPhone } from '../components/PhoneField'
 import { Field, RequiredNote } from '../components/Field'
 
 // Both forms start in India, so the phone field opens with the fixed +91.
@@ -62,7 +62,7 @@ function EnquiryForm({ topic }: { topic: Topic }) {
     if (!details) return reportFieldError(form, 'details', 'Enter the details of your enquiry')
     if (inquiryInboxEnabled && !checkEnquiryContact(form, name, email)) return
     const location = submittedLocation(values)
-    const phone = fullPhone(String(values.get('phone') ?? '').trim(), location.country)
+    const phone = submittedPhone(form)
     const body = [
       isGift && `Approximate quantity: ${values.get('quantity')}`,
       isGift && values.get('date') && `Preferred date: ${values.get('date')}`,
@@ -153,7 +153,7 @@ function GeneralForm() {
     const fields = new FormData(form)
     const location = submittedLocation(fields)
     const value = (name: string) => String(fields.get(name) ?? '').trim()
-    const phone = fullPhone(value('phone'), location.country)
+    const phone = submittedPhone(form)
 
     if (!value('message')) return reportFieldError(form, 'message', 'Enter your message')
     if ((inquiryInboxEnabled || storeContactEmail) && !checkEnquiryContact(form, value('name'), value('email'))) return

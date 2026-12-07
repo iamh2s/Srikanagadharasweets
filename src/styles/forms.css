@@ -66,7 +66,8 @@
   display: inline-flex; align-items: center; flex: none; padding: 0 12px; border: 1px solid var(--field-border); border-right: 0;
   border-radius: var(--field-radius) 0 0 var(--field-radius); background: var(--field-muted-bg); color: var(--field-text); user-select: none;
 }
-.ks-field .ks-field-row > input { flex: 1; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.ks-field .ks-field-row > input { flex: 1; }
+.ks-field .ks-field-prefix + input { border-top-left-radius: 0; border-bottom-left-radius: 0; }
 .ks-field-row:has([aria-invalid=true]) .ks-field-prefix { border-color: var(--field-error); }
 
 .ks-form [type=submit] { min-height: 44px; justify-self: start; }

@@ -1,6 +1,7 @@
 import { useEffect, useId, useState } from 'react'
 import { Field } from './Field'
 import { isIndia } from './PhoneField'
+import { findCountry, useCountries } from '../data/countries'
 
 export type LocationValues = { country: string; state: string; city: string; pincode: string }
 const emptyLocation: LocationValues = { country: '', state: '', city: '', pincode: '' }
@@ -42,8 +43,8 @@ export function LocationFields({ value, change, checkout = false, className }: {
   const fields = value ?? local
   const setFields = change ?? setLocal
   const id = useId()
-  const countries = useOptions<Region>('countries', !checkout)
-  const country = checkout ? 'IN' : countries.find(item => item.name.toLowerCase() === fields.country.trim().toLowerCase())?.code ?? ''
+  const countries = useCountries(!checkout)
+  const country = checkout ? 'IN' : findCountry(countries, fields.country)?.code ?? ''
   const states = useOptions<Region>('states?country=' + country, Boolean(country))
   const state = states.find(item => item.name.toLowerCase() === fields.state.trim().toLowerCase())?.code
   const scope = new URLSearchParams({ country, ...(state && { state }) })

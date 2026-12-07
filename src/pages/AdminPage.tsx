@@ -471,7 +471,7 @@ export function EnquiryEditor({ item, csrfToken, save, close }: {
     if (saving) return
     const form = new FormData(event.currentTarget)
     const fields = Object.fromEntries(form)
-    const phone = fullPhone(String(fields.phone).trim(), phoneCountry) || undefined
+    const phone = fullPhone(String(fields.phone).trim(), indian ? '91' : undefined) || undefined
     setSaving(true)
     setError('')
     try {
