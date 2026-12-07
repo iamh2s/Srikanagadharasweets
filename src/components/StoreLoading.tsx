@@ -8,6 +8,18 @@ const animationKey = (animation: Animation) => {
   return animation instanceof CSSAnimation ? [animation.animationName, effect?.pseudoElement, (effect?.target as Element | null)?.className].join('|') : ''
 }
 
+// The React loader carries on the startup loader's animations from where they are, so the ring does not jump and the
+// logo does not fade in twice. An entrance the startup loader already finished is no longer listed, so it is finished here.
+export function carryOnAnimations(startup: Animation[], own: Animation[]) {
+  const running = new Map(startup.map(animation => [animationKey(animation), animation.currentTime]))
+  for (const animation of own) {
+    if (!(animation instanceof CSSAnimation)) continue
+    const time = running.get(animationKey(animation))
+    if (time != null) animation.currentTime = time
+    else if (animation.effect?.getComputedTiming().endTime !== Infinity) animation.finish()
+  }
+}
+
 // The one page loader: the logo and a line about the page. If the page is still loading after 2 s, it adds "Please wait…".
 export default function StoreLoading({ line = 'Please wait', inline = false, leaving = false }: {
   line?: string
@@ -19,17 +31,11 @@ export default function StoreLoading({ line = 'Please wait', inline = false, lea
     const timer = window.setTimeout(() => setSlow(true), 2000)
     return () => window.clearTimeout(timer)
   }, [])
-  // On first load this takes over from index.html's startup loader (main.tsx removes it after this runs): carry its
-  // animations on from where they are, so the logo does not fade in twice and the ring does not jump.
+  // On first load this takes over from index.html's startup loader (main.tsx removes it after this runs).
   const root = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     const startup = document.getElementById('store-startup')
-    if (!startup?.getAnimations || !root.current) return
-    const running = new Map(startup.getAnimations({ subtree: true }).map(animation => [animationKey(animation), animation.currentTime]))
-    for (const animation of root.current.getAnimations({ subtree: true })) {
-      const time = running.get(animationKey(animation))
-      if (time != null) animation.currentTime = time
-    }
+    if (startup?.getAnimations && root.current) carryOnAnimations(startup.getAnimations({ subtree: true }), root.current.getAnimations({ subtree: true }))
   }, [])
   return <div ref={root} className={`tl${inline ? ' tl--inline' : ''}${leaving ? ' tl--leaving' : ''}`} role="status" aria-live="polite">
     <div className="tl__logo"><img src="/brand/sri-kanagadhara-logo.webp?w=600" alt="" width={120} height={120} /></div>

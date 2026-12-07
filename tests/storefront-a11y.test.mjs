@@ -379,3 +379,33 @@ test('right after an admin saves, that browser fetches the bar past the 60 s cac
     assert.equal(requests.at(-1).cache, 'reload', 'the cached list from before the save is not used')
   })
 })
+
+test('when React takes over from the startup loader, the ring carries on and a finished entrance does not play again', () => {
+  // Stand-ins for the browser's CSS animations: name, pseudo-element, element class, time so far and end time.
+  class CSSAnimation {
+    constructor(animationName, pseudoElement, className, currentTime, endTime) {
+      Object.assign(this, { animationName, currentTime, finished: false })
+      this.effect = { pseudoElement, target: { className }, getComputedTiming: () => ({ endTime }) }
+    }
+    finish() { this.finished = true; this.currentTime = this.effect.getComputedTiming().endTime }
+  }
+  globalThis.CSSAnimation = CSSAnimation
+  try {
+    // 900 ms in: the logo and line entrances have finished, so the browser no longer lists them; ring and glow run on.
+    const startup = [new CSSAnimation('tl-spin', '::after', 'tl__logo', 900, Infinity), new CSSAnimation('tl-glow', '::before', 'tl__logo', 900, Infinity)]
+    const own = {
+      spin: new CSSAnimation('tl-spin', '::after', 'tl__logo', 0, Infinity), glow: new CSSAnimation('tl-glow', '::before', 'tl__logo', 0, Infinity),
+      logo: new CSSAnimation('tl-logo-in', null, 'tl__logo', 0, 400), line: new CSSAnimation('tl-line-in', null, 'tl__message', 0, 500),
+    }
+    loading.carryOnAnimations(startup, Object.values(own))
+    assert.equal(own.spin.currentTime, 900, 'the ring keeps its place')
+    assert.equal(own.glow.currentTime, 900)
+    assert.ok(own.logo.finished && own.line.finished, 'the logo and line stay shown instead of fading in again')
+
+    // 200 ms in: the logo entrance is still running there, so it continues here from the same point.
+    const early = new CSSAnimation('tl-logo-in', null, 'tl__logo', 0, 400)
+    loading.carryOnAnimations([new CSSAnimation('tl-logo-in', null, 'tl__logo', 200, 400)], [early])
+    assert.equal(early.currentTime, 200)
+    assert.equal(early.finished, false)
+  } finally { delete globalThis.CSSAnimation }
+})
