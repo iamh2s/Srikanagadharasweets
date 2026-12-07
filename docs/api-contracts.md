@@ -52,6 +52,16 @@ The admin Products page loads and writes through the same catalog API used by th
 
 Authenticated product management uses `POST /api/v1/admin/products` to add products, `PATCH /api/v1/admin/products/:id` to edit, and `DELETE /api/v1/admin/products/:id` to archive. Create requires a description and image. Set `bestSeller` to control placement on the homepage. Archiving removes the product from public reads while retaining its ID, URL allocation and history.
 
+### Announcement bar
+
+The scrolling bar above the storefront nav (docs/announcement-bar-spec.md). `shared/announcements.ts` holds `defaultAnnouncements` and `ANNOUNCEMENT_LIMITS` (8 messages, 90 characters each).
+
+| Route | Statuses and codes |
+| --- | --- |
+| `GET /api/v1/announcements` | Public. 200 `{"data":{"messages":[...]}}` with `Cache-Control: public, max-age=60`. The saved list, or `defaultAnnouncements` when nothing is saved or there is no database (preview mode). |
+| `GET /api/v1/admin/announcements` | Admin only, `no-store`. 200 `{"data":{"messages":[...],"version":n,"updatedAt":"ISO"\|null}}`. `version` 0 with `updatedAt` null means never saved, and `messages` are the defaults. 401 and 403 as for other admin reads. |
+| `PUT /api/v1/admin/announcements` with `{"messages":[...],"version":n}` (JSON, at most 4 KB) | Admin only, with the same guards as offer writes. 200 with the admin GET shape and `version` n+1. 400 `INVALID_INPUT` for anything outside 1 to 8 messages, each a string that is 1 to 90 code points after trimming, with no control characters or line breaks; nothing changes. 409 `ANNOUNCEMENTS_CHANGED` when `version` is not the saved one; reload and try again. 401, 403 and 429 as for other admin writes. Each save records one audit event. |
+
 ### Media and checkout flow
 
 Storefront images and videos bundled in `public/brand`, `public/products` and `public/Video` can be served by the storefront host or a separate HTTPS CDN. Upload those directories to the CDN under their current case-sensitive paths, then set `VITE_MEDIA_ORIGIN` when building the storefront. Put the catalog API on persistent storage. Admin-uploaded WebP images are served by the API with immutable cache headers and can be cached by its production reverse proxy. Existing HTTPS product image URLs work directly. A dedicated CDN origin has yet to be provisioned.
