@@ -204,11 +204,6 @@ export default function FirebaseAccount({ admin = false, renderAdmin, wrapSignIn
     } finally { endMutation() }
   }
 
-  const toAdmin = !checking && !busy && !admin && !customerCheckout && !customerOrders && session?.role === 'superAdmin'
-  // A full page load, not a router navigation, so analytics started on the shop never sees the admin URL.
-  useEffect(() => { if (toAdmin) window.location.replace(adminPath) }, [toAdmin])
-  if (toAdmin) return null
-
   if (!checking && !busy && customerCheckout && session?.role === 'customer') {
     return <Navigate to="/checkout" replace />
   }
