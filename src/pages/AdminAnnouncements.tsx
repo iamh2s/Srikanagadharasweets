@@ -11,6 +11,9 @@ export function AnnouncementsAdmin({ csrfToken }: { csrfToken: string }) {
   const [loaded, setLoaded] = useState<AdminAnnouncements | null>(null)
   const [error, setError] = useState('')
   const [reload, setReload] = useState(0)
+  // After Reload or Try again the editor is replaced, so focus goes to its first message instead of dropping to the page.
+  const [refocus, setRefocus] = useState(false)
+  const again = () => { setRefocus(true); setReload(value => value + 1) }
   useEffect(() => {
     const request = new AbortController()
     setLoaded(null)
@@ -22,14 +25,16 @@ export function AnnouncementsAdmin({ csrfToken }: { csrfToken: string }) {
 
   return <section className="ks-admin-panel" aria-labelledby="announcement-bar-title">
     <div className="ks-admin-panel-title"><h2 id="announcement-bar-title">Announcement bar</h2></div>
-    {error && <p role="alert">{error}{' '}<button type="button" className="ks-admin-edit" onClick={() => setReload(value => value + 1)}>Try again</button></p>}
+    {error && <p role="alert">{error}{' '}<button type="button" className="ks-admin-edit" onClick={again}>Try again</button></p>}
     {!loaded && !error && <p role="status">Loading the announcement bar…</p>}
-    {loaded && <AnnouncementEditor key={reload} initial={loaded} csrfToken={csrfToken} reload={() => setReload(value => value + 1)} />}
+    {loaded && <AnnouncementEditor key={reload} initial={loaded} csrfToken={csrfToken} reload={again} focusFirst={refocus} />}
   </section>
 }
 
 /** The messages above the storefront nav: edit, add, remove and reorder, then save them all at once. */
-export function AnnouncementEditor({ initial, csrfToken, reload }: { initial: AdminAnnouncements; csrfToken: string; reload: () => void }) {
+export function AnnouncementEditor({ initial, csrfToken, reload, focusFirst = false }: {
+  initial: AdminAnnouncements; csrfToken: string; reload: () => void; focusFirst?: boolean
+}) {
   const nextKey = useRef(initial.messages.length)
   const [rows, setRows] = useState<Row[]>(() => initial.messages.map((text, key) => ({ key, text })))
   const [version, setVersion] = useState(initial.version)
@@ -38,7 +43,7 @@ export function AnnouncementEditor({ initial, csrfToken, reload }: { initial: Ad
   const [error, setError] = useState('')
   const [changed, setChanged] = useState(false)
   // Reordering and removing moves or drops the focused button; focus follows the message after React renders.
-  const focusNext = useRef('')
+  const focusNext = useRef(focusFirst ? 'announcement-0' : '')
   useEffect(() => {
     if (focusNext.current) document.getElementById(focusNext.current)?.focus()
     focusNext.current = ''
