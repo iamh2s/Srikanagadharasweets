@@ -45,6 +45,14 @@ const categorySlugs = new Set(
 // ERROR RESPONSE
 // ======================================================
 
+// The public lists the home page reads (products, categories, offers): browsers may reuse them for a minute, and Vercel's
+// CDN may serve its last copy while it refreshes or while Render sleeps. These handlers never read or set the session.
+// Set only once the data is ready; until then the handler's no-store stands, so errors are never cached.
+const publicList = {
+  'Cache-Control': 'public, max-age=60',
+  'CDN-Cache-Control': 'public, max-age=60, stale-while-revalidate=86400, stale-if-error=86400',
+}
+
 function respondError(
   res: Response,
   status: number,
@@ -388,6 +396,7 @@ export function createApp(
   // ====================================================
 
   app.get('/api/v1/categories', async (req, res) => {
+    res.set('Cache-Control', 'no-store')
     if (!validQuery(req, [])) {
       return respondError(
         res,
@@ -397,11 +406,11 @@ export function createApp(
       )
     }
 
-    res.set('Cache-Control', 'no-store').json({
-      data: publicCatalog
-        ? await publicCatalog.categories()
-        : categoryList,
-    })
+    const data = publicCatalog
+      ? await publicCatalog.categories()
+      : categoryList
+
+    res.set(publicList).json({ data })
   })
 
   // ====================================================
@@ -409,6 +418,7 @@ export function createApp(
   // ====================================================
 
   app.get('/api/v1/products', async (req, res) => {
+    res.set('Cache-Control', 'no-store')
     if (
       !validQuery(req, [
         'q',
@@ -504,14 +514,14 @@ export function createApp(
     // PostgreSQL product catalogue
 
     if (publicCatalog) {
-      return res.set('Cache-Control', 'no-store').json(
-        await publicCatalog.page(
-          query,
-          category,
-          Number(cursor ?? 0),
-          Number(limit),
-        ),
+      const page = await publicCatalog.page(
+        query,
+        category,
+        Number(cursor ?? 0),
+        Number(limit),
       )
+
+      return res.set(publicList).json(page)
     }
 
     // Bundled / local product catalogue
@@ -533,7 +543,7 @@ export function createApp(
       Number(limit),
     )
 
-    res.set('Cache-Control', 'no-store').json({
+    res.set(publicList).json({
       data,
 
       nextCursor:
@@ -585,10 +595,12 @@ export function createApp(
   // ====================================================
 
   app.get('/api/v1/special-offers', async (req, res) => {
+    res.set('Cache-Control', 'no-store')
     if (!validQuery(req, [])) {
       return respondError(res, 400, 'INVALID_QUERY', 'Unexpected query parameters.')
     }
-    res.set('Cache-Control', 'no-store').json({ data: await catalog.specialOffers().list() })
+    const data = await catalog.specialOffers().list()
+    res.set(publicList).json({ data })
   })
 
   app.get('/api/v1/special-offers/:id', async (req, res) => {

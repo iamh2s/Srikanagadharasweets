@@ -83,11 +83,14 @@ Run `npm run dev:api` and `npm run dev` in separate terminals. The API defaults 
 
 | GET path | Behavior |
 | --- | --- |
-| /api/v1/categories | Returns five navigation categories as `{data:[{name,slug,image,route}]}`. Gift Boxes is a collection without individual catalog products. |
-| /api/v1/products | Returns `{data:[...],nextCursor:null}` or a cursor for the next page. Optional q matches name, description or category (up to 100 characters). category accepts a category slug. limit defaults to 20 and accepts 1–50. cursor is the exclusive numeric product ID from the previous page. |
+| /api/v1/categories | Returns five navigation categories as `{data:[{name,slug,image,route}]}`. Gift Boxes is a collection without individual catalog products. Public and cacheable (see below). |
+| /api/v1/products | Returns `{data:[...],nextCursor:null}` or a cursor for the next page. Optional q matches name, description or category (up to 100 characters). category accepts a category slug. limit defaults to 20 and accepts 1–50. cursor is the exclusive numeric product ID from the previous page. Public and cacheable (see below). |
+| /api/v1/special-offers | Returns the published special and combo offers as `{data:[...]}`. No query parameters. Public and cacheable (see below). |
 | /api/v1/products/mysore-pak | Returns one product in the data envelope, including numeric ID, slug, name, category, categorySlug, description, image, currency and variants. Each variant carries sku, weight and pricePaise. The existing 250g Mysore Pak variant is KS-1-250g at 18000 paise. |
 
-The weight-based identifiers use the original product ID and weight; prices can change independently. A stale or unknown product slug returns 404. Unsupported or malformed query fields return 400. Rate-limited requests return 429. Errors include a requestId and the same identifier is available in the X-Request-Id header. The catalog carries the store's existing indicative prices. Availability and approved product disclosures require business data.
+The weight-based identifiers use the original product ID and weight; prices can change independently. A stale or unknown product slug returns 404. Unsupported or malformed query fields return 400. Rate-limited requests return 429. Errors include a requestId and the same identifier is available in the X-Request-Id header.
+
+The three list routes (categories, products, special offers) send `Cache-Control: public, max-age=60` and `CDN-Cache-Control: public, max-age=60, stale-while-revalidate=86400, stale-if-error=86400` on 200 responses only. Browsers and the Vercel CDN may reuse a response for up to a minute. After that, Vercel may serve its older copy once while it refreshes in the background, or while the API is asleep or failing (for up to a day). So product, price and offer changes reach shoppers within about a minute. These routes never read or set a session or cookie. Their 400 and 5xx responses are `no-store` and a 429 carries no cache header, and the product detail, auth and admin routes stay `no-store`. Checkout amounts are always calculated on the server from current prices, never from a cached list. The catalog carries the store's existing indicative prices. Availability and approved product disclosures require business data.
 
 ## Customer reference notifications in the SQLite preview
 
