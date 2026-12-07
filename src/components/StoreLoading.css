@@ -1,5 +1,6 @@
 /* The page loader: the logo and one line. index.html shows the same markup before the script runs. */
 .tl {
+  --tl-gold: var(--gold, #d4a84f); /* index.html loads this sheet alone, before index.css defines --gold */
   position: fixed;
   inset: 0;
   z-index: 100000;
@@ -29,16 +30,56 @@
   pointer-events: none;
 }
 
+/* The logo settles in (0.9 to 1), and on the way out grows a little as the screen fades, like the page opening.
+   The leaving growth uses the separate scale property, so it adds to the entrance transform instead of fighting it. */
 .tl__logo {
+  position: relative;
   width: 120px;
   height: 120px;
+  margin: 12px 0; /* room for the ring */
+  animation: tl-logo-in 400ms cubic-bezier(.2, .7, .3, 1) backwards;
+  transition: scale 200ms ease-out;
+}
+
+.tl--leaving .tl__logo {
+  scale: 1.04;
 }
 
 .tl__logo img {
+  position: relative; /* above the glow */
   display: block;
   width: 100%;
   height: 100%;
   object-fit: contain;
+}
+
+/* A soft, warm glow behind the logo, slowly brightening and dimming. */
+.tl__logo::before {
+  content: "";
+  position: absolute;
+  inset: -26px;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgb(212 168 79 / .34), rgb(212 168 79 / .12) 62%, rgb(212 168 79 / 0));
+  opacity: .8;
+  animation: tl-glow 2.4s ease-in-out infinite alternate;
+}
+
+/* A thin gold ring: a faint full track and an arc with a fading tail, one turn every 1.4 s. Any frame of it looks
+   finished, since the loader is often on screen for only half a second. */
+.tl__logo::after {
+  content: "";
+  position: absolute;
+  inset: -12px;
+  border-radius: 50%;
+  background: conic-gradient(rgb(212 168 79 / .16) 0 40%, var(--tl-gold) 96%, rgb(212 168 79 / .16) 96%);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 2.5px), #000 calc(100% - 2px));
+  animation: tl-spin 1.4s linear infinite;
+}
+
+/* The page line follows the logo, rising 6 px as it fades in. */
+.tl__message {
+  animation: tl-line-in 360ms 140ms ease-out backwards;
 }
 
 .tl__message,
@@ -73,6 +114,30 @@
   to { visibility: visible; }
 }
 
+@keyframes tl-logo-in {
+  from { opacity: 0; transform: scale(.9); }
+}
+
+@keyframes tl-line-in {
+  from { opacity: 0; transform: translateY(6px); }
+}
+
+@keyframes tl-glow {
+  from { opacity: .55; transform: scale(.94); }
+  to { opacity: 1; transform: scale(1.04); }
+}
+
+@keyframes tl-spin {
+  to { transform: rotate(1turn); }
+}
+
+/* No spin, glow change or scaling: the ring stands still and the text simply appears. */
 @media (prefers-reduced-motion: reduce) {
   .tl { transition: none; }
+  .tl__logo,
+  .tl__logo::before,
+  .tl__logo::after,
+  .tl__message { animation: none; }
+  .tl__logo { transition: none; }
+  .tl--leaving .tl__logo { scale: none; }
 }

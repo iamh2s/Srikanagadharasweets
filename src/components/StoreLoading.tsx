@@ -1,7 +1,12 @@
-import { useEffect, useLayoutEffect, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { loaderLine } from '../../shared/loaderLine'
 import './StoreLoading.css'
+
+const animationKey = (animation: Animation) => {
+  const effect = animation.effect as KeyframeEffect | null
+  return animation instanceof CSSAnimation ? [animation.animationName, effect?.pseudoElement, (effect?.target as Element | null)?.className].join('|') : ''
+}
 
 // The one page loader: the logo and a line about the page. If the page is still loading after 2 s, it adds "Please wait…".
 export default function StoreLoading({ line = 'Please wait', inline = false, leaving = false }: {
@@ -14,7 +19,19 @@ export default function StoreLoading({ line = 'Please wait', inline = false, lea
     const timer = window.setTimeout(() => setSlow(true), 2000)
     return () => window.clearTimeout(timer)
   }, [])
-  return <div className={`tl${inline ? ' tl--inline' : ''}${leaving ? ' tl--leaving' : ''}`} role="status" aria-live="polite">
+  // On first load this takes over from index.html's startup loader (main.tsx removes it after this runs): carry its
+  // animations on from where they are, so the logo does not fade in twice and the ring does not jump.
+  const root = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const startup = document.getElementById('store-startup')
+    if (!startup?.getAnimations || !root.current) return
+    const running = new Map(startup.getAnimations({ subtree: true }).map(animation => [animationKey(animation), animation.currentTime]))
+    for (const animation of root.current.getAnimations({ subtree: true })) {
+      const time = running.get(animationKey(animation))
+      if (time != null) animation.currentTime = time
+    }
+  }, [])
+  return <div ref={root} className={`tl${inline ? ' tl--inline' : ''}${leaving ? ' tl--leaving' : ''}`} role="status" aria-live="polite">
     <div className="tl__logo"><img src="/brand/sri-kanagadhara-logo.webp?w=600" alt="" width={120} height={120} /></div>
     <p className="tl__message">{line}</p>
     {slow && line !== 'Please wait' && <p className="tl__slow">Please wait…</p>}
