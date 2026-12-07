@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#002b1c" />
     <link rel="icon" type="image/webp" href="/brand/sri-kanagadhara-logo.webp?w=600" />
-    <link rel="stylesheet" href="/src/components/TraditionalLoader.css" />
+    <link rel="stylesheet" href="/src/components/StoreLoading.css" />
     <noscript>
       <style>
         #store-startup { display: none; }
@@ -33,10 +33,10 @@
     />
   </head>
   <body>
-    <div id="store-startup" class="tl tl--waiting">
-      <div class="tl__medallion" role="status" aria-label="Loading Sri Kanagadhara Sweets">
-        <div class="tl__logo"><img src="/brand/sri-kanagadhara-logo.webp?w=600" alt="" width="135" height="135" /></div>
-      </div>
+    <div id="store-startup" class="tl tl--waiting" role="status">
+      <div class="tl__logo"><img src="/brand/sri-kanagadhara-logo.webp?w=600" alt="" width="120" height="120" /></div>
+      <p class="tl__message"><!--loader-line--></p>
+      <p class="tl__slow">Please wait…</p>
       <a class="tl__retry" href="" hidden>Reload this page</a>
     </div>
     <div id="root"></div>

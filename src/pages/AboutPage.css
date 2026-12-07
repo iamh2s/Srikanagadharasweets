@@ -1,0 +1,91 @@
+/* About page: plates floating around the note (after 21st.dev "Floating Food Hero"), the story beside see-through
+   photos of the sweet maker, a gifting band, and a deep green close. */
+.ks-about { color: var(--cocoa, #332923); overflow-x: clip; }
+.ks-about-inner { width: min(1200px, calc(100% - 32px)); margin: 0 auto; }
+.ks-about h1, .ks-about h2 { font-family: "Playfair Display", Georgia, serif; line-height: 1.12; letter-spacing: -0.01em; color: var(--maroon, #542426); }
+.ks-about h2 { margin: 0 0 16px; }
+.ks-about h2 em, .ks-about h1 em { font-style: italic; color: #174a39; }
+.ks-about p { line-height: 1.7; }
+.ks-about :focus-visible { outline: 2px solid #146146; outline-offset: 3px; }
+.ks-about-kicker { margin: 0 0 10px; color: #8a5d14; font-size: 0.82rem; letter-spacing: 0.16em; text-transform: uppercase; }
+
+/* The site sets every heading's size with !important; this page sets its own scale. */
+.site-shell .ks-about h1 { font-size: clamp(2.4rem, 5.6vw, 4.2rem) !important; }
+.site-shell .ks-about h2 { font-size: clamp(1.9rem, 4vw, 2.9rem) !important; }
+.site-shell .ks-about h3 { font-size: clamp(1.25rem, 2vw, 1.55rem) !important; }
+
+/* Hero: the plates sit in their own rows (phones) or side columns (from 960 px), so they never cover the text. */
+.ks-about-hero { position: relative; overflow: hidden; background: #fbf3e2; }
+.ks-about-swirl { position: absolute; color: #d9b35c; opacity: 0.6; pointer-events: none; }
+.ks-about-swirl--start { top: 0; left: 0; width: 600px; height: 600px; transform: translate(-33%, -33%); }
+.ks-about-swirl--end { right: 0; bottom: 0; width: 700px; height: 700px; transform: translate(25%, 25%); }
+.ks-about-hero-grid { position: relative; z-index: 1; display: grid; gap: 28px; justify-items: center; padding: clamp(32px, 6vw, 88px) 0; }
+.ks-about-hero-copy { max-width: 38rem; text-align: center; }
+.ks-about-hero-copy h1 { margin: 0 0 20px; }
+.ks-about-hero-copy p { margin: 0 0 14px; font-size: clamp(1.02rem, 1.6vw, 1.18rem); }
+.ks-about-signature { font-style: italic; }
+.ks-about-signature b { color: #174a39; }
+.ks-about-plates { display: flex; justify-content: center; align-items: flex-start; gap: 18px; }
+.ks-about-plate {
+  width: clamp(112px, 30vw, 152px); height: auto; aspect-ratio: 1; object-fit: cover; border-radius: 50%;
+  border: 4px solid #fffaf0; background: #efe2c6; box-shadow: 0 12px 28px rgb(84 36 38 / 0.18);
+  animation: ks-about-float 7s ease-in-out infinite;
+}
+.ks-about-plate:nth-child(2) { margin-top: 28px; animation-delay: -2.3s; }
+.ks-about-plate:nth-child(3) { display: none; animation-delay: -4.6s; }
+.ks-about-plates--end .ks-about-plate { animation-delay: -3.5s; }
+.ks-about-plates--end .ks-about-plate:nth-child(2) { margin-top: 0; margin-bottom: 28px; animation-delay: -1.2s; }
+@keyframes ks-about-float { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-12px); } }
+
+/* Story and gifting: text and a see-through cut-out, stacked on phones and side by side, alternating, from 900 px. */
+.ks-about-story { padding: clamp(56px, 8vw, 112px) 0; }
+.ks-about-story-head { text-align: center; margin-bottom: clamp(28px, 4vw, 48px); }
+.ks-about-steps { display: grid; gap: clamp(48px, 7vw, 88px); margin: 0; padding: 0; list-style: none; }
+.ks-about-steps h3 { margin: 0 0 10px; color: #174a39; }
+.ks-about-row { display: grid; gap: 20px; justify-items: center; }
+.ks-about-row > div { width: 100%; }
+.ks-about-row p { margin: 0 0 12px; max-width: 34rem; }
+.ks-about-cutout {
+  display: block; width: 100%; max-width: 420px; height: auto;
+  background: radial-gradient(closest-side, rgb(241 207 122 / 0.28), transparent);
+  filter: drop-shadow(0 18px 22px rgb(84 54 20 / 0.18));
+}
+
+.ks-about-giving { padding: clamp(48px, 7vw, 96px) 0; background: #f8efdb; border-block: 1px solid #e6d3aa; }
+.ks-about-giving .button { margin-top: 8px; gap: 10px; }
+/* The jalebi cut-out is cut flat along its bottom edge (wok and plate); fade it out instead of a hard line. */
+.ks-about-giving .ks-about-cutout { -webkit-mask-image: linear-gradient(to bottom, #000 82%, transparent); mask-image: linear-gradient(to bottom, #000 82%, transparent); }
+
+/* Close on deep green */
+.ks-about-close { padding: clamp(56px, 8vw, 104px) 0; text-align: center; color: #f3ead6; background: radial-gradient(120% 140% at 80% 10%, #174b32 0%, #0b3324 65%); }
+.ks-about-close .ks-about-kicker { color: #e8c46e; }
+.ks-about-close h2 { color: #fff8e8; }
+.ks-about-close h2 em { color: #f1cf7a; }
+.ks-about-close :focus-visible { outline-color: #f1cf7a; }
+.ks-about-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 14px; margin-top: 24px; }
+.ks-about .ks-about-actions .button, .ks-about-giving .button { min-height: 48px; padding: 0 26px; font-size: 1rem; }
+
+@media (min-width: 900px) {
+  .ks-about-row { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(32px, 5vw, 72px); align-items: center; }
+  .ks-about-cutout { max-width: 520px; }
+  .ks-about-cutout--left { order: -1; }
+}
+
+@media (min-width: 960px) {
+  .ks-about-hero-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 38rem) minmax(0, 1fr); align-items: stretch; min-height: min(76vh, 720px); }
+  .ks-about-hero-copy { align-self: center; }
+  .ks-about-plates { flex-direction: column; justify-content: space-between; gap: 12px; }
+  .ks-about-plate, .ks-about-plates--end .ks-about-plate { margin: 0; }
+  .ks-about-plate:nth-child(1) { width: min(100%, 220px); }
+  .ks-about-plate:nth-child(2) { display: block; width: min(70%, 132px); }
+  .ks-about-plate:nth-child(3) { display: block; width: min(88%, 176px); }
+  .ks-about-plates--start .ks-about-plate:nth-child(1), .ks-about-plates--end .ks-about-plate:nth-child(2) { align-self: flex-start; }
+  .ks-about-plates--start .ks-about-plate:nth-child(2), .ks-about-plates--end .ks-about-plate:nth-child(1) { align-self: flex-end; }
+  .ks-about-plate:nth-child(3) { align-self: center; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ks-about-plate { animation: none; }
+  .ks-about .button { transition: none; }
+  .ks-about .button:hover { transform: none; }
+}

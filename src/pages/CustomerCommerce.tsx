@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowRight, Gift, Heart, MapPin, Package, Search } from 'lucide-react'
 import type { CartLine } from '../components/ShoppingOverlays'
@@ -8,6 +8,8 @@ import TestPayment, { readCheckout } from './TestPayment'
 import { firebaseSignInEnabled } from '../data/firebaseConfig'
 import { PostgresCheckoutPayment, postgresCheckoutEnabled, authWrite } from './PostgresCheckoutPayment'
 import { LocationFields } from '../components/LocationFields'
+import { PhoneField } from '../components/PhoneField'
+import { Field, RequiredNote } from '../components/Field'
 import StoreLoading from '../components/StoreLoading'
 import { reportFieldError, validFormEmail } from '../data/formValidation'
 import './CustomerCommerce.css'
@@ -61,18 +63,21 @@ function addressText(a: Address) {
   return [a.name, a.street, a.city, a.state, a.pin, 'India'].join(', ')
 }
 function AddressFields({ value, change }: { value: Address; change: (a: Address) => void }) {
-  return <><div className="cc-fields">{addressFields.slice(0, 2).map(({ key, label, limit }) =>
-    <label key={key} className={key === 'street' ? 'cc-wide' : undefined}>{label}
+  return <>{addressFields.slice(0, 2).map(({ key, label, limit }) =>
+    <Field key={key} label={label}>
       <input required maxLength={limit} value={value[key]} autoComplete={key === 'street' ? 'street-address' : 'name'}
-        pattern=".*\S.*"
+        pattern=".*\S.*" data-error={'Enter the ' + label.toLowerCase()}
         onChange={e => change({ ...value, [key]: e.target.value })} />
-    </label>)}</div>
-    <LocationFields checkout className="cc-fields" value={{ country: 'India', state: value.state, city: value.city, pincode: value.pin }}
+    </Field>)}
+    <LocationFields checkout className="ks-form-pair" value={{ country: 'India', state: value.state, city: value.city, pincode: value.pin }}
       change={({ state, city, pincode }) => change({ ...value, state, city, pin: pincode })} />
   </>
 }
-function Panel({ title, children }: { title: string; children: ReactNode }) {
-  return <section className="cc-panel"><h2>{title}</h2>{children}</section>
+// focus: the panel replaced the form the visitor just sent, so its heading takes focus.
+function Panel({ title, children, focus = false }: { title: string; children: ReactNode; focus?: boolean }) {
+  const heading = useRef<HTMLHeadingElement>(null)
+  useEffect(() => { if (focus) heading.current?.focus() }, [focus])
+  return <section className="cc-panel"><h2 ref={heading} tabIndex={focus ? -1 : undefined}>{title}</h2>{children}</section>
 }
 function Items({ items, subtotal }: { items: OrderItem[]; subtotal: number }) {
   return <><ul className="cc-items">{items.map((item, i) =>
@@ -157,6 +162,7 @@ function CustomerCheckout({ cart, cartTotal, profile }: Bag & { profile: Checkou
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [detailsSaved, setDetailsSaved] = useState(false)
+  const errorLine = useRef<HTMLParagraphElement>(null)
   const items = cart.map(({ product, weight, quantity }) => ({ name: product.name, weight: product.id < 0 ? 'Offer' : weight, quantity, total: product.prices[weight] * quantity }))
   const customer = {
     recipient: address.name, contact: '+91' + contact, email: email.trim() || undefined,
@@ -167,7 +173,7 @@ function CustomerCheckout({ cart, cartTotal, profile }: Bag & { profile: Checkou
   async function review(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (busy || !localCheckout) return
-    if (!validFormEmail(email.trim())) return reportFieldError(event.currentTarget, 'email', 'Enter a valid email address.')
+    if (!validFormEmail(email.trim())) return reportFieldError(event.currentTarget, 'email', 'Enter an email address like name@example.com')
     setBusy(true)
     setError('')
     setDetailsSaved(false)
@@ -189,6 +195,8 @@ function CustomerCheckout({ cart, cartTotal, profile }: Bag & { profile: Checkou
       setSlotId(options.slots[0].id)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Delivery could not be checked.')
+      // The button was disabled while checking; the message takes focus so it is read.
+      requestAnimationFrame(() => errorLine.current?.focus())
     } finally {
       setBusy(false)
     }
@@ -196,33 +204,42 @@ function CustomerCheckout({ cart, cartTotal, profile }: Bag & { profile: Checkou
 
   return <div className="cc-grid"><div className="cc-stack">
     <p className="cc-notice">Test checkout. Use sample details and Razorpay test payment methods.</p>
-    {delivery ? <Panel title="Review and pay">
+    {delivery ? <Panel title="Review and pay" focus>
       {detailsSaved && <p role="status">Contact and delivery details saved to your account.</p>}
       <h3>Delivery address</h3><p>{addressText(address)}</p><h3>Contact number</h3><p>+91 {contact}</p>
       {customer.email && <><h3>Email</h3><p>{customer.email}</p></>}
       {gift && <><h3>Gift message</h3><p>{message.trim() || 'Gift packaging requested'}</p></>}
       {!reserved && <button type="button" className="cc-link" onClick={() => setDelivery(null)}>Edit details</button>}
-      <label>Delivery slot on {new Date(delivery.date + 'T00:00:00Z').toLocaleDateString('en-IN', { dateStyle: 'long', timeZone: 'UTC' })}
+      <Field label={'Delivery slot on ' + new Date(delivery.date + 'T00:00:00Z').toLocaleDateString('en-IN', { dateStyle: 'long', timeZone: 'UTC' })}>
         <select name="delivery-slot" value={slotId} disabled={reserved} onChange={event => setSlotId(event.target.value)}>{delivery.slots.map(slot =>
           <option key={slot.id} value={slot.id}>{slot.startsAt.slice(11, 16)}–{slot.endsAt.slice(11, 16)} IST</option>
         )}</select>
-      </label>
+      </Field>
       {postgresCheckoutEnabled ? <PostgresCheckoutPayment key={slotId} csrfToken={profile.csrfToken} reserve={setReserved} input={{
         address: { ...customer, pincode: address.pin },
         date: delivery.date, slotId, items: cart.map(({ product, weight, quantity }) => ({ sku: `KS-${product.id}-${weight}`, quantity })),
       }} /> : <TestPayment key={slotId} csrfToken={profile.csrfToken} pincode={address.pin} cart={cart} date={delivery.date} slotId={slotId} customer={customer} />}
-    </Panel> : <form onSubmit={review}><Panel title="Contact and delivery">
+    </Panel> : <form className="ks-form" onSubmit={review}><Panel title="Contact and delivery">
       <fieldset className="cc-checkout-fields" disabled={busy}>
+      <RequiredNote />
       <button type="button" className="cc-link" onClick={() => { setAddress(sampleAddress); setContact(value => value || '9000000000') }}>Fill sample details</button>
-      <label>Contact number (+91)<input name="contact" autoComplete="tel-national" type="tel" inputMode="numeric" required minLength={10} maxLength={10} pattern="[6-9][0-9]{9}" title="Enter a 10-digit Indian mobile number" value={contact} onChange={e => setContact(e.target.value)} /></label>
-      <label>Email address<input name="email" type="email" autoComplete="email" maxLength={254} required value={email} onChange={e => setEmail(e.target.value)} /></label>
-      <AddressFields value={address} change={setAddress} />
-      <label className="cc-check"><input name="remember-checkout-details" type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} />Save these details to my account for next time</label>
-      <label className="cc-check"><input name="gift-order" type="checkbox" checked={gift} onChange={e => setGift(e.target.checked)} /><Gift size={17} /> This is a gift</label>
-      {gift && <label>Gift message (optional)<textarea name="gift-message" maxLength={240} value={message} onChange={e => setMessage(e.target.value)} /></label>}
-      <button className="button button-primary" type="submit">{busy ? 'Checking delivery…' : 'Review and pay'} <ArrowRight size={16} /></button>
+      <fieldset>
+        <legend>Contact</legend>
+        <PhoneField label="Contact number" name="contact" required value={contact} onChange={setContact} />
+        <Field label="Email">
+          <input name="email" type="email" autoComplete="email" maxLength={254} required value={email} placeholder="name@example.com" onChange={e => setEmail(e.target.value)} />
+        </Field>
       </fieldset>
-      {error && <p role="alert">{error}</p>}
+      <fieldset>
+        <legend>Delivery address</legend>
+        <AddressFields value={address} change={setAddress} />
+      </fieldset>
+      <label className="cc-check"><input name="remember-checkout-details" type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} />Save these details to my account for next time</label>
+      <label className="cc-check"><input name="gift-order" type="checkbox" checked={gift} onChange={e => setGift(e.target.checked)} /><Gift size={17} aria-hidden="true" /> This is a gift</label>
+      {gift && <Field label="Gift message"><textarea name="gift-message" maxLength={240} value={message} onChange={e => setMessage(e.target.value)} /></Field>}
+      <button className="button button-primary" type="submit" aria-busy={busy}>{busy ? 'Checking delivery…' : 'Review and pay'} <ArrowRight size={16} aria-hidden="true" /></button>
+      </fieldset>
+      {error && <p role="alert" ref={errorLine} tabIndex={-1}>{error}</p>}
     </Panel></form>}
   </div><Panel title="Your bag"><Items items={items} subtotal={cartTotal} /></Panel></div>
 }
@@ -230,6 +247,7 @@ function AddressBook() {
   const [entries, setEntries] = useState(() => saved(addressesKey, isAddress))
   const [address, setAddress] = useState(blankAddress)
   const [notice, setNotice] = useState('')
+  const noticeLine = useRef<HTMLParagraphElement>(null)
   function change(next: Address[], success: string) {
     if (!persist(addressesKey, next)) { setNotice('This browser could not update your address book.'); return false }
     setEntries(next); setNotice(success); return true
@@ -238,15 +256,19 @@ function AddressBook() {
     event.preventDefault()
     const existing = saved(addressesKey, isAddress)
     if (existing.some(a => addressText(a) === addressText(address))) { setNotice('This address is already saved.'); return }
-    if (change([...existing, address], 'Demo address saved.')) setAddress(blankAddress)
+    if (change([...existing, address], 'Demo address saved.')) {
+      setAddress(blankAddress)
+      requestAnimationFrame(() => noticeLine.current?.focus())
+    }
   }
   return <><div className="cc-grid"><Panel title="Saved on this device">
     {entries.length ? <ul className="cc-list">{entries.map(a => <li key={addressText(a)}><strong>{a.name}</strong><p>{addressText(a)}</p>
       <button className="cc-link" onClick={() => change(saved(addressesKey, isAddress).filter(other => addressText(other) !== addressText(a)), 'Address removed.')}>Remove {a.name}</button></li>)}</ul> : <p>Your demo address book is empty.</p>}
   </Panel><Panel title="Add a demo address"><p>Use a fictional address. Saving it makes it visible to anyone using this browser.</p>
-    <form onSubmit={add}><button type="button" className="cc-link" onClick={() => setAddress(sampleAddress)}>Fill sample address</button>
+    <form className="ks-form" onSubmit={add}><RequiredNote />
+      <button type="button" className="cc-link" onClick={() => setAddress(sampleAddress)}>Fill sample address</button>
       <AddressFields value={address} change={setAddress} /><button className="button button-primary" type="submit">Save demo address on this device</button></form>
-  </Panel></div><p role="status">{notice}</p></>
+  </Panel></div><p role="status" ref={noticeLine} tabIndex={-1}>{notice}</p></>
 }
 function OrderDetails() {
   const [params] = useSearchParams()
@@ -342,10 +364,13 @@ function AccountOrders({ orderId }: { orderId?: string }) {
 function Tracking() {
   const navigate = useNavigate()
   const [ref, setRef] = useState('')
-  return <Panel title="Find a demo order"><p>Enter the reference from an order placed in this browser.</p><form onSubmit={e => {
+  return <Panel title="Find a demo order"><p>Enter the reference from an order placed in this browser.</p><form className="ks-form" onSubmit={e => {
     e.preventDefault(); navigate('/order-status?ref=' + encodeURIComponent(ref.trim().toUpperCase()))
-  }}><label>Order reference<input name="order-reference" required maxLength={32} value={ref} placeholder="KS-…" onChange={e => setRef(e.target.value)} /></label>
-    <button className="button button-primary" type="submit">Find order <Search size={16} /></button></form></Panel>
+  }}><RequiredNote />
+    <Field label="Order reference">
+      <input name="order-reference" required maxLength={32} value={ref} placeholder="KS-1A2B3C4D5E6F7A8B" onChange={e => setRef(e.target.value)} />
+    </Field>
+    <button className="button button-primary" type="submit">Find order <Search size={16} aria-hidden="true" /></button></form></Panel>
 }
 function PaymentStatus() {
   const [params] = useSearchParams()

@@ -35,7 +35,7 @@
 }
 
 .gd-app *, .gd-app *::before, .gd-app *::after { box-sizing: border-box; }
-.gd-app :is(a, button, input, select, textarea):focus-visible { outline: 2px solid var(--gd-focus); outline-offset: 3px; }
+.gd-app :is(a, button, [type=checkbox]):focus-visible { outline: 2px solid var(--gd-focus); outline-offset: 3px; }
 .gd-surround { width: min(1376px, calc(100% - 64px)); margin-inline: auto; padding-block: 22px 30px; }
 .gd-top, .gd-stage, .gd-dock, .gd-menu, .gd-app .ks-admin-login section {
   border: 1px solid var(--gd-rim);
@@ -86,15 +86,14 @@
 .gd-app :is(.ks-admin-panel-title h2, .ks-admin-dialog h2) { font-size: clamp(17px, 2.4vw, 23px); line-height: 1.2; }
 .gd-app :is(.ks-admin-tag, .ks-admin-pill, .ks-admin-status:not(:empty)) { background: var(--gd-card); color: var(--gd-accent); border: 1px solid var(--gd-line); }
 .gd-app .ks-admin-status:empty { display: none; }
-.gd-app :is(.ks-admin-edit, .ks-admin-icon-btn, input, select, textarea) { color: var(--gd-ink); background: var(--gd-field); border-color: var(--gd-line); border-radius: 11px; }
+.gd-app :is(.ks-admin-edit, .ks-admin-icon-btn) { color: var(--gd-ink); background: var(--gd-field); border-color: var(--gd-line); border-radius: 11px; }
 .gd-app .ks-admin-edit, .gd-app .ks-admin-primary { min-height: 44px; }
 .gd-app .ks-admin-primary { color: var(--gd-button-ink); background: var(--gd-button); border-radius: 13px; font-weight: 750; }
 .gd-app .ks-admin-edit:hover { background: var(--gd-card); }
 .gd-app .ks-admin-remove, .gd-app .ks-admin-login [role='alert'] { color: var(--gd-danger); }
 .gd-app .ks-admin-row > div, .gd-app .ks-admin-tools label { min-width: 0; overflow-wrap: anywhere; }
 .gd-app .ks-admin-tools label.ks-admin-checkbox { display: flex; align-items: center; }
-.gd-app .ks-admin-tools input[type='checkbox'] { width: auto; min-height: auto; }
-.gd-app .ks-admin-record-actions select { max-width: 100%; }
+.gd-app .ks-admin-record-actions select { width: auto; max-width: 100%; }
 .gd-app .ks-admin-report-grid > section, .gd-app .ks-admin-report-metrics > div { min-width: 0; padding: 14px; }
 .gd-app .ks-admin-table-scroll :is(th, td) { border-color: var(--gd-line); }
 .gd-app .ks-admin-dialog { background: var(--gd-rail); padding: clamp(14px, 4vw, 24px); }
@@ -132,7 +131,6 @@
   .gd-app .ks-admin-report-metrics dd { font-size: clamp(14px, 4vw, 19px); overflow-wrap: anywhere; }
   .gd-app .ks-admin-table-scroll table { min-width: 450px; }
   .gd-bottom-dock :is(a, button) { font-size: clamp(9px, 2.65vw, 11px); }
-  .gd-menu-inner :is(input, select) { min-width: 0; max-width: 100%; }
 }
 @media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
   .gd-app { --gd-rail: #fffdf3; --gd-frame: #eeeadb; --gd-card: #fffdf5; }

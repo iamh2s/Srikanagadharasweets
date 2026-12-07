@@ -92,7 +92,7 @@ export default function GlassyDashboard({ children, routes, currentPath, title, 
     <dialog ref={dialog} className="gd-menu" aria-labelledby={menuTitle} onClick={event => { if (event.target === event.currentTarget) dialog.current?.close() }}>
       <div className="gd-menu-inner">
         <header><h2 id={menuTitle}>Admin pages</h2><button type="button" className="gd-icon" aria-label="Close navigation" onClick={() => dialog.current?.close()}><X size={18} /></button></header>
-        <label>Find a page<input name="admin-page-search" ref={search} type="search" value={query} onChange={event => setQuery(event.target.value)} /></label>
+        <label>Find a page<input className="ks-control" name="admin-page-search" ref={search} type="search" value={query} onChange={event => setQuery(event.target.value)} /></label>
         <nav aria-label="All admin pages">{menuMatches.map(navLink)}</nav>
         {!menuMatches.length && <p role="status">No pages match your search.</p>}
         <footer>

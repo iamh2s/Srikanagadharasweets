@@ -3,6 +3,7 @@ import { Search } from 'lucide-react'
 import { productSlug } from '../data/catalogClient'
 import type { Product } from '../pages/ModulePages'
 import './ProductSearch.css'
+import '../styles/forms.css'
 
 type EnquirySweet = Pick<Product, 'name' | 'category'>
 type SearchItem = Product | EnquirySweet

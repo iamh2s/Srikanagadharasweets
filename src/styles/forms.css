@@ -1,0 +1,79 @@
+/* One field design for every form: storefront values from its palette; the admin theme sets token values only. */
+:root {
+  --field-height: 48px;
+  --field-pad: 10px 12px;
+  --field-radius: 3px;
+  --field-gap: 6px;
+  --form-gap: 18px;
+  --field-border: #84725e;
+  --field-hover: #5c4d3e;
+  --field-bg: #fff;
+  --field-text: #332923;
+  --field-hint: #5f5246;
+  --field-placeholder: #75685a;
+  --field-muted-bg: #f3ead6;
+  --field-error: #a1261f;
+  --field-valid: #286549;
+  --field-focus: #286549;
+}
+.gd-app {
+  --field-radius: 11px;
+  --field-border: #888d79;
+  --field-hover: #5b6458;
+  --field-bg: var(--gd-field);
+  --field-text: var(--gd-ink);
+  --field-hint: var(--gd-muted);
+  --field-muted-bg: var(--gd-pick);
+  --field-error: var(--gd-danger);
+  --field-valid: var(--gd-accent);
+  --field-focus: var(--gd-focus);
+}
+
+.ks-form, .ks-form fieldset, .ks-form-pair { display: grid; gap: var(--form-gap); min-width: 0; }
+.ks-form fieldset { margin: 0; padding: 0; border: 0; }
+.ks-form legend { margin-bottom: 4px; padding: 0; font-weight: 700; }
+.ks-form-note, .ks-field-hint { margin: 0; color: var(--field-hint); }
+@media (min-width: 700px) { .ks-form-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+.ks-field { display: grid; gap: var(--field-gap); min-width: 0; align-content: start; }
+.ks-field > label { margin: 0; color: var(--field-text); }
+.ks-field-star { margin-left: .25em; color: var(--field-error); }
+.ks-field-error { display: flex; gap: 6px; margin: 0; color: var(--field-error); }
+.ks-field-error:empty { display: none; }
+/* The one inline icon: an exclamation in a circle, in the text colour. */
+.ks-field-error::before {
+  content: ""; flex: none; width: 1em; height: 1em; margin-top: .25em; background: currentColor;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M8 0a8 8 0 1 0 0 16A8 8 0 1 0 8 0ZM7 3.5h2v6H7Zm0 7.5h2v2H7Z'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+
+/* The shared control: Field controls, and filters that carry .ks-control. */
+.ks-field :is(input:not([type=checkbox], [type=radio], [type=file]), select, textarea), .ks-control {
+  width: 100%; min-width: 0; min-height: var(--field-height); box-sizing: border-box; margin: 0;
+  padding: var(--field-pad); border: 1px solid var(--field-border); border-radius: var(--field-radius);
+  background: var(--field-bg); color: var(--field-text); font: inherit; box-shadow: none;
+}
+.ks-field textarea { min-height: 7.5rem; resize: vertical; }
+.ks-field ::placeholder, .ks-control::placeholder { color: var(--field-placeholder); opacity: 1; }
+.ks-field :is(input, select, textarea):hover:not(:disabled, [readonly], [aria-invalid=true]), .ks-control:hover:not(:disabled) { border-color: var(--field-hover); }
+:is(.ks-field :is(input, select, textarea), .ks-control):focus-visible { outline: 3px solid var(--field-focus); outline-offset: 2px; border-color: var(--field-focus); }
+.ks-field :is(input, select, textarea):disabled, .ks-control:disabled { opacity: .6; cursor: not-allowed; }
+.ks-field :is(input, textarea)[readonly] { background: var(--field-muted-bg); border-style: dashed; }
+.ks-field :is(input, select, textarea)[aria-invalid=true] { border-color: var(--field-error); box-shadow: inset 0 0 0 1px var(--field-error); }
+.ks-field[data-valid] :is(input, select, textarea) { border-color: var(--field-valid); }
+
+.ks-field-row { display: flex; min-width: 0; }
+.ks-field-prefix {
+  display: inline-flex; align-items: center; flex: none; padding: 0 12px; border: 1px solid var(--field-border); border-right: 0;
+  border-radius: var(--field-radius) 0 0 var(--field-radius); background: var(--field-muted-bg); color: var(--field-text); user-select: none;
+}
+.ks-field .ks-field-row > input { flex: 1; }
+.ks-field .ks-field-prefix + input { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.ks-field-row:has([aria-invalid=true]) .ks-field-prefix { border-color: var(--field-error); }
+
+.ks-form [type=submit] { min-height: 44px; justify-self: start; }
+.ks-form [aria-busy=true] { cursor: progress; }
+.ks-form-status { margin: 0; padding: 12px 14px; border-left: 4px solid var(--field-valid); background: var(--field-muted-bg); }
+
+/* Phones never zoom into a field: 16px or more, over the storefront's 15px rule and the admin's 14px. */
+.site-shell .ks-field :is(input, select, textarea), .site-shell .ks-control { font-size: clamp(16px, 1.05vw, 18px) !important; }
+@media (max-width: 699px), (pointer: coarse) { .ks-field :is(input, select, textarea), .ks-control { font-size: max(16px, 1em); } }

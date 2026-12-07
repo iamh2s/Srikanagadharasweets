@@ -439,6 +439,7 @@ export function ProductPage({
           Sort by
 
           <select
+            className="ks-control"
             value={sort}
             onChange={(event) =>
               updateFilter(

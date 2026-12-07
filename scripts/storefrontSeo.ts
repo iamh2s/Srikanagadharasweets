@@ -8,6 +8,7 @@ import { defaultSiteOrigin, getHeadFields } from '../shared/seoHead'
 import { storeAddress, storePhone, internationalPhone } from '../shared/storeLocation'
 import { topics } from '../shared/supportTopics'
 import { firstHomeSlide, heroImageSources } from '../shared/cloudinaryMedia'
+import { loaderLine } from '../shared/loaderLine'
 
 type Page = ReturnType<typeof getSeoPage>
 
@@ -81,6 +82,7 @@ function renderPage(template: string, page: Page, origin: string, genericPrivate
   }
   return template.replace(/<!--seo-head-->[\s\S]*?<!--\/seo-head-->/, () => elements.join('\n'))
     .replace('<!--storefront-fallback-->', () => renderBody(page))
+    .replace('<!--loader-line-->', () => escape(loaderLine(genericPrivate ? '/' : page.path)))
 }
 
 export function storefrontSeo(): Plugin {

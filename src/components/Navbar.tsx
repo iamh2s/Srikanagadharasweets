@@ -52,14 +52,7 @@ const LEFT_ITEMS: NavItem[] = [
 
 const ACCOUNT_ITEM: NavItem = { label: 'Your account', href: '/account', route: 'account' }
 
-const aboutLinks: NavItem[] = [
-  { label: 'Our story', route: 'our-story', href: '/our-story' },
-  { label: 'Our values', route: 'our-story#our-values', href: '/our-story#our-values' },
-  { label: 'Inside the sweet box', route: 'our-story#sweet-box', href: '/our-story#sweet-box' },
-  { label: 'Gifting traditions', route: 'our-story#gifting-traditions', href: '/our-story#gifting-traditions' },
-]
 const dropdownLinks: Partial<Record<string, NavItem[]>> = {
-  'our-story': aboutLinks,
   contact: contactLinks,
 }
 

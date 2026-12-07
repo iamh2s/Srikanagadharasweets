@@ -11,6 +11,8 @@ let categories
 let shopping
 let announcements
 let welcome
+let loading
+let loaderLine
 
 before(async () => {
   vite = await createServer({
@@ -26,6 +28,8 @@ before(async () => {
   shopping = await vite.ssrLoadModule('/src/components/ShoppingOverlays.tsx')
   announcements = await vite.ssrLoadModule('/src/components/AnnouncementBar.tsx')
   welcome = await vite.ssrLoadModule('/src/components/StoreWelcome.tsx')
+  loading = await vite.ssrLoadModule('/src/components/StoreLoading.tsx')
+  ;({ loaderLine } = await vite.ssrLoadModule('/shared/loaderLine.ts'))
 })
 
 after(async () => { await vite?.close() })
@@ -82,4 +86,185 @@ test('the announcement marquee has a pause control and keeps its text for screen
   const html = renderToString(createElement(announcements.AnnouncementBar, { messages: ['Fresh daily', 'Gift boxes'] }))
   assert.match(html, /aria-label="Pause announcements"/)
   assert.match(html, /<p class="sr-only">Fresh daily • Gift boxes<\/p>/)
+})
+
+test('the page loader names the page it opens, and a browser reload only asks the visitor to wait', () => {
+  assert.equal(loaderLine('/'), 'Welcome to Kanagadhara Sweets')
+  assert.equal(loaderLine('home'), 'Welcome to Kanagadhara Sweets')
+  assert.equal(loaderLine('shop-all'), 'Fresh sweets for every celebration')
+  assert.equal(loaderLine('/sweets/laddu/motichoor-laddu'), 'Fresh sweets for every celebration')
+  assert.equal(loaderLine('special-offers'), "Today's sweet offers")
+  assert.equal(loaderLine('our-story#our-values'), 'Some recipes carry memories.')
+  assert.equal(loaderLine('/about'), 'Some recipes carry memories.')
+  for (const path of ['contact', 'track-order', '/shipping', '/policies/terms', 'bulk-orders', 'festival/diwali']) assert.equal(loaderLine(path), 'We are here to help.', path)
+  assert.equal(loaderLine('account'), 'Opening your account')
+  assert.equal(loaderLine('/account/wishlist'), 'Fresh sweets for every celebration')
+  assert.equal(loaderLine('/unknown-page'), 'Welcome to Kanagadhara Sweets')
+  assert.equal(loaderLine('our-story', true), 'Please wait')
+})
+
+test('the page loader is a polite status with the logo and its line, and never takes focus', () => {
+  const html = renderToString(createElement(loading.default, { line: 'Some recipes carry memories.' }))
+  assert.match(html, /role="status"/)
+  assert.match(html, /aria-live="polite"/)
+  assert.match(html, /<img[^>]+alt=""/)
+  assert.match(html, /Some recipes carry memories./)
+  assert.doesNotMatch(html, /tabindex|<button|<a /i)
+  assert.doesNotMatch(html, /Please wait…/, 'the slow line waits 2 s')
+})
+
+test('About opens its own page, and the contact and help page no longer carries it', async () => {
+  const { AboutPage } = await vite.ssrLoadModule('/src/pages/AboutPage.tsx')
+  // The enquiry client reads the host name when it loads; a hosted name keeps the static inbox switch.
+  globalThis.window = { location: { hostname: 'shop.test' } }
+  const { InfoPage } = await vite.ssrLoadModule('/src/pages/InfoPage.tsx').finally(() => { delete globalThis.window })
+  const about = renderToString(createElement(MemoryRouter, null, createElement(AboutPage)))
+  assert.match(about, /<h1>Some recipes carry <em>memories.<\/em><\/h1>/)
+  assert.deepEqual(about.match(/<h[1-6]/g).map(tag => Number(tag[2])), [1, 2, 3, 3, 3, 3, 2, 2], 'one h1, no skipped levels')
+  const images = about.match(/<img [^>]*>/g)
+  assert.ok(images.every(img => /width="\d+"/.test(img) && /height="\d+"/.test(img)), 'every picture keeps its room')
+  for (const group of ['start', 'end']) {
+    const plates = about.match(new RegExp(`<div class="ks-about-plates ks-about-plates--${group}" aria-hidden="true">(.*?)</div>`))[1]
+    assert.equal(plates.match(/<img [^>]*alt=""/g).length, 3, 'three decorative plates in each hidden group')
+  }
+  assert.deepEqual(images.slice(0, 6).map(img => img.includes('loading="lazy"')), [false, false, true, false, false, true],
+    'the plates shown only from 960 px load lazily, so phones skip them')
+  const cutouts = images.filter(img => img.includes('ks-about-cutout'))
+  assert.equal(cutouts.length, 5, 'four story steps and the gifting band each have a cut-out')
+  assert.ok(cutouts.every(img => /alt="[^"]{8,}"/.test(img) && /srcSet="[^"]+ 480w/i.test(img) && img.includes('loading="lazy"')),
+    'the cut-outs describe themselves, offer sizes and load lazily')
+  const sources = images.map(img => img.match(/src="([^"]+)"/)[1])
+  assert.equal(new Set(sources).size, sources.length, 'no picture repeats on the page')
+  const { aboutPhotos } = await vite.ssrLoadModule('/src/pages/about/photos.ts')
+  const paths = [...aboutPhotos.plates, ...Object.values(aboutPhotos.story).map(photo => photo.path), aboutPhotos.giving.path]
+  assert.equal(new Set(paths).size, 11, 'each photo is used once, and no cut-out is a hero plate')
+  for (const route of ['/shop-all', '/contact', '/bulk-enquiry']) assert.match(about, new RegExp(`href="${route}"`))
+  const info = renderToString(createElement(MemoryRouter, null, createElement(InfoPage, { page: 'contact' })))
+  assert.match(info, /<h1>Contact and help<\/h1>/)
+  assert.doesNotMatch(info, /A note from our family|href="\/our-story"/)
+  // The forms start with India, so the phone field opens with the fixed +91.
+  assert.match(info, /name="country"[^>]*value="India"/)
+  assert.match(info, /class="ks-field-prefix"[^>]*>\+91</)
+  // The shared form design: a required note, grouped fields, short labels with no "(optional)".
+  assert.match(info, /<p class="ks-form-note">Fields marked \* are required<\/p>/)
+  assert.deepEqual(info.match(/<legend>[^<]+<\/legend>/g), ['<legend>Your details</legend>', '<legend>Location</legend>', '<legend>Your message</legend>'])
+  assert.doesNotMatch(info, /\(optional\)/)
+  assert.match(info, /<textarea[^>]* name="message"[^>]* maxLength="1500"[^>]* required=""/)
+  assert.match(info, /class="ks-field-hint">0 \/ 1500 characters</)
+  assert.equal(info.match(/class="ks-field-error"/g).length, info.match(/<(input|select|textarea) /g).length, 'every control has its error line')
+  const grievance = renderToString(createElement(MemoryRouter, null, createElement(InfoPage, { page: 'grievance' })))
+  assert.match(grievance, /<textarea[^>]* name="details"[^>]* data-missing="Describe what happened"/, 'not "Enter your what happened"')
+})
+
+test('a field links its label, required star, hint and error line to its control', async () => {
+  const { Field } = await vite.ssrLoadModule('/src/components/Field.tsx')
+  const html = renderToString(createElement(Field, { label: 'PIN code', hint: '6 digits' }, createElement('input', { name: 'pincode', required: true })))
+  const id = html.match(/<input[^>]* id="([^"]+)"/)[1]
+  assert.ok(html.includes(`<label for="${id}">PIN code<span class="ks-field-star" aria-hidden="true">*</span></label>`), 'label for/id, star hidden from screen readers')
+  assert.match(html, /<input[^>]* required=""/, 'the control keeps required, so screen readers still say it')
+  assert.ok(html.includes(`aria-describedby="${id}-hint ${id}-error"`), 'the hint and the error line describe the control')
+  assert.ok(html.includes(`<p id="${id}-hint" class="ks-field-hint">6 digits</p>`))
+  assert.ok(html.includes(`<p id="${id}-error" class="ks-field-error"></p>`), 'the error line is there, empty, before any check')
+  const optional = renderToString(createElement(Field, { label: 'Company' }, createElement('input', { name: 'company', id: 'company', 'aria-describedby': 'note' })))
+  assert.doesNotMatch(optional, /ks-field-star|ks-field-hint/, 'no star and no hint when neither applies')
+  assert.match(optional, /<label for="company">Company<\/label>/, 'an id the control already has is kept')
+  assert.match(optional, /aria-describedby="note company-error"/, 'and so is its own description')
+})
+
+test('each kind of invalid value gets its own plain message', async () => {
+  const { validityMessage } = await vite.ssrLoadModule('/src/data/formValidation.ts')
+  const email = { label: 'Email', type: 'email', value: 'ab', minLength: 3, maxLength: 10, min: '', max: '', step: '', own: true, message: 'Browser text' }
+  const say = (flag, facts = {}) => validityMessage({ [flag]: true }, { ...email, ...facts })
+  assert.equal(say('valueMissing'), 'Enter your email')
+  assert.equal(say('valueMissing', { label: 'PIN code' }), 'Enter your PIN code', 'an abbreviation keeps its capitals')
+  assert.equal(say('valueMissing', { label: 'Product name', own: false }), 'Enter product name', 'admin fields are not "yours"')
+  assert.equal(say('valueMissing', { label: 'Delivery slot', type: 'select-one' }), 'Choose your delivery slot')
+  assert.equal(say('valueMissing', { type: 'checkbox' }), 'Tick this box to continue')
+  assert.equal(say('valueMissing', { missing: 'Add a photo of the sweet' }), 'Add a photo of the sweet', 'a field can name its own message')
+  assert.equal(say('typeMismatch'), 'Enter an email address like name@example.com')
+  assert.equal(say('typeMismatch', { type: 'url' }), 'Enter a web address that starts with https://')
+  assert.equal(say('patternMismatch', { error: 'Enter a 10-digit Indian mobile number' }), 'Enter a 10-digit Indian mobile number')
+  assert.equal(say('patternMismatch'), 'Check the format of your email')
+  assert.equal(say('tooShort'), 'Use at least 3 characters (you have 2)')
+  assert.equal(say('tooLong'), 'Use 10 characters or fewer')
+  const stock = { label: 'Stock', type: 'number', own: false }
+  assert.equal(say('rangeUnderflow', { ...stock, min: '1', max: '99' }), 'Enter a number from 1 to 99')
+  assert.equal(say('rangeOverflow', { ...stock, min: '1', max: '99' }), 'Enter a number from 1 to 99')
+  assert.equal(say('rangeUnderflow', { ...stock, min: '0' }), 'Enter 0 or more')
+  assert.equal(say('rangeOverflow', { ...stock, max: '500' }), 'Enter 500 or less')
+  assert.equal(say('rangeUnderflow', { type: 'date', min: '2026-12-07' }), 'Choose a date from 7 Dec 2026')
+  assert.equal(say('rangeOverflow', { type: 'date', max: '2026-12-31' }), 'Choose a date up to 31 Dec 2026')
+  assert.equal(say('stepMismatch', stock), 'Enter a whole number')
+  assert.equal(say('stepMismatch', { ...stock, step: '0.5' }), 'Use steps of 0.5')
+  assert.equal(say('badInput', stock), 'Enter a number')
+  assert.equal(say('customError', { message: 'This email is already invited' }), 'This email is already invited')
+})
+
+test('an Indian mobile number keeps only its 10 digits, however it is typed or pasted', async () => {
+  const { cleanIndianMobile } = await vite.ssrLoadModule('/src/components/PhoneField.tsx')
+  for (const typed of ['9876543210', '+91 98765 43210', '+91-98765-43210', '919876543210', '098765 43210', ' 98765-43210 ']) {
+    assert.equal(cleanIndianMobile(typed), '9876543210', typed)
+  }
+  assert.equal(cleanIndianMobile('91987654'), '91987654', 'a short number keeps its 91 so the pattern can flag it')
+  assert.equal(cleanIndianMobile('09876'), '09876')
+})
+
+test('the phone field shows a fixed +91 for India and the full international field elsewhere', async () => {
+  const { PhoneField, fullPhone } = await vite.ssrLoadModule('/src/components/PhoneField.tsx')
+  for (const country of ['India', ' india ', '']) {
+    const html = renderToString(createElement(PhoneField, { country }))
+    assert.match(html, /<span class="ks-field-prefix"[^>]*>\+91<\/span>/, `fixed prefix for "${country}"`)
+    assert.match(html, /Mobile number/)
+    assert.doesNotMatch(html, /with country code/)
+    assert.match(html, /pattern="\[6-9\]\[0-9\]\{9\}"/)
+    assert.match(html, /inputMode="numeric"/)
+    assert.match(html, /autoComplete="tel-national"/)
+    assert.equal(html.match(/<input /g).length, 1, 'the prefix is text, not a second field')
+  }
+  const abroad = renderToString(createElement(PhoneField, { country: 'Singapore' }))
+  assert.doesNotMatch(abroad, /ks-field-prefix/)
+  assert.match(abroad, /Mobile number with country code/)
+  assert.match(abroad, /pattern="\\\+\[1-9\]\[0-9\]\{7,14\}"/)
+  assert.match(abroad, /placeholder="\+6591234567"/, 'the placeholder is an example, not a prompt')
+  assert.match(renderToString(createElement(PhoneField, { country: 'India' })), /class="ks-field-hint">10 digits, after the fixed \+91</,
+    'the hint carries the +91 to screen readers')
+  assert.equal(fullPhone('9876543210', '91'), '+919876543210')
+  assert.equal(fullPhone('7700900123', '44'), '+447700900123')
+  assert.equal(fullPhone('+6591234567'), '+6591234567', 'an international number is sent as typed')
+  assert.equal(fullPhone('', '91'), '', 'an empty optional number stays empty')
+})
+
+test('a national number drops its separators, a typed country code and one trunk 0', async () => {
+  const { cleanNationalNumber } = await vite.ssrLoadModule('/src/components/PhoneField.tsx')
+  assert.equal(cleanNationalNumber('07700 900123', '44', 'GB'), '7700900123')
+  assert.equal(cleanNationalNumber('0044 7700 900123', '44', 'GB'), '7700900123')
+  assert.equal(cleanNationalNumber('+44 (0)7700 900123', '44', 'GB'), '7700900123')
+  assert.equal(cleanNationalNumber('+1 (415) 555-0123', '1', 'US'), '4155550123')
+  assert.equal(cleanNationalNumber('+39 06 1234 5678', '39', 'IT'), '0612345678', 'Italy keeps its leading 0')
+})
+
+test('the national number fits a full number of 8 to 15 digits around the dialling code', async () => {
+  const { nationalLength } = await vite.ssrLoadModule('/src/components/PhoneField.tsx')
+  assert.deepEqual(nationalLength('1'), { min: 7, max: 14 })
+  assert.deepEqual(nationalLength('971'), { min: 5, max: 12 })
+})
+
+test('the phone field shows each country\'s dialling code, and the international field without one', async () => {
+  const { PhoneField } = await vite.ssrLoadModule('/src/components/PhoneField.tsx')
+  const { loadCountries } = await vite.ssrLoadModule('/src/data/countries.ts')
+  const realFetch = globalThis.fetch
+  globalThis.fetch = async () => new Response(JSON.stringify({ data: [
+    { name: 'India', code: 'IN', dial: '91' }, { name: 'United Kingdom', code: 'GB', dial: '44' }, { name: 'Bouvet Island', code: 'BV' },
+  ] }))
+  try { await loadCountries() } finally { globalThis.fetch = realFetch }
+  const uk = renderToString(createElement(PhoneField, { country: 'United Kingdom' }))
+  assert.match(uk, /<span class="ks-field-prefix"[^>]*>\+44<\/span>/)
+  assert.match(uk, /pattern="\[0-9\]\{6,13\}"/)
+  assert.match(uk, /class="ks-field-hint">Digits after the fixed \+44</)
+  assert.match(uk, /data-dial="44"/)
+  assert.doesNotMatch(uk, /with country code/)
+  assert.match(renderToString(createElement(PhoneField, { country: 'India' })), /\+91<\/span>/)
+  const bouvet = renderToString(createElement(PhoneField, { country: 'Bouvet Island' }))
+  assert.doesNotMatch(bouvet, /ks-field-prefix"/)
+  assert.match(bouvet, /Mobile number with country code/)
 })

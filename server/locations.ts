@@ -33,6 +33,12 @@ const query = z.strictObject({
   prefix: z.string().trim().max(16).optional(),
 })
 
+// The country's dialling code as digits ("+1-684" gives "1684"); left out when it is not a valid 1-4 digit code.
+const dialCode = (phonecode = '') => {
+  const dial = phonecode.replace(/\D/g, '')
+  return /^[1-9]\d{0,3}$/.test(dial) ? { dial } : {}
+}
+
 export function locationRoutes() {
   const router = Router()
   router.get('/:level', async (req, res) => {
@@ -43,7 +49,7 @@ export function locationRoutes() {
     const { country, state, city, prefix } = parsed.data
     res.set('Cache-Control', 'public, max-age=3600')
     if (req.params.level === 'countries') {
-      return res.json({ data: (await getCountries()).map(({ name, iso2 }) => ({ name, code: iso2 })) })
+      return res.json({ data: (await getCountries()).map(({ name, iso2, phonecode }) => ({ name, code: iso2, ...dialCode(phonecode) })) })
     }
     if (req.params.level === 'states' && country) {
       return res.json({ data: (await getStatesOfCountry(country)).map(({ name, iso2 }) => ({ name, code: iso2 })) })

@@ -1,0 +1,67 @@
+/* Contact and help on one page: information on the left, the enquiry form on the right (one column below 1024 px). */
+.ks-info { width: min(1200px, calc(100% - 32px)); margin: 0 auto; padding: clamp(24px, 4vw, 56px) 0 clamp(40px, 6vw, 80px); color: var(--cocoa, #332923); }
+.ks-info h1, .ks-info h2 { color: var(--maroon, #542426); font-family: var(--serif, Georgia, serif); line-height: 1.15; }
+.ks-info h1 { font-size: clamp(2rem, 5vw, 3.4rem); margin: 0 0 18px; }
+.ks-info h2 { font-size: clamp(1.35rem, 3vw, 1.8rem); margin: 0 0 10px; }
+.ks-info h3 { font-size: 1.05rem; margin: 0 0 4px; color: #174a39; }
+.ks-info p { margin: 8px 0 14px; line-height: 1.65; }
+.ks-info :focus-visible { outline: 2px solid #146146; outline-offset: 3px; }
+.ks-info [tabindex="-1"]:focus { outline: none; }
+
+.ks-info-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.ks-info-chips a {
+  display: inline-flex; align-items: center; min-height: 36px; padding: 4px 14px;
+  border: 1px solid #a58247; border-radius: 999px; color: #234a3e; font-weight: 600; font-size: 0.93rem; text-decoration: none;
+}
+.ks-info-chips a:hover { background: #f6efdc; }
+.ks-info-chips a[aria-current] { background: #174a39; border-color: #174a39; color: #fff; }
+
+.ks-info-grid { display: grid; gap: clamp(28px, 4vw, 44px); margin-top: clamp(24px, 4vw, 40px); }
+.ks-info-grid > * { min-width: 0; }
+.ks-info-grid section { scroll-margin-top: 12px; }
+
+.ks-info-details { display: grid; gap: 14px; margin: 16px 0 0; padding: 0; list-style: none; }
+.ks-info-details li { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 12px; align-items: start; }
+.ks-info-details svg { margin-top: 3px; color: #174a39; }
+.ks-info-details span { display: grid; gap: 2px; overflow-wrap: anywhere; }
+.ks-info-details address { font-style: normal; }
+.ks-info-details a { color: #146146; font-weight: 600; min-height: 24px; display: inline-flex; align-items: center; }
+
+.ks-info-form { padding: clamp(18px, 3vw, 28px); border: 1px solid var(--line, #dacbb9); border-top: 3px solid #a58247; border-radius: 8px; background: #fffdf8; }
+.ks-info-form-topic { margin-top: 0; }
+.ks-info-status:empty { display: none; }
+.ks-info-actions { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; }
+.ks-info-actions .text-link, .ks-info-form .button { display: inline-flex; align-items: center; gap: 8px; }
+
+.ks-info-help { display: grid; gap: 10px; }
+.ks-info-help details { border-bottom: 1px solid var(--line, #dacbb9); scroll-margin-top: 12px; }
+.ks-info-help summary { display: flex; align-items: center; min-height: 44px; padding: 8px 0; cursor: pointer; }
+.ks-info-help summary h2 { display: inline; margin: 0; font-size: clamp(1.15rem, 2.6vw, 1.4rem); }
+.ks-info-help details > div { margin-bottom: 12px; }
+.ks-info-help details > div p { margin-top: 0; }
+
+/* The enquiry forms */
+/* Hold the security check's room before it loads, so the help topics below it do not move after the page opens at one. */
+.ks-info-captcha { container-type: inline-size; min-height: 65px; }
+@container (max-width: 299px) { .ks-info-captcha .store-captcha { min-height: 140px; } }
+.ks-support-form p { margin: 0; }
+.ks-support-draft { display: grid; gap: 12px; margin-top: 20px; padding: 16px; border: 1px solid var(--line, #dacbb9); }
+.ks-support-draft p { margin: 0; }
+.ks-support-draft button { justify-self: start; min-height: 24px; }
+
+@media (min-width: 1024px) {
+  .ks-info-grid { grid-template-columns: minmax(0, 1fr) minmax(360px, 440px); align-items: start; column-gap: clamp(36px, 4vw, 64px); }
+  .ks-info-grid > :not(.ks-info-form) { grid-column: 1; }
+  /* The form stays in view beside the information; a tall form scrolls inside its own box. */
+  .ks-info-form {
+    grid-column: 2; grid-row: 1 / span 3; position: sticky; top: calc(var(--ks-header-space, 100px) + 8px);
+    max-height: calc(100vh - var(--ks-header-space, 100px) - 24px - var(--store-welcome-space, 0px)); overflow: auto; overscroll-behavior: contain;
+  }
+  /* Room below the last topics, so the sticky form is not pushed up when one of them opens at the top of the screen. */
+  .ks-info-help::after { content: ""; height: max(0px, calc(100vh - var(--ks-header-space, 100px) - 180px)); }
+}
+
+/* The site sets every h3 large; the topic entries here need a smaller one. */
+.site-shell .ks-info h3 { font-size: clamp(17px, 1.6vw, 19px) !important; }
+/* The site's h2 size is too large for the topic titles on phones; the summary keeps its 44 px tap height. */
+@media (max-width: 599px) { .site-shell .ks-info-help summary h2 { font-size: 1.2rem !important; } }

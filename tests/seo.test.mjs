@@ -53,6 +53,9 @@ test('special offers page includes the signature selection and custom combo deta
 
 test('aliases point to their preferred URL and private pages stay outside the sitemap', async () => {
   assert.match(await htmlFor('/about'), /rel="canonical" href="[^"]+\/our-story"/)
+  // About is its own page again, with its own title, apart from the contact and help page.
+  assert.match(await htmlFor('/our-story'), /<title>Our Story[^<]*<\/title>/)
+  assert.doesNotMatch(await htmlFor('/contact'), /<title>Our Story/)
   for (const file of ['private.html', '404.html']) {
     assert.match(await artifact(file), /name="robots" content="noindex/)
   }
@@ -165,11 +168,19 @@ test('built pages keep plain static copy out of the visible startup document', a
   }
 })
 
+test('the startup loader names the page while the script loads', async () => {
+  for (const [file, line] of [['index.html', 'Welcome to Kanagadhara Sweets'], ['our-story/index.html', 'Some recipes carry memories.'],
+    ['about/index.html', 'Some recipes carry memories.'], ['shipping/index.html', 'We are here to help.'], ['shop-all/index.html', 'Fresh sweets for every celebration']]) {
+    const html = await artifact(file)
+    assert.match(html, new RegExp('<p class="tl__message">' + line.replace('.', '\.') + '</p>'), file)
+  }
+})
+
 test('brand images load resized and compressed, while the og:image stays an absolute URL', async () => {
   const html = await artifact('index.html')
   const resized = /https:\/\/res\.cloudinary\.com\/[^/"]+\/image\/upload\/c_limit,w_600\/q_auto\/f_auto\/v\d+\/[^"]*sri-kanagadhara-logo[^"]*/
   assert.match(html, new RegExp('<link rel="icon" type="image/webp" href="' + resized.source))
-  assert.match(html, new RegExp('<img src="' + resized.source + '" alt="" width="135"'))
+  assert.match(html, new RegExp('<img src="' + resized.source + '" alt="" width="120"'))
   assert.doesNotMatch(html, /\?w=\d/, 'every ?w= path was rewritten')
   assert.match(html, /<meta property="og:image" content="https:\/\/[^"]+"/)
 })

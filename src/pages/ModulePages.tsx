@@ -1,8 +1,6 @@
 import { CinematicHero } from '../components/CinematicHero'
-import { ContactPage } from './ContactPage'
 import { GiftBoxesPage } from './GiftBoxesPage'
 import { ProductPage } from './ProductPage'
-import { StoryPage } from './StoryPage'
 import { SpecialOffersPage } from './SpecialOffersPage'
 import type { CatalogCategory } from '../data/catalogClient'
 import type { StorefrontOffers } from '../data/specialOfferClient'
@@ -64,7 +62,7 @@ export function ModulePages(props: ModulePagesProps) {
       data-page={page}
     >
       {/* 01 — Cinematic hero for every module */}
-      {page !== 'contact' && <CinematicHero page={page} />}
+      <CinematicHero page={page} />
 
       {/* 02 — Shop All, Sweets and Savouries */}
       {['shop-all', 'sweets', 'savouries'].includes(page) && (
@@ -84,13 +82,6 @@ export function ModulePages(props: ModulePagesProps) {
         <SpecialOffersPage offerFeed={props.offerFeed} addToCart={props.onAddToCart} />
       )}
 
-      {/* 04 — Our Story */}
-      {page === 'our-story' && (
-        <StoryPage onNavigate={onNavigate} />
-      )}
-
-      {/* 05 — Contact */}
-      {page === 'contact' && <ContactPage />}
 
     </div>
   )

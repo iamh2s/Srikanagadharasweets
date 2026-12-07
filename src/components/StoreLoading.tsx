@@ -1,7 +1,81 @@
-export default function StoreLoading({ inline = false }: { inline?: boolean }) {
-  return <div className={`tl tl--waiting${inline ? ' tl--inline' : ''}`} role="status" aria-label="Loading Sri Kanagadhara Sweets">
-    <div className="tl__medallion">
-      <div className="tl__logo"><img src="/brand/sri-kanagadhara-logo.webp?w=600" alt="" width={135} height={135} /></div>
-    </div>
+import { useEffect, useLayoutEffect, useState } from 'react'
+import { useLocation } from 'react-router-dom'
+import { loaderLine } from '../../shared/loaderLine'
+import './StoreLoading.css'
+
+// The one page loader: the logo and a line about the page. If the page is still loading after 2 s, it adds "Please wait…".
+export default function StoreLoading({ line = 'Please wait', inline = false, leaving = false }: {
+  line?: string
+  inline?: boolean
+  leaving?: boolean
+}) {
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    const timer = window.setTimeout(() => setSlow(true), 2000)
+    return () => window.clearTimeout(timer)
+  }, [])
+  return <div className={`tl${inline ? ' tl--inline' : ''}${leaving ? ' tl--leaving' : ''}`} role="status" aria-live="polite">
+    <div className="tl__logo"><img src="/brand/sri-kanagadhara-logo.webp?w=600" alt="" width={120} height={120} /></div>
+    <p className="tl__message">{line}</p>
+    {slow && line !== 'Please wait' && <p className="tl__slow">Please wait…</p>}
   </div>
+}
+
+// The loader keeps its own state, so showing and hiding it never re-renders the page under it.
+let readyKey: string | null = null
+let firstLoad = true
+let show: (line: string) => void = () => {}
+
+// Called once the page for this history entry has rendered (its lazy code has loaded).
+export function markPageReady(key: string) {
+  readyKey = key
+  window.dispatchEvent(new Event('sks-page-ready'))
+}
+
+// A Navbar link: show the line for the page it opens.
+export function openPageLoader(path: string) {
+  show(loaderLine(path))
+}
+
+// First load (the startup loader in index.html is the same one, so it counts from navigation start),
+// browser reload ("Please wait") and Navbar links. Hides 500 ms after it appeared, or once the page is ready after that.
+export function PageLoader() {
+  const location = useLocation()
+  const [loader, setLoader] = useState<{ line: string; since: number; leaving?: boolean } | null>(() => {
+    if (!firstLoad) return null
+    const reload = (performance.getEntriesByType?.('navigation')[0] as PerformanceNavigationTiming | undefined)?.type === 'reload'
+    return { line: loaderLine(location.pathname, reload), since: 0 }
+  })
+  const [ready, setReady] = useState(readyKey)
+  // Layout effects: a page that is ready at its first render drops the loader before that render is painted.
+  useLayoutEffect(() => {
+    firstLoad = false
+    show = line => setLoader({ line, since: performance.now() })
+    const sync = () => setReady(readyKey)
+    sync()
+    window.addEventListener('sks-page-ready', sync)
+    return () => { show = () => {}; window.removeEventListener('sks-page-ready', sync) }
+  }, [])
+  const pageReady = ready === location.key
+  useLayoutEffect(() => {
+    if (!loader || !pageReady) return
+    if (loader.leaving) {
+      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      const timer = window.setTimeout(() => setLoader(null), reduced ? 0 : 200)
+      return () => window.clearTimeout(timer)
+    }
+    const wait = loader.since + 500 - performance.now()
+    if (wait <= 0) { setLoader({ ...loader, leaving: true }); return }
+    const timer = window.setTimeout(() => setLoader({ ...loader, leaving: true }), wait)
+    return () => window.clearTimeout(timer)
+  }, [loader, pageReady])
+
+  // Tests and analytics read these; the product page starts its reveal once the loader is leaving.
+  const loading = Boolean(loader && !loader.leaving)
+  useEffect(() => {
+    document.documentElement.dataset.pageReady = String(!loading)
+    window.dispatchEvent(new Event(loading ? 'site:loader-start' : 'site:loader-complete'))
+  }, [loading])
+
+  return loader && <StoreLoading key={loader.since} line={loader.line} leaving={loader.leaving} />
 }
