@@ -16,7 +16,8 @@ const message = z.string()
   .refine(text => { const length = [...text].length; return length >= 1 && length <= ANNOUNCEMENT_LIMITS.maxLength })
   .refine(text => !/[\p{Cc}\u2028\u2029\p{Cs}]/u.test(text))
 const messages = z.array(message).min(1).max(ANNOUNCEMENT_LIMITS.maxMessages)
-export const announcementInput = z.strictObject({ messages, version: z.number().int().min(0).max(2_147_483_647) })
+// A save writes version + 1 into an INTEGER column, so the top accepted version is 2^31 - 2 (audit R6-1).
+export const announcementInput = z.strictObject({ messages, version: z.number().int().min(0).max(2_147_483_646) })
 
 const defaults = (): Announcements => ({ messages: [...defaultAnnouncements], version: 0, updatedAt: null })
 

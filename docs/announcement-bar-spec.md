@@ -43,6 +43,7 @@ The server is the authority:
 - 1 to 8 messages.
 - Each message is trimmed and has 1 to 90 characters, counted as code points.
 - No control characters and no line breaks.
+- No lone surrogates (half of an emoji pair).
 - Anything else gets a 400 and changes nothing.
 
 ### Storage
@@ -72,6 +73,7 @@ An "Announcement bar" panel sits next to Special Offers. It uses the shared Fiel
    - 0 messages, or 9 messages
    - a message of 91 characters
    - a line break or a control character
+   - a lone surrogate
    - a value that is not a string
 3. A stale version gets a 409 and changes nothing.
 4. Writes are refused, as for offers, when the caller is signed out, is not an admin, comes from the wrong origin, or has no CSRF token.
