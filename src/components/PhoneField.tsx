@@ -17,12 +17,13 @@ export const fullPhone = (value: string, country?: string) => (value && isIndia(
 
 // One mobile number field for every storefront form. For India a fixed, uneditable +91 sits in front of the 10 digits;
 // for any other country it is the full international number. Controlled when value is given, otherwise uncontrolled.
-export function PhoneField({ country, label = 'Mobile number', name = 'phone', required, value, onChange }: {
+export function PhoneField({ country, label = 'Mobile number', name = 'phone', required, value, defaultValue, onChange }: {
   country?: string
   label?: string
   name?: string
   required?: boolean
   value?: string
+  defaultValue?: string
   onChange?: (value: string) => void
 }) {
   const india = isIndia(country)
@@ -40,7 +41,7 @@ export function PhoneField({ country, label = 'Mobile number', name = 'phone', r
     <span className="ks-phone-row">
       {india && <span className="ks-phone-prefix">+91</span>}
       {/* maxLength leaves room for a pasted "+91 98765 43210"; the change handler cuts it to the 10 digits. */}
-      <input name={name} type="tel" required={required} value={value} onChange={change} maxLength={16}
+      <input name={name} type="tel" required={required} value={value} defaultValue={defaultValue} onChange={change} maxLength={16}
         {...(india
           ? { inputMode: 'numeric' as const, autoComplete: 'tel-national', pattern: '[6-9][0-9]{9}', title: 'Enter a 10-digit Indian mobile number' }
           : { autoComplete: 'tel', pattern: '\\+[1-9][0-9]{7,14}', placeholder: '+' })} />

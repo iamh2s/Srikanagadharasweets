@@ -5,6 +5,7 @@ import { ArrowRight, Boxes, ChartNoAxesColumnIncreasing, ClipboardList, History,
 import { categories, formatPrice } from '../data/storefront'
 import { reportFieldError } from '../data/formValidation'
 import StoreLoading from '../components/StoreLoading'
+import { PhoneField, fullPhone } from '../components/PhoneField'
 import { validImageUrl } from '../../shared/catalogImageSource'
 import { catalogProduct, fetchCatalog, notifyCatalogChanged } from '../data/catalogClient'
 import { fetchAdminSpecialOffers, formatOfferPrice, type SpecialOffer } from '../data/specialOfferClient'
@@ -450,18 +451,22 @@ export function Queue({ items, stages, update, remove, restore, pending, archive
   </section>
 }
 
-function EnquiryEditor({ item, csrfToken, save, close }: {
+export function EnquiryEditor({ item, csrfToken, save, close }: {
   item: Inquiry | null; csrfToken: string; save: () => void; close: () => void
 }) {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [requestId] = useState(() => crypto.randomUUID())
+  // New enquiries are +91; an older enquiry with a foreign number keeps the full international field, so saving never changes it.
+  const stored = item?.phone ?? ''
+  const indian = !stored || /^\+91[6-9]\d{9}$/.test(stored)
+  const phoneCountry = indian ? 'India' : 'International'
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (saving) return
     const form = new FormData(event.currentTarget)
     const fields = Object.fromEntries(form)
-    const phone = String(fields.phone).trim() || undefined
+    const phone = fullPhone(String(fields.phone).trim(), phoneCountry) || undefined
     setSaving(true)
     setError('')
     try {
@@ -482,7 +487,7 @@ function EnquiryEditor({ item, csrfToken, save, close }: {
     <form onSubmit={submit}>
       <label>Customer name<input name="name" required maxLength={100} defaultValue={item?.name} /></label>
       <label>Email<input name="email" type="email" required maxLength={254} defaultValue={item?.email} /></label>
-      <label>Phone with country code<input name="phone" type="tel" placeholder="+91" maxLength={16} defaultValue={item?.phone ?? ''} /></label>
+      <PhoneField label="Phone" country={phoneCountry} defaultValue={indian ? stored.slice(3) : stored} />
       <label>Topic<input name="subject" required maxLength={100} defaultValue={item?.subject} /></label>
       <label>Message<textarea name="message" required maxLength={1500} defaultValue={item?.message} /></label>
       {error && <p role="alert">{error}</p>}

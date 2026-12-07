@@ -35,3 +35,23 @@ test('only enquiries an admin created can be edited; customer enquiries keep the
   assert.doesNotMatch(rows[2], />Edit</, 'a missing source counts as contact')
   for (const id of ['E1', 'E2', 'E3']) assert.match(html, new RegExp(`name="inquiry-status-${id}"`), `status control for ${id}`)
 })
+
+test('the enquiry editor keeps +91 fixed for Indian numbers and leaves an older foreign number as stored', () => {
+  const editor = phone => renderToString(createElement(admin.EnquiryEditor, {
+    item: phone === undefined ? null : { ...enquiry('E1', 'admin'), phone }, csrfToken: 'token', save: () => {}, close: () => {},
+  }))
+  const phoneInput = html => html.match(/<input name="phone"[^>]*>/)[0]
+  for (const html of [editor(undefined), editor(null)]) {
+    assert.match(html, /class="ks-phone-prefix">\+91</, 'a new enquiry is always +91')
+    assert.doesNotMatch(phoneInput(html), /value="[^"]/)
+  }
+  const indian = editor('+919876543210')
+  assert.match(indian, /class="ks-phone-prefix">\+91</)
+  assert.match(phoneInput(indian), /value="9876543210"/, 'a stored Indian number shows its 10 digits')
+  assert.match(phoneInput(indian), /pattern="\[6-9\]\[0-9\]\{9\}"/)
+  const foreign = editor('+6591234567')
+  assert.doesNotMatch(foreign, /ks-phone-prefix/)
+  assert.match(foreign, /Phone with country code/)
+  assert.match(phoneInput(foreign), /value="\+6591234567"/, 'an older foreign number is kept as stored')
+  assert.match(phoneInput(foreign), /pattern="\\\+\[1-9\]\[0-9\]\{7,14\}"/)
+})
