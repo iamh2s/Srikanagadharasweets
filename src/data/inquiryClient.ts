@@ -6,11 +6,11 @@ export const inquiryInboxEnabled = import.meta.env.VITE_INQUIRY_INBOX === '1' ||
 
 export function checkEnquiryContact(form: HTMLFormElement, name: string, email: string) {
   if (!name) {
-    reportFieldError(form, 'name', 'Enter your name.')
+    reportFieldError(form, 'name', 'Enter your name')
     return false
   }
   if (!validFormEmail(email)) {
-    reportFieldError(form, 'email', 'Enter a valid email address.')
+    reportFieldError(form, 'email', 'Enter an email address like name@example.com')
     return false
   }
   return true

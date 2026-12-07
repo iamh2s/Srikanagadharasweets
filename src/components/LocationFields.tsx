@@ -1,4 +1,6 @@
 import { useEffect, useId, useState } from 'react'
+import { Field } from './Field'
+import { isIndia } from './PhoneField'
 
 export type LocationValues = { country: string; state: string; city: string; pincode: string }
 const emptyLocation: LocationValues = { country: '', state: '', city: '', pincode: '' }
@@ -54,25 +56,30 @@ export function LocationFields({ value, change, checkout = false, className }: {
 
   function field(key: keyof LocationValues, label: string, autoComplete: string, options: string[]) {
     const pin = key === 'pincode'
-    return <label>{label}
-      <input name={key} autoComplete={autoComplete} list={id + key} value={fields[key]}
-        required={checkout} maxLength={pin ? (checkout ? 6 : 16) : 80}
-        readOnly={checkout && key === 'country'}
-        inputMode={pin && checkout ? 'numeric' : undefined}
-        pattern={pin && checkout ? '[1-9][0-9]{5}' : checkout ? '.*\\S.*' : undefined}
-        onChange={event => setFields({ ...fields, [key]: event.target.value,
-          ...(key === 'country' && { state: '', city: '', pincode: '' }),
-          ...(key === 'state' && { city: '', pincode: '' }),
-          ...(key === 'city' && { pincode: '' }),
-        })} />
+    return <>
+      <Field label={label} hint={pin && checkout ? '6 digits' : undefined}>
+        <input name={key} autoComplete={autoComplete} list={id + key} value={fields[key]}
+          required={checkout} maxLength={pin ? (checkout ? 6 : 16) : 80}
+          readOnly={checkout && key === 'country'}
+          inputMode={pin && checkout ? 'numeric' : undefined}
+          placeholder={pin && india ? '600001' : undefined}
+          pattern={pin && checkout ? '[1-9][0-9]{5}' : checkout ? '.*\\S.*' : undefined}
+          data-error={pin ? 'Enter a 6-digit PIN code' : 'Enter your ' + label.toLowerCase()}
+          onChange={event => setFields({ ...fields, [key]: event.target.value,
+            ...(key === 'country' && { state: '', city: '', pincode: '' }),
+            ...(key === 'state' && { city: '', pincode: '' }),
+            ...(key === 'city' && { pincode: '' }),
+          })} />
+      </Field>
       <datalist id={id + key}>{options.map(option => <option key={option} value={option} />)}</datalist>
-    </label>
+    </>
   }
 
+  const india = checkout || isIndia(fields.country)
   return <div className={className}>
-    {field('country', checkout ? 'Delivery country' : 'Country (optional)', 'country-name', countries.map(item => item.name))}
-    {field('state', checkout ? 'State or union territory' : 'State or region (optional)', 'address-level1', states.map(item => item.name))}
-    {field('city', checkout ? 'Town or city' : 'Town or city (optional)', 'address-level2', cities)}
-    {field('pincode', checkout ? 'PIN code' : 'Postal code (optional)', 'postal-code', postcodes)}
+    {field('country', checkout ? 'Delivery country' : 'Country', 'country-name', countries.map(item => item.name))}
+    {field('state', checkout ? 'State or union territory' : 'State or region', 'address-level1', states.map(item => item.name))}
+    {field('city', 'Town or city', 'address-level2', cities)}
+    {field('pincode', india ? 'PIN code' : 'Postal code', 'postal-code', postcodes)}
   </div>
 }

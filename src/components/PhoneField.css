@@ -1,9 +1,0 @@
-/* The fixed +91 sits joined to the front of the number field. */
-.ks-phone-row { display: flex; align-items: stretch; min-width: 0; }
-.ks-phone-prefix {
-  display: inline-flex; align-items: center; flex: none; padding: 0 12px;
-  border: 1px solid #84725e; border-right: 0; border-radius: 3px 0 0 3px;
-  background: #f3ead6; color: #332923; font-weight: 600; user-select: none;
-}
-.ks-phone-row input { flex: 1 1 auto; min-width: 0; }
-.ks-phone-prefix + input { border-top-left-radius: 0; border-bottom-left-radius: 0; }

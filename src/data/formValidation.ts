@@ -95,6 +95,15 @@ export function watchFormFields() {
     const field = event.target
     if (isControl(field) && (typedIn.has(field) || field.value || field.hasAttribute('aria-invalid'))) check(field, true)
   })
+  // A form cleared after sending starts fresh: no messages and no valid marks.
+  document.addEventListener('reset', event => {
+    if (!(event.target instanceof HTMLFormElement)) return
+    for (const box of event.target.querySelectorAll('.ks-field')) {
+      box.removeAttribute('data-valid')
+      box.querySelector(':scope > .ks-field-error')?.replaceChildren()
+      box.querySelector('[aria-invalid]')?.removeAttribute('aria-invalid')
+    }
+  })
 }
 
 // A server or script finding on one field, shown in the same error line (or the browser bubble outside a Field).

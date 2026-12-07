@@ -144,7 +144,14 @@ test('About opens its own page, and the contact and help page no longer carries 
   assert.doesNotMatch(info, /A note from our family|href="\/our-story"/)
   // The forms start with India, so the phone field opens with the fixed +91.
   assert.match(info, /name="country"[^>]*value="India"/)
-  assert.match(info, /class="ks-phone-prefix"[^>]*>\+91</)
+  assert.match(info, /class="ks-field-prefix"[^>]*>\+91</)
+  // The shared form design: a required note, grouped fields, short labels with no "(optional)".
+  assert.match(info, /<p class="ks-form-note">Fields marked \* are required<\/p>/)
+  assert.deepEqual(info.match(/<legend>[^<]+<\/legend>/g), ['<legend>Your details</legend>', '<legend>Location</legend>', '<legend>Your message</legend>'])
+  assert.doesNotMatch(info, /\(optional\)/)
+  assert.match(info, /<textarea[^>]* name="message"[^>]* maxLength="1500"[^>]* required=""/)
+  assert.match(info, /class="ks-field-hint">0 \/ 1500 characters</)
+  assert.equal(info.match(/class="ks-field-error"/g).length, info.match(/<(input|select|textarea) /g).length, 'every control has its error line')
 })
 
 test('a field links its label, required star, hint and error line to its control', async () => {
@@ -204,7 +211,7 @@ test('the phone field shows a fixed +91 for India and the full international fie
   const { PhoneField, fullPhone } = await vite.ssrLoadModule('/src/components/PhoneField.tsx')
   for (const country of ['India', ' india ', '']) {
     const html = renderToString(createElement(PhoneField, { country }))
-    assert.match(html, /<span class="ks-phone-prefix"[^>]*>\+91<\/span>/, `fixed prefix for "${country}"`)
+    assert.match(html, /<span class="ks-field-prefix"[^>]*>\+91<\/span>/, `fixed prefix for "${country}"`)
     assert.match(html, /Mobile number/)
     assert.doesNotMatch(html, /with country code/)
     assert.match(html, /pattern="\[6-9\]\[0-9\]\{9\}"/)
@@ -213,10 +220,12 @@ test('the phone field shows a fixed +91 for India and the full international fie
     assert.equal(html.match(/<input /g).length, 1, 'the prefix is text, not a second field')
   }
   const abroad = renderToString(createElement(PhoneField, { country: 'Singapore' }))
-  assert.doesNotMatch(abroad, /ks-phone-prefix/)
+  assert.doesNotMatch(abroad, /ks-field-prefix/)
   assert.match(abroad, /Mobile number with country code/)
   assert.match(abroad, /pattern="\\\+\[1-9\]\[0-9\]\{7,14\}"/)
-  assert.match(abroad, /placeholder="\+"/)
+  assert.match(abroad, /placeholder="\+6591234567"/, 'the placeholder is an example, not a prompt')
+  assert.match(renderToString(createElement(PhoneField, { country: 'India' })), /class="ks-field-hint">10 digits, after the fixed \+91</,
+    'the hint carries the +91 to screen readers')
   assert.equal(fullPhone('9876543210', 'India'), '+919876543210')
   assert.equal(fullPhone('9876543210', ''), '+919876543210')
   assert.equal(fullPhone('+6591234567', 'Singapore'), '+6591234567')

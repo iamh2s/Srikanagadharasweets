@@ -9,9 +9,25 @@ import { reportFieldError } from '../data/formValidation'
 import { useInquiryCaptcha } from '../components/InquiryCaptcha'
 import { LocationFields, submittedLocation, type LocationValues } from '../components/LocationFields'
 import { PhoneField, fullPhone } from '../components/PhoneField'
+import { Field, RequiredNote } from '../components/Field'
 
 // Both forms start in India, so the phone field opens with the fixed +91.
 const startLocation: LocationValues = { country: 'India', state: '', city: '', pincode: '' }
+
+// A required message box with its character count as the hint.
+function MessageField({ label, name, max }: { label: string; name: string; max: number }) {
+  const [length, setLength] = useState(0)
+  const box = useRef<HTMLTextAreaElement>(null)
+  // The count goes back to 0 when the form is cleared after sending.
+  useEffect(() => {
+    const form = box.current?.form, clear = () => setLength(0)
+    form?.addEventListener('reset', clear)
+    return () => form?.removeEventListener('reset', clear)
+  }, [])
+  return <Field label={label} hint={`${length} / ${max} characters`}>
+    <textarea ref={box} name={name} rows={5} maxLength={max} required onInput={event => setLength(event.currentTarget.value.length)} />
+  </Field>
+}
 
 function EnquiryForm({ topic }: { topic: Topic }) {
   const isGift = topic.request === 'bulk' || topic.request === 'festival'
@@ -22,6 +38,7 @@ function EnquiryForm({ topic }: { topic: Topic }) {
   const [place, setPlace] = useState(startLocation)
   const requestKey = useRef<string | null>(null)
   const draftField = useRef<HTMLTextAreaElement>(null)
+  const statusLine = useRef<HTMLParagraphElement>(null)
   const captcha = useInquiryCaptcha()
 
   async function copyDraft() {
@@ -42,7 +59,7 @@ function EnquiryForm({ topic }: { topic: Topic }) {
     const name = String(values.get('name') ?? '').trim()
     const email = String(values.get('email') ?? '').trim()
     const details = String(values.get('details') ?? '').trim()
-    if (!details) return reportFieldError(form, 'details', 'Enter the details of your enquiry.')
+    if (!details) return reportFieldError(form, 'details', 'Enter the details of your enquiry')
     if (inquiryInboxEnabled && !checkEnquiryContact(form, name, email)) return
     const location = submittedLocation(values)
     const phone = fullPhone(String(values.get('phone') ?? '').trim(), location.country)
@@ -65,7 +82,8 @@ function EnquiryForm({ topic }: { topic: Topic }) {
         form.reset()
         setPlace(startLocation)
       } catch (error) { setCopyStatus(error instanceof Error ? error.message : 'The enquiry could not be sent.') }
-      finally { captcha.reset(); setSending(false) }
+      // The button was disabled while sending; focus moves to the result, so it is read and the place is kept.
+      finally { captcha.reset(); setSending(false); requestAnimationFrame(() => statusLine.current?.focus()) }
       return
     }
     const subject = topic.title + ' — Sri Kanagadhara Sweets'
@@ -80,32 +98,38 @@ function EnquiryForm({ topic }: { topic: Topic }) {
   }
 
   return (
-    <div data-clarity-mask="True"><form className="ks-support-form" onSubmit={openDraft} onChange={() => { setDraft(''); setCopyStatus(''); requestKey.current = null }}>
-      <fieldset className="ks-support-submit-fields" disabled={sending}>
-        {inquiryInboxEnabled && <div className="ks-support-fields">
-          <label>Your name<input name="name" maxLength={100} autoComplete="name" required /></label>
-          <label>Email address<input name="email" type="email" maxLength={254} autoComplete="email" required /></label>
-        </div>}
-        <PhoneField country={place.country} required={inquiryInboxEnabled} />
-        <LocationFields value={place} change={setPlace} className="ks-support-fields" />
-        {isGift ? (
-          <div className="ks-support-fields">
-            <label>Approximate quantity<input name="quantity" type="number" required min="1" step="1" /></label>
-            <label>Preferred date (optional)<input name="date" type="date" /></label>
-          </div>
-        ) : <label>Order reference (optional)<input name="reference" maxLength={80} /></label>}
-        <label>{isGift ? 'Products, pack sizes and delivery requirements' : 'Tell us what happened'}
-          <textarea name="details" rows={4} maxLength={1200} required />
-        </label>
+    <div data-clarity-mask="True"><form className="ks-support-form ks-form" onSubmit={openDraft} onChange={() => { setDraft(''); setCopyStatus(''); requestKey.current = null }}>
+      <RequiredNote />
+      <fieldset disabled={sending}>
+        <fieldset>
+          <legend>Your details</legend>
+          {inquiryInboxEnabled && <div className="ks-form-pair">
+            <Field label="Name"><input name="name" maxLength={100} autoComplete="name" required /></Field>
+            <Field label="Email"><input name="email" type="email" maxLength={254} autoComplete="email" required placeholder="name@example.com" /></Field>
+          </div>}
+          <PhoneField country={place.country} required={inquiryInboxEnabled} />
+        </fieldset>
+        <fieldset>
+          <legend>Location</legend>
+          <LocationFields value={place} change={setPlace} className="ks-form-pair" />
+        </fieldset>
+        <fieldset>
+          <legend>Your message</legend>
+          {isGift ? <div className="ks-form-pair">
+            <Field label="Approximate quantity"><input name="quantity" type="number" required min="1" step="1" inputMode="numeric" /></Field>
+            <Field label="Preferred date"><input name="date" type="date" /></Field>
+          </div> : <Field label="Order reference"><input name="reference" maxLength={80} /></Field>}
+          <MessageField label={isGift ? 'Products, pack sizes and delivery' : 'What happened'} name="details" max={1200} />
+        </fieldset>
         <p>{inquiryInboxEnabled ? 'We’ll use your email address to reply.' : storeContactEmail ? 'Review the draft in your email app before sending.' : 'Email enquiries are currently unavailable. Prepare a draft to copy and keep on your device.'}</p>
         {inquiryInboxEnabled && <div className="ks-info-captcha">{captcha.widget}</div>}
-        <button className="button button-primary" type="submit" disabled={sending || !captcha.ready}>{inquiryInboxEnabled ? (sending ? 'Sending…' : 'Send enquiry') : storeContactEmail ? 'Open email draft' : 'Prepare draft'}</button>
+        <button className="button button-primary" type="submit" disabled={sending || !captcha.ready} aria-busy={sending}>{inquiryInboxEnabled ? (sending ? 'Sending…' : 'Send enquiry') : storeContactEmail ? 'Open email draft' : 'Prepare draft'}</button>
       </fieldset>
-      {inquiryInboxEnabled && <p role="status">{copyStatus}</p>}
+      {inquiryInboxEnabled && <p role="status" ref={statusLine} tabIndex={-1} className={copyStatus.startsWith('Enquiry sent') ? 'ks-form-status' : undefined}>{copyStatus}</p>}
     </form>
     {draft && <section className="ks-support-draft" aria-label="Prepared enquiry">
       <p role="status">Draft ready. Your enquiry has not been sent.</p>
-      <label>Your draft<textarea name="support-draft" ref={draftField} readOnly rows={6} value={draft} /></label>
+      <Field label="Your draft"><textarea name="support-draft" ref={draftField} readOnly rows={6} value={draft} /></Field>
       <button type="button" className="text-link" onClick={copyDraft}>Copy draft</button>
       <span role="status">{copyStatus}</span>
     </section>}</div>
@@ -120,6 +144,7 @@ function GeneralForm() {
   const [place, setPlace] = useState(startLocation)
   const requestKey = useRef<string | null>(null)
   const preview = useRef<HTMLTextAreaElement>(null)
+  const statusLine = useRef<HTMLParagraphElement>(null)
   const captcha = useInquiryCaptcha()
 
   async function prepare(event: FormEvent<HTMLFormElement>) {
@@ -130,7 +155,7 @@ function GeneralForm() {
     const value = (name: string) => String(fields.get(name) ?? '').trim()
     const phone = fullPhone(value('phone'), location.country)
 
-    if (!value('message')) return reportFieldError(form, 'message', 'Please enter your message.')
+    if (!value('message')) return reportFieldError(form, 'message', 'Enter your message')
     if ((inquiryInboxEnabled || storeContactEmail) && !checkEnquiryContact(form, value('name'), value('email'))) return
 
     if (inquiryInboxEnabled) {
@@ -148,7 +173,7 @@ function GeneralForm() {
         setPlace(startLocation)
       } catch (error) {
         setStatus(error instanceof Error ? error.message : 'The enquiry could not be sent.')
-      } finally { captcha.reset(); setSending(false) }
+      } finally { captcha.reset(); setSending(false); requestAnimationFrame(() => statusLine.current?.focus()) }
       return
     }
 
@@ -178,39 +203,43 @@ function GeneralForm() {
     <p>{inquiryInboxEnabled ? 'Send an enquiry and keep its reference for follow-up.' : storeContactEmail
       ? 'Prepare your enquiry, then review and send it in your email app.'
       : 'Our online inbox is currently unavailable. You can prepare and copy an enquiry here.'}</p>
-    <form className="ks-support-form" onSubmit={prepare} onChange={() => { setDraft(null); setStatus(''); requestKey.current = null }}>
-      <fieldset className="ks-support-submit-fields" disabled={sending}>
-        <div className="ks-support-fields">
-          <label>Your name
-            <input name="name" autoComplete="name" maxLength={100} required={inquiryInboxEnabled || Boolean(storeContactEmail)} />
-          </label>
-          <label>Email address
-            <input name="email" type="email" autoComplete="email" maxLength={254} required={inquiryInboxEnabled || Boolean(storeContactEmail)} />
-          </label>
-        </div>
-        <PhoneField country={place.country} required={inquiryInboxEnabled} />
-        <LocationFields value={place} change={setPlace} className="ks-support-fields" />
-        <label>Enquiry topic
-          <select name="topic" defaultValue="General enquiry">
-            {['General enquiry', 'Product information', 'Gifting and bulk orders', 'Order support'].map(topic =>
-              <option key={topic}>{topic}</option>)}
-          </select>
-        </label>
-        <label>Your message
-          <textarea name="message" rows={4} maxLength={1500} required />
-        </label>
+    <form className="ks-support-form ks-form" onSubmit={prepare} onChange={() => { setDraft(null); setStatus(''); requestKey.current = null }}>
+      <RequiredNote />
+      <fieldset disabled={sending}>
+        <fieldset>
+          <legend>Your details</legend>
+          <div className="ks-form-pair">
+            <Field label="Name"><input name="name" autoComplete="name" maxLength={100} required={inquiryInboxEnabled || Boolean(storeContactEmail)} /></Field>
+            <Field label="Email">
+              <input name="email" type="email" autoComplete="email" maxLength={254} required={inquiryInboxEnabled || Boolean(storeContactEmail)} placeholder="name@example.com" />
+            </Field>
+          </div>
+          <PhoneField country={place.country} required={inquiryInboxEnabled} />
+        </fieldset>
+        <fieldset>
+          <legend>Location</legend>
+          <LocationFields value={place} change={setPlace} className="ks-form-pair" />
+        </fieldset>
+        <fieldset>
+          <legend>Your message</legend>
+          <Field label="Topic">
+            <select name="topic" defaultValue="General enquiry">
+              {['General enquiry', 'Product information', 'Gifting and bulk orders', 'Order support'].map(topic =>
+                <option key={topic}>{topic}</option>)}
+            </select>
+          </Field>
+          <MessageField label="Message" name="message" max={1500} />
+        </fieldset>
         {inquiryInboxEnabled && <div className="ks-info-captcha">{captcha.widget}</div>}
-        <button type="submit" className="button button-primary" disabled={sending || !captcha.ready}>
+        <button type="submit" className="button button-primary" disabled={sending || !captcha.ready} aria-busy={sending}>
           {inquiryInboxEnabled ? (sending ? 'Sending…' : 'Send enquiry') : 'Prepare enquiry'}
           <ArrowRight size={16} aria-hidden="true" />
         </button>
       </fieldset>
     </form>
-    <p className="ks-info-status" role="status">{status}</p>
+    <p className={status.startsWith('Enquiry sent') ? 'ks-info-status ks-form-status' : 'ks-info-status'} role="status" ref={statusLine} tabIndex={-1}>{status}</p>
     {draft && <section className="ks-support-draft" aria-label="Enquiry draft">
-      <label>Enquiry draft
-        <textarea readOnly ref={preview} value={draft.subject + '\n\n' + draft.body} rows={4} />
-      </label>
+      <Field label="Enquiry draft"><textarea readOnly ref={preview} value={draft.subject + '\n\n' + draft.body} rows={4} /></Field>
       <div className="ks-info-actions">
         {storeContactEmail && <a className="button button-primary" href={storeEmailLink(draft.subject, draft.body)}>
           Open email app <Mail size={16} aria-hidden="true" />

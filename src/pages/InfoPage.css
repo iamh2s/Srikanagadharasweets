@@ -44,17 +44,9 @@
 /* Hold the security check's room before it loads, so the help topics below it do not move after the page opens at one. */
 .ks-info-captcha { container-type: inline-size; min-height: 65px; }
 @container (max-width: 299px) { .ks-info-captcha .store-captcha { min-height: 140px; } }
-.ks-support-form, .ks-support-submit-fields { display: grid; gap: 16px; }
-.ks-support-submit-fields { border: 0; margin: 0; padding: 0; min-inline-size: 0; }
-.ks-support-form label { display: grid; gap: 6px; font-weight: 600; }
-.ks-support-form :is(input, textarea, select) { width: 100%; min-width: 0; min-height: 44px; box-sizing: border-box; border: 1px solid #84725e; border-radius: 3px; padding: 10px; color: inherit; background: #fff; font: inherit; }
-.ks-support-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
 .ks-support-form p { margin: 0; }
-.ks-support-form button { justify-self: start; }
 .ks-support-draft { display: grid; gap: 12px; margin-top: 20px; padding: 16px; border: 1px solid var(--line, #dacbb9); }
 .ks-support-draft p { margin: 0; }
-.ks-support-draft label { display: grid; gap: 6px; }
-.ks-support-draft textarea { width: 100%; box-sizing: border-box; padding: 10px; font: inherit; }
 .ks-support-draft button { justify-self: start; min-height: 24px; }
 
 @media (min-width: 1024px) {
@@ -67,11 +59,6 @@
   }
   /* Room below the last topics, so the sticky form is not pushed up when one of them opens at the top of the screen. */
   .ks-info-help::after { content: ""; height: max(0px, calc(100vh - var(--ks-header-space, 100px) - 180px)); }
-}
-
-@media (max-width: 560px) {
-  .ks-support-fields { grid-template-columns: 1fr; }
-  .ks-info .ks-support-form :is(input, textarea, select), .ks-info .ks-support-draft textarea { font-size: max(16px, 1rem); }
 }
 
 /* The site sets every h3 large; the topic entries here need a smaller one. */
