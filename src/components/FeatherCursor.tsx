@@ -12,8 +12,6 @@ type CursorEffect = {
 }
 
 export function FeatherCursor() {
-  const cursorRef = useRef<HTMLImageElement>(null)
-  const heroArrowRef = useRef<HTMLSpanElement>(null)
   const audioContextRef = useRef<AudioContext | null>(null)
   const nextEffectIdRef = useRef(0)
   const previousTrailPointRef = useRef({ x: 0, y: 0 })
@@ -78,23 +76,7 @@ export function FeatherCursor() {
     }
 
     const onPointerMove = (event: PointerEvent) => {
-      if (event.pointerType === 'touch') return
-
-      const isOverHero =
-        event.target instanceof Element && Boolean(event.target.closest('.portal-carousel'))
-      const cursor = cursorRef.current
-      if (!cursor) return
-
-      cursor.style.transform =
-        `translate3d(${event.clientX - 15}px, ${event.clientY - 5}px, 0)`
-      cursor.style.opacity = isOverHero ? '0' : '1'
-      if (heroArrowRef.current) {
-        heroArrowRef.current.style.transform =
-          `translate3d(${event.clientX - 12}px, ${event.clientY - 28}px, 0)`
-        heroArrowRef.current.style.opacity = isOverHero ? '1' : '0'
-      }
-
-      if (reducedMotion.matches) return
+      if (event.pointerType === 'touch' || reducedMotion.matches) return
 
       const previous = previousTrailPointRef.current
       const dx = event.clientX - previous.x
@@ -148,20 +130,13 @@ export function FeatherCursor() {
       addEffects(effects)
     }
 
-    const onPointerLeave = () => {
-      if (cursorRef.current) cursorRef.current.style.opacity = '0'
-      if (heroArrowRef.current) heroArrowRef.current.style.opacity = '0'
-    }
-
     window.addEventListener('pointermove', onPointerMove, { passive: true })
     window.addEventListener('pointerdown', onPointerDown)
-    document.documentElement.addEventListener('pointerleave', onPointerLeave)
 
     return () => {
       document.body.classList.remove('feather-cursor-enabled')
       window.removeEventListener('pointermove', onPointerMove)
       window.removeEventListener('pointerdown', onPointerDown)
-      document.documentElement.removeEventListener('pointerleave', onPointerLeave)
     }
   }, [])
 
@@ -187,13 +162,6 @@ export function FeatherCursor() {
           {effect.symbol}
         </span>
       ))}
-      <img
-        ref={cursorRef}
-        className="feather-cursor-image"
-        src="/brand/cursor-arrow.png?w=192"
-        alt=""
-      />
-      <span ref={heroArrowRef} className="feather-cursor-hero-arrow">➜</span>
     </div>,
     document.body,
   )
