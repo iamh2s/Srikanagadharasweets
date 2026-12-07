@@ -367,3 +367,15 @@ test('the announcement editor keeps to the limits, and a stale save is reported,
     await assert.rejects(client.saveAnnouncements(['x'], 3, 'csrf-1'), /Check the messages\./)
   })
 })
+
+test('right after an admin saves, that browser fetches the bar past the 60 s cache, so it shows the new list at once', async () => {
+  const client = await vite.ssrLoadModule('/src/data/announcementClient.ts')
+  const saved = { messages: ['Fresh today'], version: 4, updatedAt: '2026-12-07T09:00:00.000Z' }
+  await withBrowser({ respond: url => json(200, { data: url.includes('/admin/') ? saved : { messages: ['Fresh today'] } }) }, async ({ requests }) => {
+    await client.fetchAnnouncements()
+    assert.notEqual(requests.at(-1).cache, 'reload', 'a shopper who saved nothing keeps the cached copy')
+    await client.saveAnnouncements(['Fresh today'], 3, 'csrf-1')
+    assert.deepEqual(await client.fetchAnnouncements(), ['Fresh today'])
+    assert.equal(requests.at(-1).cache, 'reload', 'the cached list from before the save is not used')
+  })
+})

@@ -29,9 +29,16 @@ export function storeAnnouncements(messages: string[]) {
   try { localStorage.setItem(storageKey, JSON.stringify(messages)) } catch { /* Storage is optional. */ }
 }
 
+// When this browser last saved the list. The public route may be cached for 60 s, so for that minute this browser
+// asks the server again instead of reading back the list from before its own save.
+const savedAtItem = 'kanagadhara.announcements.saved-at'
+function recentlySaved() {
+  try { return Date.now() - Number(localStorage.getItem(savedAtItem)) < 60_000 } catch { return false }
+}
+
 /** The saved list from the public route; stored for the next page load. Throws if it is missing or invalid. */
 export async function fetchAnnouncements() {
-  const response = await fetch('/api/v1/announcements', { headers: { Accept: 'application/json' } })
+  const response = await fetch('/api/v1/announcements', { headers: { Accept: 'application/json' }, ...(recentlySaved() && { cache: 'reload' as const }) })
   if (!response.ok) throw new Error('Announcements unavailable.')
   const messages = validAnnouncements((await response.json())?.data?.messages)
   if (!messages) throw new Error('Invalid announcements.')
@@ -69,5 +76,6 @@ export async function saveAnnouncements(messages: string[], version: number, csr
   if (!response.ok) throw new Error(body?.error?.message ?? 'The announcement bar could not be saved.')
   const saved = adminAnnouncements(body)
   storeAnnouncements(saved.messages) // this browser's storefront shows it at once
+  try { localStorage.setItem(savedAtItem, String(Date.now())) } catch { /* Storage is optional. */ }
   return saved
 }
