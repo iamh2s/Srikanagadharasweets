@@ -426,6 +426,26 @@ test('preview mode serves the default announcements, cached for a minute', async
   assert.equal(defaultAnnouncements[0], 'Free Shipping on Orders Above ₹999')
 })
 
+// The home page lists: Vercel's CDN may answer them for a minute, and serve its last copy while Render wakes up.
+// They never touch the session, so a shopper's cookie never changes them; errors are never cached.
+test('the public product, category and offer lists are cacheable; their errors are not', async () => {
+  const cdn = 'public, max-age=60, stale-while-revalidate=86400, stale-if-error=86400'
+  const session = { Cookie: 'sks_session=fixture; sks_csrf=fixture' }
+  for (const path of ['/products', '/products?category=ghee-sweets&limit=2', '/categories', '/special-offers']) {
+    const response = await fetch(api + path, { headers: session })
+    assert.equal(response.status, 200, path)
+    assert.deepEqual([response.headers.get('cache-control'), response.headers.get('cdn-cache-control'), response.headers.get('set-cookie')],
+      ['public, max-age=60', cdn, null], path)
+    await response.body.cancel()
+  }
+  for (const path of ['/products?bad=1', '/products?limit=99', '/products?category=unknown-fixture', '/categories?bad=1', '/special-offers?bad=1']) {
+    const response = await fetch(api + path)
+    assert.equal(response.status, 400, path)
+    assert.deepEqual([response.headers.get('cache-control'), response.headers.get('cdn-cache-control')], ['no-store', null], path)
+    await response.body.cancel()
+  }
+})
+
 test('announcement input follows the storefront client rules', async () => {
   const { announcementInput } = await import('./dist/server/infrastructure/announcements.js')
   const parse = messages => announcementInput.safeParse({ messages, version: 0 })

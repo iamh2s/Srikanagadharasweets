@@ -153,7 +153,9 @@ test('persistent admin enforces production identity and edits only PostgreSQL re
   assert.equal(nextCategory.name, 'Updated fixture sweets')
   product.category = nextCategory.name
   const publicProducts = await get('/products?category=fixture-sweets', {})
-  assert.equal(publicProducts.headers.get('cache-control'), 'no-store')
+  // The PostgreSQL list is cacheable for a minute at the CDN too; the detail route above stays no-store.
+  assert.deepEqual([publicProducts.headers.get('cache-control'), publicProducts.headers.get('cdn-cache-control')],
+    ['public, max-age=60', 'public, max-age=60, stale-while-revalidate=86400, stale-if-error=86400'])
   const [publicProduct] = await data(publicProducts)
   assert.equal(publicProduct.category, nextCategory.name)
   assert.equal(publicProduct.categorySlug, nextCategory.slug)
