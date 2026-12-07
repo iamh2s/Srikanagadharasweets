@@ -263,12 +263,14 @@ test('a busy payment or refund row gives same-key refunds a 503 retry, and nothi
   const url = new URL(connectionString)
   assert.equal(url.hostname, '127.0.0.1')
   assert.match(url.pathname, /^\/sks_order_test_[a-z0-9]+$/)
-  // Production uses a 1500 ms statement timeout; 300 ms keeps the test quick.
-  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString, statement_timeout: 300 }) })
+  // Production uses a 1500 ms statement timeout; 300 ms keeps the test quick. Only the routes under test use it: the
+  // fixtures and checks use a default client, so a slow first insert on a loaded machine can't fail the setup (audit PL-4).
+  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString }) })
+  const routeDb = new PrismaClient({ adapter: new PrismaPg({ connectionString, statement_timeout: 300 }) })
   const holder = new pg.Client({ connectionString })
   await holder.connect()
   const catalog = catalogDatabase(':memory:')
-  t.after(async () => { await holder.end(); await db.$disconnect(); catalog.close() })
+  t.after(async () => { await holder.end(); await routeDb.$disconnect(); await db.$disconnect(); catalog.close() })
   const customer = await db.customer.create({ data: { firebaseUid: 'fixture-busy-' + randomUUID() } })
   const order = await db.commerceOrder.create({ data: {
     customerId: customer.id, idempotencyKey: randomUUID(), intentHash: '0'.repeat(64), dispatchDate: new Date('2026-12-10'),
@@ -288,7 +290,7 @@ test('a busy payment or refund row gives same-key refunds a 503 retry, and nothi
     const { amount, receipt } = JSON.parse(init.body)
     return Response.json({ id: 'rfnd_' + receipt.replaceAll('-', ''), payment_id: 'pay_' + suffix, amount, receipt, currency: 'INR', status: 'pending' })
   }
-  const payments = commercePaymentRoutes(db, (_req, res) => res.sendStatus(401),
+  const payments = commercePaymentRoutes(routeDb, (_req, res) => res.sendStatus(401),
     { keyId: 'rzp_test_fixture', keySecret: randomUUID(), webhookSecret: randomUUID() }, provider, Date.now,
     (_req, res, next) => { res.locals.adminUid = 'fixture-admin'; next() })
   const server = createApp(undefined, catalog, false, undefined, async () => true, undefined, undefined, undefined, payments)
@@ -473,14 +475,16 @@ test('a lost Razorpay order save is adopted by receipt, and racing attempts crea
   const url = new URL(connectionString)
   assert.equal(url.hostname, '127.0.0.1')
   assert.match(url.pathname, /^\/sks_order_test_[a-z0-9]+$/)
-  // Production uses a 1500 ms statement timeout; 300 ms keeps the test quick.
-  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString, statement_timeout: 300 }) })
+  // Production uses a 1500 ms statement timeout; 300 ms keeps the test quick. Only the routes under test use it: the
+  // fixtures and checks use a default client, so a slow first insert on a loaded machine can't fail the setup (audit PL-4).
+  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString }) })
+  const routeDb = new PrismaClient({ adapter: new PrismaPg({ connectionString, statement_timeout: 300 }) })
   const holder = new pg.Client({ connectionString })
   await holder.connect()
   const catalog = catalogDatabase(':memory:')
   let hold
   let release = () => {}
-  t.after(async () => { release(); await holder.end(); await db.$disconnect(); catalog.close() })
+  t.after(async () => { release(); await holder.end(); await routeDb.$disconnect(); await db.$disconnect(); catalog.close() })
   const customer = await db.customer.create({ data: { firebaseUid: 'fixture-attempt-' + randomUUID() } })
   const newOrder = () => db.commerceOrder.create({ data: {
     customerId: customer.id, idempotencyKey: randomUUID(), intentHash: '0'.repeat(64), dispatchDate: new Date('2026-12-10'),
@@ -490,17 +494,23 @@ test('a lost Razorpay order save is adopted by receipt, and racing attempts crea
   const lostSave = await newOrder()
   const raced = await newOrder()
   // A fake Razorpay order ledger with the documented receipt filter. The next create can lock the payment row before it
-  // replies, so saving the order ID times out, or wait for the test (hold).
+  // replies, so saving the order ID times out, lose its reply before Razorpay lists the order, or wait for the test (hold).
   const ledger = []
+  const unlisted = []
+  let creates = 0
   let lockOnCreate = false
+  let lose = false
+  let started
   const provider = async (url, init) => {
     const receipt = new URL(url).searchParams.get('receipt')
     if (receipt) return Response.json({ entity: 'collection', items: ledger.filter(order => order.receipt === receipt) })
     if (!url.endsWith('/orders')) return new Response(null, { status: 404 })
+    started?.()
     await hold
     // Unique per receipt and per create, so reruns on one database never collide on providerOrderId.
     const body = JSON.parse(init.body)
-    const order = { ...body, id: 'order_' + body.receipt.replaceAll('-', '') + ledger.length }
+    const order = { ...body, id: 'order_' + body.receipt.replaceAll('-', '') + ++creates }
+    if (lose) { lose = false; unlisted.push(order); throw new TypeError('fetch failed') }
     ledger.push(order)
     if (lockOnCreate) {
       lockOnCreate = false
@@ -509,7 +519,7 @@ test('a lost Razorpay order save is adopted by receipt, and racing attempts crea
     }
     return Response.json(order)
   }
-  const payments = commercePaymentRoutes(db, (_req, res, next) => { res.locals.customerUid = customer.firebaseUid; next() },
+  const payments = commercePaymentRoutes(routeDb, (_req, res, next) => { res.locals.customerUid = customer.firebaseUid; next() },
     { keyId: 'rzp_test_fixture', keySecret: randomUUID(), webhookSecret: randomUUID() }, provider, Date.now,
     (_req, res) => res.sendStatus(403))
   const server = createApp(undefined, catalog, false, undefined, async () => true, undefined, undefined, undefined, payments)
@@ -549,6 +559,37 @@ test('a lost Razorpay order save is adopted by receipt, and racing attempts crea
   await db.$executeRaw`UPDATE "CommercePayment" SET "nextReconcileAt" = now() - interval '1 second' WHERE "orderId" = ${stale.id}::uuid`
   const resumed = await attempt(stale.id)
   assert.deepEqual([resumed.status, [(await resumed.json()).data.providerOrderId]], [201, orders(stale.id)])
+
+  // PL-1 (audit O2): Razorpay records the order but its reply is lost: 502. The sender keeps its lease, so a retry
+  // before Razorpay lists the order answers 409 and creates nothing. Once it is listed, the next attempt adopts it.
+  const lostReply = await newOrder()
+  lose = true
+  const cut = await attempt(lostReply.id)
+  assert.deepEqual([cut.status, (await cut.json()).error.code], [502, 'PAYMENT_UNCONFIRMED'])
+  const sentCreates = creates
+  const early = await attempt(lostReply.id)
+  assert.deepEqual([early.status, (await early.json()).error.code, creates], [409, 'PAYMENT_UNCONFIRMED', sentCreates])
+  ledger.push(unlisted.pop())
+  const late = await attempt(lostReply.id)
+  assert.deepEqual([late.status, [(await late.json()).data.providerOrderId], creates], [200, orders(lostReply.id), sentCreates])
+
+  // PL-1 (audit O6): while the lease holder waits on its create, another attempt adopts an order Razorpay already lists
+  // for this receipt. The holder's bind then changes nothing, so both callers get the adopted order.
+  const midCreate = await newOrder()
+  const entered = new Promise(resolve => { started = resolve })
+  hold = new Promise(resolve => { release = resolve })
+  const holding = attempt(midCreate.id)
+  await entered
+  started = undefined
+  const listedFirst = { id: 'order_' + midCreate.id.replaceAll('-', '') + 'early', amount: 23000, currency: 'INR', receipt: midCreate.id }
+  ledger.push(listedFirst)
+  const adopter = await attempt(midCreate.id)
+  release()
+  hold = undefined
+  for (const response of [adopter, await holding]) {
+    assert.deepEqual([response.status, (await response.json()).data.providerOrderId], [200, listedFirst.id])
+  }
+  assert.equal((await db.commercePayment.findUniqueOrThrow({ where: { orderId: midCreate.id } })).providerOrderId, listedFirst.id)
 
   // RL-1: a listed order with our receipt that fails the schema stops the attempt before any create.
   const odd = await newOrder()

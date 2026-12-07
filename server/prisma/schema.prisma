@@ -174,6 +174,9 @@ model CommercePayment {
   reviewReason       String?              @db.VarChar(32)
   createdAt          DateTime             @default(now()) @db.Timestamptz(3)
   verifiedAt         DateTime?            @db.Timestamptz(3)
+  // Two meanings, by state (audit PL-3): on a CREATING row with no providerOrderId it is the 30 s creation lease, set
+  // and compared on the database clock; on a PENDING row it is the next reconcile time. Always query it with state.
+  // The lease claim uses UPDATE ... RETURNING, so the MySQL port needs its own form (see docs/DATABASE_SCHEMA.md).
   nextReconcileAt    DateTime?            @db.Timestamptz(3)
   reconcileChecks    Int                  @default(0)
   events             CommercePaymentEvent[]
