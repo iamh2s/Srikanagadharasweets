@@ -113,11 +113,15 @@ export function StoreWelcome({ page }: { page: string }) {
       const quiet = () => { window.clearTimeout(timer); timer = window.setTimeout(settle, 150) }
       // A reveal animation can also start after the lift (the lift scrolls its section into view): check again when it ends.
       const moved = (event: Event) => { if (event.target instanceof Element && event.target.contains(target)) quiet() }
+      // The shopper's own wheel, touch, click or key ends the watch, so a lift never moves the page against them.
+      // Tab's keydown comes before its focusin, so it can't end its own watch.
+      const userInput = () => stopWatching()
       const watch = (on: boolean) => {
         const method = on ? 'addEventListener' : 'removeEventListener'
         window[method]('scroll', quiet, { passive: true })
         document[method]('transitionend', moved)
         document[method]('animationend', moved)
+        for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown']) window[method](type, userInput, { capture: true, passive: true })
       }
       quiet()
       watch(true)

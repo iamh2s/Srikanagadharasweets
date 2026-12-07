@@ -351,6 +351,8 @@ test('the welcome panel lifts a focused control clear of it, then leaves wheel s
   }))
   const { send, run, wait } = await openChrome(t)
   await send('Emulation.setFocusEmulationEnabled', { enabled: true }) // otherwise the headless page fires no focusin
+  // Motion on, as most shoppers have it, whatever this machine's setting: reveal animations and smooth scrolling run.
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] })
   await send('Emulation.setDeviceMetricsOverride', { width: 844, height: 390, deviceScaleFactor: 1, mobile: false })
   await send('Page.navigate', { url: 'http://127.0.0.1:' + server.address().port + '/' })
   await wait("Boolean(document.querySelector('.store-welcome') && document.querySelector('.bestsellers-view-all'))")
@@ -366,25 +368,43 @@ test('the welcome panel lifts a focused control clear of it, then leaves wheel s
   await run("document.querySelector('.bestsellers-view-all').focus({ preventScroll: true })")
   await wait(`${link}.bottom <= ${panelTop} && ${link}.top >= parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop)`)
   await run("window.positions = []; addEventListener('scroll', () => positions.push(scrollY))")
-  async function wheel() {
+  async function wheel(notches = 11, after = 500, deltaY = 100) {
     await run('positions = [scrollY]')
-    for (let notch = 0; notch < 11; notch++) {
-      await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 700, y: 150, deltaX: 0, deltaY: 100 })
+    for (let notch = 0; notch < notches; notch++) {
+      await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 700, y: 150, deltaX: 0, deltaY })
       await delay(250) // longer than the 150 ms the lift waits for scrolling to stop
     }
-    await delay(500)
+    await delay(after)
     const positions = await run('positions')
     let peak = positions[0], back = 0
     for (const y of positions) { peak = Math.max(peak, y); back = Math.max(back, peak - y) }
     return { start: positions[0], travel: positions.at(-1) - positions[0], back }
   }
+  // Focus the link from the top of the page, then scroll one notch while its heading is still sliding in.
+  async function scrollDuringSlide() {
+    await run("document.activeElement.blur(); scrollTo({ top: 0, behavior: 'instant' })")
+    // Off screen, the heading fades out again: wait until it is hidden, so the only slide is the one the focus starts.
+    await wait("(heading => !heading.classList.contains('aos-animate') && !heading.getAnimations().length)(document.querySelector('.bestsellers-heading'))")
+    await run("document.querySelector('.bestsellers-view-all').focus()")
+    // The browser's own focus scroll has stopped, and the heading still slides.
+    await wait(`new Promise(resolve => { const y = scrollY; setTimeout(() => resolve(y === scrollY
+      && document.getAnimations().some(a => a.playState === 'running' && a.effect?.target?.contains(document.activeElement))), 50) })`)
+    // A small nudge (a touchpad's), so the link is still on screen, under the header, when the slide ends.
+    return wheel(1, 4500, 20) // ends past the 4 s focus watch
+  }
   const open = await wheel() // inside the 4 s the focus watch lasts
+  const openSliding = await scrollDuringSlide()
   await run("[...document.querySelectorAll('.store-welcome button')].find(button => button.textContent === 'Continue as guest')?.click()")
   await run("[...document.querySelectorAll('.store-welcome button')].find(button => button.textContent === 'Essential only').click()")
   await wait("!document.querySelector('.store-welcome')")
   await run(`scrollTo({ top: ${open.start}, behavior: 'instant' })`)
   const closed = await wheel()
+  const closedSliding = await scrollDuringSlide()
   assert.ok(closed.travel > 500, 'the wheel moved the page ' + closed.travel + ' px')
   assert.ok(Math.abs(open.travel - closed.travel) <= 10, `the page moved ${open.travel} px with the panel open, ${closed.travel} px with it closed`)
   assert.ok(open.back <= 2, `the page was pulled back ${open.back} px`)
+  // R3-5 with motion on: the lift used to wait for the slide to end, then pull the page back against the wheel.
+  assert.ok(openSliding.back <= 2, `during the heading's slide the page was pulled back ${openSliding.back} px`)
+  assert.ok(Math.abs(openSliding.travel - closedSliding.travel) <= 10,
+    `during the slide the page moved ${openSliding.travel} px with the panel open, ${closedSliding.travel} px with it closed`)
 })
