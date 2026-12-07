@@ -1,7 +1,8 @@
 import { json, Router, type ErrorRequestHandler, type RequestHandler, type Response } from 'express'
 import { z } from 'zod'
 import type { CommerceRefund, PrismaClient } from '../generated/prisma/client.js'
-import { requestRazorpay } from '../razorpayTest.js'
+import { receiptMatch, requestRazorpay } from '../razorpayTest.js'
+import { isDependencyUnavailable } from './dependencyUnavailable.js'
 
 const identifier = z.uuid()
 const requestBody = z.strictObject({
@@ -17,6 +18,7 @@ const refundResult = z.object({
 })
 const open = ['UNCONFIRMED', 'PENDING'] as const
 const outcome = { pending: 'PENDING', processed: 'PROCESSED', failed: 'FAILED' } as const
+class RefundBusy extends Error {}
 const refundData = ({ id, orderId, amountPaise, reason, state, providerRefundId, createdAt }: CommerceRefund) =>
   ({ id, orderId, amountPaise, reason, state, providerRefundId, createdAt })
 
@@ -33,23 +35,51 @@ export function commerceRefundRoutes(db: PrismaClient, adminOnly: RequestHandler
 
   async function refresh(refund: CommerceRefund, providerPaymentId: string) {
     if (refund.state === 'PROCESSED' || refund.state === 'FAILED') return refund
-    if (!refund.providerRefundId && now() - refund.createdAt.getTime() >= 24 * 60 * 60_000) {
-      return refund
+    // One caller at a time talks to Razorpay about a refund. 30 s covers a lookup and a POST of up to 8 s each.
+    const [claim] = await db.$queryRaw<{ until: Date }[]>`UPDATE "CommerceRefund"
+      SET "checkingUntil" = now() + interval '30 seconds'
+      WHERE "id" = ${refund.id}::uuid AND ("checkingUntil" IS NULL OR "checkingUntil" <= now())
+      RETURNING "checkingUntil" AS until`
+    if (!claim) throw new RefundBusy()
+    let unsaved = false
+    try {
+      const current = await db.commerceRefund.findUniqueOrThrow({ where: { id: refund.id } })
+      if (current.state === 'PROCESSED' || current.state === 'FAILED') return current
+      let gateway
+      if (current.providerRefundId) {
+        gateway = refundResult.parse(await requestRazorpay(request, keyId, keySecret, 'refunds/' + current.providerRefundId))
+      } else {
+        // An earlier POST may have reached Razorpay before its reply was lost, so look for our receipt first.
+        // shortcut: reads the payment's latest 100 refunds; a payment with more refunds needs skip paging.
+        const listed = z.object({ items: z.array(z.unknown()) }).parse(await requestRazorpay(request, keyId, keySecret,
+          'payments/' + providerPaymentId + '/refunds?count=100')).items
+        gateway = receiptMatch(listed, current.id, item => refundResult.parse(item))
+        if (!gateway) {
+          if (now() - current.createdAt.getTime() >= 24 * 60 * 60_000) return current
+          unsaved = true
+          gateway = refundResult.parse(await requestRazorpay(request, keyId, keySecret, 'payments/' + providerPaymentId + '/refund',
+            { amount: current.amountPaise, receipt: current.id }, { 'X-Refund-Idempotency': current.id }))
+        }
+      }
+      if (gateway.payment_id !== providerPaymentId || gateway.amount !== current.amountPaise ||
+        gateway.receipt !== current.id || (current.providerRefundId && current.providerRefundId !== gateway.id)) {
+        throw new Error('Refund response does not match the saved request.')
+      }
+      await db.commerceRefund.updateMany({
+        where: { id: current.id, state: { in: [...open] },
+          OR: [{ providerRefundId: null }, { providerRefundId: gateway.id }] },
+        data: { providerRefundId: gateway.id, state: outcome[gateway.status] },
+      })
+      unsaved = false
+      return await db.commerceRefund.findUniqueOrThrow({ where: { id: current.id } })
+    } finally {
+      // A POST whose outcome is not saved keeps the lease until it runs out: Razorpay may list the refund late, and the
+      // next caller looks it up first (audit RL-2). Otherwise release only our own lease; if that fails, it runs out.
+      if (!unsaved) {
+        await db.$executeRaw`UPDATE "CommerceRefund" SET "checkingUntil" = NULL
+          WHERE "id" = ${refund.id}::uuid AND "checkingUntil" = ${claim.until}`.catch(() => undefined)
+      }
     }
-    const gateway = refundResult.parse(refund.providerRefundId
-      ? await requestRazorpay(request, keyId, keySecret, 'refunds/' + refund.providerRefundId)
-      : await requestRazorpay(request, keyId, keySecret, 'payments/' + providerPaymentId + '/refund',
-        { amount: refund.amountPaise, receipt: refund.id }, { 'X-Refund-Idempotency': refund.id }))
-    if (gateway.payment_id !== providerPaymentId || gateway.amount !== refund.amountPaise ||
-      gateway.receipt !== refund.id || (refund.providerRefundId && refund.providerRefundId !== gateway.id)) {
-      throw new Error('Refund response does not match the saved request.')
-    }
-    await db.commerceRefund.updateMany({
-      where: { id: refund.id, state: { in: [...open] },
-        OR: [{ providerRefundId: null }, { providerRefundId: gateway.id }] },
-      data: { providerRefundId: gateway.id, state: outcome[gateway.status] },
-    })
-    return db.commerceRefund.findUniqueOrThrow({ where: { id: refund.id } })
   }
 
   routes.get('/', async (_req, res) => {
@@ -106,10 +136,13 @@ export function commerceRefundRoutes(db: PrismaClient, adminOnly: RequestHandler
         REFUND_LIMIT: 'Refund exceeds the remaining refundable amount.' }
       return fail(res, 409, result.error, messages[result.error])
     }
-    if (!result.created) return res.json({ data: refundData(result.refund) })
+    // A same-key retry of a request Razorpay never confirmed sends it again (lookup first, so never twice).
+    if (!result.created && result.refund.providerRefundId) return res.json({ data: refundData(result.refund) })
     try {
-      res.status(201).json({ data: refundData(await refresh(result.refund, result.providerId)) })
-    } catch {
+      res.status(result.created ? 201 : 200).json({ data: refundData(await refresh(result.refund, result.providerId)) })
+    } catch (error) {
+      // A busy database answers 503, and a same-key retry is safe; anything else leaves the saved request accepted.
+      if (isDependencyUnavailable(error)) throw error
       res.status(202).json({ data: refundData(result.refund) })
     }
   })
@@ -123,8 +156,10 @@ export function commerceRefundRoutes(db: PrismaClient, adminOnly: RequestHandler
     if (!refund?.payment.providerPaymentId) return fail(res, 404, 'REFUND_NOT_FOUND', 'Refund unavailable.')
     try {
       res.json({ data: refundData(await refresh(refund, refund.payment.providerPaymentId)) })
-    } catch {
-      fail(res, 502, 'REFUND_UNCONFIRMED', 'Could not confirm the refund with Razorpay.')
+    } catch (error) {
+      if (isDependencyUnavailable(error)) throw error
+      if (error instanceof RefundBusy) fail(res, 409, 'REFUND_CHECK_IN_PROGRESS', 'This refund is being checked. Try again shortly.')
+      else fail(res, 502, 'REFUND_UNCONFIRMED', 'Could not confirm the refund with Razorpay.')
     }
   })
   const bodyError: ErrorRequestHandler = (error, _req, res, next) => {

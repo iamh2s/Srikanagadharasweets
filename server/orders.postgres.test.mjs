@@ -52,6 +52,7 @@ test('PostgreSQL serializes stock holds and applies verified Razorpay captures o
   let refundRequests = 0
   let pendingRefund
   const provider = async (url, init) => {
+    if (url.endsWith('/refunds?count=100')) return Response.json({ entity: 'collection', items: pendingRefund ? [pendingRefund] : [] })
     if (url.endsWith('/refund')) {
       refundRequests++
       const { amount, receipt } = JSON.parse(init.body)
@@ -198,8 +199,10 @@ test('PostgreSQL serializes stock holds and applies verified Razorpay captures o
   assert.equal((await fetch(refundUrl)).status, 403)
   const refundKey = randomUUID()
   const requests = await Promise.all([requestRefund(refundKey, 16000), requestRefund(refundKey, 16000)])
-  assert.deepEqual(requests.map(result => result.status).sort(), [200, 201])
-  const refund = (await requests[0].json()).data
+  // The caller that loses the Razorpay claim answers 202, so either request may be the one that sends it.
+  assert.ok([[200, 201], [201, 202], [200, 202]].some(pair => String(pair) === String(requests.map(result => result.status).sort())))
+  const [refund, repeated] = await Promise.all(requests.map(async result => (await result.json()).data))
+  assert.equal(repeated.id, refund.id)
   assert.equal(refundRequests, 1)
   assert.equal((await requestRefund(randomUUID(), 10000)).status, 409)
   const checked = await fetch(refundUrl + '/' + refund.id + '/check', { method: 'POST', headers: adminHeaders })
@@ -244,7 +247,18 @@ test('PostgreSQL serializes stock holds and applies verified Razorpay captures o
   assert.equal((await db.inventoryDay.findFirst()).stock, 1)
 })
 
-test('a busy payment row gives same-key refunds a 503 retry, and nothing reaches Razorpay', async t => {
+// On a slow machine the first retry after a lock holder commits can still hit these tests' 300 ms statement timeout:
+// another 503, and nothing sent. Retry it at most 5 times, as a client honouring Retry-After would.
+async function untilNot503(send) {
+  let response = await send()
+  for (let tries = 1; response.status === 503 && tries < 5; tries++) {
+    await new Promise(resolve => setTimeout(resolve, 200))
+    response = await send()
+  }
+  return response
+}
+
+test('a busy payment or refund row gives same-key refunds a 503 retry, and nothing reaches Razorpay', async t => {
   const connectionString = process.env.SKS_ORDER_TEST_DATABASE_URL ?? ''
   const url = new URL(connectionString)
   assert.equal(url.hostname, '127.0.0.1')
@@ -266,10 +280,13 @@ test('a busy payment row gives same-key refunds a 503 retry, and nothing reaches
   await db.commercePayment.create({ data: { orderId: order.id, providerOrderId: 'order_' + suffix, providerPaymentId: 'pay_' + suffix,
     state: 'CAPTURED', verifiedAt: new Date() } })
   let refundCalls = 0
+  let refuseNext = false
   const provider = async (_url, init) => {
+    if (!init.body) return Response.json({ entity: 'collection', items: [] })
+    if (refuseNext) { refuseNext = false; return new Response(null, { status: 503 }) }
     refundCalls++
     const { amount, receipt } = JSON.parse(init.body)
-    return Response.json({ id: 'rfnd_' + suffix, payment_id: 'pay_' + suffix, amount, receipt, currency: 'INR', status: 'pending' })
+    return Response.json({ id: 'rfnd_' + receipt.replaceAll('-', ''), payment_id: 'pay_' + suffix, amount, receipt, currency: 'INR', status: 'pending' })
   }
   const payments = commercePaymentRoutes(db, (_req, res) => res.sendStatus(401),
     { keyId: 'rzp_test_fixture', keySecret: randomUUID(), webhookSecret: randomUUID() }, provider, Date.now,
@@ -279,9 +296,11 @@ test('a busy payment row gives same-key refunds a 503 retry, and nothing reaches
   t.after(() => new Promise(resolve => server.close(resolve)))
   await once(server, 'listening')
   const key = randomUUID()
-  const refund = () => fetch('http://127.0.0.1:' + server.address().port + '/api/v1/admin/refunds', { method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
-    body: JSON.stringify({ orderId: order.id, amountPaise: 16000, reason: 'CUSTOMER_REQUEST' }) })
+  const base = 'http://127.0.0.1:' + server.address().port + '/api/v1/admin/refunds'
+  const request = (idempotencyKey, amountPaise) => fetch(base, { method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': idempotencyKey },
+    body: JSON.stringify({ orderId: order.id, amountPaise, reason: 'CUSTOMER_REQUEST' }) })
+  const refund = () => request(key, 16000)
   await holder.query('BEGIN')
   await holder.query('SELECT 1 FROM "CommercePayment" WHERE "orderId" = $1 FOR UPDATE', [order.id])
   const busy = await Promise.all([refund(), refund()])
@@ -290,14 +309,253 @@ test('a busy payment row gives same-key refunds a 503 retry, and nothing reaches
   assert.equal((await busy[0].json()).error.code, 'DEPENDENCY_UNAVAILABLE')
   assert.equal(await db.commerceRefund.count({ where: { idempotencyKey: key } }), 0)
   assert.equal(refundCalls, 0)
-  // On a slow machine the first retry can still hit the 300 ms statement timeout: another 503, and nothing sent.
-  let first = await refund()
-  for (let tries = 1; first.status === 503 && tries < 5; tries++) {
-    await new Promise(resolve => setTimeout(resolve, 200))
-    first = await refund()
-  }
+  const first = await untilNot503(refund)
   assert.deepEqual([first.status, refundCalls], [201, 1])
   assert.deepEqual([(await refund()).status, refundCalls], [200, 1])
+
+  // Razorpay refused this one, so once its lease runs out, its same-key retry and /check both run the claim. A locked
+  // refund row makes the claim time out: both answer 503 with Retry-After, and nothing reaches Razorpay.
+  const slowKey = randomUUID()
+  refuseNext = true
+  const accepted = await request(slowKey, 1000)
+  assert.equal(accepted.status, 202)
+  const { id } = (await accepted.json()).data
+  await db.$executeRaw`UPDATE "CommerceRefund" SET "checkingUntil" = now() - interval '1 second' WHERE "id" = ${id}::uuid`
+  await holder.query('BEGIN')
+  await holder.query('SELECT 1 FROM "CommerceRefund" WHERE "id" = $1 FOR UPDATE', [id])
+  const claimBusy = [await request(slowKey, 1000), await fetch(base + '/' + id + '/check', { method: 'POST' })]
+  await holder.query('COMMIT')
+  assert.deepEqual(claimBusy.map(response => [response.status, response.headers.get('retry-after')]), [[503, '3'], [503, '3']])
+  assert.equal(refundCalls, 1)
+  const checked = await untilNot503(() => fetch(base + '/' + id + '/check', { method: 'POST' }))
+  assert.deepEqual([checked.status, (await checked.json()).data.state, refundCalls], [200, 'PENDING', 2])
+})
+
+test('refunds look up their receipt before any POST, and one caller at a time talks to Razorpay', async t => {
+  const connectionString = process.env.SKS_ORDER_TEST_DATABASE_URL ?? ''
+  const url = new URL(connectionString)
+  assert.equal(url.hostname, '127.0.0.1')
+  assert.match(url.pathname, /^\/sks_order_test_[a-z0-9]+$/)
+  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString }) })
+  const catalog = catalogDatabase(':memory:')
+  t.after(async () => { await db.$disconnect(); catalog.close() })
+  const customer = await db.customer.create({ data: { firebaseUid: 'fixture-ledger-' + randomUUID() } })
+  const order = await db.commerceOrder.create({ data: {
+    customerId: customer.id, idempotencyKey: randomUUID(), intentHash: '0'.repeat(64), dispatchDate: new Date('2026-12-10'),
+    deliverySlot: 'morning', deliveryAddress: {}, subtotalPaise: 23000, deliveryPaise: 0, totalPaise: 23000,
+    heldUntil: new Date(Date.now() + 60_000), expiresAt: new Date(Date.now() + 120_000),
+  } })
+  // Unique provider IDs, so the test can run again on the same database.
+  const suffix = randomUUID().replaceAll('-', '')
+  await db.commercePayment.create({ data: { orderId: order.id, providerOrderId: 'order_' + suffix,
+    providerPaymentId: 'pay_' + suffix, state: 'CAPTURED', verifiedAt: new Date() } })
+  // A fake Razorpay ledger. It refuses a duplicate receipt, and the next POSTs can fail before (refuse) or after
+  // (lose) it records the refund, or wait for the test (hold).
+  const ledger = []
+  let posts = 0
+  let refuse = 0
+  let lose = 0
+  let hold
+  let release = () => {}
+  const provider = async (url, init) => {
+    if (url.endsWith('/payments/pay_' + suffix + '/refunds?count=100')) return Response.json({ entity: 'collection', items: ledger })
+    if (url.endsWith('/payments/pay_' + suffix + '/refund')) {
+      posts++
+      if (refuse > 0) { refuse--; return new Response(null, { status: 503 }) }
+      const { amount, receipt } = JSON.parse(init.body)
+      if (ledger.some(item => item.receipt === receipt)) return new Response(null, { status: 400 })
+      const item = { id: 'rfnd_' + suffix + (ledger.length + 1), payment_id: 'pay_' + suffix, amount, receipt, currency: 'INR', status: 'pending' }
+      ledger.push(item)
+      await hold
+      if (lose > 0) { lose--; throw new TypeError('fetch failed') }
+      return Response.json(item)
+    }
+    return Response.json({ ...ledger.find(item => url.endsWith('/refunds/' + item.id)), status: 'processed' })
+  }
+  const payments = commercePaymentRoutes(db, (_req, res) => res.sendStatus(401),
+    { keyId: 'rzp_test_fixture', keySecret: randomUUID(), webhookSecret: randomUUID() }, provider, Date.now,
+    (_req, res, next) => { res.locals.adminUid = 'fixture-admin'; next() })
+  const server = createApp(undefined, catalog, false, undefined, async () => true, undefined, undefined, undefined, payments)
+    .listen(0, '127.0.0.1')
+  t.after(() => { release(); return new Promise(resolve => server.close(resolve)) })
+  await once(server, 'listening')
+  const base = 'http://127.0.0.1:' + server.address().port + '/api/v1/admin/refunds'
+  const request = key => fetch(base, { method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },
+    body: JSON.stringify({ orderId: order.id, amountPaise: 1000, reason: 'CUSTOMER_REQUEST' }) })
+  const check = id => fetch(base + '/' + id + '/check', { method: 'POST' })
+  const reply = async response => [response.status, (await response.json()).data]
+  const dayOld = id => db.commerceRefund.update({ where: { id }, data: { createdAt: new Date(Date.now() - 25 * 60 * 60_000) } })
+  const lease = (id, seconds) => db.$executeRaw`UPDATE "CommerceRefund"
+    SET "checkingUntil" = now() + make_interval(secs => ${seconds}) WHERE "id" = ${id}::uuid`
+
+  // G2: Razorpay refused the first POST, so once its lease runs out (RL-2), a same-key retry sends it.
+  const sentKey = randomUUID()
+  refuse = 1
+  const [refused, unsent] = await reply(await request(sentKey))
+  assert.deepEqual([refused, unsent.state, unsent.providerRefundId], [202, 'UNCONFIRMED', null])
+  await lease(unsent.id, -1)
+  const [retried, sent] = await reply(await request(sentKey))
+  assert.deepEqual([retried, sent.id, sent.state, sent.providerRefundId], [200, unsent.id, 'PENDING', 'rfnd_' + suffix + 1])
+  assert.equal('checkingUntil' in sent, false)
+  assert.equal(posts, 2)
+
+  // G1: Razorpay recorded a refund but its reply was lost. RL-2: the sender keeps its lease, so a check right away
+  // calls nothing. A check a day later finds it by receipt and sends nothing.
+  lose = 1
+  const [lost, unknown] = await reply(await request(randomUUID()))
+  assert.deepEqual([lost, unknown.providerRefundId, ledger.length], [202, null, 2])
+  assert.deepEqual([(await check(unknown.id)).status, posts], [409, 3])
+  await lease(unknown.id, -1)
+  await dayOld(unknown.id)
+  const [found, recorded] = await reply(await check(unknown.id))
+  assert.deepEqual([found, recorded.state, recorded.providerRefundId], [200, 'PENDING', 'rfnd_' + suffix + 2])
+  assert.equal(posts, 3)
+
+  // Past 24 hours with nothing at Razorpay, a check or a same-key retry only looks.
+  const staleKey = randomUUID()
+  refuse = 1
+  const [, stale] = await reply(await request(staleKey))
+  await lease(stale.id, -1)
+  await dayOld(stale.id)
+  for (const response of [await check(stale.id), await request(staleKey)]) {
+    const [status, row] = await reply(response)
+    assert.deepEqual([status, row.state, row.providerRefundId], [200, 'UNCONFIRMED', null])
+  }
+  assert.equal(posts, 4)
+
+  // Two racing checks: one holds the claim through its POST, the other gets 409 and calls nothing.
+  refuse = 1
+  const [, raced] = await reply(await request(randomUUID()))
+  await lease(raced.id, -1)
+  hold = new Promise(resolve => { release = resolve })
+  const checks = [check(raced.id), check(raced.id)]
+  const loser = await Promise.race(checks)
+  assert.equal(loser.status, 409)
+  assert.equal((await loser.json()).error.code, 'REFUND_CHECK_IN_PROGRESS')
+  await lease(raced.id, 60) // as if the winner's lease ran out and another caller claimed the refund
+  release()
+  hold = undefined
+  const winner = (await Promise.all(checks)).find(response => response !== loser)
+  const [won, raceRow] = await reply(winner)
+  assert.deepEqual([won, raceRow.state, posts], [200, 'PENDING', 6])
+  assert.ok((await db.commerceRefund.findUniqueOrThrow({ where: { id: raced.id } })).checkingUntil, 'a check clears only its own lease')
+  await db.commerceRefund.update({ where: { id: raced.id }, data: { checkingUntil: null } })
+
+  // A holder that crashed keeps others out only until its lease runs out.
+  refuse = 1
+  const [, orphan] = await reply(await request(randomUUID()))
+  await lease(orphan.id, 30)
+  assert.equal((await check(orphan.id)).status, 409)
+  assert.ok((await db.commerceRefund.findUniqueOrThrow({ where: { id: orphan.id } })).checkingUntil, 'a busy caller leaves the lease alone')
+  assert.equal(posts, 7)
+  await lease(orphan.id, -1)
+  const [resumed, revived] = await reply(await check(orphan.id))
+  assert.deepEqual([resumed, revived.state, posts], [200, 'PENDING', 8])
+
+  // RL-1: a listed refund with our receipt that fails the schema, or a second one, stops the check before any POST.
+  refuse = 1
+  const [, odd] = await reply(await request(randomUUID()))
+  await lease(odd.id, -1)
+  const listed = { id: 'rfnd_' + suffix + 'odd', payment_id: 'pay_' + suffix, amount: 1000, receipt: odd.id, currency: 'INR' }
+  ledger.push({ ...listed, status: 'unknown' })
+  assert.deepEqual([(await check(odd.id)).status, posts], [502, 9])
+  ledger.splice(-1, 1, { ...listed, status: 'pending' }, { ...listed, id: 'rfnd_' + suffix + 'twin', status: 'pending' })
+  assert.deepEqual([(await check(odd.id)).status, posts], [502, 9])
+  assert.equal((await db.commerceRefund.findUniqueOrThrow({ where: { id: odd.id } })).state, 'UNCONFIRMED')
+  ledger.splice(-2)
+
+  assert.equal(new Set(ledger.map(item => item.receipt)).size, ledger.length)
+  assert.equal(await db.commerceRefund.count({ where: { orderId: order.id, checkingUntil: { not: null } } }), 0)
+})
+
+test('a lost Razorpay order save is adopted by receipt, and racing attempts create one order', { timeout: 30_000 }, async t => {
+  const connectionString = process.env.SKS_ORDER_TEST_DATABASE_URL ?? ''
+  const url = new URL(connectionString)
+  assert.equal(url.hostname, '127.0.0.1')
+  assert.match(url.pathname, /^\/sks_order_test_[a-z0-9]+$/)
+  // Production uses a 1500 ms statement timeout; 300 ms keeps the test quick.
+  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString, statement_timeout: 300 }) })
+  const holder = new pg.Client({ connectionString })
+  await holder.connect()
+  const catalog = catalogDatabase(':memory:')
+  let hold
+  let release = () => {}
+  t.after(async () => { release(); await holder.end(); await db.$disconnect(); catalog.close() })
+  const customer = await db.customer.create({ data: { firebaseUid: 'fixture-attempt-' + randomUUID() } })
+  const newOrder = () => db.commerceOrder.create({ data: {
+    customerId: customer.id, idempotencyKey: randomUUID(), intentHash: '0'.repeat(64), dispatchDate: new Date('2026-12-10'),
+    deliverySlot: 'morning', deliveryAddress: {}, subtotalPaise: 23000, deliveryPaise: 0, totalPaise: 23000,
+    heldUntil: new Date(Date.now() + 60_000), expiresAt: new Date(Date.now() + 120_000),
+  } })
+  const lostSave = await newOrder()
+  const raced = await newOrder()
+  // A fake Razorpay order ledger with the documented receipt filter. The next create can lock the payment row before it
+  // replies, so saving the order ID times out, or wait for the test (hold).
+  const ledger = []
+  let lockOnCreate = false
+  const provider = async (url, init) => {
+    const receipt = new URL(url).searchParams.get('receipt')
+    if (receipt) return Response.json({ entity: 'collection', items: ledger.filter(order => order.receipt === receipt) })
+    if (!url.endsWith('/orders')) return new Response(null, { status: 404 })
+    await hold
+    // Unique per receipt and per create, so reruns on one database never collide on providerOrderId.
+    const body = JSON.parse(init.body)
+    const order = { ...body, id: 'order_' + body.receipt.replaceAll('-', '') + ledger.length }
+    ledger.push(order)
+    if (lockOnCreate) {
+      lockOnCreate = false
+      await holder.query('BEGIN')
+      await holder.query('SELECT 1 FROM "CommercePayment" WHERE "orderId" = $1 FOR UPDATE', [order.receipt])
+    }
+    return Response.json(order)
+  }
+  const payments = commercePaymentRoutes(db, (_req, res, next) => { res.locals.customerUid = customer.firebaseUid; next() },
+    { keyId: 'rzp_test_fixture', keySecret: randomUUID(), webhookSecret: randomUUID() }, provider, Date.now,
+    (_req, res) => res.sendStatus(403))
+  const server = createApp(undefined, catalog, false, undefined, async () => true, undefined, undefined, undefined, payments)
+    .listen(0, '127.0.0.1')
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  await once(server, 'listening')
+  const attempt = orderId => fetch('http://127.0.0.1:' + server.address().port + '/api/v1/payments/attempts', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ orderId }) })
+  const orders = orderId => ledger.filter(order => order.receipt === orderId).map(order => order.id)
+
+  // Razorpay creates the order, but saving its ID times out on a locked row: 503. The retry finds the order by
+  // receipt and adopts it, even inside the first request's lease, and creates nothing.
+  lockOnCreate = true
+  const busy = await attempt(lostSave.id)
+  await holder.query('COMMIT')
+  assert.deepEqual([busy.status, busy.headers.get('retry-after')], [503, '3'])
+  assert.equal((await db.commercePayment.findUniqueOrThrow({ where: { orderId: lostSave.id } })).providerOrderId, null)
+  const adopted = await untilNot503(() => attempt(lostSave.id))
+  assert.deepEqual([adopted.status, [(await adopted.json()).data.providerOrderId]], [200, orders(lostSave.id)])
+
+  // Two racing first attempts: the one without the claim finds no order yet and answers 409. One order is created.
+  hold = new Promise(resolve => { release = resolve })
+  const racing = [attempt(raced.id), attempt(raced.id)]
+  const loser = await Promise.race(racing)
+  assert.deepEqual([loser.status, (await loser.json()).error.code], [409, 'PAYMENT_UNCONFIRMED'])
+  release()
+  hold = undefined
+  const winner = (await Promise.all(racing)).find(response => response !== loser)
+  assert.deepEqual([winner.status, [(await winner.json()).data.providerOrderId]], [201, orders(raced.id)])
+  const again = await attempt(raced.id)
+  assert.deepEqual([again.status, [(await again.json()).data.providerOrderId]], [200, orders(raced.id)])
+
+  // A crashed holder's expired lease lets the next attempt look up the receipt and create the order. The lease is set
+  // on the database clock, as the route compares it there; a host clock ahead of the database would keep it live.
+  const stale = await newOrder()
+  await db.commercePayment.create({ data: { orderId: stale.id } })
+  await db.$executeRaw`UPDATE "CommercePayment" SET "nextReconcileAt" = now() - interval '1 second' WHERE "orderId" = ${stale.id}::uuid`
+  const resumed = await attempt(stale.id)
+  assert.deepEqual([resumed.status, [(await resumed.json()).data.providerOrderId]], [201, orders(stale.id)])
+
+  // RL-1: a listed order with our receipt that fails the schema stops the attempt before any create.
+  const odd = await newOrder()
+  await db.commercePayment.create({ data: { orderId: odd.id } })
+  ledger.push({ id: 'order_' + odd.id.replaceAll('-', '') + 'x', amount: 23000, currency: 'USD', receipt: odd.id })
+  const blocked = await attempt(odd.id)
+  assert.deepEqual([blocked.status, orders(odd.id).length], [502, 1])
 })
 
 test('identity adapter synchronizes customer records and stores sessions with expiry', {

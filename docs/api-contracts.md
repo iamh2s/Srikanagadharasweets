@@ -22,11 +22,21 @@ POST accepts `{address:{recipient,contact,email?,street,city,state,country?,pinc
 
 ### PostgreSQL Razorpay pilot
 
-The order pilot can run with `PAYMENT_TEST_DATA=1` and server-only Razorpay test credentials. `POST /api/v1/payments/attempts` accepts `{orderId}`; the server creates at most one provider order from the saved total. The order ID is the idempotency boundary for attempts. `POST /api/v1/payments/verify` also accepts the three Razorpay callback fields. `GET /api/v1/payments/attempts/:id/status` uses the internal order ID. These routes require the order owner's session, with CSRF required for writes.
+The order pilot can run with `PAYMENT_TEST_DATA=1` and server-only Razorpay test credentials. `POST /api/v1/payments/attempts` accepts `{orderId}`; the server creates at most one provider order from the saved total. The order ID is the idempotency boundary for attempts. It answers 201 when it creates the provider order and 200 when the order already has one, including a retry after an unconfirmed attempt. While another attempt for the same order is in progress it answers 409 `PAYMENT_UNCONFIRMED`; when the database is busy it answers 503 `DEPENDENCY_UNAVAILABLE` with `Retry-After`. `POST /api/v1/payments/verify` also accepts the three Razorpay callback fields. `GET /api/v1/payments/attempts/:id/status` uses the internal order ID. These routes require the order owner's session, with CSRF required for writes.
 
 The signature is verified before fetching and matching the provider capture. A signed raw `payment.captured` webhook can reach `POST /api/v1/webhooks/razorpay` through an approved test endpoint. The webhook records its event ID and body digest in the same transaction as the capture. A valid capture before hold expiry marks the order paid and consumes stock together. Late captures and amount or currency mismatches enter payment review. Provider-order creation with an unknown result remains unconfirmed for reconciliation. The pilot does not retry it automatically.
 
 With `VITE_POSTGRES_CHECKOUT=1`, the storefront uses the authenticated order and payment endpoints and shows the saved order in customer history. Build that frontend with Firebase public web settings and point its same-origin API proxy at the foundation server. Enable the order and payment pilot flags first. The standard build keeps the original preview flow.
+
+Super Admin refunds use these routes:
+
+| Route | Statuses and codes |
+| --- | --- |
+| `GET /api/v1/admin/refunds` | 200 with captured orders, the amount still refundable and their latest refunds. |
+| `POST /api/v1/admin/refunds` with an `Idempotency-Key` header and `{orderId, amountPaise, reason}` | 201 when Razorpay confirms the new refund, 202 when it is saved but not yet confirmed. A same-key retry returns 200 with the saved refund, or 202 while it is still unconfirmed. 24 hours after the request, a same-key retry of an unconfirmed refund returns 200 with state `UNCONFIRMED` and sends nothing. 400 `INVALID_INPUT`, also 413 `INVALID_INPUT` for a body over 4 KB and 415 `INVALID_INPUT` for a compressed body or an unsupported charset. 409 `PAYMENT_UNAVAILABLE`, `REFUND_CHANGED` (the key was used for a different request) or `REFUND_LIMIT`. |
+| `POST /api/v1/admin/refunds/:id/check` | 200 with the refund's current state. 400 `INVALID_INPUT` when the refund ID is malformed. 404 `REFUND_NOT_FOUND`. 409 `REFUND_CHECK_IN_PROGRESS` while another check of the same refund runs, or shortly after a Razorpay request whose result is unknown; try again shortly. 502 `REFUND_UNCONFIRMED` when Razorpay could not confirm it. |
+
+Both POST routes answer 503 `DEPENDENCY_UNAVAILABLE` with `Retry-After` when the database is busy. Retry with the same `Idempotency-Key`: the refund may already have reached Razorpay, and a same-key retry never creates a second one, while a new key could.
 
 Super Admin `GET /api/v1/admin/payment-review` lists the latest 100 unresolved payment attempts and anomalies, including the scheduled check count. `POST /api/v1/admin/payment-review/:id/reconcile` checks Razorpay for capture on a known provider order and applies the same guarded transaction. Missing provider order IDs and multiple captures require manual investigation.
 

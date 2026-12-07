@@ -55,6 +55,14 @@ export async function requestRazorpay(request: typeof fetch, key: string, secret
   return response.json()
 }
 
+// The listed item that carries our receipt: none means nothing of ours reached Razorpay. One that fails `parse`, or a
+// second one, throws before anything is sent, because sending again could duplicate it (audit RL-1).
+export function receiptMatch<T>(items: unknown[], receipt: string, parse: (item: unknown) => T) {
+  const ours = items.filter(item => (item as { receipt?: unknown } | null)?.receipt === receipt)
+  if (ours.length > 1) throw new Error('More than one provider item carries this receipt.')
+  return ours.length ? parse(ours[0]) : undefined
+}
+
 export function testPaymentStore(db: DatabaseSync) {
   referenceNotifications(db)
   db.exec(`CREATE TABLE IF NOT EXISTS test_payment_attempts (
