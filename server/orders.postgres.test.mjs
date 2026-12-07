@@ -729,6 +729,28 @@ test('foundation readiness tracks PostgreSQL and Redis outages while liveness st
   }
 })
 
+test('with POSTGRES_ADMIN_ENABLED=1, readiness fails while a column it names is missing (audit PC-1)', { skip: !process.env.SKS_RATE_LIMIT_TEST_REDIS_URL && 'requires disposable Redis' }, async t => {
+  const database = new URL(process.env.SKS_ORDER_TEST_DATABASE_URL)
+  assert.equal(database.hostname, '127.0.0.1')
+  assert.match(database.pathname, /^\/sks_order_test_[a-z0-9]+$/)
+  // The third argument is what server/index.ts passes for POSTGRES_ADMIN_ENABLED=1.
+  const stores = createFoundation(database.href, process.env.SKS_RATE_LIMIT_TEST_REDIS_URL, true)
+  const admin = new pg.Client({ connectionString: database.href })
+  await admin.connect()
+  t.after(async () => { await admin.end(); await stores.close() })
+  if (!stores.redis.isReady) await once(stores.redis, 'ready', { signal: AbortSignal.timeout(10000) })
+  assert.equal(await stores.readiness(), true)
+  for (const [table, column] of [['CustomerEnquiry', 'source'], ['CommerceRefund', 'checkingUntil']]) {
+    await admin.query(`ALTER TABLE "${table}" RENAME COLUMN "${column}" TO "${column}_missing"`)
+    try {
+      assert.equal(await stores.readiness(), false, table + '.' + column)
+    } finally {
+      await admin.query(`ALTER TABLE "${table}" RENAME COLUMN "${column}_missing" TO "${column}"`)
+    }
+    assert.equal(await stores.readiness(), true)
+  }
+})
+
 test('admin mapping distinguishes missing, inactive, revoked and stale sessions', async t => {
   const connectionString = process.env.SKS_ORDER_TEST_DATABASE_URL ?? ''
   const url = new URL(connectionString)
