@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import LoginCaptcha from './LoginCaptcha'
+import LoginCaptcha, { CaptchaStatus } from './LoginCaptcha'
 import { inquiryInboxEnabled } from '../data/inquiryClient'
 
 export function useInquiryCaptcha() {
@@ -19,11 +19,16 @@ export function useInquiryCaptcha() {
     return () => controller.abort()
   }, [])
 
+  const [widgetFailed, setWidgetFailed] = useState(false)
+  const ready = !inquiryInboxEnabled || siteKey === null || Boolean(token)
   return {
-    ready: !inquiryInboxEnabled || siteKey === null || Boolean(token),
+    ready,
     token,
     reset() { setToken(''); setAttempt(value => value + 1) },
-    widget: siteKey ? <LoginCaptcha key={attempt} action="inquiry" siteKey={siteKey} onToken={setToken} />
-      : failed ? <p role="alert">The security check is unavailable. Reload the page to try again.</p> : null,
+    // The status line under the widget says why the send button waits, and what to do if the check fails.
+    widget: <>
+      {siteKey && <LoginCaptcha key={attempt} action="inquiry" siteKey={siteKey} onToken={setToken} onFailed={setWidgetFailed} />}
+      <CaptchaStatus ready={ready} failed={failed || (Boolean(siteKey) && widgetFailed)} />
+    </>,
   }
 }

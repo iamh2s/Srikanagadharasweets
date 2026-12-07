@@ -7,7 +7,7 @@ import {
   type MultiFactorError, type MultiFactorResolver, type User,
 } from '@firebase/auth'
 import { app } from '../firebase'
-import LoginCaptcha from '../components/LoginCaptcha'
+import LoginCaptcha, { CaptchaStatus } from '../components/LoginCaptcha'
 import AdminAvatar from '../components/AdminAvatar'
 import { Field, RequiredNote } from '../components/Field'
 import { UserRound } from 'lucide-react'
@@ -63,6 +63,7 @@ export default function FirebaseAccount({ admin = false, renderAdmin, wrapSignIn
   const [captchaUnavailable, setCaptchaUnavailable] = useState(false)
   const [captchaAttempt, setCaptchaAttempt] = useState(0)
   const [captchaReady, setCaptchaReady] = useState(false)
+  const [captchaFailed, setCaptchaFailed] = useState(false)
   const captchaToken = useRef('')
   const updateCaptcha = useCallback((token: string) => {
     captchaToken.current = token
@@ -218,7 +219,9 @@ export default function FirebaseAccount({ admin = false, renderAdmin, wrapSignIn
   const panel = <section className={admin ? 'ks-admin-login' : 'cc-account-card'} aria-label={admin ? 'Administrator sign-in' : 'Customer sign-in'}>
     <section>
       <h2>{admin ? 'Super Admin' : checking ? 'Account access' : signedIn ? 'Account settings' : mfa ? 'Verify your identity' : 'Sign in'}</h2>
-      {admin && !checking && !signedIn && captcha?.siteKey && <LoginCaptcha key={captchaAttempt} siteKey={captcha.siteKey} onToken={updateCaptcha} />}
+      {admin && !checking && !signedIn && captcha?.siteKey && <LoginCaptcha key={captchaAttempt} siteKey={captcha.siteKey} onToken={updateCaptcha} onFailed={setCaptchaFailed} />}
+      {/* Says why sign-in waits; an unconfigured check keeps its own message below. */}
+      {admin && !checking && !signedIn && !captchaUnavailable && captcha?.siteKey !== null && <CaptchaStatus ready={captchaReady} failed={captchaFailed} help={null} />}
       {admin && !checking && !signedIn && (captchaUnavailable || (captcha !== null && !captcha.siteKey)) && <p role="alert">The sign-in security check is unavailable. Reload the page to try again.</p>}
       {checking ? <p role="status">Checking your session…</p> : signedIn ? <div className="cc-stack">
         <AdminAvatar photoUrl={session?.photoUrl} size={40}><UserRound size={32} aria-hidden="true" /></AdminAvatar>

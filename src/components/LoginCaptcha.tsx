@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { storePhone, storePhoneHref } from '../data/storeContact'
 
 type WidgetSize = 'compact' | 'flexible'
 
@@ -44,13 +45,35 @@ function loadTurnstile() {
   return scriptLoad
 }
 
-export default function LoginCaptcha({ siteKey, onToken, action = 'login' }: {
+// Why the send button waits: a polite line while the check runs, and a way on if it fails or takes over 20 s.
+// The region is always there, empty once the check passes, so screen readers hear each change.
+export function CaptchaStatus({ ready, failed, help = <>, or call the shop on <a href={storePhoneHref}>{storePhone}</a></> }: {
+  ready: boolean
+  failed: boolean
+  help?: ReactNode
+}) {
+  const [slow, setSlow] = useState(false)
+  useEffect(() => {
+    setSlow(false)
+    if (ready) return
+    const timer = window.setTimeout(() => setSlow(true), 20_000)
+    return () => window.clearTimeout(timer)
+  }, [ready])
+  const problem = !ready && (failed || slow)
+  return <p role="status" className={'ks-captcha-status ' + (problem ? 'ks-field-error' : 'ks-field-hint')}>
+    {ready ? null : problem ? <span>The security check didn’t load. Please refresh the page{help}.</span> : 'Waiting for the security check…'}
+  </p>
+}
+
+export default function LoginCaptcha({ siteKey, onToken, onFailed, action = 'login' }: {
   siteKey: string
   onToken: (token: string) => void
+  onFailed?: (failed: boolean) => void
   action?: 'login' | 'inquiry'
 }) {
   const element = useRef<HTMLDivElement>(null)
   const [failed, setFailed] = useState(false)
+  useEffect(() => { onFailed?.(failed) }, [failed, onFailed])
   const [attempt, setAttempt] = useState(0)
   const [size, setSize] = useState<WidgetSize>('compact')
   useLayoutEffect(() => {
@@ -88,7 +111,8 @@ export default function LoginCaptcha({ siteKey, onToken, action = 'login' }: {
 
   return <>
     <div ref={element} className="store-captcha" aria-label={action === 'login' ? 'Sign-in security check' : 'Enquiry security check'} />
-    {failed && <p role="alert">The security check could not load.{' '}
+    {/* With onFailed, the caller's status line says what went wrong and what to do. */}
+    {failed && !onFailed && <p role="alert">The security check could not load.{' '}
       <button type="button" className="cc-link" onClick={() => {
         setFailed(false)
         setAttempt(value => value + 1)

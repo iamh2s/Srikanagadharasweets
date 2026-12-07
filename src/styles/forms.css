@@ -72,6 +72,9 @@
 
 .ks-form [type=submit] { min-height: 44px; justify-self: start; }
 .ks-form [aria-busy=true] { cursor: progress; }
+/* A submit held back by the security check looks held back; the status line beside it says why. */
+.ks-form [type=submit]:disabled:not([aria-busy=true]) { opacity: .6; cursor: not-allowed; }
+.ks-captcha-status a { color: inherit; text-decoration: underline; }
 .ks-form-status { margin: 0; padding: 12px 14px; border-left: 4px solid var(--field-valid); background: var(--field-muted-bg); }
 
 /* Phones never zoom into a field: 16px or more, over the storefront's 15px rule and the admin's 14px. */

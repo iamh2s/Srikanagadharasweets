@@ -268,3 +268,13 @@ test('the phone field shows each country\'s dialling code, and the international
   assert.doesNotMatch(bouvet, /ks-field-prefix"/)
   assert.match(bouvet, /Mobile number with country code/)
 })
+
+test('while the security check has not passed, a polite line under it says why "Send enquiry" waits', async () => {
+  const { CaptchaStatus } = await vite.ssrLoadModule('/src/components/LoginCaptcha.tsx')
+  const waiting = renderToString(createElement(CaptchaStatus, { ready: false, failed: false }))
+  assert.match(waiting, /<p role="status" class="ks-captcha-status ks-field-hint">Waiting for the security check…<\/p>/)
+  const failed = renderToString(createElement(CaptchaStatus, { ready: false, failed: true }))
+  assert.match(failed, /role="status" class="ks-captcha-status ks-field-error"><span>The security check didn’t load\. Please refresh the page(<!-- -->)?, or call the shop on <a href="tel:[^"]+">7603-945699<\/a>\./)
+  const passed = renderToString(createElement(CaptchaStatus, { ready: true, failed: false }))
+  assert.match(passed, /<p role="status" class="ks-captcha-status ks-field-hint"><\/p>/, 'the region stays, empty, so the next change is announced')
+})
