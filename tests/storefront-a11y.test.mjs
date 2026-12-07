@@ -464,4 +464,9 @@ test('when React takes over from the startup loader, the ring carries on and a f
     assert.equal(early.currentTime, 200)
     assert.equal(early.finished, false)
   } finally { delete globalThis.CSSAnimation }
+
+  // An in-app browser (Instagram, WhatsApp) without CSSAnimation skips the carry-over instead of failing the first render.
+  const animation = { currentTime: 0, effect: null }
+  assert.doesNotThrow(() => loading.carryOnAnimations([{ currentTime: 500, effect: null }], [animation]))
+  assert.equal(animation.currentTime, 0)
 })

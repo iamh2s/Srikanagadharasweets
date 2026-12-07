@@ -11,6 +11,7 @@ const animationKey = (animation: Animation) => {
 // The React loader carries on the startup loader's animations from where they are, so the ring does not jump and the
 // logo does not fade in twice. An entrance the startup loader already finished is no longer listed, so it is finished here.
 export function carryOnAnimations(startup: Animation[], own: Animation[]) {
+  if (typeof CSSAnimation !== 'function') return // some in-app browsers (Instagram, WhatsApp) lack it: no carry-over
   const running = new Map(startup.map(animation => [animationKey(animation), animation.currentTime]))
   for (const animation of own) {
     if (!(animation instanceof CSSAnimation)) continue
