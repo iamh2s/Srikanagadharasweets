@@ -55,6 +55,11 @@
 .ks-about-giving .button { margin-top: 8px; gap: 10px; }
 /* The jalebi cut-out is cut flat along its bottom edge (wok and plate); fade it out instead of a hard line. */
 .ks-about-giving .ks-about-cutout { -webkit-mask-image: linear-gradient(to bottom, #000 82%, transparent); mask-image: linear-gradient(to bottom, #000 82%, transparent); }
+/* The laddu cut-out is cut flat at its bottom and right (bowls and tray); fade both edges. */
+.ks-about-cutout[src*="laddu-maker"] {
+  -webkit-mask-image: linear-gradient(to right, #000 86%, transparent), linear-gradient(to bottom, #000 84%, transparent); -webkit-mask-composite: source-in;
+  mask-image: linear-gradient(to right, #000 86%, transparent), linear-gradient(to bottom, #000 84%, transparent); mask-composite: intersect;
+}
 
 /* Close on deep green */
 .ks-about-close { padding: clamp(56px, 8vw, 104px) 0; text-align: center; color: #f3ead6; background: radial-gradient(120% 140% at 80% 10%, #174b32 0%, #0b3324 65%); }
@@ -74,7 +79,8 @@
 @media (min-width: 960px) {
   .ks-about-hero-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 38rem) minmax(0, 1fr); align-items: stretch; min-height: min(76vh, 720px); }
   .ks-about-hero-copy { align-self: center; }
-  .ks-about-plates { flex-direction: column; justify-content: space-between; gap: 12px; }
+  /* Stretched to its column, so the plates' % widths resolve before their pictures load (no shift as they arrive). */
+  .ks-about-plates { justify-self: stretch; flex-direction: column; justify-content: space-between; gap: 12px; }
   .ks-about-plate, .ks-about-plates--end .ks-about-plate { margin: 0; }
   .ks-about-plate:nth-child(1) { width: min(100%, 220px); }
   .ks-about-plate:nth-child(2) { display: block; width: min(70%, 132px); }
