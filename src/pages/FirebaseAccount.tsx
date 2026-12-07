@@ -10,6 +10,7 @@ import { app } from '../firebase'
 import LoginCaptcha, { CaptchaStatus } from '../components/LoginCaptcha'
 import AdminAvatar from '../components/AdminAvatar'
 import { Field, RequiredNote } from '../components/Field'
+import StoreLoading from '../components/StoreLoading'
 import { UserRound } from 'lucide-react'
 import { postgresCheckoutEnabled } from './PostgresCheckoutPayment'
 import PaymentReview from './PaymentReview'
@@ -224,7 +225,7 @@ export default function FirebaseAccount({ admin = false, renderAdmin, wrapSignIn
       {admin && !checking && !signedIn && !captchaUnavailable && captcha?.siteKey !== null && <CaptchaStatus ready={captchaReady} failed={captchaFailed} help={null}
         onRetry={() => { updateCaptcha(''); setCaptchaAttempt(value => value + 1) }} />}
       {admin && !checking && !signedIn && (captchaUnavailable || (captcha !== null && !captcha.siteKey)) && <p role="alert">The sign-in security check is unavailable. Reload the page to try again.</p>}
-      {checking ? <p role="status">Checking your session…</p> : signedIn ? <div className="cc-stack">
+      {checking ? <StoreLoading inline line="Checking your session" /> : signedIn ? <div className="cc-stack">
         <AdminAvatar photoUrl={session?.photoUrl} size={40}><UserRound size={32} aria-hidden="true" /></AdminAvatar>
         <p>{admin ? 'Signed in as the authorized Super Admin.' : 'You are signed in.'}</p>
         <button type="button" className="button button-primary" disabled={busy} onClick={() => void logout(false)}>Sign out</button>
