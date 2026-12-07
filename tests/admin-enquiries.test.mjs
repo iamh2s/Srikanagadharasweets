@@ -55,3 +55,13 @@ test('the enquiry editor keeps +91 fixed for Indian numbers and leaves an older 
   assert.match(phoneInput(foreign), /value="\+6591234567"/, 'an older foreign number is kept as stored')
   assert.match(phoneInput(foreign), /pattern="\\\+\[1-9\]\[0-9\]\{7,14\}"/)
 })
+
+test('an order shows its WhatsApp confirmation as sent, waiting, failed with the code, or not chosen', () => {
+  assert.equal(admin.whatsAppLabel({ state: 'SENT', lastError: null }), 'Sent')
+  assert.equal(admin.whatsAppLabel({ state: 'QUEUED', lastError: null }), 'Waiting')
+  assert.equal(admin.whatsAppLabel({ state: 'SENDING', lastError: null }), 'Waiting')
+  assert.equal(admin.whatsAppLabel({ state: 'QUEUED', lastError: 'TIMEOUT' }), 'Waiting', 'a retry still waits')
+  assert.equal(admin.whatsAppLabel({ state: 'FAILED', lastError: 'NOT_WHATSAPP_USER' }), 'Failed (NOT_WHATSAPP_USER)')
+  assert.equal(admin.whatsAppLabel({ state: 'FAILED', lastError: null }), 'Failed')
+  assert.equal(admin.whatsAppLabel(null), 'Not chosen')
+})

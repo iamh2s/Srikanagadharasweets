@@ -8,6 +8,7 @@ import StoreLoading from '../components/StoreLoading'
 import { PhoneField, fullPhone } from '../components/PhoneField'
 import { Field, RequiredNote } from '../components/Field'
 import { validImageUrl } from '../../shared/catalogImageSource'
+import type { OrderWhatsApp } from '../../shared/whatsapp'
 import { catalogProduct, fetchCatalog, notifyCatalogChanged } from '../data/catalogClient'
 import { fetchAdminSpecialOffers, formatOfferPrice, type SpecialOffer } from '../data/specialOfferClient'
 import type { Product as CatalogProduct } from './ModulePages'
@@ -37,9 +38,17 @@ const ordersSection = 'Order history'
 const enquiriesSection = 'Enquiries'
 const weights = ['250g', '500g', '1kg'] as const
 const inquiryStages = ['New', 'In review', 'Resolved'] as const
+// The order's WhatsApp confirmation; null means the customer did not opt in.
+export function whatsAppLabel(whatsapp: OrderWhatsApp) {
+  if (!whatsapp) return 'Not chosen'
+  if (whatsapp.state === 'SENT') return 'Sent'
+  if (whatsapp.state === 'FAILED') return whatsapp.lastError ? `Failed (${whatsapp.lastError})` : 'Failed'
+  return 'Waiting'
+}
 type StoreOrder = {
   reference: string; amountPaise: number; createdAt: string; orderStatus?: string
   providerOrderId?: string | null; providerPaymentId?: string | null; adminNote?: string | null
+  whatsapp?: OrderWhatsApp
   quote: {
     pincode: string
     slot: { startsAt: string; endsAt: string }
@@ -866,6 +875,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
         {order.quote && <><dl className="ks-admin-order-details">
           <dt>Recipient</dt><dd>{order.quote.customer?.recipient ?? 'Unavailable'}</dd>
           <dt>Phone number</dt><dd>{order.quote.customer?.contact ?? 'Unavailable'}</dd>
+          {order.whatsapp !== undefined && <><dt>WhatsApp</dt><dd>{whatsAppLabel(order.whatsapp)}</dd></>}
           <dt>Email</dt><dd>{order.quote.customer?.email ?? 'Unavailable'}</dd>
           <dt>Delivery address</dt><dd>{order.quote.customer
             ? [order.quote.customer.street, order.quote.customer.city, order.quote.customer.state, order.quote.pincode, order.quote.customer.country ?? 'India'].join(', ')

@@ -6,7 +6,7 @@ import { formatPrice } from '../data/storefront'
 import { formatOfferPrice } from '../data/specialOfferClient'
 import TestPayment, { readCheckout } from './TestPayment'
 import { firebaseSignInEnabled } from '../data/firebaseConfig'
-import { PostgresCheckoutPayment, postgresCheckoutEnabled, authWrite } from './PostgresCheckoutPayment'
+import { PostgresCheckoutPayment, postgresCheckoutEnabled, authWrite, type OrderInput } from './PostgresCheckoutPayment'
 import { LocationFields } from '../components/LocationFields'
 import { PhoneField } from '../components/PhoneField'
 import { Field, RequiredNote } from '../components/Field'
@@ -85,7 +85,13 @@ function Items({ items, subtotal }: { items: OrderItem[]; subtotal: number }) {
       <b>{formatOfferPrice(Math.round(item.total * 100))}</b></li>)}</ul>
     <div className="cc-total"><span>Estimated item subtotal</span><strong>{formatOfferPrice(Math.round(subtotal * 100))}</strong></div></>
 }
-type CheckoutProfile = { details: Partial<Address & { contact: string; email: string }>; csrfToken: string }
+type CheckoutProfile = { details: Partial<Address & { contact: string; email: string }>; csrfToken: string; whatsappOrderMessages?: boolean }
+// The order the PostgreSQL checkout reserves. The WhatsApp choice is always sent, false unless the customer ticked the box.
+export const orderInput = (customer: Omit<OrderInput['address'], 'pincode'>, pincode: string, delivery: { date: string; slotId: string },
+  cart: Bag['cart'], whatsappOptIn: boolean): OrderInput => ({
+  address: { ...customer, pincode }, date: delivery.date, slotId: delivery.slotId,
+  items: cart.map(({ product, weight, quantity }) => ({ sku: `KS-${product.id}-${weight}`, quantity })), whatsappOptIn,
+})
 type Bag = Pick<Props, 'cart' | 'cartTotal'>
 
 function CheckoutUnavailable() {
@@ -149,11 +155,14 @@ function Checkout(bag: Bag) {
   return <CustomerCheckout key={profile.csrfToken} {...bag} profile={profile} />
 }
 
-function CustomerCheckout({ cart, cartTotal, profile }: Bag & { profile: CheckoutProfile }) {
+export function CustomerCheckout({ cart, cartTotal, profile }: Bag & { profile: CheckoutProfile }) {
   const [address, setAddress] = useState<Address>({ ...blankAddress, ...profile.details })
   const [contact, setContact] = useState(profile.details.contact || '')
   const [email, setEmail] = useState(profile.details.email || '')
   const [remember, setRemember] = useState(false)
+  // Only orders reserved by the PostgreSQL checkout can send the WhatsApp confirmation, and only while the server offers it.
+  const offerWhatsApp = postgresCheckoutEnabled && profile.whatsappOrderMessages === true
+  const [whatsApp, setWhatsApp] = useState(false)
   const [gift, setGift] = useState(false)
   const [message, setMessage] = useState('')
   const [delivery, setDelivery] = useState<{ date: string; slots: { id: string; startsAt: string; endsAt: string }[] } | null>(null)
@@ -215,10 +224,8 @@ function CustomerCheckout({ cart, cartTotal, profile }: Bag & { profile: Checkou
           <option key={slot.id} value={slot.id}>{slot.startsAt.slice(11, 16)}–{slot.endsAt.slice(11, 16)} IST</option>
         )}</select>
       </Field>
-      {postgresCheckoutEnabled ? <PostgresCheckoutPayment key={slotId} csrfToken={profile.csrfToken} reserve={setReserved} input={{
-        address: { ...customer, pincode: address.pin },
-        date: delivery.date, slotId, items: cart.map(({ product, weight, quantity }) => ({ sku: `KS-${product.id}-${weight}`, quantity })),
-      }} /> : <TestPayment key={slotId} csrfToken={profile.csrfToken} pincode={address.pin} cart={cart} date={delivery.date} slotId={slotId} customer={customer} />}
+      {postgresCheckoutEnabled ? <PostgresCheckoutPayment key={slotId} csrfToken={profile.csrfToken} reserve={setReserved}
+        input={orderInput(customer, address.pin, { date: delivery.date, slotId }, cart, offerWhatsApp && whatsApp)} /> :<TestPayment key={slotId} csrfToken={profile.csrfToken} pincode={address.pin} cart={cart} date={delivery.date} slotId={slotId} customer={customer} />}
     </Panel> : <form className="ks-form" onSubmit={review}><Panel title="Contact and delivery">
       <fieldset className="cc-checkout-fields" disabled={busy}>
       <RequiredNote />
@@ -226,6 +233,11 @@ function CustomerCheckout({ cart, cartTotal, profile }: Bag & { profile: Checkou
       <fieldset>
         <legend>Contact</legend>
         <PhoneField label="Contact number" name="contact" required value={contact} onChange={setContact} />
+        {offerWhatsApp && <div className="cc-whatsapp">
+          <label className="cc-check"><input name="whatsapp-opt-in" type="checkbox" checked={whatsApp} aria-describedby="whatsapp-opt-in-hint"
+            onChange={e => setWhatsApp(e.target.checked)} />Send my order confirmation to this number on WhatsApp</label>
+          <p id="whatsapp-opt-in-hint" className="ks-field-hint">Only messages about this order, from Sri Kanagadhara Sweets.</p>
+        </div>}
         <Field label="Email">
           <input name="email" type="email" autoComplete="email" maxLength={254} required value={email} placeholder="name@example.com" onChange={e => setEmail(e.target.value)} />
         </Field>
@@ -372,12 +384,20 @@ function Tracking() {
     </Field>
     <button className="button button-primary" type="submit">Find order <Search size={16} aria-hidden="true" /></button></form></Panel>
 }
+export function PaymentSuccessful({ reference, amount, whatsApp }: { reference: string; amount: number; whatsApp: boolean }) {
+  return <Panel title="Payment successful">
+    <p>Your Razorpay test payment was verified.</p><p>Reference {reference}</p>
+    <p>Amount {formatOfferPrice(amount)}</p>
+    {whatsApp && <p>We’ll send your confirmation on WhatsApp.</p>}
+    <Link className="button button-primary" to="/shop-all#catalog">Continue shopping</Link>
+  </Panel>
+}
 function PaymentStatus() {
   const [params] = useSearchParams()
   const { state } = useLocation()
   const orderId = postgresCheckoutEnabled ? params.get('order') ?? '' : ''
   const reference = params.get('reference') ?? ''
-  const [attempt, setAttempt] = useState<{ status: string; amount: number } | null>(null)
+  const [attempt, setAttempt] = useState<{ status: string; amount: number; whatsappOptIn?: boolean } | null>(null)
   const [checking, setChecking] = useState(true)
   const [refresh, setRefresh] = useState(0)
   useEffect(() => {
@@ -385,8 +405,8 @@ function PaymentStatus() {
     setAttempt(null)
     setChecking(true)
     if (orderId && /^[a-f0-9-]{36}$/i.test(orderId)) {
-      readCheckout<{ status: string; amountPaise: number }>(`/payments/attempts/${orderId}/status`, { signal: controller.signal })
-        .then(data => { if (!controller.signal.aborted) setAttempt({ status: data.status, amount: data.amountPaise }) })
+      readCheckout<{ status: string; amountPaise: number; whatsappOptIn?: boolean }>(`/payments/attempts/${orderId}/status`, { signal: controller.signal })
+        .then(data => { if (!controller.signal.aborted) setAttempt({ status: data.status, amount: data.amountPaise, whatsappOptIn: data.whatsappOptIn }) })
         .catch(() => {}).finally(() => { if (!controller.signal.aborted) setChecking(false) })
       return () => controller.abort()
     }
@@ -402,11 +422,9 @@ function PaymentStatus() {
     return () => controller.abort()
   }, [orderId, reference, refresh, state])
   if (checking) return <Panel title="Checking payment"><p role="status">Confirming your payment with the server.</p></Panel>
-  if (attempt?.status === 'captured' || attempt?.status === 'PAID') return <Panel title="Payment successful">
-    <p>Your Razorpay test payment was verified.</p><p>Reference {orderId || reference}</p>
-    <p>Amount {formatOfferPrice(attempt.amount)}</p>
-    <Link className="button button-primary" to="/shop-all#catalog">Continue shopping</Link>
-  </Panel>
+  if (attempt?.status === 'captured' || attempt?.status === 'PAID') {
+    return <PaymentSuccessful reference={orderId || reference} amount={attempt.amount} whatsApp={attempt.whatsappOptIn === true} />
+  }
   const title = attempt?.status === 'PAYMENT_REVIEW' ? 'Payment under review'
     : ['pending', 'PENDING', 'CREATING', 'UNPAID'].includes(attempt?.status ?? '') ? 'Payment pending'
       : ['EXPIRED', 'HOLD_EXPIRED'].includes(attempt?.status ?? '') ? 'Order hold expired' : 'Payment unavailable'

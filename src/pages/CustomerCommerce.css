@@ -471,3 +471,8 @@
   gap: 0.25rem 1rem;
 }
 .cc-account-links .cc-link { min-height: 44px; margin: 0; }
+
+/* The WhatsApp hint lines up with its box's label text (box plus the 8px gap). */
+.customer-commerce .cc-whatsapp .ks-field-hint {
+  padding-inline-start: 21px;
+}

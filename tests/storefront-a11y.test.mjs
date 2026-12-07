@@ -502,3 +502,57 @@ test('when React takes over from the startup loader, the ring carries on and a f
   assert.doesNotThrow(() => loading.carryOnAnimations([{ currentTime: 500, effect: null }], [animation]))
   assert.equal(animation.currentTime, 0)
 })
+
+// The WhatsApp box belongs to the PostgreSQL checkout, so these tests load the checkout as that build does.
+async function postgresCheckout(run) {
+  process.env.VITE_POSTGRES_CHECKOUT = '1'
+  const server = await createServer({
+    configFile: false,
+    optimizeDeps: { noDiscovery: true, include: [] },
+    ssr: { resolve: { externalConditions: ['node', 'module-sync'] } },
+    server: { middlewareMode: true, hmr: false, watch: null },
+    appType: 'custom',
+  })
+  // The checkout reads the host name when it loads.
+  globalThis.window = { location: { hostname: 'localhost' } }
+  try {
+    const commerce = await server.ssrLoadModule('/src/pages/CustomerCommerce.tsx').finally(() => { delete globalThis.window })
+    return await run(commerce)
+  } finally {
+    delete process.env.VITE_POSTGRES_CHECKOUT
+    await server.close()
+  }
+}
+const bagLine = { product: { id: 7, name: 'Mysore Pak', prices: { '250g': 180 } }, weight: '250g', quantity: 2 }
+
+test('the WhatsApp box shows only while the server offers it, unticked, with its name and hint', () => postgresCheckout(({ CustomerCheckout }) => {
+  const checkout = profile => renderToString(createElement(MemoryRouter, null, createElement(CustomerCheckout, {
+    cart: [bagLine], cartTotal: 360, profile: { details: {}, csrfToken: 'token', ...profile },
+  })))
+  for (const html of [checkout({}), checkout({ whatsappOrderMessages: false })]) assert.doesNotMatch(html, /WhatsApp/)
+  const html = checkout({ whatsappOrderMessages: true })
+  const box = html.match(/<input[^>]*name="whatsapp-opt-in"[^>]*>/)?.[0]
+  assert.ok(box, 'the box is shown')
+  assert.match(box, /type="checkbox"/)
+  assert.doesNotMatch(box, /checked/, 'never ticked for the customer')
+  const label = html.match(/<label[^>]*>((?:(?!<\/label>).)*name="whatsapp-opt-in"(?:(?!<\/label>).)*)<\/label>/)?.[1]
+  assert.match(label?.replace(/<[^>]+>/g, '') ?? '', /^Send my order confirmation to this number on WhatsApp$/, 'its accessible name')
+  const hint = box.match(/aria-describedby="([^"]+)"/)?.[1]
+  assert.match(html, new RegExp(`id="${hint}"[^>]*>Only messages about this order, from Sri Kanagadhara Sweets.<`), 'the hint is read with it')
+  assert.ok(html.indexOf('name="contact"') < html.indexOf('name="whatsapp-opt-in"'), 'it follows the contact number')
+}))
+
+test('the order always carries the WhatsApp choice as a boolean', () => postgresCheckout(({ orderInput }) => {
+  const customer = { recipient: 'Asha', contact: '+919000000000', street: '1 Main Road', country: 'India', city: 'Chennai', state: 'Tamil Nadu' }
+  const delivery = { date: '2026-12-12', slotId: 'slot-1' }
+  const ticked = orderInput(customer, '600001', delivery, [bagLine], true)
+  assert.deepEqual(ticked, { address: { ...customer, pincode: '600001' }, date: '2026-12-12', slotId: 'slot-1',
+    items: [{ sku: 'KS-7-250g', quantity: 2 }], whatsappOptIn: true })
+  assert.equal(orderInput(customer, '600001', delivery, [bagLine], false).whatsappOptIn, false, 'sent as false, not left out')
+}))
+
+test('the payment success page says the confirmation goes to WhatsApp only for a customer who opted in', () => postgresCheckout(({ PaymentSuccessful }) => {
+  const success = whatsApp => renderToString(createElement(MemoryRouter, null, createElement(PaymentSuccessful, { reference: 'order-1', amount: 36000, whatsApp })))
+  assert.match(success(true), /<p>We’ll send your confirmation on WhatsApp.<\/p>/)
+  assert.doesNotMatch(success(false), /WhatsApp/)
+}))

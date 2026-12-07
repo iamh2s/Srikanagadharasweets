@@ -6,7 +6,7 @@ import { loadCheckout, readCheckout } from './TestPayment'
 export const postgresCheckoutEnabled = import.meta.env.VITE_POSTGRES_CHECKOUT === '1'
 export type OrderInput = {
   address: { recipient: string; contact: string; email?: string; street: string; city: string; state: string; country?: 'India'; pincode: string; giftMessage?: string }
-  date: string; slotId: string; items: { sku: string; quantity: number }[]
+  date: string; slotId: string; items: { sku: string; quantity: number }[]; whatsappOptIn: boolean
 }
 type Order = { id: string; status: string; subtotalPaise: number; deliveryPaise: number; totalPaise: number; heldUntil: string }
 type Attempt = { orderId: string; providerOrderId: string | null; keyId: string; currency: string; amountPaise: number; status: string }
