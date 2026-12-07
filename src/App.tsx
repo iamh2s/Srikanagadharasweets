@@ -38,8 +38,8 @@ import {
 import { ServicePage } from './pages/ServicePage'
 import { HomePage } from './pages/HomePage'
 
+import { fetchAnnouncements, storedAnnouncements } from './data/announcementClient'
 import {
-  announcementMessages,
   collections,
   products as bundledProducts,
 } from './data/storefront'
@@ -172,6 +172,15 @@ function App() {
   const footerRef = useRef<HTMLElement>(null)
   const currentRoute = location.pathname.replace(/^\/+|\/+$/g, '')
   const isAdminRoute = isAdminPath(location.pathname)
+
+  // The bar never waits for the API: the last list this browser saw (or the standard one), then the saved list, once per page load.
+  const [announcements, setAnnouncements] = useState(storedAnnouncements)
+  const announcementsLoaded = useRef(false)
+  useEffect(() => {
+    if (isAdminRoute || announcementsLoaded.current) return
+    announcementsLoaded.current = true
+    fetchAnnouncements().then(setAnnouncements).catch(() => { /* keep what the bar shows */ })
+  }, [isAdminRoute])
 
   const [products, setProducts] = useState(useCatalogApi ? [] : bundledProducts)
   const [categories, setCategories] = useState(defaultCatalogCategories)
@@ -515,7 +524,7 @@ function App() {
         </a>
 
         <AnnouncementBar
-          messages={announcementMessages}
+          messages={announcements}
         />
 
         <Navbar

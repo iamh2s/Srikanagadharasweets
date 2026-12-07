@@ -17,6 +17,7 @@ import PaymentReview from './PaymentReview'
 import { postgresCheckoutEnabled } from './PostgresCheckoutPayment'
 import { SuperAdminManagement } from './SuperAdminManagement'
 import { AdminInventory } from './AdminInventory'
+import { AnnouncementsAdmin } from './AdminAnnouncements'
 import { AdminAnalytics, AdminAudit } from './AdminReporting'
 import GlassyDashboard, { GlassySurface } from '../components/ui/glassy-dashboard'
 
@@ -952,7 +953,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
       {section === 'Super Admin Management' && <SuperAdminManagement csrfToken={csrfToken} signOut={signOut} />}
       {section === 'Inventory' && persistent && <AdminInventory csrfToken={csrfToken} />}
       {section === 'Audit log' && <AdminAudit />}
-      {section === 'Offers' && <SpecialOffersAdmin csrfToken={csrfToken} />}
+      {section === 'Offers' && <><SpecialOffersAdmin csrfToken={csrfToken} /><AnnouncementsAdmin csrfToken={csrfToken} /></>}
       {section === 'Products' && <section className="ks-admin-panel">
         <div className="ks-admin-panel-title"><h2>{persistent ? 'Managed catalog' : 'Storefront catalog'}</h2>{!archived && <button className="ks-admin-primary" type="button" disabled={persistent && !categoryRows.length} onClick={() => setProductEdit(null)}>Add product</button>}</div>
         {operating.catalogSource === 'bundled' && <p className="ks-admin-note">The public storefront uses its bundled catalog. Changes here take effect on the storefront after the PostgreSQL catalog switch.</p>}

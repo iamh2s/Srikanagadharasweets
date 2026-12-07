@@ -23,16 +23,6 @@ export const enquirySweets = [
   { name: 'Ghee Mysore Pak', category: 'Ghee Sweets' },
 ]
 
-export const FREE_SHIPPING_THRESHOLD_INR = 999
-export const announcementMessages = [
-  `Free Shipping on Orders Above ₹${FREE_SHIPPING_THRESHOLD_INR}`,
-  'Freshly Made in Small Batches',
-  'Authentic Traditional Recipes',
-  'Sweets, Savouries & Gift Boxes',
-  'Thoughtfully Packed for Every Occasion',
-  'A Little Taste of Tradition in Every Bite',
-]
-
 export const collections: Collection[] = [
   {
     title: 'Festival Specials',

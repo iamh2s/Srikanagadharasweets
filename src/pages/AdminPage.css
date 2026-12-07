@@ -96,3 +96,9 @@
 .ks-admin-access-row { align-items: flex-start; flex-wrap: wrap; }
 .ks-admin-access-row > div { min-width: 0; overflow-wrap: anywhere; }
 .ks-admin-access-row time { color: var(--admin-muted); font-size: 13px; }
+
+/* Announcement bar editor: a row per message, with its move and remove buttons beside it on wide screens. */
+.ks-admin-announcements { padding: 17px clamp(14px, 3vw, 26px); }
+.ks-admin-announcements ol { display: grid; gap: 16px; margin: 0; padding: 0; list-style: none; }
+.ks-admin-announcements li { display: grid; gap: 8px; }
+@media (min-width: 900px) { .ks-admin-announcements li { grid-template-columns: minmax(0, 1fr) auto; align-items: end; } }

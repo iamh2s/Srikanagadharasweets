@@ -281,3 +281,85 @@ test('while the security check has not passed, a polite line under it says why "
   const passed = renderToString(createElement(CaptchaStatus, { ready: true, failed: false, onRetry }))
   assert.match(passed, /role="status" class="ks-captcha-status ks-field-hint"><\/p>/, 'the region stays, empty, so the next change is announced')
 })
+
+// A stand-in for the browser's localStorage and fetch while one announcement test runs.
+async function withBrowser({ stored, respond }, run) {
+  const items = new Map(stored === undefined ? [] : [['kanagadhara.announcements.v1', stored]])
+  const requests = []
+  const saved = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  const realFetch = globalThis.fetch
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: {
+    getItem: key => items.get(key) ?? null, setItem: (key, value) => items.set(key, String(value)) } })
+  globalThis.fetch = async (url, init = {}) => { requests.push({ url, ...init }); return respond(url, init) }
+  try { return await run({ items, requests }) } finally {
+    if (saved) Object.defineProperty(globalThis, 'localStorage', saved)
+    else delete globalThis.localStorage
+    globalThis.fetch = realFetch
+  }
+}
+const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
+
+test('the announcement bar shows saved messages as plain text, the first in bold', async () => {
+  const client = await vite.ssrLoadModule('/src/data/announcementClient.ts')
+  const { defaultAnnouncements } = await vite.ssrLoadModule('/shared/announcements.ts')
+  const saved = ['<b>hi</b>', 'Diwali boxes are here']
+  await withBrowser({ stored: JSON.stringify(saved), respond: () => json(200, { data: { messages: ['Fresh today', 'Open till 9'] } }) }, async ({ items }) => {
+    const shown = client.storedAnnouncements()
+    assert.deepEqual(shown, saved, 'the last list this browser saw, before the API answers')
+    const html = renderToString(createElement(announcements.AnnouncementBar, { messages: shown }))
+    assert.match(html, /<strong>&lt;b&gt;hi&lt;\/b&gt;<\/strong>/)
+    assert.match(html, /<p class="sr-only">&lt;b&gt;hi&lt;\/b&gt; • Diwali boxes are here<\/p>/)
+    assert.doesNotMatch(html, /<b>hi<\/b>/)
+    assert.deepEqual(await client.fetchAnnouncements(), ['Fresh today', 'Open till 9'])
+    assert.equal(items.get('kanagadhara.announcements.v1'), '["Fresh today","Open till 9"]', 'kept for the next page load')
+  })
+  // A stored copy the server would refuse is ignored; a bad API answer changes nothing.
+  for (const stored of [undefined, 'not json', '[]', JSON.stringify(Array(9).fill('Sweet')), '[1]', JSON.stringify(['x'.repeat(91)]), JSON.stringify(['one\ntwo'])]) {
+    await withBrowser({ stored, respond: () => json(200, { data: { messages: ['<b>', 7] } }) }, async ({ items }) => {
+      assert.deepEqual(client.storedAnnouncements(), [...defaultAnnouncements], `stored ${stored}`)
+      await assert.rejects(client.fetchAnnouncements())
+      assert.equal(items.get('kanagadhara.announcements.v1'), stored)
+    })
+  }
+  assert.equal(defaultAnnouncements[0], 'Free Shipping on Orders Above ₹999')
+})
+
+test('the announcement editor keeps to the limits, and a stale save is reported, not written', async () => {
+  const client = await vite.ssrLoadModule('/src/data/announcementClient.ts')
+  const { AnnouncementEditor } = await vite.ssrLoadModule('/src/pages/AdminAnnouncements.tsx')
+  assert.equal(client.announcementProblem('  Fresh today  '), '')
+  assert.equal(client.announcementProblem('🪔'.repeat(90)), '', '90 characters, counted as the server counts them')
+  assert.match(client.announcementProblem('x'.repeat(91)), /90 characters \(it has 91\)/)
+  assert.match(client.announcementProblem('   '), /Enter the message/)
+  assert.match(client.announcementProblem('one\ntwo'), /one line/)
+  assert.match(client.announcementProblem('tab\there'), /one line/)
+
+  const editor = messages => renderToString(createElement(AnnouncementEditor, { initial: { messages, version: 3, updatedAt: null }, csrfToken: 'csrf-1', reload() {} }))
+  const full = editor(Array.from({ length: 8 }, (_, n) => 'Message ' + n))
+  assert.match(full, /<button type="button" class="ks-admin-edit" id="announcement-add" disabled="">/, 'no ninth message')
+  assert.match(full, /Shown on every page, in this order\. The first message is bold\./)
+  assert.match(full, /9 \/ (<!-- -->)?90(<!-- -->)? characters/)
+  const one = editor(['Only one'])
+  assert.match(one, /class="ks-admin-edit ks-admin-remove" disabled=""/, 'the last message cannot be removed')
+  assert.match(one, /id="announcement-0-up" disabled=""/)
+  assert.doesNotMatch(one, /id="announcement-add" disabled/)
+
+  const saved = { messages: ['Fresh today'], version: 4, updatedAt: '2026-12-07T09:00:00.000Z' }
+  await withBrowser({ respond: () => json(200, { data: saved }) }, async ({ items, requests }) => {
+    assert.deepEqual(await client.saveAnnouncements(['Fresh today'], 3, 'csrf-1'), saved)
+    const [request] = requests
+    assert.equal(request.url, '/api/v1/admin/announcements')
+    assert.equal(request.method, 'PUT')
+    assert.equal(request.headers['X-CSRF-Token'], 'csrf-1')
+    assert.equal(request.headers['X-SKS-Auth'], '1')
+    assert.deepEqual(JSON.parse(request.body), { messages: ['Fresh today'], version: 3 })
+    assert.equal(items.get('kanagadhara.announcements.v1'), '["Fresh today"]')
+  })
+  await withBrowser({ respond: () => json(409, { error: { code: 'ANNOUNCEMENTS_CHANGED', message: 'Changed.' } }) }, async ({ items }) => {
+    assert.equal(await client.saveAnnouncements(['Mine'], 3, 'csrf-1'), 'changed')
+    assert.equal(items.size, 0, 'nothing is stored after a stale save')
+  })
+  await withBrowser({ respond: () => json(400, { error: { code: 'INVALID_INPUT', message: 'Check the messages.' } }) }, async () => {
+    await assert.rejects(client.saveAnnouncements(['x'], 3, 'csrf-1'), /Check the messages\./)
+  })
+})
