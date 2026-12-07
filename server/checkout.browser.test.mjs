@@ -368,6 +368,11 @@ test('the welcome panel lifts a focused control clear of it, then leaves wheel s
   await run("document.querySelector('.bestsellers-view-all').focus({ preventScroll: true })")
   await wait(`${link}.bottom <= ${panelTop} && ${link}.top >= parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop)`)
   await run("window.positions = []; addEventListener('scroll', () => positions.push(scrollY))")
+  // R3-7, the scroll-listener drop: after the first measurement, a scroll from the page's own script (no wheel, key
+  // or touch to end the watch) leaves the link under the header, and the watch must not pull it back.
+  const scripted = await run(`scrollBy({ top: ${link}.top - 10, behavior: 'instant' }), scrollY`)
+  await delay(600) // well past the 150 ms the lift waits for scrolling to stop
+  const scriptedBack = scripted - await run('scrollY')
   async function wheel(notches = 11, after = 500, deltaY = 100) {
     await run('positions = [scrollY]')
     for (let notch = 0; notch < notches; notch++) {
@@ -389,8 +394,12 @@ test('the welcome panel lifts a focused control clear of it, then leaves wheel s
     // The browser's own focus scroll has stopped, and the heading still slides.
     await wait(`new Promise(resolve => { const y = scrollY; setTimeout(() => resolve(y === scrollY
       && document.getAnimations().some(a => a.playState === 'running' && a.effect?.target?.contains(document.activeElement))), 50) })`)
+    // R3-7, the active check: wait until the watch has measured once and is waiting for the slide to end, so the
+    // wheel must also cancel that pending wait.
+    await delay(200)
+    const sliding = await run("document.getAnimations().some(a => a.playState === 'running' && a.effect?.target?.contains(document.activeElement))")
     // A small nudge (a touchpad's), so the link is still on screen, under the header, when the slide ends.
-    return wheel(1, 4500, 20) // ends past the 4 s focus watch
+    return { sliding, ...await wheel(1, 4500, 20) } // ends past the 4 s focus watch
   }
   const open = await wheel() // inside the 4 s the focus watch lasts
   const openSliding = await scrollDuringSlide()
@@ -403,6 +412,8 @@ test('the welcome panel lifts a focused control clear of it, then leaves wheel s
   assert.ok(closed.travel > 500, 'the wheel moved the page ' + closed.travel + ' px')
   assert.ok(Math.abs(open.travel - closed.travel) <= 10, `the page moved ${open.travel} px with the panel open, ${closed.travel} px with it closed`)
   assert.ok(open.back <= 2, `the page was pulled back ${open.back} px`)
+  assert.ok(scriptedBack <= 2, `after a script scroll the page was pulled back ${scriptedBack} px`)
+  assert.ok(openSliding.sliding && closedSliding.sliding, 'the heading still slid when the wheel came')
   // R3-5 with motion on: the lift used to wait for the slide to end, then pull the page back against the wheel.
   assert.ok(openSliding.back <= 2, `during the heading's slide the page was pulled back ${openSliding.back} px`)
   assert.ok(Math.abs(openSliding.travel - closedSliding.travel) <= 10,
