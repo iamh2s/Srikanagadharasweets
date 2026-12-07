@@ -412,13 +412,13 @@ function SpecialOffersAdmin({ csrfToken }: { csrfToken: string }) {
       save={(next, media) => {
         setOffers(items => editing ? items.map(item => item.id === next.id ? next : item) : [...items, next])
         setEditing(undefined)
-        setNotice(media ? media + ' uploaded. Offer saved.' : editing ? 'Offer saved.' : 'Offer created.')
+        setNotice((media ? media + ' uploaded. Offer saved.' : editing ? 'Offer saved.' : 'Offer created.') + shoppersSee)
         notifyCatalogChanged()
       }}
       remove={id => {
         setOffers(items => items.filter(item => item.id !== id))
         setEditing(undefined)
-        setNotice('Offer removed from the storefront.')
+        setNotice('Offer removed from the storefront.' + shoppersSee)
         notifyCatalogChanged()
       }} />}
   </section>
@@ -586,6 +586,9 @@ function VerifiedWorkspace(controls: AdminControls) {
     {state !== 'checking' && <button type="button" disabled={controls.busy} onClick={controls.signOut}>Sign out</button>}
   </section></main></GlassySurface>
 }
+
+// The storefront's product, category and offer reads are cached for a minute, so a save says when shoppers see it.
+const shoppersSee = ' Shoppers see the change within about a minute.'
 
 function useStorefrontCatalog(enabled: boolean) {
   const [products, setProducts] = useState<CatalogProduct[] | null>(null)
@@ -838,7 +841,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
       const response = await fetch('/api/v1/admin/products/' + id + '/restore', { method: 'POST', headers: adminMutationHeaders(csrfToken) })
       if (response.status !== 204) throw new Error('Product could not be restored.')
       setCatalog(items => items.filter(item => item.id !== id))
-      setNotice('Product restored.')
+      setNotice('Product restored.' + shoppersSee)
       notifyCatalogChanged()
     } catch { setNotice('Product could not be restored.') }
   }
@@ -914,7 +917,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
         setCategoryEdit('')
         if (category === categoryEdit) setCategory(name)
         setCatalogReload(value => value + 1)
-        setNotice('Category saved.')
+        setNotice('Category saved.' + shoppersSee)
         notifyCatalogChanged()
       } catch { setCategorySaveError('Category could not be saved. Try again.') }
       finally { setCategorySaving(false) }
@@ -1020,11 +1023,11 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
     {productEdit !== undefined && <ProductEditor csrfToken={csrfToken} product={productEdit} names={categoryNames} close={() => setProductEdit(undefined)} remove={(id) => {
       setCatalog(items => items.filter(item => item.id !== id))
       setProductEdit(undefined)
-      setNotice('Product archived.')
+      setNotice('Product archived.' + shoppersSee)
     }} save={(next, media) => {
       setCatalog(items => productEdit ? items.map(item => item.id === next.id ? next : item) : [...items, next])
       setProductEdit(undefined)
-      setNotice(media ? media + ' uploaded. Product saved.' : productEdit ? 'Product saved.' : 'Product added.')
+      setNotice((media ? media + ' uploaded. Product saved.' : productEdit ? 'Product saved.' : 'Product added.') + shoppersSee)
     }} />}
     {orderEdit && <OrderNoteEditor order={orderEdit} csrfToken={csrfToken} close={() => setOrderEdit(null)}
       save={note => {
