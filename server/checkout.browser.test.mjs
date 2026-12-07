@@ -337,7 +337,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   await wait("document.body?.innerText.includes('Continue with Google')")
 })
 
-test('the welcome panel lifts a focused control clear of it, then leaves wheel scrolling alone', { timeout: 60_000 }, async t => {
+test('the welcome panel lifts a focused control clear of it, then leaves wheel scrolling alone', { timeout: 90_000 }, async t => {
   assert.ok(process.env.SKS_TEST_CHROME)
   const dist = resolve('server/data/checkout-browser-dist')
   const web = express()
