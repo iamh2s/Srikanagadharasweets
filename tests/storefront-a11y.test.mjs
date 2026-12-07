@@ -418,11 +418,19 @@ test('a focus or visibility change while the storefront data is loading lets tha
     loads[0].resolve()
     await new Promise(resolve => setTimeout(resolve))
     window.dispatchEvent(new Event('focus'))
-    assert.equal(loads.length, 2, 'once it has finished, a later focus refreshes')
+    assert.equal(loads.length, 1, 'a focus just after the data arrived does not load it again')
+    window.dispatchEvent(new Event('kanagadhara.catalog.changed'))
+    assert.equal(loads.length, 2, 'an admin change in this browser refreshes at once')
+    loads[1].resolve()
+    await new Promise(resolve => setTimeout(resolve))
+    const now = Date.now
+    Date.now = () => now() + 11_000
+    try { window.dispatchEvent(new Event('focus')) } finally { Date.now = now }
+    assert.equal(loads.length, 3, 'coming back to the tab later refreshes')
     stop()
-    assert.equal(loads[1].signal.aborted, true, 'leaving the page stops the running load')
-    window.dispatchEvent(new Event('focus'))
-    assert.equal(loads.length, 2, 'and listens no more')
+    assert.equal(loads[2].signal.aborted, true, 'leaving the page stops the running load')
+    window.dispatchEvent(new Event('kanagadhara.catalog.changed'))
+    assert.equal(loads.length, 3, 'and listens no more')
   } finally {
     for (const [name, value] of Object.entries(saved)) { if (value === undefined) delete globalThis[name]; else globalThis[name] = value }
   }

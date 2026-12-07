@@ -24,20 +24,23 @@ export async function fetchCatalogCategories(signal: AbortSignal): Promise<Catal
   })
 }
 
-// Loads the storefront data now, and again on focus, a catalog change, coming back to the tab and every 30 s while
-// visible. A load already running is left to finish (a browser fires focus just after the page loads); stop() aborts it.
+// Loads the storefront data now, and again on a catalog change, on focus, coming back to the tab and every 30 s while
+// visible. A browser fires focus just after the page loads, so a load already running is left to finish, and focus or
+// visibility within 10 s of a finished load is ignored. stop() aborts a running load.
 export function watchStorefront(load: (signal: AbortSignal) => Promise<unknown>) {
   let running: AbortController | undefined
+  let loadedAt = -Infinity
   const refresh = () => {
     if (running) return
     const pending = new AbortController()
     running = pending
-    load(pending.signal).catch(() => {}).finally(() => { if (running === pending) running = undefined })
+    load(pending.signal).then(() => { loadedAt = Date.now() }, () => {}).finally(() => { if (running === pending) running = undefined })
   }
+  const refreshIfStale = () => { if (Date.now() - loadedAt >= 10_000) refresh() }
   refresh()
   const onStorage = (event: StorageEvent) => { if (event.key === catalogChangeKey) refresh() }
-  const whenVisible = () => { if (document.visibilityState === 'visible') refresh() }
-  window.addEventListener('focus', refresh)
+  const whenVisible = () => { if (document.visibilityState === 'visible') refreshIfStale() }
+  window.addEventListener('focus', refreshIfStale)
   window.addEventListener('storage', onStorage)
   window.addEventListener(catalogChangeKey, refresh)
   document.addEventListener('visibilitychange', whenVisible)
@@ -46,7 +49,7 @@ export function watchStorefront(load: (signal: AbortSignal) => Promise<unknown>)
     running?.abort()
     running = undefined
     window.clearInterval(timer)
-    window.removeEventListener('focus', refresh)
+    window.removeEventListener('focus', refreshIfStale)
     window.removeEventListener('storage', onStorage)
     window.removeEventListener(catalogChangeKey, refresh)
     document.removeEventListener('visibilitychange', whenVisible)
