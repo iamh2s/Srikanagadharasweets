@@ -35,8 +35,8 @@ async function loadOffers(path: string, signal?: AbortSignal, cache?: RequestCac
   }))
 }
 
-export function fetchSpecialOffers(signal?: AbortSignal) {
-  return loadOffers('/api/v1/special-offers', signal)
+export function fetchSpecialOffers(signal?: AbortSignal, cache?: RequestCache) {
+  return loadOffers('/api/v1/special-offers', signal, cache)
 }
 
 export function fetchAdminSpecialOffers(signal?: AbortSignal) {

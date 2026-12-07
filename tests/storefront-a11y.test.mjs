@@ -399,7 +399,39 @@ test('the storefront reads products, categories and offers through the normal ca
     await catalog.fetchCatalog(signal, '/api/v1/admin/products')
     await offers.fetchAdminSpecialOffers(signal)
     assert.deepEqual(requests.map(request => request.cache), ['no-store', 'no-store'])
+    requests.length = 0
+    // After an admin change: past the browser cache, and the fresh copy is stored for the next page load.
+    await catalog.fetchCatalog(signal, undefined, false, 'reload')
+    await catalog.fetchCatalogCategories(signal, 'reload')
+    await offers.fetchSpecialOffers(signal, 'reload')
+    assert.deepEqual(requests.map(request => request.cache), ['reload', 'reload', 'reload'])
   })
+})
+
+test('an admin change in this browser or another tab aborts a running storefront load and reloads past the browser cache', async () => {
+  const catalog = await vite.ssrLoadModule('/src/data/catalogClient.ts')
+  const saved = { window: globalThis.window, document: globalThis.document }
+  globalThis.window = Object.assign(new EventTarget(), { setInterval: () => 0, clearInterval: () => {} })
+  globalThis.document = Object.assign(new EventTarget(), { visibilityState: 'visible' })
+  try {
+    const loads = []
+    const stop = catalog.watchStorefront((signal, cache) => new Promise(resolve => loads.push({ signal, cache, resolve })))
+    assert.equal(loads[0].cache, undefined, 'the page load uses the normal cache')
+    window.dispatchEvent(new Event('focus'))
+    assert.equal(loads.length, 1, 'a focus during the load neither starts another')
+    assert.equal(loads[0].signal.aborted, false, 'nor aborts it')
+    window.dispatchEvent(new Event('kanagadhara.catalog.changed'))
+    assert.equal(loads[0].signal.aborted, true, 'the change aborts the running load')
+    assert.deepEqual(loads.slice(1).map(load => load.cache), ['reload'], 'and starts exactly one reload')
+    window.dispatchEvent(Object.assign(new Event('storage'), { key: 'kanagadhara.catalog.changed' }))
+    assert.equal(loads[1].signal.aborted, true, 'a change from another tab does the same')
+    assert.deepEqual(loads.slice(2).map(load => load.cache), ['reload'])
+    window.dispatchEvent(Object.assign(new Event('storage'), { key: 'kanagadhara.cart' }))
+    assert.equal(loads.length, 3, 'other storage keys are ignored')
+    stop()
+  } finally {
+    for (const [name, value] of Object.entries(saved)) { if (value === undefined) delete globalThis[name]; else globalThis[name] = value }
+  }
 })
 
 test('a focus or visibility change while the storefront data is loading lets that load finish instead of restarting it', async () => {

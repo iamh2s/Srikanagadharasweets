@@ -189,7 +189,7 @@ function App() {
 
   useEffect(() => {
     if (isAdminRoute || !useCatalogApi) return
-    return watchStorefront(signal => Promise.all([fetchCatalog(signal), fetchCatalogCategories(signal)]).then(([items, nextCategories]) => {
+    return watchStorefront((signal, cache) => Promise.all([fetchCatalog(signal, undefined, false, cache), fetchCatalogCategories(signal, cache)]).then(([items, nextCategories]) => {
         if (signal.aborted) return
         const firstLoad = !hasLiveCatalog.current
         hasLiveCatalog.current = true
@@ -302,7 +302,7 @@ function App() {
   const [offerFeed, setOfferFeed] = useState<StorefrontOffers>({ items: [], status: 'loading' })
   useEffect(() => {
     if (isAdminRoute) return
-    return watchStorefront(signal => fetchSpecialOffers(signal).then(offers => {
+    return watchStorefront((signal, cache) => fetchSpecialOffers(signal, cache).then(offers => {
         if (signal.aborted) return
         setOfferFeed({ items: offers, status: 'ready' })
         const catalog = offers.flatMap(offer => {

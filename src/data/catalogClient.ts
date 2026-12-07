@@ -11,8 +11,8 @@ export function categoryShopPath(item: CatalogCategory) {
   return item.route === 'gift-boxes' ? 'gift-boxes' : 'sweets/' + item.slug
 }
 
-export async function fetchCatalogCategories(signal: AbortSignal): Promise<CatalogCategory[]> {
-  const response = await fetch('/api/v1/categories', { signal, headers: { Accept: 'application/json' } })
+export async function fetchCatalogCategories(signal: AbortSignal, cache?: RequestCache): Promise<CatalogCategory[]> {
+  const response = await fetch('/api/v1/categories', { signal, ...(cache && { cache }), headers: { Accept: 'application/json' } })
   if (!response.ok) throw new Error('Categories unavailable.')
   const { data } = await response.json()
   if (!Array.isArray(data)) throw new Error('Invalid catalog categories.')
@@ -25,24 +25,26 @@ export async function fetchCatalogCategories(signal: AbortSignal): Promise<Catal
 }
 
 // Loads the storefront data now, and again on a catalog change, on focus, coming back to the tab and every 30 s while
-// visible. A browser fires focus just after the page loads, so a load already running is left to finish, and focus or
-// visibility within 10 s of a finished load is ignored. stop() aborts a running load.
-export function watchStorefront(load: (signal: AbortSignal) => Promise<unknown>) {
+// visible. A browser fires focus just after the page loads, so on focus, visibility or the timer a running load is left
+// to finish, and a load finished within 10 s is enough. stop() aborts a running load.
+export function watchStorefront(load: (signal: AbortSignal, cache?: RequestCache) => Promise<unknown>) {
   let running: AbortController | undefined
   let loadedAt = -Infinity
-  const refresh = () => {
-    if (running) return
+  const start = (cache?: RequestCache) => {
     const pending = new AbortController()
     running = pending
-    load(pending.signal).then(() => { loadedAt = Date.now() }, () => {}).finally(() => { if (running === pending) running = undefined })
+    load(pending.signal, cache).then(() => { loadedAt = Date.now() }, () => {}).finally(() => { if (running === pending) running = undefined })
   }
-  const refreshIfStale = () => { if (Date.now() - loadedAt >= 10_000) refresh() }
-  refresh()
-  const onStorage = (event: StorageEvent) => { if (event.key === catalogChangeKey) refresh() }
+  const refreshIfStale = () => { if (!running && Date.now() - loadedAt >= 10_000) start() }
+  // An admin change (this tab or another): a running load may carry the old data, so it is dropped, and the new load
+  // reads past the browser cache and stores the fresh copy for the next page load.
+  const changed = () => { running?.abort(); start('reload') }
+  start()
+  const onStorage = (event: StorageEvent) => { if (event.key === catalogChangeKey) changed() }
   const whenVisible = () => { if (document.visibilityState === 'visible') refreshIfStale() }
   window.addEventListener('focus', refreshIfStale)
   window.addEventListener('storage', onStorage)
-  window.addEventListener(catalogChangeKey, refresh)
+  window.addEventListener(catalogChangeKey, changed)
   document.addEventListener('visibilitychange', whenVisible)
   const timer = window.setInterval(whenVisible, 30_000)
   return () => {
@@ -51,7 +53,7 @@ export function watchStorefront(load: (signal: AbortSignal) => Promise<unknown>)
     window.clearInterval(timer)
     window.removeEventListener('focus', refreshIfStale)
     window.removeEventListener('storage', onStorage)
-    window.removeEventListener(catalogChangeKey, refresh)
+    window.removeEventListener(catalogChangeKey, changed)
     document.removeEventListener('visibilitychange', whenVisible)
   }
 }
@@ -83,14 +85,16 @@ export function catalogProduct({ variants, ...product }: ApiProduct, acceptIncom
   return { ...product, image: cloudinaryMedia(product.image) === product.image ? image : cloudinaryMedia(product.image), prices }
 }
 
-export async function fetchCatalog(signal: AbortSignal, path = '/api/v1/products', archived = false): Promise<Product[]> {
+export async function fetchCatalog(signal: AbortSignal, path = '/api/v1/products', archived = false, publicCache?: RequestCache): Promise<Product[]> {
+  // The public list goes through the normal cache (or the one asked for): no-store sends Pragma: no-cache, which makes
+  // the CDN wait for the API. Admin lists stay uncached.
+  const cache = path === '/api/v1/products' ? publicCache : 'no-store'
   const items: Product[] = []
   const params = new URLSearchParams(path === '/api/v1/products' ? { limit: '50' } : archived ? { archived: '1' } : {})
   const cursors = new Set<string>()
   while (true) {
     const response = await fetch(`${path}?${params}`, {
-      // The public list goes through the normal cache: no-store sends Pragma: no-cache, which makes the CDN wait for the API.
-      signal, ...(path !== '/api/v1/products' && { cache: 'no-store' as const }), headers: { Accept: 'application/json' },
+      signal, ...(cache && { cache }), headers: { Accept: 'application/json' },
     })
     if (!response.ok) throw new Error('Catalog unavailable.')
     const page: { data: ApiProduct[]; nextCursor: string | null } = await response.json()
