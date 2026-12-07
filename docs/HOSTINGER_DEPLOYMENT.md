@@ -464,7 +464,7 @@ It does not cover the real bucket upload (§9.1 step 4) or Hostinger's installed
 - [ ] `bash scripts/hostinger/check-site.sh https://<host>` passes. It includes `GET /health/ready` through Cloudflare (DK-10).
 - [ ] `https://<host>/health/ready` answers 200 through Cloudflare, so the database, Redis and the owner protection are ready.
 - [ ] The runtime log shows `preflight_ok`, `super_admin_provision` with `ok: true` (DK-13; on `ok: false` the API does not start, and the `code` says why), `origin_lock enabled` (never `origin_lock disabled: <reason>` in production) and the expected `payments: off|test|live`.
-- [ ] On `code: OWNER_UID_MISMATCH`, follow "Owner UID repair on MySQL (RP-4)" in `docs/MYSQL_MIGRATION_PLAN.md` §3 (on `codex/mysql-foundation`, fa5615f) for the details. The PostgreSQL `OWNER_UID_REPAIR` startup repair does not apply on MySQL or MariaDB. In short (DK-14, audit OR-1):
+- [ ] On `code: OWNER_UID_MISMATCH`, follow "Owner UID repair on MySQL (RP-4)" in `docs/MYSQL_MIGRATION_PLAN.md` §3 (on `codex/mysql-foundation`, 6d50449 or later) for the details. The PostgreSQL `OWNER_UID_REPAIR` startup repair does not apply on MySQL or MariaDB. In short (DK-14, audit OR-1):
   - Save each block (the check, the repair, and block R if needed) as its own file, and run each in batch mode as the database user that ran the migrations, exactly like this: `mysql --skip-reconnect -h <host> -u <user> -p <database> < owner-repair.sql`
   - Never paste the blocks into a client, never add `--force`, and don't use phpMyAdmin.
   - Set the UID with one search-and-replace of `PASTE_SUPER_ADMIN_UID` in each file; that sets both places in the repair file.
