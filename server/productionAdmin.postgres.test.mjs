@@ -375,11 +375,14 @@ test('admins edit the announcement bar with a version check; the public list nev
   }
   assert.deepEqual((await admin())[2], saved)
 
-  // Invalid lists get 400 INVALID_INPUT and change nothing, U+2028 included.
-  for (const messages of [[], Array(9).fill('a'), ['x'.repeat(91)], ['a\nb'], ['a\u2028b'], ['a\u0007b'], [42], ['   ']]) {
+  // Invalid lists get 400 INVALID_INPUT and change nothing, U+2028 and a lone surrogate included.
+  for (const messages of [[], Array(9).fill('a'), ['x'.repeat(91)], ['a\nb'], ['a\u2028b'], ['a\ud800b'], ['a\u0007b'], [42], ['   ']]) {
     const refused = await put({ messages, version: 1 })
     assert.deepEqual([refused.status, (await refused.json()).error.code], [400, 'INVALID_INPUT'], JSON.stringify(messages))
   }
+  // R6-1: version + 1 must fit the INTEGER column, so the top version is refused before any write (it was a 500).
+  const overflow = await put({ messages: ['a'], version: 2_147_483_647 })
+  assert.deepEqual([overflow.status, (await overflow.json()).error.code], [400, 'INVALID_INPUT'])
   for (const body of ['{"messages":["a"],"version":1,"extra":true}', '{"messages":["a"]}', 'not json',
     JSON.stringify({ messages: Array(8).fill('é'.repeat(90)), version: 1, pad: 'x'.repeat(4096) })]) {
     const refused = await put(body)

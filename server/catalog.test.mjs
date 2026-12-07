@@ -438,4 +438,7 @@ test('announcement input follows the storefront client rules', async () => {
   assert.equal(announcementInput.safeParse({ messages: ['a'], version: 0, extra: 1 }).success, false)
   assert.equal(announcementInput.safeParse({ messages: ['a'], version: -1 }).success, false)
   assert.equal(announcementInput.safeParse({ messages: ['a'], version: 1.5 }).success, false)
+  // R6-1: a save writes version + 1 into an INTEGER column, so the largest accepted version is 2^31 - 2.
+  assert.equal(announcementInput.safeParse({ messages: ['a'], version: 2_147_483_646 }).success, true)
+  assert.equal(announcementInput.safeParse({ messages: ['a'], version: 2_147_483_647 }).success, false)
 })
