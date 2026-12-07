@@ -21,6 +21,7 @@ import { deliveryRoutes } from './delivery.js'
 import { guestCartRoutes } from './guestCart.js'
 import { razorpayTestPayments } from './razorpayTest.js'
 import type { postgresAdminRoutes } from './infrastructure/postgresAdmin.js'
+import { publicAnnouncements, type AnnouncementSource } from './infrastructure/announcements.js'
 import type { postgresEnquiries } from './infrastructure/postgresEnquiries.js'
 import type { postgresCatalog } from './infrastructure/postgresCatalog.js'
 import { inquiryRoutes } from './inquiries.js'
@@ -111,6 +112,7 @@ export function createApp(
   orderCheckoutEnabled = true,
   inquiryProtection?: { captcha?: Parameters<typeof inquiryRoutes>[2]; store?: Store },
   persistentManagement?: { admin: ReturnType<typeof postgresAdminRoutes>; enquiries: ReturnType<typeof postgresEnquiries>; origin: string },
+  announcements?: AnnouncementSource,
 ) {
   const app = express()
 
@@ -574,6 +576,9 @@ export function createApp(
       data: product,
     })
   })
+
+  // The bar above the storefront nav: the saved messages, or the shared defaults without a database.
+  app.get('/api/v1/announcements', publicAnnouncements(announcements))
 
   // ====================================================
   // SPECIAL AND COMBO OFFERS

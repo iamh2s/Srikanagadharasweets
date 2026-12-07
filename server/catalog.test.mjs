@@ -416,3 +416,26 @@ test('Razorpay test checkout prices on the server and verifies only matching cap
     catalog.close()
   }
 })
+
+test('preview mode serves the default announcements, cached for a minute', async () => {
+  const { defaultAnnouncements } = await import('./dist/shared/announcements.js')
+  const response = await fetch(api + '/announcements')
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('cache-control'), 'public, max-age=60')
+  assert.deepEqual(await response.json(), { data: { messages: [...defaultAnnouncements] } })
+  assert.equal(defaultAnnouncements[0], 'Free Shipping on Orders Above ₹999')
+})
+
+test('announcement input follows the storefront client rules', async () => {
+  const { announcementInput } = await import('./dist/server/infrastructure/announcements.js')
+  const parse = messages => announcementInput.safeParse({ messages, version: 0 })
+  assert.deepEqual(parse(['  Fresh today  ', '<b>hi</b>', 'x'.repeat(90), '😀'.repeat(90), 'Ends with a newline\n']).data.messages,
+    ['Fresh today', '<b>hi</b>', 'x'.repeat(90), '😀'.repeat(90), 'Ends with a newline'])
+  for (const messages of [[], Array(9).fill('a'), ['x'.repeat(91)], ['   '], ['a\nb'], ['a\u2028b'], ['a\u2029b'], ['a\tb'],
+    ['a\u0000b'], ['a\u007fb'], ['a\u0085b'], ['a\ud800b'], [5], [null], 'a']) {
+    assert.equal(parse(messages).success, false, JSON.stringify(messages))
+  }
+  assert.equal(announcementInput.safeParse({ messages: ['a'], version: 0, extra: 1 }).success, false)
+  assert.equal(announcementInput.safeParse({ messages: ['a'], version: -1 }).success, false)
+  assert.equal(announcementInput.safeParse({ messages: ['a'], version: 1.5 }).success, false)
+})
