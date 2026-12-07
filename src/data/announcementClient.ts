@@ -29,16 +29,20 @@ export function storeAnnouncements(messages: string[]) {
   try { localStorage.setItem(storageKey, JSON.stringify(messages)) } catch { /* Storage is optional. */ }
 }
 
-// When this browser last saved the list. The public route may be cached for 60 s, so for that minute this browser
-// asks the server again instead of reading back the list from before its own save.
+// When this browser last saved the list. The CDN may answer the public route with the list from before that save for
+// up to a minute (it ignores the browser's no-cache headers), so for 70 s this browser keeps the copy it saved.
 const savedAtItem = 'kanagadhara.announcements.saved-at'
 function recentlySaved() {
-  try { return Date.now() - Number(localStorage.getItem(savedAtItem)) < 60_000 } catch { return false }
+  try {
+    const age = Date.now() - Number(localStorage.getItem(savedAtItem))
+    return age >= 0 && age < 70_000
+  } catch { return false }
 }
 
 /** The saved list from the public route; stored for the next page load. Throws if it is missing or invalid. */
 export async function fetchAnnouncements() {
-  const response = await fetch('/api/v1/announcements', { headers: { Accept: 'application/json' }, ...(recentlySaved() && { cache: 'reload' as const }) })
+  if (recentlySaved()) return storedAnnouncements()
+  const response = await fetch('/api/v1/announcements', { headers: { Accept: 'application/json' } })
   if (!response.ok) throw new Error('Announcements unavailable.')
   const messages = validAnnouncements((await response.json())?.data?.messages)
   if (!messages) throw new Error('Invalid announcements.')

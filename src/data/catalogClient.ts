@@ -12,7 +12,7 @@ export function categoryShopPath(item: CatalogCategory) {
 }
 
 export async function fetchCatalogCategories(signal: AbortSignal): Promise<CatalogCategory[]> {
-  const response = await fetch('/api/v1/categories', { cache: 'no-store', signal, headers: { Accept: 'application/json' } })
+  const response = await fetch('/api/v1/categories', { signal, headers: { Accept: 'application/json' } })
   if (!response.ok) throw new Error('Categories unavailable.')
   const { data } = await response.json()
   if (!Array.isArray(data)) throw new Error('Invalid catalog categories.')
@@ -24,7 +24,17 @@ export async function fetchCatalogCategories(signal: AbortSignal): Promise<Catal
   })
 }
 
-export function watchStorefront(refresh: () => void) {
+// Loads the storefront data now, and again on focus, a catalog change, coming back to the tab and every 30 s while
+// visible. A load already running is left to finish (a browser fires focus just after the page loads); stop() aborts it.
+export function watchStorefront(load: (signal: AbortSignal) => Promise<unknown>) {
+  let running: AbortController | undefined
+  const refresh = () => {
+    if (running) return
+    const pending = new AbortController()
+    running = pending
+    load(pending.signal).catch(() => {}).finally(() => { if (running === pending) running = undefined })
+  }
+  refresh()
   const onStorage = (event: StorageEvent) => { if (event.key === catalogChangeKey) refresh() }
   const whenVisible = () => { if (document.visibilityState === 'visible') refresh() }
   window.addEventListener('focus', refresh)
@@ -33,6 +43,8 @@ export function watchStorefront(refresh: () => void) {
   document.addEventListener('visibilitychange', whenVisible)
   const timer = window.setInterval(whenVisible, 30_000)
   return () => {
+    running?.abort()
+    running = undefined
     window.clearInterval(timer)
     window.removeEventListener('focus', refresh)
     window.removeEventListener('storage', onStorage)
@@ -74,7 +86,8 @@ export async function fetchCatalog(signal: AbortSignal, path = '/api/v1/products
   const cursors = new Set<string>()
   while (true) {
     const response = await fetch(`${path}?${params}`, {
-      signal, cache: 'no-store', headers: { Accept: 'application/json' },
+      // The public list goes through the normal cache: no-store sends Pragma: no-cache, which makes the CDN wait for the API.
+      signal, ...(path !== '/api/v1/products' && { cache: 'no-store' as const }), headers: { Accept: 'application/json' },
     })
     if (!response.ok) throw new Error('Catalog unavailable.')
     const page: { data: ApiProduct[]; nextCursor: string | null } = await response.json()

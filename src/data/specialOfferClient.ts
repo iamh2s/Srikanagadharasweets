@@ -23,8 +23,8 @@ export type StorefrontOffers = {
   error?: string
 }
 
-async function loadOffers(path: string, signal?: AbortSignal): Promise<SpecialOffer[]> {
-  const response = await fetch(path, { cache: 'no-store', signal })
+async function loadOffers(path: string, signal?: AbortSignal, cache?: RequestCache): Promise<SpecialOffer[]> {
+  const response = await fetch(path, { signal, ...(cache && { cache }) })
   const body: { data?: unknown; error?: { message?: string } } = await response.json()
   if (!response.ok || !Array.isArray(body.data)) {
     throw new Error(body.error?.message ?? 'Offers could not be loaded.')
@@ -40,7 +40,7 @@ export function fetchSpecialOffers(signal?: AbortSignal) {
 }
 
 export function fetchAdminSpecialOffers(signal?: AbortSignal) {
-  return loadOffers('/api/v1/admin/offers', signal)
+  return loadOffers('/api/v1/admin/offers', signal, 'no-store')
 }
 
 const wholeOfferPrice = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR', maximumFractionDigits: 0 })

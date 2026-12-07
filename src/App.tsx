@@ -189,13 +189,8 @@ function App() {
 
   useEffect(() => {
     if (isAdminRoute || !useCatalogApi) return
-    let request: AbortController | undefined
-    const refresh = () => {
-      request?.abort()
-      const pending = new AbortController()
-      request = pending
-      Promise.all([fetchCatalog(pending.signal), fetchCatalogCategories(pending.signal)]).then(([items, nextCategories]) => {
-        if (pending.signal.aborted) return
+    return watchStorefront(signal => Promise.all([fetchCatalog(signal), fetchCatalogCategories(signal)]).then(([items, nextCategories]) => {
+        if (signal.aborted) return
         const firstLoad = !hasLiveCatalog.current
         hasLiveCatalog.current = true
         const stored = firstLoad ? loadCart(items) : []
@@ -213,12 +208,8 @@ function App() {
         setCategories(nextCategories)
         setCatalogStatus('ready')
       }).catch(() => {
-        if (!pending.signal.aborted && !hasLiveCatalog.current) setCatalogStatus('failed')
-      })
-    }
-    refresh()
-    const stop = watchStorefront(refresh)
-    return () => { request?.abort(); stop() }
+        if (!signal.aborted && !hasLiveCatalog.current) setCatalogStatus('failed')
+      }))
   }, [isAdminRoute, location.pathname])
 
   // ROUTE RESOLUTION
@@ -311,13 +302,8 @@ function App() {
   const [offerFeed, setOfferFeed] = useState<StorefrontOffers>({ items: [], status: 'loading' })
   useEffect(() => {
     if (isAdminRoute) return
-    let request: AbortController | undefined
-    function refreshOffers() {
-      request?.abort()
-      const pending = new AbortController()
-      request = pending
-      fetchSpecialOffers(pending.signal).then(offers => {
-        if (pending.signal.aborted) return
+    return watchStorefront(signal => fetchSpecialOffers(signal).then(offers => {
+        if (signal.aborted) return
         setOfferFeed({ items: offers, status: 'ready' })
         const catalog = offers.flatMap(offer => {
           const product = offerCartProduct(offer)
@@ -335,14 +321,10 @@ function App() {
           ...stored.filter(saved => !current.some(line => line.product.id === saved.product.id)),
         ])
       }).catch(reason => {
-        if (pending.signal.aborted) return
+        if (signal.aborted) return
         const error = reason instanceof Error ? reason.message : 'Offers could not be loaded.'
         setOfferFeed(current => current.status === 'ready' ? current : { items: [], status: 'failed', error })
-      })
-    }
-    refreshOffers()
-    const stop = watchStorefront(refreshOffers)
-    return () => { request?.abort(); stop() }
+      }))
   }, [isAdminRoute, location.pathname])
   useEffect(() => saveCart(cart, !hasLiveCatalog.current, !offersLoaded.current), [cart])
   useEffect(() => saveWishlist(wishlist), [wishlist])

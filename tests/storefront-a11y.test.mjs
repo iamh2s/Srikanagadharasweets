@@ -368,16 +368,64 @@ test('the announcement editor keeps to the limits, and a stale save is reported,
   })
 })
 
-test('right after an admin saves, that browser fetches the bar past the 60 s cache, so it shows the new list at once', async () => {
+test('for 70 s after an admin saves, that browser shows the list it saved instead of the CDN copy from before', async () => {
   const client = await vite.ssrLoadModule('/src/data/announcementClient.ts')
   const saved = { messages: ['Fresh today'], version: 4, updatedAt: '2026-12-07T09:00:00.000Z' }
-  await withBrowser({ respond: url => json(200, { data: url.includes('/admin/') ? saved : { messages: ['Fresh today'] } }) }, async ({ requests }) => {
-    await client.fetchAnnouncements()
-    assert.notEqual(requests.at(-1).cache, 'reload', 'a shopper who saved nothing keeps the cached copy')
+  // The public route answers with the list from before the save, as Vercel's CDN does for up to a minute.
+  await withBrowser({ respond: url => json(200, { data: url.includes('/admin/') ? saved : { messages: ['Old news'] } }) }, async ({ items, requests }) => {
+    assert.deepEqual(await client.fetchAnnouncements(), ['Old news'], 'a shopper who saved nothing reads the public list')
     await client.saveAnnouncements(['Fresh today'], 3, 'csrf-1')
-    assert.deepEqual(await client.fetchAnnouncements(), ['Fresh today'])
-    assert.equal(requests.at(-1).cache, 'reload', 'the cached list from before the save is not used')
+    const before = requests.length
+    assert.deepEqual(await client.fetchAnnouncements(), ['Fresh today'], 'the saved list, not the cached one')
+    assert.equal(requests.length, before, 'no request reaches the cached route')
+    items.set('kanagadhara.announcements.saved-at', String(Date.now() - 71_000))
+    assert.deepEqual(await client.fetchAnnouncements(), ['Old news'], 'after 70 s the public route is read again')
+    assert.ok(requests.every(request => request.cache === undefined || request.url.includes('/admin/')), 'public reads use the normal cache')
   })
+})
+
+test('the storefront reads products, categories and offers through the normal cache; admin reads stay uncached', async () => {
+  const catalog = await vite.ssrLoadModule('/src/data/catalogClient.ts')
+  const offers = await vite.ssrLoadModule('/src/data/specialOfferClient.ts')
+  await withBrowser({ respond: () => json(200, { data: [], nextCursor: null }) }, async ({ requests }) => {
+    const signal = new AbortController().signal
+    await catalog.fetchCatalog(signal)
+    await catalog.fetchCatalogCategories(signal)
+    await offers.fetchSpecialOffers(signal)
+    // no-store makes the browser send Pragma: no-cache, and Vercel's CDN then waits for the API instead of its copy.
+    assert.deepEqual(requests.map(request => [request.url.split('?')[0], request.cache]),
+      [['/api/v1/products', undefined], ['/api/v1/categories', undefined], ['/api/v1/special-offers', undefined]])
+    requests.length = 0
+    await catalog.fetchCatalog(signal, '/api/v1/admin/products')
+    await offers.fetchAdminSpecialOffers(signal)
+    assert.deepEqual(requests.map(request => request.cache), ['no-store', 'no-store'])
+  })
+})
+
+test('a focus or visibility change while the storefront data is loading lets that load finish instead of restarting it', async () => {
+  const catalog = await vite.ssrLoadModule('/src/data/catalogClient.ts')
+  const saved = { window: globalThis.window, document: globalThis.document }
+  globalThis.window = Object.assign(new EventTarget(), { setInterval: () => 0, clearInterval: () => {} })
+  globalThis.document = Object.assign(new EventTarget(), { visibilityState: 'visible' })
+  try {
+    const loads = []
+    const stop = catalog.watchStorefront(signal => new Promise(resolve => loads.push({ signal, resolve })))
+    assert.equal(loads.length, 1, 'it loads at once')
+    window.dispatchEvent(new Event('focus'))
+    document.dispatchEvent(new Event('visibilitychange'))
+    assert.equal(loads.length, 1, 'the focus right after load does not start a second request')
+    assert.equal(loads[0].signal.aborted, false, 'nor abort the first')
+    loads[0].resolve()
+    await new Promise(resolve => setTimeout(resolve))
+    window.dispatchEvent(new Event('focus'))
+    assert.equal(loads.length, 2, 'once it has finished, a later focus refreshes')
+    stop()
+    assert.equal(loads[1].signal.aborted, true, 'leaving the page stops the running load')
+    window.dispatchEvent(new Event('focus'))
+    assert.equal(loads.length, 2, 'and listens no more')
+  } finally {
+    for (const [name, value] of Object.entries(saved)) { if (value === undefined) delete globalThis[name]; else globalThis[name] = value }
+  }
 })
 
 test('when React takes over from the startup loader, the ring carries on and a finished entrance does not play again', () => {
