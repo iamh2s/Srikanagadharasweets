@@ -260,7 +260,7 @@ test('the phone field shows each country\'s dialling code, and the international
   const uk = renderToString(createElement(PhoneField, { country: 'United Kingdom' }))
   assert.match(uk, /<span class="ks-field-prefix"[^>]*>\+44<\/span>/)
   assert.match(uk, /pattern="\[0-9\]\{6,13\}"/)
-  assert.match(uk, /class="ks-field-hint">6 to 13 digits, after the fixed \+44</)
+  assert.match(uk, /class="ks-field-hint">Digits after the fixed \+44</)
   assert.match(uk, /data-dial="44"/)
   assert.doesNotMatch(uk, /with country code/)
   assert.match(renderToString(createElement(PhoneField, { country: 'India' })), /\+91<\/span>/)

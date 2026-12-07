@@ -68,7 +68,7 @@ export function PhoneField({ country, label = 'Mobile number', name = 'phone', r
 
   // The hint names the code, so screen readers hear it with the field.
   return <Field label={dial ? label : label + ' with country code'} prefix={dial ? '+' + dial : null}
-    hint={india ? '10 digits, after the fixed +91' : length ? `${length.min} to ${length.max} digits, after the fixed +${dial}` : 'Start with + and the country code, digits only'}>
+    hint={india ? '10 digits, after the fixed +91' : dial ? `Digits after the fixed +${dial}` : 'Start with + and the country code, digits only'}>
     {/* maxLength leaves room for a pasted "+91 98765 43210"; the change handler cuts it to the digits. */}
     <input name={name} type="tel" required={required} value={value} defaultValue={defaultValue} onChange={change} maxLength={20}
       inputMode={dial ? 'numeric' : undefined} autoComplete={dial ? 'tel-national' : 'tel'} data-dial={dial} {...rule} />
