@@ -419,3 +419,57 @@ test('the welcome panel lifts a focused control clear of it, then leaves wheel s
   assert.ok(Math.abs(openSliding.travel - closedSliding.travel) <= 10,
     `during the slide the page moved ${openSliding.travel} px with the panel open, ${closedSliding.travel} px with it closed`)
 })
+
+test('the enquiry security check retries in place, and once drawn never says it did not load', { timeout: 60_000 }, async t => {
+  assert.ok(process.env.SKS_TEST_CHROME)
+  const dist = resolve('server/data/checkout-browser-dist')
+  const web = express()
+  web.use(express.static(dist))
+  web.get(/.*/, (_req, res) => res.sendFile(join(dist, 'index.html')))
+  const server = web.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => new Promise(resolve => {
+    server.close(resolve)
+    server.closeAllConnections()
+  }))
+  const { ws, send, run, wait } = await openChrome(t)
+  // Cloudflare's script hangs until the test answers it; nothing leaves this machine.
+  const paused = []
+  ws.addEventListener('message', ({ data }) => {
+    const message = JSON.parse(data)
+    if (message.method === 'Fetch.requestPaused') paused.push(message.params.requestId)
+  })
+  await send('Fetch.enable', { patterns: [{ urlPattern: '*challenges.cloudflare.com*' }] })
+  await send('Page.enable')
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: `
+    localStorage.setItem('kanagadhara.cookie-choice.v1', 'essential')
+    sessionStorage.setItem('sks-welcomed', '1')
+    const realTimeout = window.setTimeout // the check's 20 s load limit, shortened to 1 s
+    window.setTimeout = (callback, ms, ...rest) => realTimeout(callback, ms === 20000 ? 1000 : ms, ...rest)
+    const realFetch = window.fetch
+    window.fetch = (input, options) => String(input).startsWith('/api/v1/inquiries/captcha')
+      ? Promise.resolve(new Response('{"data":{"siteKey":"fixture-site-key"}}', { headers: { 'Content-Type': 'application/json' } }))
+      : realFetch(input, options)` })
+  await send('Page.navigate', { url: 'http://127.0.0.1:' + server.address().port + '/contact' })
+  const status = "document.querySelector('main form .ks-captcha-status')"
+  await wait(`${status}?.textContent.includes('didn’t load')`)
+  assert.equal(await run("document.querySelectorAll('main form [role=alert]').length"), 0, 'one message, not two')
+  assert.equal(await run("document.querySelector('main form [type=submit]').disabled"), true)
+  // What the customer typed survives the retry, which a page refresh would lose.
+  await run("document.querySelector('main form input:not([type=hidden])').focus()")
+  await send('Input.insertText', { text: 'Meena' })
+  await run(`${status}.querySelector('button').click()`)
+  assert.equal(await run(`document.activeElement === ${status}`), true, 'focus stays on the line as the button goes')
+  assert.equal(await run(`${status}.textContent`), 'Waiting for the security check…')
+  // The script arrives; the widget draws, and its box may now wait for the customer for any length of time.
+  for (let i = 0; !paused.length && i < 50; i++) await pause()
+  const script = "window.turnstile = { render(element, options) { window.drawn = (window.drawn ?? 0) + 1; window.pass = options.callback; return 'w' }, remove() {} }"
+  await send('Fetch.fulfillRequest', { requestId: paused[0], responseCode: 200,
+    responseHeaders: [{ name: 'Content-Type', value: 'text/javascript' }], body: Buffer.from(script).toString('base64') })
+  await wait('window.drawn === 1')
+  await delay(1500) // past the shortened load limit
+  assert.equal(await run(`${status}.textContent`), 'Waiting for the security check…', 'once drawn, it never says it did not load')
+  await run("window.pass('fixture-token')")
+  await wait(`${status}.textContent === ''`)
+  assert.equal(await run("document.querySelector('main form input:not([type=hidden])').value"), 'Meena')
+})

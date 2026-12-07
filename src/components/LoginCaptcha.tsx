@@ -45,36 +45,33 @@ function loadTurnstile() {
   return scriptLoad
 }
 
-// Why the send button waits: a polite line while the check runs, and a way on if it fails or takes over 20 s.
+// Why the send button waits: a polite line while the check runs, and a way on if it fails or never loads.
 // The region is always there, empty once the check passes, so screen readers hear each change.
-export function CaptchaStatus({ ready, failed, help = <>, or call the shop on <a href={storePhoneHref}>{storePhone}</a></> }: {
+export function CaptchaStatus({ ready, failed, onRetry, help = <>, or call the shop on <a href={storePhoneHref}>{storePhone}</a></> }: {
   ready: boolean
   failed: boolean
+  onRetry: () => void
   help?: ReactNode
 }) {
-  const [slow, setSlow] = useState(false)
-  useEffect(() => {
-    setSlow(false)
-    if (ready) return
-    const timer = window.setTimeout(() => setSlow(true), 20_000)
-    return () => window.clearTimeout(timer)
-  }, [ready])
-  const problem = !ready && (failed || slow)
-  return <p role="status" className={'ks-captcha-status ' + (problem ? 'ks-field-error' : 'ks-field-hint')}>
-    {ready ? null : problem ? <span>The security check didn’t load. Please refresh the page{help}.</span> : 'Waiting for the security check…'}
+  const line = useRef<HTMLParagraphElement>(null)
+  return <p ref={line} tabIndex={-1} role="status" className={'ks-captcha-status ' + (!ready && failed ? 'ks-field-error' : 'ks-field-hint')}>
+    {ready ? null : failed ? <span>The security check didn’t load.{' '}
+      {/* Retries in place, so nothing typed is lost; focus stays on this line as the button goes. */}
+      <button type="button" onClick={() => { line.current?.focus(); onRetry() }}>Try again</button>{help}.
+    </span> : 'Waiting for the security check…'}
   </p>
 }
 
+// The caller shows CaptchaStatus for onFailed, and remounts this widget (a new key) to try again.
 export default function LoginCaptcha({ siteKey, onToken, onFailed, action = 'login' }: {
   siteKey: string
   onToken: (token: string) => void
-  onFailed?: (failed: boolean) => void
+  onFailed: (failed: boolean) => void
   action?: 'login' | 'inquiry'
 }) {
   const element = useRef<HTMLDivElement>(null)
   const [failed, setFailed] = useState(false)
-  useEffect(() => { onFailed?.(failed) }, [failed, onFailed])
-  const [attempt, setAttempt] = useState(0)
+  useEffect(() => { onFailed(failed) }, [failed, onFailed])
   const [size, setSize] = useState<WidgetSize>('compact')
   useLayoutEffect(() => {
     const container = element.current
@@ -91,6 +88,8 @@ export default function LoginCaptcha({ siteKey, onToken, onFailed, action = 'log
     let active = true
     let widget: string | undefined
     let turnstile: Turnstile | undefined
+    // Only loading counts: once the widget is drawn, a box the customer must tick may take as long as it takes.
+    const slow = window.setTimeout(() => { if (active) setFailed(true) }, 20_000)
     loadTurnstile().then(loaded => {
       if (!active || !element.current) return
       turnstile = loaded
@@ -102,21 +101,15 @@ export default function LoginCaptcha({ siteKey, onToken, onFailed, action = 'log
         'expired-callback': () => { if (active) onToken('') },
         'error-callback': () => { if (active) { onToken(''); setFailed(true) } },
       })
-    }).catch(() => { if (active) setFailed(true) })
+      window.clearTimeout(slow)
+      setFailed(false) // a script that arrived after the 20 s is fine after all
+    }).catch(() => { window.clearTimeout(slow); if (active) setFailed(true) })
     return () => {
       active = false
+      window.clearTimeout(slow)
       if (widget !== undefined) turnstile?.remove(widget)
     }
-  }, [action, attempt, onToken, siteKey, size])
+  }, [action, onToken, siteKey, size])
 
-  return <>
-    <div ref={element} className="store-captcha" aria-label={action === 'login' ? 'Sign-in security check' : 'Enquiry security check'} />
-    {/* With onFailed, the caller's status line says what went wrong and what to do. */}
-    {failed && !onFailed && <p role="alert">The security check could not load.{' '}
-      <button type="button" className="cc-link" onClick={() => {
-        setFailed(false)
-        setAttempt(value => value + 1)
-      }}>Try again</button>
-    </p>}
-  </>
+  return <div ref={element} className="store-captcha" aria-label={action === 'login' ? 'Sign-in security check' : 'Enquiry security check'} />
 }

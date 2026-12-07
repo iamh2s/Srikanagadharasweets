@@ -271,10 +271,13 @@ test('the phone field shows each country\'s dialling code, and the international
 
 test('while the security check has not passed, a polite line under it says why "Send enquiry" waits', async () => {
   const { CaptchaStatus } = await vite.ssrLoadModule('/src/components/LoginCaptcha.tsx')
-  const waiting = renderToString(createElement(CaptchaStatus, { ready: false, failed: false }))
-  assert.match(waiting, /<p role="status" class="ks-captcha-status ks-field-hint">Waiting for the security check…<\/p>/)
-  const failed = renderToString(createElement(CaptchaStatus, { ready: false, failed: true }))
-  assert.match(failed, /role="status" class="ks-captcha-status ks-field-error"><span>The security check didn’t load\. Please refresh the page(<!-- -->)?, or call the shop on <a href="tel:[^"]+">7603-945699<\/a>\./)
-  const passed = renderToString(createElement(CaptchaStatus, { ready: true, failed: false }))
-  assert.match(passed, /<p role="status" class="ks-captcha-status ks-field-hint"><\/p>/, 'the region stays, empty, so the next change is announced')
+  const onRetry = () => {}
+  const waiting = renderToString(createElement(CaptchaStatus, { ready: false, failed: false, onRetry }))
+  assert.match(waiting, /role="status" class="ks-captcha-status ks-field-hint">Waiting for the security check…<\/p>/)
+  const failed = renderToString(createElement(CaptchaStatus, { ready: false, failed: true, onRetry }))
+  // One message, with an in-place retry (a refresh would lose what was typed) and the shop's number.
+  assert.match(failed, /role="status" class="ks-captcha-status ks-field-error"><span>The security check didn’t load\.(<!-- -->)? <button type="button">Try again<\/button>, or call the shop on <a href="tel:[^"]+">7603-945699<\/a>\./)
+  assert.doesNotMatch(failed, /refresh/i)
+  const passed = renderToString(createElement(CaptchaStatus, { ready: true, failed: false, onRetry }))
+  assert.match(passed, /role="status" class="ks-captcha-status ks-field-hint"><\/p>/, 'the region stays, empty, so the next change is announced')
 })

@@ -221,7 +221,8 @@ export default function FirebaseAccount({ admin = false, renderAdmin, wrapSignIn
       <h2>{admin ? 'Super Admin' : checking ? 'Account access' : signedIn ? 'Account settings' : mfa ? 'Verify your identity' : 'Sign in'}</h2>
       {admin && !checking && !signedIn && captcha?.siteKey && <LoginCaptcha key={captchaAttempt} siteKey={captcha.siteKey} onToken={updateCaptcha} onFailed={setCaptchaFailed} />}
       {/* Says why sign-in waits; an unconfigured check keeps its own message below. */}
-      {admin && !checking && !signedIn && !captchaUnavailable && captcha?.siteKey !== null && <CaptchaStatus ready={captchaReady} failed={captchaFailed} help={null} />}
+      {admin && !checking && !signedIn && !captchaUnavailable && captcha?.siteKey !== null && <CaptchaStatus ready={captchaReady} failed={captchaFailed} help={null}
+        onRetry={() => { updateCaptcha(''); setCaptchaAttempt(value => value + 1) }} />}
       {admin && !checking && !signedIn && (captchaUnavailable || (captcha !== null && !captcha.siteKey)) && <p role="alert">The sign-in security check is unavailable. Reload the page to try again.</p>}
       {checking ? <p role="status">Checking your session…</p> : signedIn ? <div className="cc-stack">
         <AdminAvatar photoUrl={session?.photoUrl} size={40}><UserRound size={32} aria-hidden="true" /></AdminAvatar>

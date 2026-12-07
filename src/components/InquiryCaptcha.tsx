@@ -7,6 +7,7 @@ export function useInquiryCaptcha() {
   const [token, setToken] = useState('')
   const [attempt, setAttempt] = useState(0)
   const [failed, setFailed] = useState(false)
+  const [settingsAttempt, setSettingsAttempt] = useState(0)
   useEffect(() => {
     if (!inquiryInboxEnabled) return
     const controller = new AbortController()
@@ -17,18 +18,21 @@ export function useInquiryCaptcha() {
       if (!controller.signal.aborted) setSiteKey(data.siteKey)
     }).catch(() => { if (!controller.signal.aborted) setFailed(true) })
     return () => controller.abort()
-  }, [])
+  }, [settingsAttempt])
 
   const [widgetFailed, setWidgetFailed] = useState(false)
   const ready = !inquiryInboxEnabled || siteKey === null || Boolean(token)
+  const reset = () => { setToken(''); setAttempt(value => value + 1) }
+  // Try again fetches the settings again if they failed, otherwise draws a new widget.
+  const retry = () => { if (failed) { setFailed(false); setSettingsAttempt(value => value + 1) } else reset() }
   return {
     ready,
     token,
-    reset() { setToken(''); setAttempt(value => value + 1) },
+    reset,
     // The status line under the widget says why the send button waits, and what to do if the check fails.
     widget: <>
       {siteKey && <LoginCaptcha key={attempt} action="inquiry" siteKey={siteKey} onToken={setToken} onFailed={setWidgetFailed} />}
-      <CaptchaStatus ready={ready} failed={failed || (Boolean(siteKey) && widgetFailed)} />
+      <CaptchaStatus ready={ready} failed={failed || (Boolean(siteKey) && widgetFailed)} onRetry={retry} />
     </>,
   }
 }
