@@ -147,6 +147,50 @@ test('About opens its own page, and the contact and help page no longer carries 
   assert.match(info, /class="ks-phone-prefix"[^>]*>\+91</)
 })
 
+test('a field links its label, required star, hint and error line to its control', async () => {
+  const { Field } = await vite.ssrLoadModule('/src/components/Field.tsx')
+  const html = renderToString(createElement(Field, { label: 'PIN code', hint: '6 digits' }, createElement('input', { name: 'pincode', required: true })))
+  const id = html.match(/<input[^>]* id="([^"]+)"/)[1]
+  assert.ok(html.includes(`<label for="${id}">PIN code<span class="ks-field-star" aria-hidden="true">*</span></label>`), 'label for/id, star hidden from screen readers')
+  assert.match(html, /<input[^>]* required=""/, 'the control keeps required, so screen readers still say it')
+  assert.ok(html.includes(`aria-describedby="${id}-hint ${id}-error"`), 'the hint and the error line describe the control')
+  assert.ok(html.includes(`<p id="${id}-hint" class="ks-field-hint">6 digits</p>`))
+  assert.ok(html.includes(`<p id="${id}-error" class="ks-field-error"></p>`), 'the error line is there, empty, before any check')
+  const optional = renderToString(createElement(Field, { label: 'Company' }, createElement('input', { name: 'company', id: 'company', 'aria-describedby': 'note' })))
+  assert.doesNotMatch(optional, /ks-field-star|ks-field-hint/, 'no star and no hint when neither applies')
+  assert.match(optional, /<label for="company">Company<\/label>/, 'an id the control already has is kept')
+  assert.match(optional, /aria-describedby="note company-error"/, 'and so is its own description')
+})
+
+test('each kind of invalid value gets its own plain message', async () => {
+  const { validityMessage } = await vite.ssrLoadModule('/src/data/formValidation.ts')
+  const email = { label: 'Email', type: 'email', value: 'ab', minLength: 3, maxLength: 10, min: '', max: '', step: '', own: true, message: 'Browser text' }
+  const say = (flag, facts = {}) => validityMessage({ [flag]: true }, { ...email, ...facts })
+  assert.equal(say('valueMissing'), 'Enter your email')
+  assert.equal(say('valueMissing', { label: 'PIN code' }), 'Enter your PIN code', 'an abbreviation keeps its capitals')
+  assert.equal(say('valueMissing', { label: 'Product name', own: false }), 'Enter product name', 'admin fields are not "yours"')
+  assert.equal(say('valueMissing', { label: 'Delivery slot', type: 'select-one' }), 'Choose your delivery slot')
+  assert.equal(say('valueMissing', { type: 'checkbox' }), 'Tick this box to continue')
+  assert.equal(say('valueMissing', { missing: 'Add a photo of the sweet' }), 'Add a photo of the sweet', 'a field can name its own message')
+  assert.equal(say('typeMismatch'), 'Enter an email address like name@example.com')
+  assert.equal(say('typeMismatch', { type: 'url' }), 'Enter a web address that starts with https://')
+  assert.equal(say('patternMismatch', { error: 'Enter a 10-digit Indian mobile number' }), 'Enter a 10-digit Indian mobile number')
+  assert.equal(say('patternMismatch'), 'Check the format of your email')
+  assert.equal(say('tooShort'), 'Use at least 3 characters (you have 2)')
+  assert.equal(say('tooLong'), 'Use 10 characters or fewer')
+  const stock = { label: 'Stock', type: 'number', own: false }
+  assert.equal(say('rangeUnderflow', { ...stock, min: '1', max: '99' }), 'Enter a number from 1 to 99')
+  assert.equal(say('rangeOverflow', { ...stock, min: '1', max: '99' }), 'Enter a number from 1 to 99')
+  assert.equal(say('rangeUnderflow', { ...stock, min: '0' }), 'Enter 0 or more')
+  assert.equal(say('rangeOverflow', { ...stock, max: '500' }), 'Enter 500 or less')
+  assert.equal(say('rangeUnderflow', { type: 'date', min: '2026-12-07' }), 'Choose a date from 7 Dec 2026')
+  assert.equal(say('rangeOverflow', { type: 'date', max: '2026-12-31' }), 'Choose a date up to 31 Dec 2026')
+  assert.equal(say('stepMismatch', stock), 'Enter a whole number')
+  assert.equal(say('stepMismatch', { ...stock, step: '0.5' }), 'Use steps of 0.5')
+  assert.equal(say('badInput', stock), 'Enter a number')
+  assert.equal(say('customError', { message: 'This email is already invited' }), 'This email is already invited')
+})
+
 test('an Indian mobile number keeps only its 10 digits, however it is typed or pasted', async () => {
   const { cleanIndianMobile } = await vite.ssrLoadModule('/src/components/PhoneField.tsx')
   for (const typed of ['9876543210', '+91 98765 43210', '+91-98765-43210', '919876543210', '098765 43210', ' 98765-43210 ']) {
