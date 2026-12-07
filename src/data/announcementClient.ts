@@ -6,7 +6,7 @@ const storageKey = 'kanagadhara.announcements.v1'
 export function announcementProblem(message: string) {
   const text = message.trim()
   if (!text) return 'Enter the message, or remove it.'
-  if (/[\p{Cc}\u2028\u2029]/u.test(text)) return 'Keep the message on one line, without special characters.'
+  if (/[\p{Cc}\u2028\u2029\p{Cs}]/u.test(text)) return 'Keep the message on one line, without special characters.'
   const length = [...text].length
   if (length > ANNOUNCEMENT_LIMITS.maxLength) return `Shorten the message to ${ANNOUNCEMENT_LIMITS.maxLength} characters (it has ${length}).`
   return ''

@@ -333,6 +333,10 @@ test('the announcement editor keeps to the limits, and a stale save is reported,
   assert.match(client.announcementProblem('   '), /Enter the message/)
   assert.match(client.announcementProblem('one\ntwo'), /one line/)
   assert.match(client.announcementProblem('tab\there'), /one line/)
+  // As the server refuses them: the Unicode line and paragraph separators, and a lone surrogate.
+  for (const code of [0x2028, 0x2029, 0xd800]) {
+    assert.match(client.announcementProblem('a' + String.fromCharCode(code) + 'b'), /one line/, 'U+' + code.toString(16))
+  }
 
   const editor = messages => renderToString(createElement(AnnouncementEditor, { initial: { messages, version: 3, updatedAt: null }, csrfToken: 'csrf-1', reload() {} }))
   const full = editor(Array.from({ length: 8 }, (_, n) => 'Message ' + n))
