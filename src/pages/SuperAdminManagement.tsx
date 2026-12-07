@@ -1,6 +1,7 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { UserRound } from 'lucide-react'
 import AdminAvatar from '../components/AdminAvatar'
+import { Field, RequiredNote } from '../components/Field'
 
 type Status = 'Active' | 'Pending' | 'Expired' | 'Revoked'
 type Entry = {
@@ -38,6 +39,7 @@ export function SuperAdminManagement({ csrfToken, signOut }: { csrfToken: string
   const [pending, setPending] = useState(false)
   const [reauth, setReauth] = useState(false)
   const [notice, setNotice] = useState('')
+  const noticeLine = useRef<HTMLParagraphElement>(null)
   const [error, setError] = useState('')
 
   useEffect(() => {
@@ -77,6 +79,8 @@ export function SuperAdminManagement({ csrfToken, signOut }: { csrfToken: string
         setEmail('')
         setAdding(false)
         setNotice('Invitation saved. The recipient can accept it by signing in with Google on the admin page.')
+        // The form closes; the result takes focus so keyboard users keep their place.
+        requestAnimationFrame(() => noticeLine.current?.focus())
       } else {
         setNotice(selection.action === 'revoke' ? 'Access revoked.' : selection.entry.kind === 'invitation' ? 'Invitation reissued.' : 'Access restored.')
       }
@@ -106,20 +110,23 @@ export function SuperAdminManagement({ csrfToken, signOut }: { csrfToken: string
         </button>}
       </div>
       {access && !canManage && <p className="ks-admin-empty">Only the store owner can invite, revoke or restore administrators.</p>}
-      {canManage && adding && <form className="ks-admin-tools" onSubmit={invite}>
-        <label>Gmail address<input name="admin-email" type="email" autoComplete="off" maxLength={254} required
-          value={email} onChange={event => setEmail(event.target.value)} disabled={pending} /></label>
-        <button className="ks-admin-primary" type="submit" disabled={pending}>Invite Super Admin</button>
+      {canManage && adding && <form className="ks-form ks-admin-invite" onSubmit={invite}>
+        <RequiredNote />
+        <Field label="Gmail address">
+          <input name="admin-email" type="email" autoComplete="off" maxLength={254} required placeholder="name@gmail.com"
+            value={email} onChange={event => setEmail(event.target.value)} disabled={pending} />
+        </Field>
+        <button className="ks-admin-primary" type="submit" disabled={pending} aria-busy={pending}>{pending ? 'Inviting…' : 'Invite Super Admin'}</button>
       </form>}
-      <p className="ks-admin-status" role="status">{notice}</p>
+      <p className="ks-admin-status" role="status" ref={noticeLine} tabIndex={-1}>{notice}</p>
       {error && <div className="ks-admin-tools">
         <p role="alert">{error}</p>
         {reauth ? <button className="ks-admin-edit" type="button" onClick={signOut}>Sign in again</button>
           : !access && <button className="ks-admin-edit" type="button" onClick={() => { setError(''); setReload(value => value + 1) }}>Retry</button>}
       </div>}
       <div className="ks-admin-tools">
-        <label>Search administrators<input name="admin-search" type="search" value={query} onChange={event => setQuery(event.target.value)} /></label>
-        <label>Status<select name="admin-access-status" value={status} onChange={event => setStatus(event.target.value)}>
+        <label>Search administrators<input className="ks-control" name="admin-search" type="search" value={query} onChange={event => setQuery(event.target.value)} /></label>
+        <label>Status<select className="ks-control" name="admin-access-status" value={status} onChange={event => setStatus(event.target.value)}>
           <option value="All">All statuses</option>{statuses.map(value => <option key={value}>{value}</option>)}
         </select></label>
       </div>

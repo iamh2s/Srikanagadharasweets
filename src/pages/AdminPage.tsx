@@ -6,6 +6,7 @@ import { categories, formatPrice } from '../data/storefront'
 import { reportFieldError } from '../data/formValidation'
 import StoreLoading from '../components/StoreLoading'
 import { PhoneField, fullPhone } from '../components/PhoneField'
+import { Field, RequiredNote } from '../components/Field'
 import { validImageUrl } from '../../shared/catalogImageSource'
 import { catalogProduct, fetchCatalog, notifyCatalogChanged } from '../data/catalogClient'
 import { fetchAdminSpecialOffers, formatOfferPrice, type SpecialOffer } from '../data/specialOfferClient'
@@ -193,30 +194,31 @@ function ProductEditor({ product, names, save, close, remove, csrfToken }: {
     } finally { setSaving(false) }
   }
   return <EditDialog title={product ? 'Edit product' : 'Add product'} close={() => { if (!saving) close() }}>
-    <form onSubmit={submit}>
-      <label>Product name<input name="name" required pattern=".*\S.*" maxLength={80} defaultValue={product?.name} /></label>
-      <label>Category<select name="category" defaultValue={product?.category}>{Object.entries(names).filter(([name]) => name !== 'Gift Boxes').map(([name, label]) => <option key={name} value={name}>{label}</option>)}</select></label>
-      <label>Description<textarea name="description" required rows={4} maxLength={1200} defaultValue={product?.description} /></label>
-      <label>Stock status<select name="stockStatus" defaultValue={product?.inStock === false ? 'out' : 'in'}>
+    <form className="ks-form" onSubmit={submit}>
+      <RequiredNote />
+      <Field label="Product name"><input name="name" required pattern=".*\S.*" maxLength={80} defaultValue={product?.name} data-error="Enter a product name" /></Field>
+      <Field label="Category"><select name="category" defaultValue={product?.category}>{Object.entries(names).filter(([name]) => name !== 'Gift Boxes').map(([name, label]) => <option key={name} value={name}>{label}</option>)}</select></Field>
+      <Field label="Description"><textarea name="description" required rows={4} maxLength={1200} defaultValue={product?.description} /></Field>
+      <Field label="Stock status"><select name="stockStatus" defaultValue={product?.inStock === false ? 'out' : 'in'}>
         <option value="in">In stock</option><option value="out">Out of stock</option>
-      </select></label>
-      <label>Image URL or asset path<input name="image" maxLength={1024} defaultValue={product?.image} /></label>
-      <label>Upload an image<input name="imageFile" type="file" accept="image/jpeg,image/png,image/webp" disabled={saving}
+      </select></Field>
+      <Field label="Image URL or asset path"><input name="image" maxLength={1024} defaultValue={product?.image} /></Field>
+      <Field label="Upload an image"><input name="imageFile" type="file" accept="image/jpeg,image/png,image/webp" disabled={saving}
         onChange={event => {
           imagePreview.select(event.currentTarget.files?.[0] ?? null)
           const source = event.currentTarget.form?.elements.namedItem('image')
           if (source instanceof HTMLInputElement) source.setCustomValidity('')
-        }} /></label>
+        }} /></Field>
       {imageSrc && <img className="ks-admin-product-photo" src={imageSrc} alt={imagePreview.url ? 'Selected product image preview' : 'Current product image'} />}
-      <fieldset><legend>Price by weight in rupees</legend><div className="ks-admin-prices">{weights.map((w) => <label key={w}>{w}<input name={w} type="number" required min="1" max="999999" step="0.01" defaultValue={product?.prices[w]} /></label>)}</div></fieldset>
+      <fieldset><legend>Price by weight in rupees</legend><div className="ks-admin-prices">{weights.map((w) => <Field key={w} label={w}><input name={w} type="number" required min="1" max="999999" step="0.01" defaultValue={product?.prices[w]} /></Field>)}</div></fieldset>
       <label className="ks-admin-checkbox"><input name="bestSeller" type="checkbox" checked={bestSeller} onChange={event => {
         setBestSeller(event.target.checked)
         if (!event.target.checked) videoPreview.select(null)
       }} /> Show in bestsellers</label>
       <fieldset disabled={saving}>
         <legend>Bestseller video</legend>
-        {bestSeller && <label>Upload a video<input name="videoFile" type="file" accept="video/mp4,video/webm"
-          onChange={event => videoPreview.select(event.currentTarget.files?.[0] ?? null)} /></label>}
+        {bestSeller && <Field label="Upload a video"><input name="videoFile" type="file" accept="video/mp4,video/webm"
+          onChange={event => videoPreview.select(event.currentTarget.files?.[0] ?? null)} /></Field>}
         {videoSrc && <video key={videoSrc} className="ks-admin-product-video" src={videoSrc} poster={imageSrc}
           aria-label={videoPreview.url && bestSeller ? 'Selected product video preview' : 'Current product video'} controls playsInline preload="metadata" />}
         {product?.videoUrl && <label className="ks-admin-checkbox"><input name="removeVideo" type="checkbox" /> Remove current video</label>}
@@ -224,7 +226,7 @@ function ProductEditor({ product, names, save, close, remove, csrfToken }: {
       </fieldset>
       <p role="status" hidden={!uploading}>{uploading && `Uploading ${uploading.toLowerCase()}…`}</p>
       {error && <p role="alert">{error}</p>}
-      <button className="ks-admin-primary" type="submit" disabled={saving}>{saving ? 'Saving…' : 'Save product'}</button>
+      <button className="ks-admin-primary" type="submit" disabled={saving} aria-busy={saving}>{saving ? 'Saving…' : 'Save product'}</button>
       {product && <button className="ks-admin-edit" type="button" onClick={archive} disabled={saving}>Archive product</button>}
     </form>
   </EditDialog>
@@ -334,24 +336,27 @@ function SpecialOfferEditor({ offer, csrfToken, close, save, remove }: {
   }
 
   return <EditDialog className="ks-admin-offer-dialog" title={offer ? 'Edit offer' : 'Create offer'} close={() => { if (!saving) close() }}>
-    <form onSubmit={submit}>
-      <label>Offer title<input name="title" required maxLength={100} defaultValue={offer?.title} /></label>
-      <label>Offer type<select name="kind" defaultValue={offer?.kind ?? 'combo'}><option value="combo">Combo offer</option><option value="special">Special offer</option></select></label>
-      <label>Short description<textarea name="description" rows={3} required maxLength={700} defaultValue={offer?.description} /></label>
-      <label>Full offer details / what's included<textarea name="details" rows={5} required maxLength={5000} defaultValue={offer?.details} /></label>
+    <form className="ks-form" onSubmit={submit}>
+      <RequiredNote />
+      <Field label="Offer title"><input name="title" required maxLength={100} defaultValue={offer?.title} /></Field>
+      <Field label="Offer type"><select name="kind" defaultValue={offer?.kind ?? 'combo'}><option value="combo">Combo offer</option><option value="special">Special offer</option></select></Field>
+      <Field label="Short description"><textarea name="description" rows={3} required maxLength={700} defaultValue={offer?.description} /></Field>
+      <Field label="Offer details and what's included"><textarea name="details" rows={5} required maxLength={5000} defaultValue={offer?.details} /></Field>
       <fieldset><legend>Pricing and discount</legend>
-        <label>Original combo price (₹)<input name="basePrice" type="number" min="1" max="999999" step="0.01"
-          defaultValue={offer?.basePricePaise == null ? '' : (offer.basePricePaise / 100).toFixed(2)} /></label>
-        <label>Discount (%)<input name="discountPercent" type="number" min="0" max="90" step="1" required defaultValue={offer?.discountPercent ?? 0} /></label>
+        <div className="ks-form-pair">
+          <Field label="Original combo price (₹)"><input name="basePrice" type="number" min="1" max="999999" step="0.01"
+            defaultValue={offer?.basePricePaise == null ? '' : (offer.basePricePaise / 100).toFixed(2)} /></Field>
+          <Field label="Discount (%)"><input name="discountPercent" type="number" min="0" max="90" step="1" required defaultValue={offer?.discountPercent ?? 0} /></Field>
+        </div>
         <small>Leave the original price blank for custom combos quoted by the shop. The discounted price is calculated from the original price.</small>
       </fieldset>
       <fieldset disabled={saving}><legend>Offer media</legend>
-        <label>Upload cover image<input name="imageFile" type="file" accept="image/jpeg,image/png,image/webp"
-          onChange={event => imagePreview.select(event.currentTarget.files?.[0] ?? null)} /></label>
+        <Field label="Upload cover image"><input name="imageFile" type="file" accept="image/jpeg,image/png,image/webp"
+          onChange={event => imagePreview.select(event.currentTarget.files?.[0] ?? null)} /></Field>
         {imageSrc && <img className="ks-admin-offer-image" src={imageSrc} alt={imagePreview.url ? 'Selected cover image preview' : 'Current cover image'} />}
         {offer?.imageUrl && <label className="ks-admin-checkbox"><input name="removeImage" type="checkbox" /> Remove current cover image</label>}
-        <label>Upload optional video<input name="videoFile" type="file" accept="video/mp4,video/webm"
-          onChange={event => videoPreview.select(event.currentTarget.files?.[0] ?? null)} /></label>
+        <Field label="Upload a video"><input name="videoFile" type="file" accept="video/mp4,video/webm"
+          onChange={event => videoPreview.select(event.currentTarget.files?.[0] ?? null)} /></Field>
         {videoSrc && <video key={videoSrc} className="ks-admin-offer-video" src={videoSrc} poster={imageSrc ?? undefined}
           aria-label={videoPreview.url ? 'Selected offer video preview' : 'Current offer video'} controls playsInline preload="metadata" />}
         {offer?.videoUrl && <label className="ks-admin-checkbox"><input name="removeVideo" type="checkbox" /> Remove current video</label>}
@@ -361,7 +366,7 @@ function SpecialOfferEditor({ offer, csrfToken, close, save, remove }: {
       <label className="ks-admin-checkbox"><input name="published" type="checkbox" defaultChecked={offer?.published ?? false} /> Publish this offer on the storefront</label>
       {error && <p role="alert">{error}</p>}
       <p role="status" hidden={!uploading}>{uploading && `Uploading ${uploading.toLowerCase()}…`}</p>
-      <button className="ks-admin-primary" type="submit" disabled={saving}>{saving ? 'Saving…' : offer ? 'Save offer' : 'Create offer'}</button>
+      <button className="ks-admin-primary" type="submit" disabled={saving} aria-busy={saving}>{saving ? 'Saving…' : offer ? 'Save offer' : 'Create offer'}</button>
       {offer && <button className="ks-admin-edit ks-admin-remove" type="button" onClick={() => void archive()} disabled={saving}>Remove offer</button>}
     </form>
   </EditDialog>
@@ -429,8 +434,8 @@ export function Queue({ items, stages, update, remove, restore, pending, archive
   const visible = items.filter(item => (!filter || item.status === filter) &&
     [item.id, item.subject, item.name, item.email, item.phone, item.location?.city].some(value => value?.toLowerCase().includes(term)))
   return <section className="ks-admin-panel">
-    <div className="ks-admin-tools"><label>Status<select name="inquiry-status-filter" value={filter} onChange={(e) => setFilter(e.target.value)}><option value="">All statuses</option>{stages.map((s) => <option key={s}>{s}</option>)}</select></label>
-      <label>Search this page<input name="inquiry-search" type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Reference, topic or customer" /></label>
+    <div className="ks-admin-tools"><label>Status<select className="ks-control" name="inquiry-status-filter" value={filter} onChange={(e) => setFilter(e.target.value)}><option value="">All statuses</option>{stages.map((s) => <option key={s}>{s}</option>)}</select></label>
+      <label>Search this page<input className="ks-control" name="inquiry-search" type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Reference, topic or customer" /></label>
     </div>
     {visible.map((item) => <article key={item.id} className="ks-admin-row">
       <div><small>{new Date(item.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST</small>
@@ -442,7 +447,7 @@ export function Queue({ items, stages, update, remove, restore, pending, archive
         {archived ? <button className="ks-admin-edit" type="button" disabled={pending}
           onClick={() => restore(item.id)}>Restore</button> : <>
         {edit && item.source === 'admin' && <button className="ks-admin-edit" type="button" disabled={pending} onClick={() => edit(item)}>Edit</button>}
-        <select name={`inquiry-status-${item.id}`} value={item.status} disabled={pending} aria-label={`Status for ${item.subject}`} onChange={(e) => update(item.id, e.target.value)}>{stages.map((s) => <option key={s}>{s}</option>)}</select>
+        <select className="ks-control" name={`inquiry-status-${item.id}`} value={item.status} disabled={pending} aria-label={`Status for ${item.subject}`} onChange={(e) => update(item.id, e.target.value)}>{stages.map((s) => <option key={s}>{s}</option>)}</select>
         <button className="ks-admin-edit ks-admin-remove" type="button" disabled={pending}
           aria-label={`Remove enquiry ${item.id}`} onClick={() => remove(item.id)}>Archive</button></>}
       </div>
@@ -484,14 +489,15 @@ export function EnquiryEditor({ item, csrfToken, save, close }: {
     finally { setSaving(false) }
   }
   return <EditDialog title={item ? 'Edit enquiry' : 'Add enquiry'} close={() => { if (!saving) close() }}>
-    <form onSubmit={submit}>
-      <label>Customer name<input name="name" required maxLength={100} defaultValue={item?.name} /></label>
-      <label>Email<input name="email" type="email" required maxLength={254} defaultValue={item?.email} /></label>
+    <form className="ks-form" onSubmit={submit}>
+      <RequiredNote />
+      <Field label="Customer name"><input name="name" required maxLength={100} defaultValue={item?.name} /></Field>
+      <Field label="Email"><input name="email" type="email" required maxLength={254} defaultValue={item?.email} placeholder="name@example.com" /></Field>
       <PhoneField label="Phone" country={phoneCountry} defaultValue={indian ? stored.slice(3) : stored} />
-      <label>Topic<input name="subject" required maxLength={100} defaultValue={item?.subject} /></label>
-      <label>Message<textarea name="message" required maxLength={1500} defaultValue={item?.message} /></label>
+      <Field label="Topic"><input name="subject" required maxLength={100} defaultValue={item?.subject} /></Field>
+      <Field label="Message"><textarea name="message" required maxLength={1500} rows={4} defaultValue={item?.message} /></Field>
       {error && <p role="alert">{error}</p>}
-      <button type="submit" className="ks-admin-primary" disabled={saving}>{saving ? 'Saving...' : 'Save enquiry'}</button>
+      <button type="submit" className="ks-admin-primary" disabled={saving} aria-busy={saving}>{saving ? 'Saving…' : 'Save enquiry'}</button>
     </form>
   </EditDialog>
 }
@@ -519,10 +525,10 @@ function OrderNoteEditor({ order, csrfToken, save, close }: {
     finally { setSaving(false) }
   }
   return <EditDialog title="Edit order note" close={() => { if (!saving) close() }}>
-    <form onSubmit={submit}>
-      <label>Internal note<textarea name="note" maxLength={500} defaultValue={order.adminNote ?? ''} /></label>
+    <form className="ks-form" onSubmit={submit}>
+      <Field label="Internal note"><textarea name="note" maxLength={500} rows={4} defaultValue={order.adminNote ?? ''} /></Field>
       {error && <p role="alert">{error}</p>}
-      <button type="submit" className="ks-admin-primary" disabled={saving}>{saving ? 'Saving...' : 'Save note'}</button>
+      <button type="submit" className="ks-admin-primary" disabled={saving} aria-busy={saving}>{saving ? 'Saving…' : 'Save note'}</button>
     </form>
   </EditDialog>
 }
@@ -951,8 +957,8 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
         <div className="ks-admin-panel-title"><h2>{persistent ? 'Managed catalog' : 'Storefront catalog'}</h2>{!archived && <button className="ks-admin-primary" type="button" disabled={persistent && !categoryRows.length} onClick={() => setProductEdit(null)}>Add product</button>}</div>
         {operating.catalogSource === 'bundled' && <p className="ks-admin-note">The public storefront uses its bundled catalog. Changes here take effect on the storefront after the PostgreSQL catalog switch.</p>}
         {persistent && catalogStatus === 'ready' && !categoryRows.length && !categoryError && <p>Create a category before adding products. <button type="button" className="ks-admin-edit" onClick={() => setCategoryEdit(null)}>Add category</button></p>}
-        <div className="ks-admin-tools"><label>Find a product<span className="ks-admin-search"><Search size={16} /><input name="product-search" type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search by name" /></span></label>
-          <label>Category<select name="product-category-filter" value={category} onChange={(e) => setCategory(e.target.value)}><option value="">All categories</option>{categoryRows.map((c) => <option key={c.name} value={c.name}>{categoryNames[c.name]}</option>)}</select></label>
+        <div className="ks-admin-tools"><label>Find a product<span className="ks-admin-search"><Search size={16} /><input className="ks-control" name="product-search" type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search by name" /></span></label>
+          <label>Category<select className="ks-control" name="product-category-filter" value={category} onChange={(e) => setCategory(e.target.value)}><option value="">All categories</option>{categoryRows.map((c) => <option key={c.name} value={c.name}>{categoryNames[c.name]}</option>)}</select></label>
           <label className="ks-admin-checkbox"><input name="bestsellers-only" type="checkbox" checked={bestsellersOnly} onChange={event => setBestsellersOnly(event.target.checked)} /> Bestsellers only</label>
           {persistent && <label className="ks-admin-checkbox"><input type="checkbox" checked={archived} onChange={event => setArchived(event.target.checked)} /> Archived products</label>}
         </div>
@@ -977,10 +983,10 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
         <div className="ks-admin-tools">
           {persistent && <label className="ks-admin-checkbox"><input type="checkbox" checked={orderArchived} disabled={removing}
             onChange={event => { setOrderCursor(null); setOrderArchived(event.target.checked) }} /> Archived orders</label>}
-          <label>Search orders<input name="order-search" type="search" value={orderQuery} onChange={event => { setOrderCursor(null); setOrderQuery(event.target.value) }} placeholder="Reference, customer or PIN" /></label>
-          <label>From (IST)<input name="order-from" type="date" value={orderFrom} max={orderTo || undefined} onChange={event => { setOrderCursor(null); setOrderFrom(event.target.value) }} /></label>
-          <label>To (IST)<input name="order-to" type="date" value={orderTo} min={orderFrom || undefined} onChange={event => { setOrderCursor(null); setOrderTo(event.target.value) }} /></label>
-          {persistent && <label>Payment status<select value={orderPayment} onChange={event => { setOrderCursor(null); setOrderPayment(event.target.value) }}>
+          <label>Search orders<input className="ks-control" name="order-search" type="search" value={orderQuery} onChange={event => { setOrderCursor(null); setOrderQuery(event.target.value) }} placeholder="Reference, customer or PIN" /></label>
+          <label>From (IST)<input className="ks-control" name="order-from" type="date" value={orderFrom} max={orderTo || undefined} onChange={event => { setOrderCursor(null); setOrderFrom(event.target.value) }} /></label>
+          <label>To (IST)<input className="ks-control" name="order-to" type="date" value={orderTo} min={orderFrom || undefined} onChange={event => { setOrderCursor(null); setOrderTo(event.target.value) }} /></label>
+          {persistent && <label>Payment status<select className="ks-control" value={orderPayment} onChange={event => { setOrderCursor(null); setOrderPayment(event.target.value) }}>
             <option value="">All statuses</option><option value="UNPAID">Unpaid</option><option value="PAID">Paid</option><option value="PAYMENT_REVIEW">Review</option>
           </select></label>}
           <button type="button" className="ks-admin-edit" onClick={() => { setOrderCursor(null); setOrderPayment(''); setOrderQuery(''); setOrderFrom(''); setOrderTo('') }}>Clear filters</button>
@@ -1032,10 +1038,14 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
         setInquiryRefresh(value => value + 1)
         setNotice('Enquiry saved.')
       }} />}
-    {categoryEdit !== '' && <EditDialog title={categoryEdit === null ? 'Add category' : 'Edit category'} close={() => { if (!categorySaving) { setCategoryEdit(''); setCategorySaveError('') } }}><form onSubmit={saveCategory}>
-      <label>Category name<input name="name" required maxLength={80} pattern=".*S.*" defaultValue={categoryEdit === null ? '' : categoryNames[categoryEdit]} /></label>
+    {categoryEdit !== '' && <EditDialog title={categoryEdit === null ? 'Add category' : 'Edit category'} close={() => { if (!categorySaving) { setCategoryEdit(''); setCategorySaveError('') } }}><form className="ks-form" onSubmit={saveCategory}>
+      <RequiredNote />
+      {/* .*\S.* (any non-space): the old ".*S.*" lost its backslash and wanted a capital S. */}
+      <Field label="Category name">
+        <input name="name" required maxLength={80} pattern=".*\S.*" data-error="Enter a category name" defaultValue={categoryEdit === null ? '' : categoryNames[categoryEdit]} />
+      </Field>
       {categorySaveError && <p role="alert">{categorySaveError}</p>}
-      <button type="submit" className="ks-admin-primary" disabled={categorySaving}>{categorySaving ? 'Saving…' : persistent ? 'Save category' : 'Save preview changes'}</button>
+      <button type="submit" className="ks-admin-primary" disabled={categorySaving} aria-busy={categorySaving}>{categorySaving ? 'Saving…' : persistent ? 'Save category' : 'Save preview changes'}</button>
     </form></EditDialog>}
   </GlassyDashboard>
 }

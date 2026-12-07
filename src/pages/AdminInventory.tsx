@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
+import { Field, RequiredNote } from '../components/Field'
 
 type InventoryItem = { id: number; sku: string; name: string; stock: number | null; reserved: number }
 
@@ -70,8 +71,9 @@ export function AdminInventory({ csrfToken }: { csrfToken: string }) {
 
   return <section className="ks-admin-panel">
     <div className="ks-admin-panel-title"><h2>Dispatch inventory</h2></div>
-    <div className="ks-admin-tools"><label>Dispatch date<input type="date" value={date} disabled={pending !== null}
+    <div className="ks-admin-tools"><label>Dispatch date<input className="ks-control" type="date" value={date} disabled={pending !== null}
       onChange={event => { setNotice(''); setCursor(null); setDate(event.target.value) }} /></label></div>
+    {date && items?.length ? <RequiredNote /> : null}
     <p className="ks-admin-status" role="status">{notice}</p>
     {error && <p role="alert">{error}</p>}
     {date && !items && !error && <p role="status">Loading inventory…</p>}
@@ -81,9 +83,13 @@ export function AdminInventory({ csrfToken }: { csrfToken: string }) {
         <p>{item.stock === null ? 'Stock has not been set.' : (Math.max(0, item.stock - item.reserved) + ' available')} · {item.reserved} reserved</p>
       </div>
       <form className="ks-admin-tools" onSubmit={event => void save(event, item)}>
-        <label>Stock<input name="stock" type="number" min={item.reserved} max={100000} step="1"
-          required aria-label={'Stock for ' + item.sku} defaultValue={item.stock ?? undefined} /></label>
-        <button type="submit" className="ks-admin-edit" disabled={pending !== null}>{item.stock === null ? 'Set stock' : 'Save stock'}</button>
+        <Field label="Stock">
+          <input name="stock" type="number" min={item.reserved} max={100000} step="1"
+            required aria-label={'Stock for ' + item.sku} defaultValue={item.stock ?? undefined} />
+        </Field>
+        <button type="submit" className="ks-admin-edit" disabled={pending !== null} aria-busy={pending === item.id}>
+          {pending === item.id ? 'Saving…' : item.stock === null ? 'Set stock' : 'Save stock'}
+        </button>
         {item.stock !== null && <button type="button" className="ks-admin-edit ks-admin-remove" disabled={pending !== null || item.reserved > 0}
           onClick={() => void changeStock(item)}>Remove stock</button>}
       </form>

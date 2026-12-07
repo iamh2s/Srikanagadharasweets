@@ -1,4 +1,4 @@
-/* One field design for every form. The storefront values come from its palette; the admin theme sets token values only. */
+/* One field design for every form: storefront values from its palette; the admin theme sets token values only. */
 :root {
   --field-height: 48px;
   --field-pad: 10px 12px;
@@ -23,30 +23,27 @@
   --field-bg: var(--gd-field);
   --field-text: var(--gd-ink);
   --field-hint: var(--gd-muted);
-  --field-placeholder: #677164;
   --field-muted-bg: var(--gd-pick);
   --field-error: var(--gd-danger);
   --field-valid: var(--gd-accent);
   --field-focus: var(--gd-focus);
 }
 
-.ks-form, .ks-form fieldset { display: grid; gap: var(--form-gap); min-width: 0; }
+.ks-form, .ks-form fieldset, .ks-form-pair { display: grid; gap: var(--form-gap); min-width: 0; }
 .ks-form fieldset { margin: 0; padding: 0; border: 0; }
 .ks-form legend { margin-bottom: 4px; padding: 0; font-weight: 700; }
 .ks-form-note, .ks-field-hint { margin: 0; color: var(--field-hint); }
-.ks-form-pair { display: grid; gap: var(--form-gap); min-width: 0; }
 @media (min-width: 700px) { .ks-form-pair { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 .ks-field { display: grid; gap: var(--field-gap); min-width: 0; align-content: start; }
-.ks-field > label { display: block; margin: 0; color: var(--field-text); }
+.ks-field > label { margin: 0; color: var(--field-text); }
 .ks-field-star { margin-left: .25em; color: var(--field-error); }
 .ks-field-error { display: flex; gap: 6px; margin: 0; color: var(--field-error); }
 .ks-field-error:empty { display: none; }
-/* The one inline icon: an exclamation in a circle, drawn in the text colour. */
+/* The one inline icon: an exclamation in a circle, in the text colour. */
 .ks-field-error::before {
   content: ""; flex: none; width: 1em; height: 1em; margin-top: .25em; background: currentColor;
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M8 0a8 8 0 1 0 0 16A8 8 0 1 0 8 0ZM7 3.5h2v6H7Zm0 7.5h2v2H7Z'/%3E%3C/svg%3E") center / contain no-repeat;
-  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M8 0a8 8 0 1 0 0 16A8 8 0 1 0 8 0ZM7 3.5h2v6H7Zm0 7.5h2v2H7Z'/%3E%3C/svg%3E") center / contain no-repeat;
 }
 
 /* The shared control: Field controls, and filters that carry .ks-control. */
@@ -58,10 +55,10 @@
 .ks-field textarea { min-height: 7.5rem; resize: vertical; }
 .ks-field ::placeholder, .ks-control::placeholder { color: var(--field-placeholder); opacity: 1; }
 .ks-field :is(input, select, textarea):hover:not(:disabled, [readonly], [aria-invalid=true]), .ks-control:hover:not(:disabled) { border-color: var(--field-hover); }
-.ks-field :is(input, select, textarea):focus-visible, .ks-control:focus-visible { outline: 3px solid var(--field-focus); outline-offset: 2px; border-color: var(--field-focus); }
+:is(.ks-field :is(input, select, textarea), .ks-control):focus-visible { outline: 3px solid var(--field-focus); outline-offset: 2px; border-color: var(--field-focus); }
 .ks-field :is(input, select, textarea):disabled, .ks-control:disabled { opacity: .6; cursor: not-allowed; }
 .ks-field :is(input, textarea)[readonly] { background: var(--field-muted-bg); border-style: dashed; }
-.ks-field [aria-invalid=true] { border-color: var(--field-error); box-shadow: inset 0 0 0 1px var(--field-error); }
+.ks-field :is(input, select, textarea)[aria-invalid=true] { border-color: var(--field-error); box-shadow: inset 0 0 0 1px var(--field-error); }
 .ks-field[data-valid] :is(input, select, textarea) { border-color: var(--field-valid); }
 
 .ks-field-row { display: flex; min-width: 0; }
@@ -69,14 +66,13 @@
   display: inline-flex; align-items: center; flex: none; padding: 0 12px; border: 1px solid var(--field-border); border-right: 0;
   border-radius: var(--field-radius) 0 0 var(--field-radius); background: var(--field-muted-bg); color: var(--field-text); user-select: none;
 }
-.ks-field .ks-field-row > :is(input, select) { flex: 1 1 auto; border-top-left-radius: 0; border-bottom-left-radius: 0; }
+.ks-field .ks-field-row > input { flex: 1; border-top-left-radius: 0; border-bottom-left-radius: 0; }
 .ks-field-row:has([aria-invalid=true]) .ks-field-prefix { border-color: var(--field-error); }
 
 .ks-form [type=submit] { min-height: 44px; justify-self: start; }
 .ks-form [aria-busy=true] { cursor: progress; }
-.ks-form-status { margin: 0; padding: 12px 14px; border-left: 4px solid var(--field-valid); background: var(--field-muted-bg); color: var(--field-text); }
+.ks-form-status { margin: 0; padding: 12px 14px; border-left: 4px solid var(--field-valid); background: var(--field-muted-bg); }
 
-/* Phones never zoom into a field: its text stays at 16px or more, over the site-wide 15px rule. */
+/* Phones never zoom into a field: 16px or more, over the storefront's 15px rule and the admin's 14px. */
 .site-shell .ks-field :is(input, select, textarea), .site-shell .ks-control { font-size: clamp(16px, 1.05vw, 18px) !important; }
-.ks-admin .ks-field :is(input, select, textarea), .ks-admin .ks-control { font-size: 14px; }
-@media (max-width: 699px), (pointer: coarse) { .ks-admin .ks-field :is(input, select, textarea), .ks-admin .ks-control { font-size: 16px; } }
+@media (max-width: 699px), (pointer: coarse) { .ks-field :is(input, select, textarea), .ks-control { font-size: max(16px, 1em); } }

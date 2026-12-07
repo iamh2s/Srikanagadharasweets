@@ -31,7 +31,7 @@ function useReport<T>(path: string) {
 }
 
 function Period({ days, setDays }: { days: number; setDays: (days: number) => void }) {
-  return <label>Period<select name="report-period" value={days} onChange={event => setDays(Number(event.target.value))}>
+  return <label>Period<select className="ks-control" name="report-period" value={days} onChange={event => setDays(Number(event.target.value))}>
     {periods.map(period => <option key={period} value={period}>Last {period} days</option>)}
   </select></label>
 }
@@ -45,7 +45,7 @@ export function AdminAnalytics({ overview = false, persistent = false }: { overv
   return <section className="ks-admin-panel ks-admin-report">
     <div className="ks-admin-panel-title"><h2>{persistent ? 'Store activity' : overview ? 'Revenue · Last 30 days' : 'Revenue and demand'}</h2></div>
     {!overview && <div className="ks-admin-tools"><Period days={days} setDays={setDays} />
-      <label>Rank products by<select name="report-ranking" value={rank} onChange={event => setRank(event.target.value)}>
+      <label>Rank products by<select className="ks-control" name="report-ranking" value={rank} onChange={event => setRank(event.target.value)}>
         <option value="units">Units sold</option><option value="revenue">Item revenue</option>
       </select></label>
     </div>}
@@ -94,7 +94,7 @@ export function AdminAudit() {
   return <section className="ks-admin-panel ks-admin-report">
     <div className="ks-admin-tools">
       <Period days={days} setDays={value => { setDays(value); setOffset(0) }} />
-      <label>Action<select name="audit-action-filter" value={action} onChange={event => { setAction(event.target.value); setOffset(0) }}>
+      <label>Action<select className="ks-control" name="audit-action-filter" value={action} onChange={event => { setAction(event.target.value); setOffset(0) }}>
         <option value="">All actions</option>{actions.map(value => <option key={value}>{value}</option>)}
       </select></label>
     </div>

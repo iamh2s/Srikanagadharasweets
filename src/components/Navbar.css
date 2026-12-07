@@ -253,9 +253,9 @@
   background: var(--ks-ivory);
   box-shadow: 0 9px 15px rgba(26, 30, 18, .09);
 }
-.ks-header .ks-search-form { display: flex; width: min(760px, 100%); min-height: 51px; align-items: center; gap: 12px; margin: auto; padding: 5px 5px 5px 16px; border: 1px solid #dcc99d; border-radius: 9px; background: white; }
+.ks-header .ks-search-form { display: flex; width: min(760px, 100%); min-height: 51px; align-items: center; gap: 12px; margin: auto; padding: 5px 5px 5px 16px; border: 1px solid var(--field-border); border-radius: 9px; background: white; }
 .ks-header .ks-search-form input { flex: 1; width: 100%; min-width: 0; border: 0; outline: 0; background: transparent; color: var(--ks-ink); font-size: 14px; }
-.ks-header .ks-search-form:focus-within { outline: 2px solid rgba(214,164,61,.4); }
+.ks-header .ks-search-form:focus-within { outline: 3px solid var(--field-focus); outline-offset: 2px; }
 .ks-header .ks-search-submit { min-height: 39px; padding: 0 18px; border: 0; border-radius: 7px; background: var(--ks-maroon); color: white; font-size: 13px; font-weight: 700; }
 .ks-header .ks-mobile-backdrop, .ks-header .ks-mobile-panel { display: none; }
 
