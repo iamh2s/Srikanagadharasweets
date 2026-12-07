@@ -66,6 +66,8 @@
 .ks-admin-login form { display: grid; gap: 18px; margin-bottom: 22px; }
 .ks-admin-login a { color: #21533e; }
 .ks-admin-login [role=alert] { color: #872f25; margin: 0; }
+/* Sign-in held back by the security check looks held back, as the storefront forms' submit does (forms.css). */
+.ks-admin-login button:disabled:not([aria-busy=true]) { opacity: .6; cursor: not-allowed; }
 @media (max-width: 520px) {
   .ks-admin-heading, .ks-admin-panel-title { flex-wrap: wrap; }
 }
