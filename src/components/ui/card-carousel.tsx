@@ -23,6 +23,7 @@ export function CardCarousel({ images, className = '', onSelect }: CardCarouselP
   const [viewportWidth, setViewportWidth] = useState(0)
   const [isHovered, setIsHovered] = useState(false)
   const [isVisible, setIsVisible] = useState(false)
+  const [hasFocus, setHasFocus] = useState(false)
   const reduceMotion = usePrefersReducedMotion()
 
   const select = useCallback((value: number, relative = false) => {
@@ -55,13 +56,13 @@ export function CardCarousel({ images, className = '', onSelect }: CardCarouselP
   }, [count, reduceMotion])
 
   useEffect(() => {
-    if (count < 2 || !isVisible || isHovered || reduceMotion) return
+    if (count < 2 || !isVisible || isHovered || hasFocus || reduceMotion) return
 
     const timer = window.setInterval(() => {
       if (!document.hidden) select(1, true)
     }, 4000)
     return () => window.clearInterval(timer)
-  }, [count, isVisible, isHovered, reduceMotion, select])
+  }, [count, isVisible, isHovered, hasFocus, reduceMotion, select])
 
   if (!count) return null
 
@@ -74,8 +75,12 @@ export function CardCarousel({ images, className = '', onSelect }: CardCarouselP
       className={`category-carousel ${className}`.trim()}
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
+      // Keyboard users get the same pause as mouse users while they work inside the carousel.
+      onFocus={() => setHasFocus(true)}
+      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setHasFocus(false) }}
     >
-      <div className="category-carousel__viewport" ref={viewportRef}>
+      {/* The track moves by transform only; undo the scroll a browser adds when focus lands on a card off screen. */}
+      <div className="category-carousel__viewport" ref={viewportRef} onScroll={event => { event.currentTarget.scrollLeft = 0 }}>
         <div
           className="category-carousel__track"
           data-snapping={animate ? undefined : 'true'}
@@ -92,10 +97,14 @@ export function CardCarousel({ images, className = '', onSelect }: CardCarouselP
               const slideIndex = (copy + 1) * images.length + index
               const isActive = activeIndex === slideIndex
               const distance = slideIndex - activeIndex
+              // The copies either side exist only for the endless loop. They stay clickable for the mouse
+              // (not inert) but are hidden from screen readers and the Tab order, so each category is reached once.
+              const clone = copy !== 0
 
               return (
                 <div
                   className="category-carousel__slide"
+                  aria-hidden={clone || undefined}
                   key={`${copy}-${item.title}-${item.src}`}
                   style={{
                     width: slideWidth,
@@ -109,7 +118,9 @@ export function CardCarousel({ images, className = '', onSelect }: CardCarouselP
                     className="category-carousel__image-button"
                     aria-label={`Select ${item.title}`}
                     aria-pressed={isActive}
+                    tabIndex={clone ? -1 : undefined}
                     onClick={() => select(slideIndex)}
+                    onFocus={clone ? undefined : () => select(slideIndex)}
                   >
                     <img src={optimizedCloudinaryImage(item.src, 320)} alt="" loading="lazy" decoding="async" />
                   </button>

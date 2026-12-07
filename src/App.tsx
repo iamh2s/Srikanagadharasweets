@@ -18,6 +18,7 @@ import { ContactShortcut } from './components/ContactShortcut'
 import { FeatherCursor } from './components/FeatherCursor'
 import TraditionalLoader from './components/TraditionalLoader'
 import StoreLoading from './components/StoreLoading'
+import { trackersLoaded } from './data/cookiePreference'
 import { usePageMetadata } from './usePageMetadata'
 
 import {
@@ -489,6 +490,8 @@ function App() {
   // =====================================
 
   if (page === 'admin') {
+    // A tracker started on the shop must never see the dashboard; configureAnalytics is already reloading the page.
+    if (trackersLoaded()) return null
     return (
       <Suspense fallback={<StoreLoading />}>
         <AdminPage />
@@ -508,6 +511,11 @@ function App() {
         className={`site-shell page-${page}`}
         id={page === 'home' ? 'home' : 'app'}
       >
+        {/* Moves focus without changing the URL, so the router's hash scrolling is not triggered. */}
+        <a className="skip-link" href="#main-content" onClick={event => { event.preventDefault(); document.getElementById('main-content')?.focus() }}>
+          Skip to content
+        </a>
+
         <AnnouncementBar
           messages={announcementMessages}
         />
@@ -546,7 +554,7 @@ function App() {
           }
         />
 
-        <main>
+        <main id="main-content" tabIndex={-1}>
           {savedItemsReview && (
             <aside className="saved-items-review" aria-label="Saved items update">
               <p>Some saved items could not be restored after the catalog update. Please add those items again from the shop.</p>

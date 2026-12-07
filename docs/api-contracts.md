@@ -6,7 +6,7 @@
 
 ## Firebase identity
 
-In configured foundation mode, `POST /api/v1/auth/session` accepts `{idToken,intent}` where intent is `customer` or `admin`. `GET /api/v1/auth/me` returns the validated session role, expiry and CSRF token, or `data: null`. `GET /api/v1/auth/admin` requires the current Super Admin session. `POST /api/v1/auth/logout` ends the current session. `POST /api/v1/auth/session/revoke` revokes the current identity's application and Firebase refresh sessions. POST requests require the configured exact `Origin` and `X-SKS-Auth: 1`. Authenticated mutations also require the current `X-CSRF-Token`. Responses are uncached.
+In configured foundation mode, `POST /api/v1/auth/session` accepts `{idToken,intent}` where intent is `customer` or `admin`. Legacy `auto` requests use customer sign-in. `GET /api/v1/auth/me` reads the customer session and `GET /api/v1/auth/me?intent=admin` reads the administrator session. The response includes the validated role, expiry and CSRF token, or `data: null`. `GET /api/v1/auth/admin` requires the current Super Admin session. `POST /api/v1/auth/logout` ends the current customer session. Add `?intent=admin` to end the current administrator session. `POST /api/v1/auth/session/revoke` revokes the signed-in identity's application and Firebase refresh sessions. Use `?intent=admin` when initiating it from the administrator session. POST requests require the configured exact `Origin` and `X-SKS-Auth: 1`. Authenticated mutations also require the current `X-CSRF-Token`. Responses are uncached.
 
 ## Persistent catalog and admin product edits
 

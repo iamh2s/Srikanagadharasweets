@@ -175,6 +175,31 @@
   font-size: clamp(20px, 2.2vw, 30px);
 }
 
+/* Pause or play the slideshow (WCAG 2.2.2). Mirrors the product label on the right; on narrow
+   screens it moves left, ahead of the label, so the WhatsApp float never covers it (WCAG 2.4.11). */
+.portal-carousel__toggle {
+  position: absolute;
+  z-index: 5;
+  bottom: clamp(24px, 5vh, 58px);
+  right: clamp(80px, 9vw, 150px);
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid rgba(232, 200, 111, .7);
+  border-radius: 50%;
+  background: rgba(9, 35, 31, .55);
+  color: #fff8e9;
+  cursor: pointer;
+}
+
+.portal-carousel__toggle:hover { background: rgba(9, 35, 31, .75); }
+.portal-carousel__toggle:focus-visible { outline: 2px solid #fff8e9; outline-offset: 3px; }
+
+/* Paused: hold the current zoom instead of letting it run on. */
+.portal-carousel--paused .portal-carousel__slide { animation-play-state: paused; }
+
 /* Zoom from 100% to 115% over the length of the slide (set inline as --slide-duration). */
 @keyframes portal-carousel-zoom {
   from { transform: scale(1); }
@@ -257,6 +282,12 @@
 
   .portal-carousel__product {
     bottom: 26px;
+    left: 82px;
+  }
+
+  .portal-carousel__toggle {
+    bottom: 18px;
+    right: auto;
     left: 24px;
   }
 }
@@ -281,8 +312,10 @@
   }
 
   .portal-carousel__product {
-    left: 18px;
+    left: 74px;
   }
+
+  .portal-carousel__toggle { left: 18px; }
 }
 
 @media (max-height: 500px) and (orientation: landscape) {
@@ -301,5 +334,6 @@
   .portal-landing-title { font-size: clamp(38px, 7vh, 58px); }
   .portal-landing-description { margin-top: 10px; font-size: 13px; }
   .portal-landing-cta { min-height: 40px; margin-top: 13px; }
-  .portal-carousel__product { bottom: 14px; left: 6vw; }
+  .portal-carousel__product { bottom: 14px; left: calc(6vw + 58px); }
+  .portal-carousel__toggle { bottom: 8px; right: auto; left: 6vw; }
 }

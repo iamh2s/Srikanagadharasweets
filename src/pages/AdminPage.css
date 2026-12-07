@@ -32,8 +32,8 @@
 .ks-admin-search { display: flex; align-items: center; position: relative; }
 .ks-admin-search svg { position: absolute; left: 10px; }
 .ks-admin-search input { padding-left: 33px; }
-.ks-admin p.ks-admin-empty { padding: 18px 24px; color: var(--admin-muted); }
-.ks-admin-dialog { width: min(440px, calc(100% - 28px)); max-height: calc(100dvh - 32px); overflow: auto; margin: auto; padding: 24px; border: 1px solid var(--admin-line); border-radius: 12px; background: #fffdf7; color: var(--admin-ink); }
+.ks-admin :is(p.ks-admin-empty, p.ks-admin-note) { padding: 18px 24px; color: var(--admin-muted); }
+.ks-admin-dialog { width: min(440px, calc(100% - 28px)); max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); overflow: auto; margin: auto; padding: 24px; border: 1px solid var(--admin-line); border-radius: 12px; background: #fffdf7; color: var(--admin-ink); }
 .ks-admin-dialog::backdrop { background: rgba(17,39,30,.56); }
 .ks-admin-dialog form { display: grid; gap: 16px; margin-top: 22px; }
 .ks-admin-dialog textarea { width: 100%; padding: 8px 10px; border: 1px solid #888d79; border-radius: 6px; font: inherit; resize: vertical; }
@@ -58,9 +58,12 @@
   .ks-admin-metrics strong { font-size: 30px; }
   .ks-admin-tools { align-items: stretch; flex-direction: column; gap: 10px; }
   .ks-admin-tools input { width: 100%; }
+  .ks-admin-panel-title h2 { min-width: 0; overflow-wrap: anywhere; }
+  .ks-admin-dialog :is(input, select, textarea) { min-width: 0; width: 100%; }
+  .ks-admin-dialog input[type='checkbox'] { width: auto; }
 }
 
-.ks-admin-login { display: grid; min-height: 100svh; place-items: center; padding: 24px; color: #123e32; background: #f7f5ed; }
+.ks-admin-login { display: grid; min-height: 100vh; min-height: 100svh; place-items: center; padding: 24px; color: #123e32; background: #f7f5ed; }
 .ks-admin-login section { width: min(100%, 420px); padding: clamp(24px, 5vw, 42px); border: 1px solid #ded7c1; border-radius: 16px; background: #fffdf6; }
 .ks-admin-login h1 { margin: 4px 0 24px; font: 2.3rem Georgia, serif; }
 .ks-admin-login section > svg { color: #956e29; }

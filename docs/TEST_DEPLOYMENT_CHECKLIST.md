@@ -17,6 +17,8 @@
 
 The release gate accepts only this three-step Start Command, so don't split the migration into a pre-deploy command. Every start applies pending migrations, then runs the owner check, which creates the owner in a new database (see [SUPER_ADMIN_MANAGEMENT.md](SUPER_ADMIN_MANAGEMENT.md)). Confirm the intended database and Firebase project before the first start.
 
+On the Free plan, `.github/workflows/keep-warm.yml` requests `/health/live` every 5 minutes from 05:30 to 23:29 IST so visitors do not wait for a cold start. It stays inside the 750 free instance hours a month (about 560 hours). Delete that workflow after the move to Hostinger.
+
 - [ ] Set `APP_MODE=foundation`, `NODE_ENV=production`, and `HOST=0.0.0.0`. Let Render supply `PORT`.
 - [ ] Set `DATABASE_URL` and `REDIS_URL` to addresses reachable from the Render service. For same-region Render datastores, use the internal URLs. Set `DIRECT_URL` only when migrations need a separate direct PostgreSQL connection to the same database.
 - [ ] Set `AUTH_ORIGIN=https://srikanagadharasweets.vercel.app` for the existing storefront. For a separate test deployment, use its exact HTTPS origin with no trailing slash and authorize that hostname in Firebase and Turnstile.

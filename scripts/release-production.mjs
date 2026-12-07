@@ -40,6 +40,13 @@ export async function requestPromotion(url, token) {
   throw new ReleaseError(message)
 }
 
+// Same rule as the storefront build (scripts/storefrontSeo.ts), so a bad value fails here with a clear message.
+export function httpsOrigin(value) {
+  if (!value || !URL.canParse(value)) return false
+  const url = new URL(value)
+  return url.protocol === 'https:' && !url.username && !url.password && url.pathname === '/' && !url.search && !url.hash
+}
+
 const requireCondition = (condition, message) => { if (!condition) throw new ReleaseError(message) }
 const describe = error => error instanceof ReleaseError ? error.message : 'Unexpected release error. Inspect the failed step.'
 // GitHub shows these in the run summary without a sign-in. Only our own fixed messages go in: never CLI output, env values or URLs.
@@ -515,6 +522,7 @@ async function main() {
     const created = await render('/deploys', 'POST', { commitId: sha })
     const deploy = created ?? await until('Render queued deploy lookup', 60_000, async () =>
       (await renderDeployments()).find(d => d.commit?.id === sha && (renderPending.has(d.status) || d.status === 'live')))
+    requireCondition(/^dep-[a-z0-9-]+$/i.test(deploy?.id ?? ''), 'Render supplied an invalid deployment ID')
     notice('Render deploy ' + deploy.id + ' started (' + (created ? 'created' : 'queued') + ')')
     return deploy
   }
@@ -571,6 +579,7 @@ async function main() {
     requireCondition(/^AIza[0-9A-Za-z_-]{35}$/.test(publicFirebaseKey ?? '') &&
       ['VITE_FIREBASE_AUTH_DOMAIN', 'VITE_FIREBASE_PROJECT_ID', 'VITE_FIREBASE_APP_ID'].every(name => settings[name]),
       'Vercel production Firebase web configuration is incomplete')
+    requireCondition(httpsOrigin(settings.VITE_SITE_URL), 'Vercel production VITE_SITE_URL is missing or not https')
     await cli('build', '--prod')
     const scanDir = await mkdtemp(join(tmpdir(), 'sks-production-scan-'))
     const scanConfig = join(scanDir, 'gitleaks.toml')
@@ -681,6 +690,7 @@ async function main() {
         if (liveBackend?.commit?.id === sha) {
           requireCondition(migrationsCompatible(priorRender.commit.id, sha), 'Migration files changed; review database compatibility before manually rolling back Render')
           const reverted = await render('/rollback', 'POST', { deployId: priorRender.id })
+          requireCondition(reverted, 'Render rollback was queued; check the Render dashboard')
           await waitRender(reverted.id, priorRender.commit.id)
         } else {
           requireCondition(liveBackend?.commit?.id === priorRender.commit.id, 'Unknown backend revision is live; stop automatic recovery')

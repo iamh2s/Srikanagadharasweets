@@ -634,6 +634,60 @@ test('identity adapter synchronizes customer records and stores sessions with ex
   assert.equal(await identity.sessions.read(next), null)
 })
 
+test('one UID keeps an admin and a storefront session in Redis, and a revoke ends both (audit R3-1)', {
+  skip: !process.env.SKS_RATE_LIMIT_TEST_REDIS_URL && 'requires disposable Redis',
+}, async t => {
+  const database = new URL(process.env.SKS_ORDER_TEST_DATABASE_URL)
+  const redisUrl = new URL(process.env.SKS_RATE_LIMIT_TEST_REDIS_URL)
+  assert.equal(database.hostname, '127.0.0.1')
+  assert.match(database.pathname, /^\/sks_order_test_[a-z0-9]+$/)
+  assert.equal(redisUrl.hostname, '127.0.0.1')
+  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: database.href }) })
+  const redis = createClient({ url: redisUrl.href, disableOfflineQueue: true, socket: { reconnectStrategy: false } })
+  const catalog = catalogDatabase(':memory:')
+  const origin = 'https://fixture.example.invalid'
+  const uid = 'fixture-scope-' + randomUUID()
+  await db.administrator.create({ data: { firebaseUid: uid } })
+  const network = randomUUID()
+  const services = firebaseIdentity(db, redis, 'fixture-session-scope')
+  const auth = identityRoutes({
+    ...services, allowSignIn: ip => services.allowSignIn(network + ':' + ip), revokeFirebase: async () => {},
+    verify: async () => ({ uid, email: 'fixture.scope@gmail.com', provider: 'google.com', emailVerified: true, mfa: false,
+      authTime: Math.floor(Date.now() / 1000) }),
+    account: async () => ({ disabled: false, validAfter: 0 }),
+  }, { authOrigin: origin, secure: true, captcha: { siteKey: 'fixture', verify: async token => token === 'fixture-proof' } })
+  const server = createApp(200, catalog, false, undefined, undefined, auth.router).listen(0, '127.0.0.1')
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve))
+    if (redis.isOpen) redis.destroy()
+    await db.$disconnect()
+    catalog.close()
+  })
+  await once(server, 'listening')
+  await redis.connect()
+  const endpoint = 'http://127.0.0.1:' + server.address().port + '/api/v1/auth'
+  const headers = { Origin: origin, 'X-SKS-Auth': '1', 'Content-Type': 'application/json' }
+  const signIn = async intent => {
+    const response = await fetch(endpoint + '/session', { method: 'POST', headers,
+      body: JSON.stringify({ idToken: randomUUID(), intent, captchaToken: 'fixture-proof' }) })
+    assert.equal(response.status, 200)
+    return { ...headers, Cookie: response.headers.get('set-cookie').split(';')[0], 'X-CSRF-Token': (await response.json()).data.csrfToken }
+  }
+  const adminStatus = async session => (await fetch(endpoint + '/admin', { headers: session })).status
+  const storefront = async session => (await (await fetch(endpoint + '/me?intent=customer', { headers: session })).json()).data
+  const firstAdmin = await signIn('admin')
+  assert.equal(await adminStatus(firstAdmin), 200)
+  const customer = await signIn('customer')
+  assert.equal(await adminStatus(firstAdmin), 200)
+  const secondAdmin = await signIn('admin')
+  assert.equal((await storefront(customer))?.role, 'customer')
+  assert.equal(await adminStatus(secondAdmin), 200)
+  assert.equal(await adminStatus(firstAdmin), 403)
+  assert.equal((await fetch(endpoint + '/session/revoke?intent=customer', { method: 'POST', headers: customer })).status, 204)
+  assert.equal(await adminStatus(secondAdmin), 403)
+  assert.equal(await storefront(customer), null)
+})
+
 test('foundation readiness tracks PostgreSQL and Redis outages while liveness stays up', { skip: !process.env.SKS_RATE_LIMIT_TEST_REDIS_URL && 'requires disposable Redis' }, async t => {
   const database = new URL(process.env.SKS_ORDER_TEST_DATABASE_URL)
   const redis = new URL(process.env.SKS_RATE_LIMIT_TEST_REDIS_URL)
@@ -808,6 +862,10 @@ const provisionLine = (ok, stage, code, blocking) => [{ event: 'super_admin_prov
 
 test('OWNER_UID_REPAIR replaces a mismatched owner UID once and the trigger protects the new UID', async t => {
   const { db, state, startup } = await mismatchedOwner(t, 'owner_repair_')
+  // Audit R18: a passkey revoked before the repair keeps its original revokedAt and isn't counted again.
+  const earlierRevocation = new Date('2026-01-02T03:04:05.678Z')
+  await db.query(`INSERT INTO "AdminPasskey" ("id", "adminUid", "publicKey", "counter", "revokedAt")
+    VALUES ('fixture-revoked-key', 'fixture-previous-owner', '\\x00', 0, $1)`, [earlierRevocation])
   const before = await state()
   const repaired = await startup('fixture-new-owner')
   assert.deepEqual(repaired, { proceed: true, lines: provisionLine(true, 'postgres_owner_repair', 'OWNER_UID_REPAIRED', false) })
@@ -823,8 +881,10 @@ test('OWNER_UID_REPAIR replaces a mismatched owner UID once and the trigger prot
   // ON UPDATE CASCADE moves the earlier identity's passkeys to the new UID, so the repair revokes them (audit RP-2).
   assert.equal(owner.passkeyEpoch, before.admins[0].passkeyEpoch + 1)
   assert.deepEqual(after.passkeys.map(key => [key.id, key.adminUid, key.revokedAt instanceof Date]), [
-    ['fixture-previous-key', 'fixture-new-owner', true], ['fixture-second-key', 'fixture-second-admin', false],
+    ['fixture-previous-key', 'fixture-new-owner', true], ['fixture-revoked-key', 'fixture-new-owner', true],
+    ['fixture-second-key', 'fixture-second-admin', false],
   ])
+  assert.deepEqual(after.passkeys[1].revokedAt, earlierRevocation)
   assert.deepEqual(second, before.admins[1])
   assert.deepEqual(after.invitations.map(invite => [invite.email, invite.revokedAt instanceof Date]), [
     ['accepted.owner.invite@gmail.com', false], ['pending.owner.invite@gmail.com', true], ['pending.second.invite@gmail.com', false],

@@ -6,6 +6,7 @@ import { mkdtemp, readFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
 import express from 'express'
 import { PrismaPg } from '@prisma/adapter-pg'
 import { PrismaClient } from './dist/server/generated/prisma/client.js'
@@ -21,6 +22,61 @@ import { firebaseIdentity } from './dist/server/infrastructure/firebaseIdentity.
 import { identityRoutes } from './dist/server/security/identity.js'
 
 const pause = () => new Promise(resolve => setTimeout(resolve, 100))
+
+async function openChrome(t) {
+  const profile = await mkdtemp(join(tmpdir(), 'sks-browser-pilot-'))
+  const chrome = spawn(process.env.SKS_TEST_CHROME, ['--headless=new', '--remote-debugging-port=0',
+    '--user-data-dir=' + profile, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true })
+  t.after(() => { chrome.kill() })
+  let startupError
+  chrome.once('error', error => { startupError = error.code ?? error.name })
+  let startupOutput = ''
+  chrome.stderr.setEncoding('utf8').on('data', chunk => {
+    startupOutput = (startupOutput + chunk).slice(-3000)
+  })
+  const startupDeadline = Date.now() + 20_000
+  let port
+  while (!port && !startupError && chrome.exitCode === null && chrome.signalCode === null && Date.now() < startupDeadline) {
+    try { port = (await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).trim().split(/\s+/)[0] }
+    catch { await pause() }
+  }
+  assert.ok(port, ['Chrome DevTools did not start', startupError ?? chrome.exitCode ?? chrome.signalCode ?? 'timeout',
+    startupOutput.trim()].filter(Boolean).join('\n'))
+  const [page] = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json()
+  const ws = new WebSocket(page.webSocketDebuggerUrl)
+  t.after(() => ws.close())
+  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject })
+  const replies = new Map()
+  ws.onmessage = ({ data }) => {
+    const message = JSON.parse(data)
+    const reply = replies.get(message.id)
+    if (!reply) return
+    replies.delete(message.id)
+    clearTimeout(reply.timeout)
+    if (message.error) reply.reject(new Error(message.error.message))
+    else reply.resolve(message.result)
+  }
+  let id = 0
+  const send = (method, params = {}) => new Promise((resolve, reject) => {
+    const next = ++id
+    const timeout = setTimeout(() => {
+      replies.delete(next)
+      reject(new Error('Chrome command timed out: ' + method + ' ' + (params.expression ?? '')))
+    }, method === 'Page.navigate' ? 20_000 : 5000) // navigate answers only once the first document commits, which a cold server can delay
+    replies.set(next, { resolve, reject, timeout })
+    ws.send(JSON.stringify({ id: next, method, params }))
+  })
+  async function run(expression) {
+    const result = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })
+    if (result?.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text)
+    return result?.result?.value
+  }
+  async function wait(expression) {
+    for (let i = 0; i < 120; i++) { if (await run(expression)) return; await pause() }
+    throw new Error('Expected browser state: ' + expression)
+  }
+  return { ws, send, run, wait }
+}
 
 test('configured checkout and the admin review queue work in Chrome using disposable services', { timeout: 90_000 }, async t => {
   const connectionString = process.env.SKS_ORDER_TEST_DATABASE_URL ?? ''
@@ -100,7 +156,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
     provider, Date.now, identity.adminOnly)
   await db.administrator.create({ data: { firebaseUid: 'fixture-admin', isOwner: true, email: 'browser.owner@gmail.com' } })
   const admin = postgresAdminRoutes(db, foundationSpecialOfferStore(db), identity.adminOnly, undefined,
-    { byEmail: async () => null, byUid: async () => null })
+    { byEmail: async () => null, byUid: async () => null }, { catalogSource: 'bundled', checkoutMode: 'razorpay_test' })
   api = createApp(undefined, catalog, false, undefined, async () => true, identity.router, postgresCatalog(db), orders, payments,
     undefined, false, undefined, undefined, true, undefined, { admin, enquiries: postgresEnquiries(db), origin })
   assert.equal(await db.commerceOrder.count(), 0)
@@ -116,57 +172,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
       { sku: 'KS-1-1kg', weightGrams: 1000, pricePaise: 64000 },
     ] },
   } })
-  const profile = await mkdtemp(join(tmpdir(), 'sks-browser-pilot-'))
-  const chrome = spawn(process.env.SKS_TEST_CHROME, ['--headless=new', '--remote-debugging-port=0',
-    '--user-data-dir=' + profile, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true })
-  t.after(() => { chrome.kill() })
-  let startupError
-  chrome.once('error', error => { startupError = error.code ?? error.name })
-  let startupOutput = ''
-  chrome.stderr.setEncoding('utf8').on('data', chunk => {
-    startupOutput = (startupOutput + chunk).slice(-3000)
-  })
-  const startupDeadline = Date.now() + 20_000
-  let port
-  while (!port && !startupError && chrome.exitCode === null && chrome.signalCode === null && Date.now() < startupDeadline) {
-    try { port = (await readFile(join(profile, 'DevToolsActivePort'), 'utf8')).trim().split(/\s+/)[0] }
-    catch { await pause() }
-  }
-  assert.ok(port, ['Chrome DevTools did not start', startupError ?? chrome.exitCode ?? chrome.signalCode ?? 'timeout',
-    startupOutput.trim()].filter(Boolean).join('\n'))
-  const [page] = await (await fetch('http://127.0.0.1:' + port + '/json/list')).json()
-  const ws = new WebSocket(page.webSocketDebuggerUrl)
-  t.after(() => ws.close())
-  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject })
-  const replies = new Map()
-  ws.onmessage = ({ data }) => {
-    const message = JSON.parse(data)
-    const reply = replies.get(message.id)
-    if (!reply) return
-    replies.delete(message.id)
-    clearTimeout(reply.timeout)
-    if (message.error) reply.reject(new Error(message.error.message))
-    else reply.resolve(message.result)
-  }
-  let id = 0
-  const send = (method, params = {}) => new Promise((resolve, reject) => {
-    const next = ++id
-    const timeout = setTimeout(() => {
-      replies.delete(next)
-      reject(new Error('Chrome command timed out: ' + method + ' ' + (params.expression ?? '')))
-    }, 5000)
-    replies.set(next, { resolve, reject, timeout })
-    ws.send(JSON.stringify({ id: next, method, params }))
-  })
-  async function run(expression) {
-    const result = await send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true })
-    if (result?.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text)
-    return result?.result?.value
-  }
-  async function wait(expression) {
-    for (let i = 0; i < 120; i++) { if (await run(expression)) return; await pause() }
-    throw new Error('Expected browser state: ' + expression)
-  }
+  const { ws, send, run, wait } = await openChrome(t)
   let confirmations = 0
   const evaluateResponse = ws.onmessage
   ws.onmessage = event => {
@@ -241,6 +247,8 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   await click('Pay with Razorpay')
   await wait("document.body?.innerText.includes('Checkout closed')")
   assert.equal(await signIn('browser-superadmin-fixture-token', 'admin'), 200)
+  assert.equal(await run("fetch('/api/v1/auth/me').then(async response => (await response.json()).data.role)"), 'customer')
+  assert.equal(await run("fetch('/api/v1/auth/me?intent=admin').then(async response => (await response.json()).data.role)"), 'superAdmin')
   await send('Page.navigate', { url: origin + '/adminofkanagadhara' })
   await wait("document.body?.innerText.includes('Check Razorpay')")
   await click('Check Razorpay')
@@ -249,11 +257,15 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   assert.equal(await db.commerceOrder.count({ where: { paymentState: 'PAID' } }), 2)
 
   await send('Page.reload')
-  await wait("document.body?.innerText.includes('Store overview')")
+  await wait("document.body?.innerText.includes('Store overview') && document.body?.innerText.includes('Razorpay Test Mode is enabled')")
+  assert.equal(await run("document.querySelector('.ks-admin-tag').textContent"), 'PostgreSQL workspace')
+  const storefrontCount = await run("fetch('/api/v1/products?limit=50').then(async response => (await response.json()).data.length)")
+  assert.ok(storefrontCount > 0)
+  await wait(`Array.from(document.querySelectorAll('.ks-admin-metrics a')).some(link => link.innerText.includes('Storefront products') && link.querySelector('strong')?.textContent === '${storefrontCount}')`)
   await send('Page.navigate', { url: origin + '/products/fixture-mysore-pak' })
   await wait("document.querySelector('main h1')?.textContent.includes('Fixture Mysore Pak')")
   const status = await run(`(async () => {
-    const { data } = await fetch('/api/v1/auth/me').then(result => result.json());
+    const { data } = await fetch('/api/v1/auth/me?intent=admin').then(result => result.json());
     return (await fetch('/api/v1/admin/categories/fixture', {
       method:'PATCH', headers:{'Content-Type':'application/json','X-SKS-Auth':'1','X-CSRF-Token':data.csrfToken},
       body:JSON.stringify({name:'Updated fixture category'}),
@@ -289,7 +301,10 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   assert.equal(await db.adminInvitation.count({ where: { email: 'browser.new@gmail.com' } }), 1)
   await send('Emulation.clearDeviceMetricsOverride')
   await send('Page.navigate', { url: origin + '/adminofkanagadhara/products' })
-  await wait("document.body?.innerText.includes('Add product')")
+  await wait("document.body?.innerText.includes('Add product') && document.body?.innerText.includes('The public storefront uses its bundled catalog')")
+  await wait("Boolean(document.querySelector('[aria-labelledby=admin-storefront-catalog]')?.innerText.includes('Mysore Pak'))")
+  assert.equal(await run("document.querySelector('[aria-labelledby=admin-storefront-catalog]').innerText.includes('Read only')"), true)
+  assert.equal(await run("document.querySelector('[aria-labelledby=admin-storefront-catalog]').querySelectorAll('article button').length"), 0)
   await wait("[...document.querySelectorAll('button')].some(button => button.textContent.trim() === 'Add product' && !button.disabled)")
   await click('Add product')
   await wait("Boolean(document.querySelector('dialog[open] input[name=image]') && document.querySelector('dialog[open] input[name=imageFile]'))")
@@ -298,7 +313,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
     const realFetch = window.fetch.bind(window)
     let holdNextSession = true
     window.fetch = (input, options) => {
-      if (!holdNextSession || String(input) !== '/api/v1/auth/me') return realFetch(input, options)
+      if (!holdNextSession || String(input) !== '/api/v1/auth/me?intent=admin') return realFetch(input, options)
       holdNextSession = false
       return realFetch(input).then(async response => {
         const data = await response.json()
@@ -314,9 +329,82 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   })()`)
   await wait("typeof window.releaseStaleSession === 'function'")
   await run("document.querySelector('button[aria-label=\"Sign out\"]').click()")
-  await wait("location.pathname === '/'")
+  await wait("document.body?.innerText.includes('Continue with Google')")
   assert.equal(await run('window.releaseStaleSession()'), true)
   assert.equal(await run("fetch('/api/v1/auth/admin').then(response => response.status)"), 403)
+  assert.equal(await run("fetch('/api/v1/auth/me').then(async response => (await response.json()).data.role)"), 'customer')
   await send('Page.navigate', { url: origin + '/adminofkanagadhara' })
   await wait("document.body?.innerText.includes('Continue with Google')")
+})
+
+test('the welcome panel lifts a focused control clear of it, then leaves wheel scrolling alone', { timeout: 90_000 }, async t => {
+  assert.ok(process.env.SKS_TEST_CHROME)
+  const dist = resolve('server/data/checkout-browser-dist')
+  const web = express()
+  web.use(express.static(dist))
+  web.get(/.*/, (_req, res) => res.sendFile(join(dist, 'index.html')))
+  const server = web.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => new Promise(resolve => {
+    server.close(resolve)
+    server.closeAllConnections()
+  }))
+  const { send, run, wait } = await openChrome(t)
+  await send('Emulation.setFocusEmulationEnabled', { enabled: true }) // otherwise the headless page fires no focusin
+  // Motion on, as most shoppers have it, whatever this machine's setting: reveal animations and smooth scrolling run.
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] })
+  await send('Emulation.setDeviceMetricsOverride', { width: 844, height: 390, deviceScaleFactor: 1, mobile: false })
+  await send('Page.navigate', { url: 'http://127.0.0.1:' + server.address().port + '/' })
+  await wait("Boolean(document.querySelector('.store-welcome') && document.querySelector('.bestsellers-view-all'))")
+  const link = "document.querySelector('.bestsellers-view-all').getBoundingClientRect()"
+  const panelTop = "document.querySelector('.store-welcome').getBoundingClientRect().top"
+  // Half of "View all products" under the panel, again until its section's reveal animation stops moving it.
+  let offset
+  while (Math.abs(offset = await run(`${link}.top + ${link}.height / 2 - ${panelTop}`)) > 1) {
+    await run(`scrollBy({ top: ${offset}, behavior: 'instant' })`)
+    await delay(1000)
+  }
+  // preventScroll: the browser leaves the control half hidden, so only the panel's lift can clear it (WCAG 2.4.11).
+  await run("document.querySelector('.bestsellers-view-all').focus({ preventScroll: true })")
+  await wait(`${link}.bottom <= ${panelTop} && ${link}.top >= parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop)`)
+  await run("window.positions = []; addEventListener('scroll', () => positions.push(scrollY))")
+  async function wheel(notches = 11, after = 500, deltaY = 100) {
+    await run('positions = [scrollY]')
+    for (let notch = 0; notch < notches; notch++) {
+      await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x: 700, y: 150, deltaX: 0, deltaY })
+      await delay(250) // longer than the 150 ms the lift waits for scrolling to stop
+    }
+    await delay(after)
+    const positions = await run('positions')
+    let peak = positions[0], back = 0
+    for (const y of positions) { peak = Math.max(peak, y); back = Math.max(back, peak - y) }
+    return { start: positions[0], travel: positions.at(-1) - positions[0], back }
+  }
+  // Focus the link from the top of the page, then scroll one notch while its heading is still sliding in.
+  async function scrollDuringSlide() {
+    await run("document.activeElement.blur(); scrollTo({ top: 0, behavior: 'instant' })")
+    // Off screen, the heading fades out again: wait until it is hidden, so the only slide is the one the focus starts.
+    await wait("(heading => !heading.classList.contains('aos-animate') && !heading.getAnimations().length)(document.querySelector('.bestsellers-heading'))")
+    await run("document.querySelector('.bestsellers-view-all').focus()")
+    // The browser's own focus scroll has stopped, and the heading still slides.
+    await wait(`new Promise(resolve => { const y = scrollY; setTimeout(() => resolve(y === scrollY
+      && document.getAnimations().some(a => a.playState === 'running' && a.effect?.target?.contains(document.activeElement))), 50) })`)
+    // A small nudge (a touchpad's), so the link is still on screen, under the header, when the slide ends.
+    return wheel(1, 4500, 20) // ends past the 4 s focus watch
+  }
+  const open = await wheel() // inside the 4 s the focus watch lasts
+  const openSliding = await scrollDuringSlide()
+  await run("[...document.querySelectorAll('.store-welcome button')].find(button => button.textContent === 'Continue as guest')?.click()")
+  await run("[...document.querySelectorAll('.store-welcome button')].find(button => button.textContent === 'Essential only').click()")
+  await wait("!document.querySelector('.store-welcome')")
+  await run(`scrollTo({ top: ${open.start}, behavior: 'instant' })`)
+  const closed = await wheel()
+  const closedSliding = await scrollDuringSlide()
+  assert.ok(closed.travel > 500, 'the wheel moved the page ' + closed.travel + ' px')
+  assert.ok(Math.abs(open.travel - closed.travel) <= 10, `the page moved ${open.travel} px with the panel open, ${closed.travel} px with it closed`)
+  assert.ok(open.back <= 2, `the page was pulled back ${open.back} px`)
+  // R3-5 with motion on: the lift used to wait for the slide to end, then pull the page back against the wheel.
+  assert.ok(openSliding.back <= 2, `during the heading's slide the page was pulled back ${openSliding.back} px`)
+  assert.ok(Math.abs(openSliding.travel - closedSliding.travel) <= 10,
+    `during the slide the page moved ${openSliding.travel} px with the panel open, ${closedSliding.travel} px with it closed`)
 })

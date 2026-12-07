@@ -141,6 +141,7 @@ model CommerceOrder {
   expiresAt      DateTime            @db.Timestamptz(3)
   createdAt      DateTime            @default(now()) @db.Timestamptz(3)
   adminArchivedAt DateTime?         @db.Timestamptz(3)
+  adminNote      String?              @db.VarChar(500)
   paymentState   OrderPaymentState   @default(UNPAID)
   paidAt         DateTime?           @db.Timestamptz(3)
   payment        CommercePayment?
@@ -295,6 +296,8 @@ model CustomerEnquiry {
   message    String
   location   Json?
   status     String    @default("New") @db.VarChar(16)
+  // 'contact' rows come from customers and are read-only; only 'admin' rows accept content edits.
+  source     String    @default("contact") @db.VarChar(16)
   createdAt  DateTime  @default(now()) @db.Timestamptz(3)
   archivedAt DateTime? @db.Timestamptz(3)
 

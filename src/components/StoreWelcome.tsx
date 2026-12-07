@@ -1,8 +1,22 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { firebaseSignInEnabled } from '../data/firebaseConfig'
-import { analyticsAvailable, cookieChoice, saveCookieChoice, type CookieChoice } from '../data/cookiePreference'
+import { analyticsAvailable, analyticsNotice, cookieChoice, saveCookieChoice, type CookieChoice } from '../data/cookiePreference'
 import './StoreWelcome.css'
+
+// Scrolling the page never moves a control inside a fixed or sticky box (the header, drawers, this panel).
+function pinned(element: Element | null): boolean {
+  for (; element; element = element.parentElement) {
+    if (/^(fixed|sticky)$/.test(getComputedStyle(element).position)) return true
+  }
+  return false
+}
+
+// How far to scroll so a focused control clears the sticky header and the panel. A control under the
+// header comes down first; one under the panel goes up, but never so far its top passes under the header.
+export function focusLift(top: number, bottom: number, panelTop: number, headerSpace: number) {
+  return top < headerSpace ? top - headerSpace : Math.max(0, Math.min(bottom - panelTop + 8, top - headerSpace))
+}
 
 function welcomed() {
   try { return Boolean(sessionStorage.getItem('sks-welcomed')) } catch { return false }
@@ -15,6 +29,7 @@ export function StoreWelcome({ page }: { page: string }) {
     firebaseSignInEnabled && !welcomed() ? 'checking' : 'complete',
   )
   const [settings, setSettings] = useState(false)
+  const panel = useRef<HTMLElement>(null)
   const accountPage = page.startsWith('account')
   useEffect(() => {
     const open = () => setSettings(true)
@@ -56,9 +71,79 @@ export function StoreWelcome({ page }: { page: string }) {
   const invite = accountGate === 'required' && !dismissed && !accountPage
   const waitingForAccount = accountGate === 'checking' && !dismissed && !accountPage
   const verificationInProgress = accountPage && firebaseSignInEnabled && accountGate !== 'complete'
-  if (waitingForAccount || verificationInProgress) return null
-  if (!settings && (page === 'privacy' || page === 'payment/status' || (choice && !invite))) return null
-  return <aside className="store-welcome" aria-label="Shopping and cookie preferences">
+  const shown = !waitingForAccount && !verificationInProgress
+    && (settings || !(page === 'privacy' || page === 'payment/status' || (choice && !invite)))
+  useEffect(() => {
+    const aside = panel.current
+    if (!shown || !aside) return
+    // While the panel is open, reserve its height at the bottom of the page so a focused link
+    // is never hidden under it (WCAG 2.4.11). The CSS reads --store-welcome-space.
+    const root = document.documentElement
+    const reserve = () => root.style.setProperty('--store-welcome-space', Math.ceil(window.innerHeight - aside.getBoundingClientRect().top) + 8 + 'px')
+    // Browsers apply scroll-padding only when they decide to scroll, and leave a control that is on
+    // screen (or partly so) where it is, even under the panel or the sticky header. After their own scroll,
+    // bring a control's top out from under the header, or lift it clear of the panel without passing the header.
+    let stopWatching = () => {}
+    const reveal = (event: FocusEvent) => {
+      const target = event.target
+      if (!(target instanceof Element) || pinned(target)) return
+      stopWatching()
+      // Cleared when the watch ends, so a pending wait for an animation can't lift the page afterwards.
+      let active = true
+      const settle = () => {
+        if (!active || document.activeElement !== target) return
+        // A scroll-reveal animation can still be sliding the control into place: measure where it ends.
+        const sliding = document.getAnimations().filter(animation => animation.playState === 'running'
+          && animation.effect instanceof KeyframeEffect && animation.effect.target?.contains(target)
+          && animation.effect.getComputedTiming().iterations !== Infinity)
+        if (sliding.length) { void Promise.allSettled(sliding.map(animation => animation.finished)).then(settle); return }
+        // The browser's focus scroll is over, so any later scroll is the user's: stop following scrolls.
+        window.removeEventListener('scroll', quiet)
+        const box = target.getBoundingClientRect()
+        const panelTop = aside.getBoundingClientRect().top
+        if (box.bottom <= 0 || box.top >= window.innerHeight) return
+        // The sticky header's height, which the Navbar keeps in scroll-padding-top.
+        const headerSpace = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0
+        const lift = focusLift(box.top, box.bottom, panelTop, headerSpace)
+        if (lift) window.scrollBy({ top: lift, behavior: 'instant' })
+      }
+      // Measure only once the page has stopped scrolling: the browser's smooth scroll for this focus can
+      // still be running, and a mid-scroll lift lands in the wrong place.
+      let timer = 0
+      const quiet = () => { window.clearTimeout(timer); timer = window.setTimeout(settle, 150) }
+      // A reveal animation can also start after the lift (the lift scrolls its section into view): check again when it ends.
+      const moved = (event: Event) => { if (event.target instanceof Element && event.target.contains(target)) quiet() }
+      // The shopper's own wheel, touch, click or key ends the watch, so a lift never moves the page against them.
+      // Tab's keydown comes before its focusin, so it can't end its own watch.
+      const userInput = () => stopWatching()
+      const watch = (on: boolean) => {
+        const method = on ? 'addEventListener' : 'removeEventListener'
+        window[method]('scroll', quiet, { passive: true })
+        document[method]('transitionend', moved)
+        document[method]('animationend', moved)
+        for (const type of ['wheel', 'touchstart', 'pointerdown', 'keydown']) window[method](type, userInput, { capture: true, passive: true })
+      }
+      quiet()
+      watch(true)
+      const stop = window.setTimeout(() => { active = false; watch(false) }, 4000)
+      stopWatching = () => { active = false; watch(false); window.clearTimeout(timer); window.clearTimeout(stop) }
+    }
+    const observer = new ResizeObserver(reserve)
+    observer.observe(aside)
+    window.addEventListener('resize', reserve)
+    document.addEventListener('focusin', reveal)
+    root.dataset.storeWelcome = 'open'
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', reserve)
+      document.removeEventListener('focusin', reveal)
+      stopWatching()
+      root.style.removeProperty('--store-welcome-space')
+      delete root.dataset.storeWelcome
+    }
+  }, [shown])
+  if (!shown) return null
+  return <aside ref={panel} className="store-welcome" aria-label="Shopping and cookie preferences">
     {invite && <section aria-labelledby="welcome-account">
       <h2 id="welcome-account">Account verification</h2>
       <p>Sign in or create an account to verify your details and use saved checkout information. You can also continue as a guest.</p>
@@ -72,7 +157,7 @@ export function StoreWelcome({ page }: { page: string }) {
       <p>
         Essential storage supports secure sign-in, your basket and checkout.
         {analyticsAvailable
-          ? ' Optional analytics stay off unless you allow them. Your choice is saved on this browser.'
+          ? ` ${analyticsNotice} Your choice is saved on this browser.`
           : ' Optional analytics are not enabled in this environment.'}
         {' '}<Link to="/privacy" onClick={() => setSettings(false)}>Read the privacy policy</Link>
       </p>

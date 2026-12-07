@@ -47,6 +47,7 @@ export default function FirebaseAccount({ admin = false, renderAdmin, wrapSignIn
   renderAdmin?: (controls: { csrfToken: string; signOut: () => void; busy: boolean; photoUrl?: string }) => ReactNode
 }) {
   const [params] = useSearchParams()
+  const sessionScope = admin ? '?intent=admin' : ''
   const customerCheckout = !admin && params.get('next') === 'checkout'
   const customerOrders = !admin && params.get('next') === 'orders'
   const routerNavigate = useNavigate()
@@ -76,7 +77,7 @@ export default function FirebaseAccount({ admin = false, renderAdmin, wrapSignIn
     sessionCheck.current?.abort()
     const pending = new AbortController()
     sessionCheck.current = pending
-    request<AccountSession | null>('/me', { signal: pending.signal }).then(value => {
+    request<AccountSession | null>('/me' + sessionScope, { signal: pending.signal }).then(value => {
       if (pending.signal.aborted) return
       setSession(value)
       if (checkTimeout && !value) {
@@ -86,7 +87,7 @@ export default function FirebaseAccount({ admin = false, renderAdmin, wrapSignIn
     }).catch(() => {
       if (!pending.signal.aborted) { setSession(null); setError('The sign-in service is unavailable.') }
     }).finally(() => { if (!pending.signal.aborted) setChecking(false) })
-  }, [])
+  }, [sessionScope])
 
   useEffect(() => {
     const onFocus = () => refresh()
@@ -192,19 +193,22 @@ export default function FirebaseAccount({ admin = false, renderAdmin, wrapSignIn
     if (!beginMutation()) return
     setError('')
     try {
-      await request(all ? '/session/revoke' : '/logout', mutation(undefined, session?.csrfToken))
+      await request((all ? '/session/revoke' : '/logout') + sessionScope, mutation(undefined, session?.csrfToken))
       setSession(null)
       window.dispatchEvent(new Event('sks-session-ended'))
       setNotice(all ? 'All sessions were signed out.' : 'You are signed out.')
-      if (admin) routerNavigate('/', { replace: true })
+      if (admin) routerNavigate(adminPath, { replace: true })
     } catch {
       reportError('Sign-out could not be confirmed. Please try again.')
     } finally { endMutation() }
   }
 
-  if (!checking && !busy && !admin && !customerCheckout && !customerOrders && session?.role === 'superAdmin') return <Navigate to={adminPath} replace />
+  const toAdmin = !checking && !busy && !admin && !customerCheckout && !customerOrders && session?.role === 'superAdmin'
+  // A full page load, not a router navigation, so analytics started on the shop never sees the admin URL.
+  useEffect(() => { if (toAdmin) window.location.replace(adminPath) }, [toAdmin])
+  if (toAdmin) return null
 
-  if (!checking && !busy && !admin && session?.role === 'customer' && params.get('next') === 'checkout') {
+  if (!checking && !busy && customerCheckout && session?.role === 'customer') {
     return <Navigate to="/checkout" replace />
   }
   if (!checking && !busy && customerOrders && session?.role === 'customer') {
@@ -218,8 +222,6 @@ export default function FirebaseAccount({ admin = false, renderAdmin, wrapSignIn
   const panel = <section className={admin ? 'ks-admin-login' : 'cc-account-card'} aria-label={admin ? 'Administrator sign-in' : 'Customer sign-in'}>
     <section>
       <h2>{admin ? 'Super Admin' : checking ? 'Account access' : signedIn ? 'Account settings' : mfa ? 'Verify your identity' : 'Sign in'}</h2>
-      {customerCheckout && !checking && session?.role === 'superAdmin' && <p>Sign in as a customer to check out. This will replace your admin session in this browser.</p>}
-      {customerOrders && !checking && session?.role === 'superAdmin' && <p>Sign in as a customer to view orders. This will replace your admin session in this browser.</p>}
       {admin && !checking && !signedIn && captcha?.siteKey && <LoginCaptcha key={captchaAttempt} siteKey={captcha.siteKey} onToken={updateCaptcha} />}
       {admin && !checking && !signedIn && (captchaUnavailable || (captcha !== null && !captcha.siteKey)) && <p role="alert">The sign-in security check is unavailable. Reload the page to try again.</p>}
       {checking ? <p role="status">Checking your session…</p> : signedIn ? <div className="cc-stack">

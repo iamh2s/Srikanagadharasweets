@@ -380,7 +380,7 @@
 }
 .module-product-category {
   margin: 0 0 5px;
-  color: #a77d32;
+  color: #886322;
   font-family: var(--font-display, Georgia, serif);
   font-size: .7rem;
   font-weight: 600;
@@ -409,7 +409,7 @@
   -webkit-line-clamp: 2;
   line-clamp: 2;
   margin: 0 0 10px;
-  color: #847765;
+  color: #746d5e;
   font-family: var(--font-display, Georgia, serif);
   font-size: .82rem;
   line-height: 1.4;

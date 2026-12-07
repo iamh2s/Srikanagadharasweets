@@ -201,6 +201,11 @@
    ========================================== */
 
 @media (max-width: 600px) {
+  /* The welcome panel spans the screen here, so sit above it instead of on its buttons. */
+  html[data-store-welcome] .whatsapp-float {
+    bottom: calc(var(--store-welcome-space, 0px) + env(safe-area-inset-bottom, 0px)) !important;
+  }
+
   .whatsapp-float {
     right: calc(12px + env(safe-area-inset-right, 0px));
     bottom: calc(40px + env(safe-area-inset-bottom, 0px)) !important;

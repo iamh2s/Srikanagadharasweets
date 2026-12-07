@@ -2,10 +2,14 @@ import { defineConfig, loadEnv, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import { storefrontSeo } from './scripts/storefrontSeo'
 import cloudinaryAssets from './shared/cloudinary-media.json'
+import { optimizedCloudinaryImage } from './shared/cloudinaryMedia'
 
 function cloudinaryPlugin(): Plugin {
   const assets = Object.entries(cloudinaryAssets) as [string, string][]
-  const rewrite = (source: string) => assets.reduce((text, [path, url]) => text.replaceAll(path, url), source)
+  // "/brand/logo.webp?w=600" becomes a resized, compressed Cloudinary URL (f_auto/q_auto); a bare path stays as uploaded.
+  const rewrite = (source: string) => assets.reduce((text, [path, url]) => text
+    .replace(new RegExp(path.replaceAll('.', '\\.') + '\\?w=(\\d+)', 'g'), (_, width) => optimizedCloudinaryImage(path, Number(width)))
+    .replaceAll(path, url), source)
   return {
     name: 'cloudinary-storefront-assets',
     enforce: 'pre',
@@ -58,9 +62,21 @@ function localFirebaseNavigation(): Plugin {
   }
 }
 
+// Only these settings reach the browser bundle (envPrefix is empty). VITE_CLARITY_PROJECT_ID is read by the analytics port.
+const publicEnvKeys = [
+  'VITE_CATALOG_API_ENABLED', 'VITE_CLARITY_PROJECT_ID', 'VITE_FIREBASE_ANALYTICS', 'VITE_FIREBASE_API_KEY', 'VITE_FIREBASE_APP_ID',
+  'VITE_FIREBASE_AUTH_DOMAIN', 'VITE_FIREBASE_MEASUREMENT_ID', 'VITE_FIREBASE_MESSAGING_SENDER_ID',
+  'VITE_FIREBASE_PROJECT_ID', 'VITE_FIREBASE_STORAGE_BUCKET', 'VITE_INQUIRY_INBOX',
+  'VITE_LOCAL_FIREBASE_ADMIN', 'VITE_MEDIA_ORIGIN', 'VITE_POSTGRES_CHECKOUT', 'VITE_SITE_URL',
+  'VITE_STORE_CONTACT_EMAIL',
+]
+
 export default defineConfig(({ mode }) => {
-  const { VITE_MEDIA_ORIGIN } = loadEnv(mode, process.cwd(), 'VITE_')
+  const env = loadEnv(mode, process.cwd(), 'VITE_')
+  const { VITE_MEDIA_ORIGIN } = env
   return {
+    envPrefix: [],
+    define: Object.fromEntries(publicEnvKeys.map(key => ['import.meta.env.' + key, JSON.stringify(env[key] ?? '')])),
     publicDir: Object.keys(cloudinaryAssets).length ? false : 'public',
     plugins: [react(), cloudinaryPlugin(), storefrontSeo(), ...(loadEnv('firebase', process.cwd(), 'VITE_').VITE_LOCAL_FIREBASE_ADMIN === '1' && (mode === 'development' || mode === 'firebase') ? [localFirebaseNavigation()] : []), ...(VITE_MEDIA_ORIGIN && !Object.keys(cloudinaryAssets).length ? [mediaOrigin(VITE_MEDIA_ORIGIN)] : [])],
     // Only source HTML participates in dev dependency discovery.

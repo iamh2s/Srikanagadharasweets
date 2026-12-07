@@ -82,7 +82,7 @@ export function BrandMark({
       }}
     >
       <img
-        src="/brand/sri-kanagadhara-logo.webp"
+        src="/brand/sri-kanagadhara-logo.webp?w=600"
         alt="Sri Kanagadhara Sweets"
         width={300}
         height={300}
@@ -245,7 +245,31 @@ export function Navbar({
     setExpandedId(id)
   }
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false)
+  const menuToggle = useRef<HTMLButtonElement>(null)
   const [isScrolled, setIsScrolled] = useState(false)
+  const header = useRef<HTMLElement>(null)
+
+  // Keep focused and linked-to content below the sticky bar and its overhanging logo (WCAG 2.4.11).
+  // index.css reads --ks-header-space as the page's scroll-padding-top.
+  useEffect(() => {
+    const bar = header.current
+    if (!bar) return
+    const root = document.documentElement
+    const measure = () => {
+      const box = bar.getBoundingClientRect()
+      const logo = bar.querySelector('.ks-brand')?.getBoundingClientRect().bottom ?? 0
+      root.style.setProperty('--ks-header-space', Math.ceil((parseFloat(getComputedStyle(bar).top) || 0) + Math.max(box.bottom, logo) - box.top) + 8 + 'px')
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(bar)
+    window.addEventListener('resize', measure)
+    return () => {
+      observer.disconnect()
+      window.removeEventListener('resize', measure)
+      root.style.removeProperty('--ks-header-space')
+    }
+  }, [])
 
   useEffect(() => {
     const onScroll = () => setIsScrolled(window.scrollY > 10)
@@ -269,8 +293,11 @@ export function Navbar({
     if (!mobileMenuOpen && !searchOpen) return
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || (event.target instanceof Element && event.target.closest('dialog[open]'))) return
-      if (mobileMenuOpen) setMobileMenuOpen(false)
-      else if (searchOpen) onSearchToggle()
+      if (mobileMenuOpen) {
+        // The panel unmounts, so focus inside it would fall to the page body: return it to the toggle.
+        if (insideMobilePanel(document.activeElement) || document.activeElement === document.body) menuToggle.current?.focus()
+        setMobileMenuOpen(false)
+      } else if (searchOpen) onSearchToggle()
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
@@ -337,7 +364,7 @@ export function Navbar({
     }
   }, [])
   const accountIcon = (
-    <a className="ks-icon-button ks-account-icon" href="/account" title="Your account"
+    <a className="ks-icon-button ks-account-icon" href="/account" title="Your account" data-clarity-mask="True"
       aria-label="Your account" aria-current={page === 'account' ? 'page' : undefined}
       onClick={event => {
         if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
@@ -349,7 +376,7 @@ export function Navbar({
   )
 
   return (
-    <header className={`ks-header${isScrolled ? ' is-scrolled' : ''}`}>
+    <header ref={header} className={`ks-header${isScrolled ? ' is-scrolled' : ''}`}>
      
 
       <div className="ks-nav-outer">
@@ -366,6 +393,7 @@ export function Navbar({
             <div className="ks-nav-left">
               <button
                 type="button"
+                ref={menuToggle}
                 className="ks-icon-button ks-menu-toggle"
                 aria-label={mobileMenuOpen ? 'Close menu' : 'Open menu'}
                 aria-expanded={mobileMenuOpen}
@@ -452,6 +480,8 @@ export function Navbar({
             type="button"
             className="ks-mobile-backdrop"
             aria-label="Close navigation menu"
+            // A pointer target only: keyboard users close the menu with the toggle or Escape.
+            tabIndex={-1}
             onClick={() => setMobileMenuOpen(false)}
           />
           <nav className="ks-mobile-panel" id="ks-mobile-navigation" aria-label="Mobile navigation">

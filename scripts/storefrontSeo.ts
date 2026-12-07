@@ -89,10 +89,15 @@ export function storefrontSeo(): Plugin {
     name: 'storefront-seo',
     enforce: 'post',
     configResolved(config) {
-      const configured = loadEnv(config.mode, config.envDir, 'VITE_').VITE_SITE_URL || defaultSiteOrigin
-      const url = new URL(configured)
-      if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
-        throw new Error('VITE_SITE_URL must be an absolute HTTP(S) origin.')
+      const site = loadEnv(config.mode, config.envDir, 'VITE_').VITE_SITE_URL
+      // Every shop build must name its own origin; only the dev and preview servers fall back.
+      const build = config.command === 'build'
+      const url = URL.canParse(site || defaultSiteOrigin) ? new URL(site || defaultSiteOrigin) : null
+      if ((build && !site) || !url || !(build ? ['https:'] : ['http:', 'https:']).includes(url.protocol) ||
+        url.username || url.password || url.pathname !== '/' || url.search || url.hash) {
+        throw new Error(build
+          ? `Production builds need VITE_SITE_URL set to the shop's https origin, for example https://srikanagadharasweets.shakshagroupllp.in (got "${site ?? ''}"). See .env.example.`
+          : 'VITE_SITE_URL must be an absolute HTTP(S) origin.')
       }
       origin = url.origin
     },

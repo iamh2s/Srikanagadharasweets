@@ -4,6 +4,7 @@
   inset-inline-start: max(1rem, env(safe-area-inset-left));
   bottom: max(1rem, env(safe-area-inset-bottom));
   width: min(28rem, calc(100% - 2rem));
+  max-height: 45vh;
   max-height: 45dvh;
   overflow: auto;
   padding: 1rem 1.25rem;
@@ -22,6 +23,9 @@
 .welcome-actions .welcome-primary { background: #153c30; color: white; text-decoration: none; }
 .store-welcome :focus-visible { outline: 3px solid #8d5713; outline-offset: 2px; }
 @media (max-width: 600px) {
-  .store-welcome { max-height: 56dvh; padding: .9rem 1rem; }
+  .store-welcome { max-height: 56vh; max-height: 56dvh; padding: .9rem 1rem; }
   .welcome-actions > * { flex: 1 1 auto; }
 }
+/* Room for the open panel: the page can scroll past it and focus scrolling stops above it. */
+html[data-store-welcome] { scroll-padding-bottom: var(--store-welcome-space, 0px); }
+html[data-store-welcome] body { padding-bottom: var(--store-welcome-space, 0px); }

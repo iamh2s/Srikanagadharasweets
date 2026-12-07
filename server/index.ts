@@ -116,6 +116,7 @@ const identity =
           foundation.redis,
           env.FIREBASE_PROJECT_ID,
           googleDirectory,
+          env.POSTGRES_ADMIN_ENABLED === '1',
         ),
         {
           authOrigin: env.AUTH_ORIGIN,
@@ -211,7 +212,9 @@ const rateLimitStore = (prefix: string) => isProduction && foundation
   : undefined
 
 const persistentManagement = foundation && identity && env.POSTGRES_ADMIN_ENABLED === '1' && env.AUTH_ORIGIN
-  ? { admin: postgresAdminRoutes(foundation.prisma, catalog.specialOffers(), identity.adminOnly, undefined, googleDirectory),
+  ? { admin: postgresAdminRoutes(foundation.prisma, catalog.specialOffers(), identity.adminOnly, undefined, googleDirectory, {
+        catalogSource: env.CATALOG_SOURCE, checkoutMode: enableTestPayments ? 'razorpay_test' : 'disabled',
+      }),
       enquiries: postgresEnquiries(foundation.prisma), origin: env.AUTH_ORIGIN }
   : undefined
 

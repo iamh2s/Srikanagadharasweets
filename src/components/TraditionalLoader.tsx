@@ -175,7 +175,7 @@ export default function TraditionalLoader({
             {/* Brand logo */}
             <div className="tl__logo">
               <img
-                src="/brand/sri-kanagadhara-logo.webp"
+                src="/brand/sri-kanagadhara-logo.webp?w=600"
                 alt="Sri Kanagadhara Sweets"
                 {...{ fetchpriority: "high" }}
               />

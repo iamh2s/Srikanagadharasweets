@@ -1,0 +1,25 @@
+# Keeps the Render Free API awake during the day. Render spins a free service down after 15 minutes without traffic,
+# and the next visitor then waits up to a minute for products. Daytime only, not 24 hours: Render gives 750 free
+# instance hours a month per workspace, 24/7 uses about 744 and deploy overlaps could push it over, after which Render
+# suspends the service until the month ends. 00:00-17:59 UTC (05:30-23:29 IST) is about 18 hours a day, roughly
+# 560 hours a month. Every 5 minutes because GitHub sometimes delays scheduled runs.
+# Delete this file after the move to Hostinger (docs/TEST_DEPLOYMENT_CHECKLIST.md).
+name: Keep the API warm
+
+on:
+  schedule:
+    - cron: '*/5 0-17 * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      # /health/live answers without touching the database or Redis.
+      - run: >-
+          curl --fail --silent --show-error --max-time 90 --retry 1 --retry-all-errors
+          --output /dev/null --write-out 'HTTP %{http_code} in %{time_total}s\n'
+          https://srikanagadharasweets.onrender.com/health/live
