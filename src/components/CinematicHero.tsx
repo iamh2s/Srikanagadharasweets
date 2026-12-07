@@ -12,7 +12,6 @@ const pageImages: Record<string, string> = {
   savouries: '/brand/homecelebration2.webp',
   'gift-boxes': '/brand/giftbox.webp',
   'special-offers': '/brand/homegift.webp',
-  'our-story': '/brand/homecelebration1.webp',
 }
 
 /* =========================================
@@ -65,14 +64,6 @@ const pageCopy: Record<string, PageCopy> = {
     accent: 'better shared.',
     summary:
       'Explore our signature sweets offer and ask us to help plan a selection for your next gathering.',
-  },
-
-  'our-story': {
-    kicker: 'ROOTED IN THE WAY WE SHARE',
-    title: 'Made with care.',
-    accent: 'Kept by tradition.',
-    summary:
-      'Some recipes feel like coming home. We make every sweet to bring that feeling to your table.',
   },
 }
 

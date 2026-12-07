@@ -3,6 +3,7 @@ import {
   lazy,
   Suspense,
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react'
@@ -16,8 +17,8 @@ import { Navbar } from './components/Navbar'
 import { AnnouncementBar } from './components/AnnouncementBar'
 import { ContactShortcut } from './components/ContactShortcut'
 import { FeatherCursor } from './components/FeatherCursor'
-import TraditionalLoader from './components/TraditionalLoader'
-import StoreLoading from './components/StoreLoading'
+import StoreLoading, { markPageReady, openPageLoader, PageLoader } from './components/StoreLoading'
+import { loaderLine } from '../shared/loaderLine'
 import { trackersLoaded } from './data/cookiePreference'
 import { usePageMetadata } from './usePageMetadata'
 
@@ -55,7 +56,7 @@ import {
 } from './data/shoppingStorage'
 
 const CustomerCommerce = lazy(() => import('./pages/CustomerCommerce').then(module => ({ default: module.CustomerCommerce })))
-const CustomerSupport = lazy(() => import('./pages/CustomerSupport').then(module => ({ default: module.CustomerSupport })))
+const InfoPage = lazy(() => import('./pages/InfoPage').then(module => ({ default: module.InfoPage })))
 const ProductDetailPage = lazy(() => import('./pages/ProductDetailPage').then(module => ({ default: module.ProductDetailPage })))
 const NotFoundPage = lazy(() => import('./pages/NotFoundPage').then(module => ({ default: module.NotFoundPage })))
 const ModulePages = lazy(() => import('./pages/ModulePages').then(module => ({ default: module.ModulePages })))
@@ -81,6 +82,9 @@ const supportRoutes = [
   'bulk-enquiry',
   'festival-preorders',
 ]
+
+// About, contact and every help topic share one page.
+const infoRoutes = ['our-story', 'contact', ...supportRoutes]
 
 const serviceRoutes = [
   'stores',
@@ -114,13 +118,20 @@ const knownRoutes = [
   'contact',
 ]
 
-function RouteScroll() {
+// Mounts only once the page's code has loaded: a lazy page that is still loading keeps it suspended.
+function PageReady({ id }: { id: string }) {
+  useLayoutEffect(() => markPageReady(id), [id])
+  return null
+}
+
+// skip: the page scrolls to its own section (the info page).
+function RouteScroll({ skip }: { skip: boolean }) {
   const location = useLocation()
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => {
       AOS.refreshHard()
 
-      if (location.state?.preserveCatalogScroll) {
+      if (skip || location.state?.preserveCatalogScroll) {
         return
       }
 
@@ -147,6 +158,7 @@ function RouteScroll() {
     location.key,
     location.hash,
     location.state,
+    skip,
   ])
   return null
 }
@@ -199,13 +211,6 @@ function App() {
     return () => { request?.abort(); stop() }
   }, [isAdminRoute, location.pathname])
 
-  // =====================================
-  // TRADITIONAL PAGE LOADING SYSTEM
-  // =====================================
-
-  const previousPath = useRef(location.pathname)
-  const [introKey, setIntroKey] = useState<string | null>(null)
-
   // ROUTE RESOLUTION
   // =====================================
 
@@ -246,21 +251,8 @@ function App() {
     page = 'not-found'
   }
 
-  // =====================================
-  useEffect(() => {
-    if (previousPath.current === location.pathname) return
-    previousPath.current = location.pathname
-    const usesIntro = page === 'home' || page === 'special-offers' || page === 'our-story'
-    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    setIntroKey(usesIntro && !reducedMotion ? location.key : null)
-  }, [location.key, location.pathname, page])
-
-  const showIntro = introKey === location.key
-  useEffect(() => {
-    document.documentElement.dataset.pageReady = String(!showIntro)
-    window.dispatchEvent(new Event(showIntro ? 'site:loader-start' : 'site:loader-complete'))
-  }, [showIntro])
-
+  const needsCatalog = currentRoute.startsWith('products/') || currentRoute.startsWith('sweets/') ||
+    ['shop-all', 'sweets', 'savouries', 'cart', 'checkout', 'account/wishlist'].includes(page)
   const params = new URLSearchParams(location.search)
 
   const catalogSearch =
@@ -375,6 +367,11 @@ function App() {
         ? '/'
         : `/${path.replace(/^\/+/, '')}`,
     )
+  }
+
+  const navigateFromBar = (path: string) => {
+    openPageLoader(path)
+    navigate(path)
   }
 
   const showCatalog = (query = '') => {
@@ -493,7 +490,7 @@ function App() {
     // A tracker started on the shop must never see the dashboard; configureAnalytics is already reloading the page.
     if (trackersLoaded()) return null
     return (
-      <Suspense fallback={<StoreLoading />}>
+      <Suspense fallback={<StoreLoading line="Opening the admin page" />}>
         <AdminPage />
       </Suspense>
     )
@@ -505,7 +502,7 @@ function App() {
 
   return (
     <>
-      {showIntro && <TraditionalLoader key={introKey} duration={600} onComplete={() => setIntroKey(null)} />}
+      <PageLoader />
 
       <div
         className={`site-shell page-${page}`}
@@ -529,7 +526,7 @@ function App() {
           wishlistOnly={wishlistOnly}
           searchOpen={searchOpen}
           searchQuery={catalogSearch}
-          onNavigate={navigate}
+          onNavigate={navigateFromBar}
           onSearchToggle={() => {
             setSearchOpen(open => !open)
           }}
@@ -564,11 +561,11 @@ function App() {
               }}>Dismiss</button>
             </aside>
           )}
-          <Suspense fallback={<StoreLoading inline />}>
-          <RouteScroll />
-          {catalogStatus !== 'ready' && (currentRoute.startsWith('products/') || currentRoute.startsWith('sweets/') ||
-            ['shop-all', 'sweets', 'savouries', 'cart', 'checkout', 'account/wishlist'].includes(page)) ? (
-            catalogStatus === 'loading' ? <StoreLoading inline /> :
+          <Suspense fallback={<StoreLoading inline line={loaderLine(currentRoute)} />}>
+          <RouteScroll skip={infoRoutes.includes(page)} />
+          <PageReady key={location.key} id={location.key} />
+          {catalogStatus !== 'ready' && needsCatalog ? (
+            catalogStatus === 'loading' ? <StoreLoading inline line={loaderLine(currentRoute)} /> :
               <section className="module-content-wrap">
                 <h1>Catalog unavailable</h1>
                 <p>Current products and prices could not be loaded.</p>
@@ -603,11 +600,8 @@ function App() {
               cart={cart}
               cartTotal={cartTotal}
             />
-          ) : supportRoutes.includes(page) ? (
-            <CustomerSupport
-              key={page}
-              page={page}
-            />
+          ) : infoRoutes.includes(page) ? (
+            <InfoPage page={page} />
           ) : serviceRoutes.includes(page) ? (
             <ServicePage page={page} />
           ) : page === 'cart' ? (

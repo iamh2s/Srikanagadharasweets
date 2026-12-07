@@ -11,6 +11,8 @@ let categories
 let shopping
 let announcements
 let welcome
+let loading
+let loaderLine
 
 before(async () => {
   vite = await createServer({
@@ -26,6 +28,8 @@ before(async () => {
   shopping = await vite.ssrLoadModule('/src/components/ShoppingOverlays.tsx')
   announcements = await vite.ssrLoadModule('/src/components/AnnouncementBar.tsx')
   welcome = await vite.ssrLoadModule('/src/components/StoreWelcome.tsx')
+  loading = await vite.ssrLoadModule('/src/components/StoreLoading.tsx')
+  ;({ loaderLine } = await vite.ssrLoadModule('/shared/loaderLine.ts'))
 })
 
 after(async () => { await vite?.close() })
@@ -82,4 +86,29 @@ test('the announcement marquee has a pause control and keeps its text for screen
   const html = renderToString(createElement(announcements.AnnouncementBar, { messages: ['Fresh daily', 'Gift boxes'] }))
   assert.match(html, /aria-label="Pause announcements"/)
   assert.match(html, /<p class="sr-only">Fresh daily • Gift boxes<\/p>/)
+})
+
+test('the page loader names the page it opens, and a browser reload only asks the visitor to wait', () => {
+  assert.equal(loaderLine('/'), 'Welcome to Kanagadhara Sweets')
+  assert.equal(loaderLine('home'), 'Welcome to Kanagadhara Sweets')
+  assert.equal(loaderLine('shop-all'), 'Fresh sweets for every celebration')
+  assert.equal(loaderLine('/sweets/laddu/motichoor-laddu'), 'Fresh sweets for every celebration')
+  assert.equal(loaderLine('special-offers'), "Today's sweet offers")
+  assert.equal(loaderLine('our-story#our-values'), 'Some recipes carry memories.')
+  assert.equal(loaderLine('/about'), 'Some recipes carry memories.')
+  for (const path of ['contact', 'track-order', '/shipping', '/policies/terms', 'bulk-orders', 'festival/diwali']) assert.equal(loaderLine(path), 'We are here to help.', path)
+  assert.equal(loaderLine('account'), 'Opening your account')
+  assert.equal(loaderLine('/account/wishlist'), 'Fresh sweets for every celebration')
+  assert.equal(loaderLine('/unknown-page'), 'Welcome to Kanagadhara Sweets')
+  assert.equal(loaderLine('our-story', true), 'Please wait')
+})
+
+test('the page loader is a polite status with the logo and its line, and never takes focus', () => {
+  const html = renderToString(createElement(loading.default, { line: 'Some recipes carry memories.' }))
+  assert.match(html, /role="status"/)
+  assert.match(html, /aria-live="polite"/)
+  assert.match(html, /<img[^>]+alt=""/)
+  assert.match(html, /Some recipes carry memories./)
+  assert.doesNotMatch(html, /tabindex|<button|<a /i)
+  assert.doesNotMatch(html, /Please wait…/, 'the slow line waits 2 s')
 })
