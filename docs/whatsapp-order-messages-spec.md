@@ -6,6 +6,8 @@ Revision 2: changed after the auditor's spec read (M1, M2, M3, L1–L3 and nits)
 
 Revision 3 (8 Dec 2026), done before the feature is switched on: follows the code review of 9132945 (WA-1 to WA-3) and the Tester's admin-label note. The name allowlist has no dot. It skips initials, titles and parts made only of punctuation, so Tamil-style names like "S. Ramesh" still give "Ramesh". Admin null means only "not opted in". The privacy line also names the first name.
 
+Revision 4 (8 Dec 2026), also before switch-on: follows the review of 66dfa93 (WA-4 and the auditor's admin note) and the Tester's Tamil-title note. The admin shows "waiting" only while a message can still come. The name split also breaks on the Hangul filler letters. The Tamil-script titles திரு and திருமதி are skipped.
+
 The owner can override any default below.
 
 ## Objective
@@ -48,7 +50,7 @@ The owner submits this in WhatsApp Manager. The text must match the code's param
 
 | Param | Value |
 |---|---|
-| {{1}} | The buyer's first name, from `Customer.name`. Strip `\p{Cf}` (including bidi controls), split the name on spaces and dots, then use the first part that matches `^(?=.*\p{L})[\p{L}\p{M}'-]{2,30}$` (at least one letter) and is not a title. The titles, ignoring case, are Dr, Mr, Mrs, Ms, Miss, Prof, Smt, Shri, Sri and Thiru. Selvi is not on the list, because it is a common given name here. This skips initials and titles: "S. Ramesh", "S Ramesh" and "K.S. Ramesh" give "Ramesh", "Dr. Priya Devi" gives "Priya", and "-- Ramesh" gives "Ramesh". If no part matches, use "there". A dot can never appear, so a name like "evil.com" never shows as a link. This is the only parameter the customer controls. |
+| {{1}} | The buyer's first name, from `Customer.name`. Strip `\p{Cf}` (including bidi controls), split the name on spaces, dots and the Hangul filler letters (U+115F, U+1160, U+3164, U+FFA0, which many apps draw as blanks), then use the first part that matches `^(?=.*\p{L})[\p{L}\p{M}'-]{2,30}$` (at least one letter) and is not a title. The titles, ignoring case, are Dr, Mr, Mrs, Ms, Miss, Prof, Smt, Shri, Sri and Thiru, plus the Tamil-script titles திரு and திருமதி. Selvi is not on the list, because it is a common given name here. This skips initials and titles: "S. Ramesh", "S Ramesh" and "K.S. Ramesh" give "Ramesh", "Dr. Priya Devi" gives "Priya", and "-- Ramesh" gives "Ramesh". If no part matches, use "there". A dot can never appear, so a name like "evil.com" never shows as a link. This is the only parameter the customer controls. |
 | {{2}} | The full order id (UUID), the reference the success page, account orders and admin already show. A short order number shown everywhere is V2. |
 | {{3}} | `totalPaise` in rupees, formatted en-IN, for example `1,249` or `1,249.50`. |
 | {{4}} | `dispatchDate` formatted like the checkout's "Delivery slot on" label: en-IN, dateStyle long, in UTC (for example `12 December 2026`). |
@@ -135,7 +137,7 @@ This is at-least-once delivery: if the process dies after Meta accepts but befor
   - True stores `whatsappOptInAt = now()` and the label version.
   - It is ignored, so nothing is stored, when the feature is off or `address.giftMessage` is present.
 - **`GET /api/v1/payments/attempts/:orderId/status`:** adds `whatsappOptIn` (the stored value), for the success-page line.
-- **Admin order list and detail:** `whatsapp: { state, lastError } | null`, where null means not opted in. An opted-in order with no row yet (unpaid, or paid but not yet queued) reads `{ state: 'QUEUED', lastError: null }`, so the admin sees "waiting".
+- **Admin order list and detail:** `whatsapp: { state, lastError } | null`, where null means not opted in. An opted-in order with no row reads `{ state: 'QUEUED', lastError: null }` ("waiting") only while a message can still come: unpaid and not expired, in payment review, or paid within the last 24 h. Otherwise it reads `{ state: 'FAILED', lastError: 'NOT_ELIGIBLE' }` for an unpaid order that expired, or `{ state: 'FAILED', lastError: 'GAVE_UP' }` for an order paid more than 24 h ago.
 
 ## Frontend
 

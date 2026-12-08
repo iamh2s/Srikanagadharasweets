@@ -32,10 +32,10 @@ export function sanitize(text: string, max: number) {
 
 // {{1}}, the only parameter the customer controls: the first part of the buyer's own name, split on spaces and dots,
 // with 2-30 letters, ' or - and at least one letter, that is not a title. Initials and titles are skipped ("Dr. S. Ramesh"
-// gives Ramesh) and no dot survives (WA-1).
-const titles = new Set(['dr', 'mr', 'mrs', 'ms', 'miss', 'prof', 'smt', 'shri', 'sri', 'thiru'])
+// gives Ramesh) and no dot survives (WA-1). Hangul filler letters look blank in many apps, so they split too (WA-4).
+const titles = new Set(['dr', 'mr', 'mrs', 'ms', 'miss', 'prof', 'smt', 'shri', 'sri', 'thiru', 'திரு', 'திருமதி'])
 export function buyerFirstName(name: string | null | undefined) {
-  const parts = (name ?? '').replace(/\p{Cf}/gu, '').split(/[\s.]+/u)
+  const parts = (name ?? '').replace(/\p{Cf}/gu, '').split(/[\s.\u115F\u1160\u3164\uFFA0]+/u)
   return parts.find(part => /^(?=.*\p{L})[\p{L}\p{M}'-]{2,30}$/u.test(part) && !titles.has(part.toLowerCase())) ?? 'there'
 }
 
@@ -71,6 +71,18 @@ export function classify(status: number, body: unknown): Outcome {
 const backoffMinutes = [1, 2, 5, 15, 30, 60]
 const authBackoffMinutes = 30
 const maxAttempts = 8
+// A message can be sent only within 24 h of payment; the sender's SQL and the admin's "waiting" label share this rule.
+export const SEND_WINDOW_HOURS = 24
+
+// The admin's state for an opted-in order that has no message row: waiting while the sender may still queue one.
+export function unqueuedWhatsApp(order: { paymentState: string, paidAt: Date | null, expiresAt: Date }, now = Date.now()) {
+  if (order.paymentState === 'PAID') {
+    return order.paidAt && order.paidAt.getTime() > now - SEND_WINDOW_HOURS * 3_600_000
+      ? { state: 'QUEUED' as const, lastError: null } : { state: 'FAILED' as const, lastError: 'GAVE_UP' as const }
+  }
+  if (order.paymentState === 'UNPAID' && order.expiresAt.getTime() <= now) return { state: 'FAILED' as const, lastError: 'NOT_ELIGIBLE' as const }
+  return { state: 'QUEUED' as const, lastError: null }
+}
 const maxRowsPerRun = 10
 type Claimed = { id: string, orderId: string, attempts: number, claimToken: string }
 type Recheck = { id: string, totalPaise: number, dispatchDate: Date, deliverySlot: string, deliveryAddress: unknown,
@@ -83,7 +95,7 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
   function enqueue() {
     return db.$executeRaw`INSERT INTO "CommerceNotification" ("id", "orderId", "channel", "state", "attempts", "nextAttemptAt", "createdAt")
       SELECT gen_random_uuid(), o."id", 'WHATSAPP', 'QUEUED', 0, now(), now() FROM "CommerceOrder" o
-      WHERE o."paymentState" = 'PAID' AND o."whatsappOptInAt" IS NOT NULL AND o."paidAt" > now() - interval '24 hours'
+      WHERE o."paymentState" = 'PAID' AND o."whatsappOptInAt" IS NOT NULL AND o."paidAt" > now() - ${SEND_WINDOW_HOURS}::int * interval '1 hour'
         AND NOT EXISTS (SELECT 1 FROM "CommerceNotification" n WHERE n."orderId" = o."id" AND n."channel" = 'WHATSAPP')
       ON CONFLICT ("orderId", "channel") DO NOTHING`
   }
@@ -124,7 +136,7 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
   async function attempt(row: Claimed): Promise<Outcome> {
     const [order] = await db.$queryRaw<Recheck[]>`
       SELECT o."id", o."totalPaise", o."dispatchDate", o."deliverySlot", o."deliveryAddress", c."name" AS "buyerName",
-        (o."paymentState" = 'PAID' AND o."whatsappOptInAt" IS NOT NULL) AS "eligible", (o."paidAt" > now() - interval '24 hours') AS "inWindow"
+        (o."paymentState" = 'PAID' AND o."whatsappOptInAt" IS NOT NULL) AS "eligible", (o."paidAt" > now() - ${SEND_WINDOW_HOURS}::int * interval '1 hour') AS "inWindow"
       FROM "CommerceOrder" o JOIN "Customer" c ON c."id" = o."customerId" WHERE o."id" = ${row.orderId}::uuid`
     if (!order?.eligible) return { kind: 'fail', code: 'NOT_ELIGIBLE' }
     if (!order.inWindow) return { kind: 'fail', code: 'GAVE_UP' }
@@ -149,8 +161,8 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
     const minutes = counted ? backoffMinutes[Math.min(row.attempts, backoffMinutes.length) - 1] : authBackoffMinutes
     const exhausted = counted && row.attempts >= maxAttempts
     return db.$queryRaw<{ state: string }[]>`UPDATE "CommerceNotification" AS n SET
-      "state" = CASE WHEN ${exhausted} OR o."paidAt" <= now() - interval '24 hours' THEN 'FAILED' ELSE 'QUEUED' END,
-      "lastError" = CASE WHEN ${exhausted} OR o."paidAt" <= now() - interval '24 hours' THEN 'GAVE_UP' ELSE ${outcome.code} END,
+      "state" = CASE WHEN ${exhausted} OR o."paidAt" <= now() - ${SEND_WINDOW_HOURS}::int * interval '1 hour' THEN 'FAILED' ELSE 'QUEUED' END,
+      "lastError" = CASE WHEN ${exhausted} OR o."paidAt" <= now() - ${SEND_WINDOW_HOURS}::int * interval '1 hour' THEN 'GAVE_UP' ELSE ${outcome.code} END,
       "attempts" = n."attempts" - ${counted ? 0 : 1}, "nextAttemptAt" = now() + ${minutes}::int * interval '1 minute', "leaseUntil" = NULL
       FROM "CommerceOrder" o
       WHERE o."id" = n."orderId" AND n."id" = ${row.id}::uuid AND n."claimToken" = ${row.claimToken}::uuid RETURNING n."state"`

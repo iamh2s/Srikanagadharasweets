@@ -241,6 +241,26 @@ test('persistent admin enforces production identity and edits only PostgreSQL re
   await db.commerceOrder.update({ where: { id: order.id }, data: {
     notifications: { create: { channel: 'WHATSAPP', state: 'FAILED', lastError: 'INVALID_NUMBER', nextAttemptAt: new Date() } } } })
   assert.deepEqual((await data(await get('/admin/orders/' + order.id))).whatsapp, { state: 'FAILED', lastError: 'INVALID_NUMBER' })
+  // An opted-in order with no row reads Waiting only while a message can still come, by the sender's 24 h rule.
+  const hour = 3_600_000
+  const optedIn = async ({ paymentState = 'UNPAID', paidAgo = 0, expired = false } = {}) => {
+    const created = Date.now() - (expired ? 26 * hour : 60_000)
+    const placed = await db.commerceOrder.create({ data: {
+      customerId, idempotencyKey: randomUUID(), intentHash: '0'.repeat(64), dispatchDate, deliverySlot: 'morning',
+      deliveryAddress: { recipient: 'Fixture holder', pincode: '600001' }, subtotalPaise: 18000, deliveryPaise: 5000, totalPaise: 23000,
+      createdAt: new Date(created), heldUntil: new Date(created + 15 * 60_000), expiresAt: new Date(created + 30 * 60_000),
+      paymentState, paidAt: paymentState === 'PAID' ? new Date(Date.now() - paidAgo) : null,
+      whatsappOptInAt: new Date(created), whatsappOptInLabel: 'wa-v1',
+    } })
+    return (await data(await get('/admin/orders/' + placed.id))).whatsapp
+  }
+  const waiting = { state: 'QUEUED', lastError: null }
+  assert.deepEqual(await optedIn(), waiting, 'unpaid and not expired')
+  assert.deepEqual(await optedIn({ paymentState: 'PAYMENT_REVIEW', expired: true }), waiting, 'in payment review')
+  assert.deepEqual(await optedIn({ paymentState: 'PAID', paidAgo: 23 * hour, expired: true }), waiting, 'paid within 24 h')
+  assert.deepEqual(await optedIn({ expired: true }), { state: 'FAILED', lastError: 'NOT_ELIGIBLE' }, 'unpaid and expired')
+  assert.deepEqual(await optedIn({ paymentState: 'PAID', paidAgo: 25 * hour, expired: true }), { state: 'FAILED', lastError: 'GAVE_UP' },
+    'paid more than 24 h ago')
   const orderPath = '/admin/orders/' + order.id
   const stockPath = '/admin/inventory/' + variant + '?date=2026-12-04'
   assert.equal((await change('DELETE', stockPath, undefined, customer)).status, 403)
