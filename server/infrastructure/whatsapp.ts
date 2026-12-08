@@ -31,10 +31,12 @@ export function sanitize(text: string, max: number) {
 }
 
 // {{1}}, the only parameter the customer controls: the first part of the buyer's own name, split on spaces and dots,
-// with 2-30 letters and ' - only. Initials are skipped ("S. Ramesh" gives Ramesh) and no dot survives (WA-1).
+// with 2-30 letters, ' or - and at least one letter, that is not a title. Initials and titles are skipped ("Dr. S. Ramesh"
+// gives Ramesh) and no dot survives (WA-1).
+const titles = new Set(['dr', 'mr', 'mrs', 'ms', 'miss', 'prof', 'smt', 'shri', 'sri', 'thiru', 'selvi'])
 export function buyerFirstName(name: string | null | undefined) {
   const parts = (name ?? '').replace(/\p{Cf}/gu, '').split(/[\s.]+/u)
-  return parts.find(part => /^[\p{L}\p{M}'-]{2,30}$/u.test(part)) ?? 'there'
+  return parts.find(part => /^(?=.*\p{L})[\p{L}\p{M}'-]{2,30}$/u.test(part) && !titles.has(part.toLowerCase())) ?? 'there'
 }
 
 type MessageOrder = { id: string, totalPaise: number, dispatchDate: Date, deliverySlot: string, buyerName: string | null }

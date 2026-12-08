@@ -27,18 +27,21 @@ test('WhatsApp config is off unless switched on and fully valid, and never logs 
   }
 })
 
-test('the buyer name is the first part of 2+ letters, split on spaces and dots; no dot survives; else "there"', () => {
+test('the buyer name is the first part with a letter that is not a title, split on spaces and dots; no dot survives; else "there"', () => {
   const names = [
     ['Priya Devi', 'Priya'], ['S. Ramesh', 'Ramesh'], ['K.S. Ramesh', 'Ramesh'], ['S Ramesh', 'Ramesh'], ['Ramesh S', 'Ramesh'],
     ['J. Kumar', 'Kumar'], ['Anne-Marie Rao', 'Anne-Marie'], ["O'Neil", "O'Neil"], ["  O'Brien-Smith  Jr.", "O'Brien-Smith"],
     ['ராஜேஷ் குமார்', 'ராஜேஷ்'], ['An\u200Bna', 'Anna'], ['\u202Eevil\u202C Name', 'evil'], ['S.\u2066Ramesh', 'Ramesh'],
     ['evil.com', 'evil'], ['www.evil.example', 'www'], ['https://evil.example', 'example'], ['www.evil.example/x', 'www'], ['😀 Ravi', 'Ravi'],
+    // A part needs a letter, and titles are skipped.
+    ['-- Ramesh', 'Ramesh'], ["'' Priya", 'Priya'], ['Dr. Priya Devi', 'Priya'], ['DR Priya', 'Priya'], ['Smt. Lakshmi', 'Lakshmi'],
+    ['Thiru K. Murugan', 'Murugan'], ['Sri Kanagadhara Sweets', 'Kanagadhara'], ['Mrs.Selvi Rani', 'Rani'], ['Prof Miss Ms Mr Shri Anand', 'Anand'],
   ]
   for (const [name, first] of names) {
     assert.equal(buyerFirstName(name), first, name)
     assert.doesNotMatch(buyerFirstName(name), /[.\s]/u)
   }
-  for (const name of [null, undefined, '', '   ', 'S', 'S.', 'K.S.', 'Ravi2', 'R@vi', '<b>Ravi</b>', 'A'.repeat(31), '+919000000001', '\u2028\t']) {
+  for (const name of [null, undefined, '', '   ', 'S', 'S.', 'K.S.', 'Ravi2', 'R@vi', '<b>Ravi</b>', 'A'.repeat(31), '+919000000001', 'Dr.', '--', "'-'", 'Mr Smt', '\u2028\t']) {
     assert.equal(buyerFirstName(name), 'there', String(name))
   }
 })
