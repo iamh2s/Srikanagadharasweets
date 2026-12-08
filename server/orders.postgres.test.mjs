@@ -740,7 +740,8 @@ test('with POSTGRES_ADMIN_ENABLED=1, readiness fails while a column it names is 
   t.after(async () => { await admin.end(); await stores.close() })
   if (!stores.redis.isReady) await once(stores.redis, 'ready', { signal: AbortSignal.timeout(10000) })
   assert.equal(await stores.readiness(), true)
-  for (const [table, column] of [['CustomerEnquiry', 'source'], ['CommerceRefund', 'checkingUntil'], ['AnnouncementBar', 'version']]) {
+  for (const [table, column] of [['CustomerEnquiry', 'source'], ['CommerceRefund', 'checkingUntil'], ['AnnouncementBar', 'version'],
+    ['CommerceOrder', 'whatsappOptInAt'], ['CommerceNotification', 'leaseUntil']]) {
     await admin.query(`ALTER TABLE "${table}" RENAME COLUMN "${column}" TO "${column}_missing"`)
     try {
       assert.equal(await stores.readiness(), false, table + '.' + column)

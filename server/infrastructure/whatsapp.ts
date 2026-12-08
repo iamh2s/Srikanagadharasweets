@@ -30,10 +30,11 @@ export function sanitize(text: string, max: number) {
   return [...text.replace(/[\p{Cc}\u2028\u2029]/gu, ' ').replace(/\s+/gu, ' ').trim()].slice(0, max).join('').trim()
 }
 
-// {{1}}, the only parameter the customer controls: the first word of the buyer's own name, letters and . ' - only.
+// {{1}}, the only parameter the customer controls: the first word of the buyer's own name, letters and ' - only.
+// No dot, so a name like "evil.com" never reaches the message (WA-1).
 export function buyerFirstName(name: string | null | undefined) {
   const first = (name ?? '').replace(/\p{Cf}/gu, '').trim().split(/\s+/u)[0] ?? ''
-  return /^[\p{L}\p{M}.'-]{1,30}$/u.test(first) ? first : 'there'
+  return /^[\p{L}\p{M}'-]{1,30}$/u.test(first) ? first : 'there'
 }
 
 type MessageOrder = { id: string, totalPaise: number, dispatchDate: Date, deliverySlot: string, buyerName: string | null }

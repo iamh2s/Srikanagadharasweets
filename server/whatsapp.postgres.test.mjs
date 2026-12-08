@@ -250,6 +250,31 @@ test('a live lease is never claimed; an expired one is; a late worker\'s result 
   assert.notEqual(final.claimToken, claimedByA.claimToken)
 })
 
+// WA-2: the SENT and FAILED writes are fenced too. A stalls at Meta, its lease runs out, B claims the row and gets a
+// retry; A's late success or permanent failure must then change nothing.
+for (const [label, late] of [['SENT', ok('wamid.lateA')], ['FAILED', { status: 400, body: { error: { code: 131026 } } }]]) {
+  test(`a late ${label} write with a stale claim token changes nothing`, async t => {
+    captureLogs(t)
+    await settle()
+    const { order } = await placeOrder()
+    let release
+    const stalled = new Promise(resolve => { release = resolve })
+    let reachedMeta
+    const atMeta = new Promise(resolve => { reachedMeta = resolve })
+    const workerA = whatsAppSender(db, config, graph(async () => { reachedMeta(); await stalled; return late }).request).run()
+    await atMeta
+    const [claimedByA] = await rows(order.id)
+    await db.$executeRaw`UPDATE "CommerceNotification" SET "leaseUntil" = now() - interval '1 second' WHERE "id" = ${claimedByA.id}::uuid`
+    assert.equal((await whatsAppSender(db, config, graph([{ status: 500 }]).request).run()).retried, 1)
+    const [afterB] = await rows(order.id)
+    release()
+    const countsA = await workerA
+    assert.deepEqual([countsA.claimed, countsA.sent, countsA.failed, countsA.retried], [1, 0, 0, 0], "A's late write changed nothing")
+    assert.deepEqual(await rows(order.id), [afterB])
+    assert.deepEqual([afterB.state, afterB.lastError, afterB.providerMessageId, afterB.attempts], ['QUEUED', 'PROVIDER_ERROR', null, 2])
+  })
+}
+
 test('two senders in parallel never send the same row', async t => {
   captureLogs(t)
   const placed = []

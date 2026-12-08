@@ -32,7 +32,7 @@ export function createFoundation(databaseUrl: string, redisUrl: string, verifyAd
   async function readiness() {
     const [postgres, cache] = await Promise.allSettled([
       verifyAdminSchema ? prisma.$queryRaw`
-        SELECT a."passkeyEpoch", a."sessionVersion", a."isOwner", a."authNotBefore", i."acceptedAt", p."inStock", p."videoObjectKey", o."adminArchivedAt", m."cloudUrl", e."source", l.id, r."checkingUntil", b."version", o."whatsappOptInAt", n."claimToken"
+        SELECT a."passkeyEpoch", a."sessionVersion", a."isOwner", a."authNotBefore", i."acceptedAt", p."inStock", p."videoObjectKey", o."adminArchivedAt", m."cloudUrl", e."source", l.id, r."checkingUntil", b."version", o."whatsappOptInAt", n."claimToken", n."leaseUntil"
         FROM "Administrator" a, "Product" p, "CommerceOrder" o, "SpecialOfferMedia" m, "CustomerEnquiry" e, "AdminAuditEvent" l, "AdminInvitation" i, "CommerceRefund" r, "AnnouncementBar" b, "CommerceNotification" n
         LIMIT 0`
         : prisma.administrator.findFirst({ select: { id: true, passkeyEpoch: true, sessionVersion: true, authNotBefore: true } }),

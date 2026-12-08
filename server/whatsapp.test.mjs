@@ -33,7 +33,7 @@ test('the buyer name parameter is allowlisted; bidi controls, URL-like or empty 
   assert.equal(buyerFirstName('ராஜேஷ் குமார்'), 'ராஜேஷ்')
   assert.equal(buyerFirstName('An\u200Bna'), 'Anna', 'format characters are stripped first')
   assert.equal(buyerFirstName('\u202Eevil\u202C Name'), 'evil')
-  for (const name of [null, undefined, '', '   ', 'https://evil.example', 'www.evil.example/x', 'Ravi2', 'R@vi', '<b>Ravi</b>',
+  for (const name of [null, undefined, '', '   ', 'https://evil.example', 'www.evil.example/x', 'evil.com', 'www.evil.example', 'Ravi2', 'R@vi', '<b>Ravi</b>',
     'A'.repeat(31), '😀 Ravi', '+919000000001', '\u2028\t']) {
     assert.equal(buyerFirstName(name), 'there', String(name))
   }
