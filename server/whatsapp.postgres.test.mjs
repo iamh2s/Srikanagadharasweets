@@ -218,6 +218,19 @@ test('GAVE_UP after 8 counted attempts or 24 h after paidAt; NOT_ELIGIBLE when t
   assert.deepEqual((await rows(tired.order.id)).map(row => [row.state, row.lastError, row.attempts]), [['FAILED', 'GAVE_UP', 8]])
 })
 
+// WA-5: the 24 h edge passes while Meta is answering, so only the retry write's own window check can end the row.
+test('a 500 that arrives after 24 h have passed since payment gives up instead of re-queuing', async t => {
+  captureLogs(t)
+  const { order } = await placeOrder({ paid: Date.now() - 23 * hour })
+  const { calls, request } = graph(async () => {
+    await db.commerceOrder.update({ where: { id: order.id }, data: { paidAt: new Date(Date.now() - 25 * hour) } })
+    return { status: 500 }
+  })
+  const counts = await whatsAppSender(db, config, request).run()
+  assert.deepEqual([counts.claimed, counts.failed, counts.retried, calls.length], [1, 1, 0, 1])
+  assert.deepEqual((await rows(order.id)).map(row => [row.state, row.lastError, row.attempts]), [['FAILED', 'GAVE_UP', 1]])
+})
+
 test('a live lease is never claimed; an expired one is; a late worker\'s result is refused by the claim-token fence', async t => {
   captureLogs(t)
   const { order } = await placeOrder()
