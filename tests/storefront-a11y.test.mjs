@@ -536,7 +536,7 @@ test('the WhatsApp box shows only while the server offers it, unticked, with its
   assert.match(box, /type="checkbox"/)
   assert.doesNotMatch(box, /checked/, 'never ticked for the customer')
   const label = html.match(/<label[^>]*>((?:(?!<\/label>).)*name="whatsapp-opt-in"(?:(?!<\/label>).)*)<\/label>/)?.[1]
-  assert.match(label?.replace(/<[^>]+>/g, '') ?? '', /^Send my order confirmation to this number on WhatsApp$/, 'its accessible name')
+  assert.match(label?.replace(/<[^>]+>/g, '') ?? '', /^This is my WhatsApp number\. Send my order confirmation here\.$/, 'its accessible name')
   const hint = box.match(/aria-describedby="([^"]+)"/)?.[1]
   assert.match(html, new RegExp(`id="${hint}"[^>]*>Only messages about this order, from Sri Kanagadhara Sweets.<`), 'the hint is read with it')
   assert.ok(html.indexOf('name="contact"') < html.indexOf('name="whatsapp-opt-in"'), 'it follows the contact number')
@@ -549,7 +549,28 @@ test('the order always carries the WhatsApp choice as a boolean', () => postgres
   assert.deepEqual(ticked, { address: { ...customer, pincode: '600001' }, date: '2026-12-12', slotId: 'slot-1',
     items: [{ sku: 'KS-7-250g', quantity: 2 }], whatsappOptIn: true })
   assert.equal(orderInput(customer, '600001', delivery, [bagLine], false).whatsappOptIn, false, 'sent as false, not left out')
+  // A gift goes to someone else's number: the order never asks for WhatsApp, even with the box ticked earlier.
+  for (const giftMessage of ['Happy Deepavali', '']) {
+    assert.equal(orderInput({ ...customer, giftMessage }, '600001', delivery, [bagLine], true).whatsappOptIn, false, `gift message ${JSON.stringify(giftMessage)}`)
+  }
 }))
+
+test('the WhatsApp box is hidden for a gift, and its choice is dropped', () => postgresCheckout(({ WhatsAppOptIn }) => {
+  const box = props => renderToString(createElement(WhatsAppOptIn, { offered: true, gift: false, checked: false, change: () => {}, ...props }))
+  assert.match(box({}), /name="whatsapp-opt-in"/)
+  assert.equal(box({ gift: true }), '', 'a gift order shows no box')
+  assert.equal(box({ gift: true, checked: true }), '', 'a box ticked before the gift is not shown either')
+  assert.equal(box({ offered: false }), '', 'the server does not offer it')
+}))
+
+test('the privacy page names WhatsApp (Meta Platforms) for customers who tick the box', async () => {
+  const { topics } = await vite.ssrLoadModule('/shared/supportTopics.ts')
+  const [, text] = topics.privacy.entries.find(([title]) => /WhatsApp/.test(title)) ?? []
+  assert.match(text ?? '', /tick the WhatsApp box/)
+  assert.match(text, /WhatsApp \(Meta Platforms\)/)
+  assert.match(text, /phone number/)
+  assert.match(text, /nothing else/)
+})
 
 test('the payment success page says the confirmation goes to WhatsApp only for a customer who opted in', () => postgresCheckout(({ PaymentSuccessful }) => {
   const success = whatsApp => renderToString(createElement(MemoryRouter, null, createElement(PaymentSuccessful, { reference: 'order-1', amount: 36000, whatsApp })))

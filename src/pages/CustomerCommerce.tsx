@@ -86,12 +86,23 @@ function Items({ items, subtotal }: { items: OrderItem[]; subtotal: number }) {
     <div className="cc-total"><span>Estimated item subtotal</span><strong>{formatOfferPrice(Math.round(subtotal * 100))}</strong></div></>
 }
 type CheckoutProfile = { details: Partial<Address & { contact: string; email: string }>; csrfToken: string; whatsappOrderMessages?: boolean }
-// The order the PostgreSQL checkout reserves. The WhatsApp choice is always sent, false unless the customer ticked the box.
+// The order the PostgreSQL checkout reserves. The WhatsApp choice is always sent, false unless the customer ticked the box,
+// and false for a gift (a gift message, even an empty one), which goes to someone else's number.
 export const orderInput = (customer: Omit<OrderInput['address'], 'pincode'>, pincode: string, delivery: { date: string; slotId: string },
   cart: Bag['cart'], whatsappOptIn: boolean): OrderInput => ({
   address: { ...customer, pincode }, date: delivery.date, slotId: delivery.slotId,
-  items: cart.map(({ product, weight, quantity }) => ({ sku: `KS-${product.id}-${weight}`, quantity })), whatsappOptIn,
+  items: cart.map(({ product, weight, quantity }) => ({ sku: `KS-${product.id}-${weight}`, quantity })),
+  whatsappOptIn: whatsappOptIn && customer.giftMessage === undefined,
 })
+// Shown only while the server offers WhatsApp confirmations and the order is not a gift.
+export function WhatsAppOptIn({ offered, gift, checked, change }: { offered: boolean; gift: boolean; checked: boolean; change: (checked: boolean) => void }) {
+  if (!offered || gift) return null
+  return <div className="cc-whatsapp">
+    <label className="cc-check"><input name="whatsapp-opt-in" type="checkbox" checked={checked} aria-describedby="whatsapp-opt-in-hint"
+      onChange={e => change(e.target.checked)} />This is my WhatsApp number. Send my order confirmation here.</label>
+    <p id="whatsapp-opt-in-hint" className="ks-field-hint">Only messages about this order, from Sri Kanagadhara Sweets.</p>
+  </div>
+}
 type Bag = Pick<Props, 'cart' | 'cartTotal'>
 
 function CheckoutUnavailable() {
@@ -225,7 +236,7 @@ export function CustomerCheckout({ cart, cartTotal, profile }: Bag & { profile: 
         )}</select>
       </Field>
       {postgresCheckoutEnabled ? <PostgresCheckoutPayment key={slotId} csrfToken={profile.csrfToken} reserve={setReserved}
-        input={orderInput(customer, address.pin, { date: delivery.date, slotId }, cart, offerWhatsApp && whatsApp)} /> :<TestPayment key={slotId} csrfToken={profile.csrfToken} pincode={address.pin} cart={cart} date={delivery.date} slotId={slotId} customer={customer} />}
+        input={orderInput(customer, address.pin, { date: delivery.date, slotId }, cart, offerWhatsApp && whatsApp)} /> : <TestPayment key={slotId} csrfToken={profile.csrfToken} pincode={address.pin} cart={cart} date={delivery.date} slotId={slotId} customer={customer} />}
     </Panel> : <form className="ks-form" onSubmit={review}><Panel title="Contact and delivery">
       <fieldset className="cc-checkout-fields" disabled={busy}>
       <RequiredNote />
@@ -233,11 +244,7 @@ export function CustomerCheckout({ cart, cartTotal, profile }: Bag & { profile: 
       <fieldset>
         <legend>Contact</legend>
         <PhoneField label="Contact number" name="contact" required value={contact} onChange={setContact} />
-        {offerWhatsApp && <div className="cc-whatsapp">
-          <label className="cc-check"><input name="whatsapp-opt-in" type="checkbox" checked={whatsApp} aria-describedby="whatsapp-opt-in-hint"
-            onChange={e => setWhatsApp(e.target.checked)} />Send my order confirmation to this number on WhatsApp</label>
-          <p id="whatsapp-opt-in-hint" className="ks-field-hint">Only messages about this order, from Sri Kanagadhara Sweets.</p>
-        </div>}
+        <WhatsAppOptIn offered={offerWhatsApp} gift={gift} checked={whatsApp} change={setWhatsApp} />
         <Field label="Email">
           <input name="email" type="email" autoComplete="email" maxLength={254} required value={email} placeholder="name@example.com" onChange={e => setEmail(e.target.value)} />
         </Field>
@@ -247,7 +254,11 @@ export function CustomerCheckout({ cart, cartTotal, profile }: Bag & { profile: 
         <AddressFields value={address} change={setAddress} />
       </fieldset>
       <label className="cc-check"><input name="remember-checkout-details" type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} />Save these details to my account for next time</label>
-      <label className="cc-check"><input name="gift-order" type="checkbox" checked={gift} onChange={e => setGift(e.target.checked)} /><Gift size={17} aria-hidden="true" /> This is a gift</label>
+      <label className="cc-check"><input name="gift-order" type="checkbox" checked={gift} onChange={e => {
+        setGift(e.target.checked)
+        // A gift hides the WhatsApp box; if it comes back, the customer chooses again.
+        if (e.target.checked) setWhatsApp(false)
+      }} /><Gift size={17} aria-hidden="true" /> This is a gift</label>
       {gift && <Field label="Gift message"><textarea name="gift-message" maxLength={240} value={message} onChange={e => setMessage(e.target.value)} /></Field>}
       <button className="button button-primary" type="submit" aria-busy={busy}>{busy ? 'Checking delivery…' : 'Review and pay'} <ArrowRight size={16} aria-hidden="true" /></button>
       </fieldset>
