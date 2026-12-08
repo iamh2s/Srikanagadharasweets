@@ -19,6 +19,7 @@ import { postgresCatalog } from './infrastructure/postgresCatalog.js'
 import { customerOrderRoutes } from './infrastructure/customerOrders.js'
 import { commercePaymentRoutes } from './infrastructure/commercePayments.js'
 import { startReferenceNotifications } from './referenceNotifications.js'
+import { readWhatsAppConfig, startWhatsAppLoop, whatsAppSender } from './infrastructure/whatsapp.js'
 
 // ======================================================
 // ENVIRONMENT CONFIGURATION
@@ -97,6 +98,15 @@ const ready = foundation
   : undefined
 
 // ======================================================
+// WHATSAPP ORDER CONFIRMATION (off unless fully configured)
+// ======================================================
+
+const whatsapp = foundation ? readWhatsAppConfig() : undefined
+const stopWhatsApp = foundation && whatsapp
+  ? startWhatsAppLoop(whatsAppSender(foundation.prisma, whatsapp).run)
+  : undefined
+
+// ======================================================
 // FIREBASE AUTHENTICATION
 // ======================================================
 
@@ -123,6 +133,7 @@ const identity =
           authOrigin: env.AUTH_ORIGIN,
           captcha,
           secure: isProduction,
+          whatsappOrderMessages: Boolean(whatsapp),
         },
         (event, requestId, reason) => console.info(JSON.stringify({ event, requestId, reason })),
       )
@@ -151,6 +162,7 @@ const orders =
         Date.now,
         enableTestOrders,
         enableLocalAdmin ? catalog.testPayments().customerHistory : undefined,
+        Boolean(whatsapp),
       )
     : undefined
 
@@ -380,6 +392,7 @@ async function shutdown(signal: string) {
 
   try {
     await stopNotifications?.()
+    await stopWhatsApp?.()
   } catch {
     process.exitCode = 1
   }

@@ -9,7 +9,7 @@
     "build": "tsc -b && vite build && npm run build:api",
     "preview": "vite preview",
     "test:seo": "npm run build && node --test tests/seo.test.mjs",
-    "test:orders:postgres": "npm run build:api && node --test server/orders.postgres.test.mjs server/superAdminRegressions.postgres.test.mjs",
+    "test:orders:postgres": "npm run build:api && node --test --test-concurrency=1 server/orders.postgres.test.mjs server/superAdminRegressions.postgres.test.mjs server/whatsapp.postgres.test.mjs",
     "test:offers:postgres": "npm run build:api && node --test server/specialOffers.postgres.test.mjs",
     "test:checkout:browser": "node --test server/checkout.browser.test.mjs",
     "build:api": "npm run db:generate && tsc -p server/tsconfig.json",
@@ -22,7 +22,7 @@
     "start:payment-reconciler": "node server/dist/server/reconcilePayments.js",
     "dev:api": "npm run build:api && npm run start:api",
     "start:api": "node server/dist/server/index.js",
-    "test:api": "npm run build:api && node --test server/catalog.test.mjs server/adminSession.test.mjs server/foundation.test.mjs server/specialOffers.test.mjs server/provisionAdmin.test.mjs",
+    "test:api": "npm run build:api && node --test server/catalog.test.mjs server/adminSession.test.mjs server/foundation.test.mjs server/specialOffers.test.mjs server/provisionAdmin.test.mjs server/whatsapp.test.mjs",
     "test": "npm run test:api && node --test tests/saved-bag.test.mjs tests/analytics-consent.test.mjs tests/storefront-a11y.test.mjs tests/admin-enquiries.test.mjs"
   },
   "dependencies": {

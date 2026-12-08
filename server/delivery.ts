@@ -27,15 +27,21 @@ function calendarDate(value: string) {
   if (Number.isFinite(timestamp) && dateString(timestamp) === value) return timestamp
 }
 
+// The delivery slots in IST, shared by the checkout's slot list and the WhatsApp confirmation's {{5}}.
+export const deliverySlots = [{ id: 'morning', start: '09:00', end: '12:00' }, { id: 'afternoon', start: '14:00', end: '18:00' }] as const
+// The text the checkout shows for a slot, for example 09:00–12:00 IST.
+export function deliverySlotLabel(id: string) {
+  const slot = deliverySlots.find(candidate => candidate.id === id)
+  return slot && `${slot.start}–${slot.end} IST`
+}
+
 function slotOptions(date: string, leadDays: number, instant: number) {
   const earliestDate = nextDeliveryDate(instant, leadDays)
   const latestDate = dateString(instant + istOffset + 30 * day)
   const timestamp = calendarDate(date)
   const eligible = timestamp !== undefined && date >= earliestDate && date <= latestDate && new Date(timestamp).getUTCDay() !== 0
-  const slots = eligible ? [
-    { id: 'morning', startsAt: `${date}T09:00:00+05:30`, endsAt: `${date}T12:00:00+05:30` },
-    { id: 'afternoon', startsAt: `${date}T14:00:00+05:30`, endsAt: `${date}T18:00:00+05:30` },
-  ] : []
+  const slots = eligible ? deliverySlots.map(({ id, start, end }) =>
+    ({ id, startsAt: `${date}T${start}:00+05:30`, endsAt: `${date}T${end}:00+05:30` })) : []
   return { date, earliestDate, latestDate, slots }
 }
 

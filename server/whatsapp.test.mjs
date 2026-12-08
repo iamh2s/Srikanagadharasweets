@@ -1,0 +1,105 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { buyerFirstName, classify, orderParameters, readWhatsAppConfig, sanitize, startWhatsAppLoop } from './dist/server/infrastructure/whatsapp.js'
+
+// A fake token shape only; never a real one.
+const token = 'EAAfixture' + 'x'.repeat(40)
+const full = { WHATSAPP_ORDER_MESSAGES: '1', WHATSAPP_PHONE_NUMBER_ID: '1234567890', WHATSAPP_ACCESS_TOKEN: token }
+
+test('WhatsApp config is off unless switched on and fully valid, and never logs a value', t => {
+  const warn = t.mock.method(console, 'warn', () => {})
+  assert.equal(readWhatsAppConfig({}), undefined)
+  assert.equal(readWhatsAppConfig({ ...full, WHATSAPP_ORDER_MESSAGES: 'true' }), undefined)
+  assert.equal(warn.mock.callCount(), 0, 'switched off is not a warning')
+  assert.deepEqual(readWhatsAppConfig(full),
+    { phoneNumberId: '1234567890', templateName: 'order_confirmed', language: 'en', token })
+  assert.deepEqual(readWhatsAppConfig({ ...full, WHATSAPP_TEMPLATE_NAME: 'order_confirmed_v2', WHATSAPP_TEMPLATE_LANGUAGE: 'en_US' }),
+    { phoneNumberId: '1234567890', templateName: 'order_confirmed_v2', language: 'en_US', token })
+  const broken = [
+    { WHATSAPP_PHONE_NUMBER_ID: undefined }, { WHATSAPP_PHONE_NUMBER_ID: '12345abc' }, { WHATSAPP_ACCESS_TOKEN: undefined },
+    { WHATSAPP_ACCESS_TOKEN: token + ' x' }, { WHATSAPP_ACCESS_TOKEN: '********' }, { WHATSAPP_TEMPLATE_NAME: 'Order Confirmed' },
+    { WHATSAPP_TEMPLATE_LANGUAGE: 'english' }, { WHATSAPP_TEMPLATE_LANGUAGE: 'fil' },
+  ]
+  for (const values of broken) assert.equal(readWhatsAppConfig({ ...full, ...values }), undefined, JSON.stringify(Object.keys(values)))
+  assert.equal(warn.mock.callCount(), broken.length)
+  for (const call of warn.mock.calls) {
+    assert.deepEqual(JSON.parse(call.arguments[0]), { event: 'whatsapp_config_invalid', code: 'WHATSAPP_CONFIG_INVALID' })
+  }
+})
+
+test('the buyer name parameter is allowlisted; bidi controls, URL-like or empty names become "there"', () => {
+  assert.equal(buyerFirstName('Priya Devi'), 'Priya')
+  assert.equal(buyerFirstName("  O'Brien-Smith  Jr."), "O'Brien-Smith")
+  assert.equal(buyerFirstName('ராஜேஷ் குமார்'), 'ராஜேஷ்')
+  assert.equal(buyerFirstName('An\u200Bna'), 'Anna', 'format characters are stripped first')
+  assert.equal(buyerFirstName('\u202Eevil\u202C Name'), 'evil')
+  for (const name of [null, undefined, '', '   ', 'https://evil.example', 'www.evil.example/x', 'Ravi2', 'R@vi', '<b>Ravi</b>',
+    'A'.repeat(31), '😀 Ravi', '+919000000001', '\u2028\t']) {
+    assert.equal(buyerFirstName(name), 'there', String(name))
+  }
+})
+
+test('template parameters follow the spec: buyer name, order id, rupees, the checkout date and slot text', () => {
+  assert.equal(sanitize('  Ravi\tKumar \n\n Sweets  ', 60), 'Ravi Kumar Sweets')
+  assert.equal(sanitize('a\u2028b\u2029c\u0007d\u0085e', 60), 'a b c d e')
+  assert.equal(sanitize('x'.repeat(100), 30), 'x'.repeat(30))
+  const order = {
+    id: '3f0d6d1e-5a4b-4c3d-8e2f-0a1b2c3d4e5f', totalPaise: 124950, dispatchDate: new Date('2026-12-12T00:00:00Z'),
+    deliverySlot: 'morning', buyerName: 'Priya Devi',
+  }
+  assert.deepEqual(orderParameters(order), ['Priya', order.id, '1,249.50', '12 December 2026', '09:00–12:00 IST'])
+  assert.deepEqual(orderParameters({ ...order, totalPaise: 12494900, deliverySlot: 'afternoon', dispatchDate: new Date('2026-01-05T00:00:00Z') })
+    .slice(2), ['1,24,949', '5 January 2026', '14:00–18:00 IST'])
+  assert.equal(orderParameters({ ...order, buyerName: null })[0], 'there')
+  for (const parameter of orderParameters({ ...order, deliverySlot: 'x\n\n\n\n\n\ny' })) assert.doesNotMatch(parameter, /[\n\t]| {5}/)
+})
+
+test('Graph API answers map to sent, retry, auth or failed, with codes from the fixed list only', () => {
+  const codes = new Set(['NOT_WHATSAPP_USER', 'INVALID_NUMBER', 'TEMPLATE_ERROR', 'RATE_LIMITED', 'PROVIDER_ERROR', 'AUTH_ERROR', 'TIMEOUT', 'NOT_ELIGIBLE', 'GAVE_UP'])
+  const cases = [
+    [200, { messages: [{ id: 'wamid.HBgMOTE5+/=' }] }, { kind: 'sent', id: 'wamid.HBgMOTE5+/=' }],
+    [200, {}, { kind: 'fail', code: 'PROVIDER_ERROR' }],
+    [429, {}, { kind: 'retry', code: 'RATE_LIMITED' }],
+    [400, { error: { code: 131056, message: 'pair rate limit +919000000001' } }, { kind: 'retry', code: 'RATE_LIMITED' }],
+    [400, { error: { code: 130429 } }, { kind: 'retry', code: 'RATE_LIMITED' }],
+    [400, { error: { code: 4 } }, { kind: 'retry', code: 'RATE_LIMITED' }],
+    [503, 'not json', { kind: 'retry', code: 'PROVIDER_ERROR' }],
+    [401, { error: { code: 190, message: 'token EAA...' } }, { kind: 'auth', code: 'AUTH_ERROR' }],
+    [403, { error: { code: 10 } }, { kind: 'auth', code: 'AUTH_ERROR' }],
+    [400, { error: { code: 200 } }, { kind: 'auth', code: 'AUTH_ERROR' }],
+    [401, {}, { kind: 'auth', code: 'AUTH_ERROR' }],
+    [400, { error: { code: 131026, message: 'not on WhatsApp' } }, { kind: 'fail', code: 'NOT_WHATSAPP_USER' }],
+    [400, { error: { code: 132001 } }, { kind: 'fail', code: 'TEMPLATE_ERROR' }],
+    [400, { error: { code: 132999 } }, { kind: 'fail', code: 'TEMPLATE_ERROR' }],
+    [400, { error: { code: 'x"; DROP' } }, { kind: 'fail', code: 'PROVIDER_ERROR' }],
+    [404, null, { kind: 'fail', code: 'PROVIDER_ERROR' }],
+  ]
+  for (const [status, body, expected] of cases) {
+    const outcome = classify(status, body)
+    assert.deepEqual(outcome, expected, status + ' ' + JSON.stringify(body))
+    if (outcome.code) assert.ok(codes.has(outcome.code))
+  }
+})
+
+test('the sender loop never overlaps itself, waits after each run, and stops cleanly', async t => {
+  t.mock.method(console, 'warn', () => {})
+  let active = 0
+  let most = 0
+  let runs = 0
+  const stop = startWhatsAppLoop(async () => {
+    runs++
+    active++
+    most = Math.max(most, active)
+    await new Promise(resolve => setTimeout(resolve, 30))
+    active--
+    if (runs === 2) throw new Error('database unavailable')
+  }, 5)
+  await new Promise(resolve => setTimeout(resolve, 200))
+  await stop()
+  const finished = runs
+  assert.equal(most, 1)
+  assert.ok(finished >= 3, 'a failed run does not stop the loop')
+  await new Promise(resolve => setTimeout(resolve, 50))
+  assert.equal(runs, finished, 'no run after stop')
+  assert.equal(active, 0)
+})

@@ -1,27 +1,36 @@
 # Spec: WhatsApp order confirmation — V1
 
-Status: decided by master on 7 Dec 2026, under the owner's standing delegation. The owner asked at about 22:20 IST: "i need to send the order success message on whatsapp". The owner can override any default below.
+Status: decided by master on 7 Dec 2026, under the owner's standing delegation. The owner asked at about 22:20 IST: "i need to send the order success message on whatsapp".
+
+Revision 2: changed after the auditor's spec read (M1, M2, M3, L1–L3 and nits).
+
+The owner can override any default below.
 
 ## Objective
 
-When an order is paid, the customer automatically gets one WhatsApp message from Sri Kanagadhara Sweets. It confirms the order reference, the amount, and the dispatch date and slot. It goes only to customers who ticked the WhatsApp box at checkout.
+When an order is paid, the buyer automatically gets one WhatsApp message from Sri Kanagadhara Sweets. It confirms the order reference, the amount, and the delivery date and slot. It goes only to buyers who confirmed at checkout that the contact number is their own WhatsApp number.
 
 Success means:
 - the message arrives within about a minute of payment;
 - at most one message per order (a rare duplicate is accepted only after a crash mid-send);
-- nobody who didn't opt in gets a message;
-- checkout and payment never wait for WhatsApp, and never fail because of it.
+- nobody who didn't opt in gets a message, and gift recipients never do;
+- the payment path is not changed at all.
 
 ## Decisions (master's defaults)
 
-1. **Provider: Meta WhatsApp Cloud API, called directly.** This means `POST https://graph.facebook.com/<version>/<PHONE_NUMBER_ID>/messages`, with no middleman (BSP) fees. Pin the Graph API version in one constant. Use the built-in `fetch`; no new dependency.
-2. **Trigger: only when an order becomes PAID.** Today `applyCapture` in `server/infrastructure/commercePayments.ts` is the only place that sets PAID. The webhook, the checkout-return verify and the reconcile all go through it. PAYMENT_REVIEW, expired and unpaid orders get nothing.
-3. **Recipient:** the order's `address.contact`, already validated as `^\+91[6-9]\d{9}$`.
-4. **Consent:** a checkout tick box, unticked by default, shown only while the feature is on.
-   - WhatsApp's Business Messaging Policy requires the customer's opt-in.
-   - India's DPDP Act needs a clear, affirmative yes, so a pre-ticked box is not allowed.
+1. **Provider: Meta WhatsApp Cloud API, called directly.** This means `POST https://graph.facebook.com/<version>/<PHONE_NUMBER_ID>/messages`, with no middleman (BSP) fees. Pin the Graph API version and host in one constant. Use the built-in `fetch`; no new dependency.
+2. **Trigger: the order is PAID. The payment code is untouched.**
+   - `applyCapture` in `server/infrastructure/commercePayments.ts` is the only place that sets PAID.
+   - The sender finds paid, opted-in orders from data that is already stored: `paymentState`, `paidAt` and the opt-in columns.
+   - No WhatsApp code runs inside the payment transaction.
+3. **Recipient:** the order's `address.contact` (`^\+91[6-9]\d{9}$`), read at send time.
+4. **Consent:**
+   - The checkout tick box says: "This is my WhatsApp number. Send my order confirmation here."
+   - It is unticked by default, shown only while the feature is on, and hidden when the order is a gift.
+   - The server stores no opt-in when the feature is off, or when `address.giftMessage` is present.
+   - The server records when the customer consented and which label version they saw. DPDP s.6(10) puts the burden of proving consent on the shop.
 5. **Message:** one approved Utility template in English. The name comes from env, default `order_confirmed`; the language default is `en`.
-6. **Off by default:** it ships switched off in a normal release and is turned on after the owner's Meta setup.
+6. **Off by default:** it ships switched off in a normal release and is turned on after the owner's Meta setup, and only after the privacy page names WhatsApp (Meta).
 7. **V1 is only the order confirmation.**
 
 ## Template
@@ -33,66 +42,76 @@ The owner submits this in WhatsApp Manager. The text must match the code's param
 - Language: English
 - Body:
 
-  > Hello {{1}}, thank you for ordering from Sri Kanagadhara Sweets. Your order {{2}} is confirmed and paid: ₹{{3}}. We will dispatch it on {{4}} ({{5}}). For help, call us on +91 76039 45699.
+  > Hello {{1}}, thank you for ordering from Sri Kanagadhara Sweets. Your order {{2}} is confirmed and paid: ₹{{3}}. We will deliver it on {{4}}, {{5}}. For help, call us on +91 76039 45699.
 
 | Param | Value |
 |---|---|
-| {{1}} | First word of `address.recipient`, sanitised, at most 30 characters. If empty, "there". |
-| {{2}} | The order reference the customer already sees on the order and track-order pages. |
+| {{1}} | The buyer's first name, from the first word of `Customer.name`. Strip `\p{Cf}` (including bidi controls), then allowlist it with `^[\p{L}\p{M}.'-]{1,30}$`. Anything else becomes "there". This is the only parameter the customer controls. |
+| {{2}} | The full order id (UUID), the reference the success page, account orders and admin already show. A short order number shown everywhere is V2. |
 | {{3}} | `totalPaise` in rupees, formatted en-IN, for example `1,249` or `1,249.50`. |
-| {{4}} | `dispatchDate`, for example `12 Dec 2026`. It is a DATE column, so format it in UTC to avoid a day shift. |
-| {{5}} | The label of the delivery slot the customer picked. |
+| {{4}} | `dispatchDate` formatted like the checkout's "Delivery slot on" label: en-IN, dateStyle long, in UTC (for example `12 December 2026`). |
+| {{5}} | The slot exactly as the checkout shows it, for example `09:00–12:00 IST`. |
 
-Sanitise every parameter:
-- Meta refuses newlines, tabs and more than 4 spaces in a row.
-- Strip control characters (`\p{Cc}`, U+2028, U+2029), collapse whitespace, trim, and cap the length.
+All parameters: no newlines, tabs or more than 4 spaces in a row; strip control characters; trim; cap the length.
 
 ## Data
 
-All changes are additive migrations. The MySQL version goes as a separate commit on `codex/mysql-foundation`, including the copy tool.
+All changes are additive migrations. The MySQL version goes as a separate commit on `codex/mysql-foundation`.
 
-**`CommerceOrder.whatsappOptIn`:** `BOOLEAN NOT NULL DEFAULT false`. Old orders get false.
+**`CommerceOrder` gets two columns:**
+- `whatsappOptInAt TIMESTAMPTZ NULL`: when the buyer opted in. Null means no opt-in.
+- `whatsappOptInLabel VARCHAR(16) NULL`: the label version they saw, for example `wa-v1`, kept as a constant next to the label.
+
+The API's `whatsappOptIn` boolean is derived from `whatsappOptInAt IS NOT NULL`.
 
 **New table `CommerceNotification`:**
 
 | Column | Type and rule |
 |---|---|
 | `id` | uuid primary key |
-| `orderId` | uuid, foreign key to `CommerceOrder`, ON DELETE RESTRICT |
+| `orderId` | uuid, foreign key to `CommerceOrder`, ON DELETE CASCADE, so it can't block a future order erasure |
 | `channel` | `'WHATSAPP'` |
-| `recipient` | varchar(16), E.164 |
 | `state` | QUEUED, SENDING, SENT or FAILED |
 | `attempts` | int, default 0 |
 | `nextAttemptAt` | timestamptz |
 | `leaseUntil` | timestamptz, nullable |
+| `claimToken` | uuid, nullable |
 | `providerMessageId` | varchar(128), nullable |
-| `lastError` | varchar(64), nullable; a code only, never provider free text |
+| `lastError` | varchar(32), nullable; a code from the fixed list |
 | `createdAt` | timestamptz |
 | `sentAt` | timestamptz, nullable |
 
-- `UNIQUE(orderId, channel)`, so there is at most one message per order.
-- `INDEX(state, nextAttemptAt)`.
-
-**Queueing:** inside `applyCapture`'s transaction, in the same branch that sets PAID:
-- If the order is opted in and the feature is on, insert one QUEUED row due now. Use ON CONFLICT DO NOTHING.
-- It commits with the payment, so it is never lost and never doubled.
-- Nothing is queued while the feature is off.
+- `UNIQUE(orderId, channel)` and `INDEX(state, nextAttemptAt)`.
+- There is no copy of the phone number: it is read from the order at send time.
 
 ## Sending
 
-`sendDueWhatsApp()` does these steps:
-1. **Claim:** take up to 10 due rows with a lease on the database clock: `QUEUED` with `nextAttemptAt <= now()`, or `SENDING` with `leaseUntil < now()`. Use FOR UPDATE SKIP LOCKED. Set `SENDING`, `leaseUntil = now() + 60 s`, and `attempts + 1`.
-2. **Send:** build the parameters from a fresh read of the order, then POST with a 10 s timeout.
-3. **Success:** a 2xx with `messages[0].id` sets SENT, with `providerMessageId` and `sentAt`.
-4. **Temporary failure:** network errors, timeouts, 429, 5xx and Meta throttling codes put the row back to QUEUED with backoff (about 1, 2, 5, 15, 30 and 60 min). After 8 attempts or 24 h it becomes FAILED.
-5. **Permanent failure:** for example, the number is not on WhatsApp, a template or parameter error, or another 4xx. The row becomes FAILED with the code, with no retry storm.
-6. **Auth or config failure:** an invalid token or permission keeps the rows QUEUED with long backoff and logs one warning code. Fixing the token then sends them.
+Each run of `runWhatsAppSender()` does the following, and only while the feature is on:
 
-This is at-least-once delivery: if the process dies after Meta accepts but before SENT is saved, the row is retried. Accepted, because the Graph API has no idempotency key. SENT means Meta accepted the message. Delivered and read receipts are V2.
+1. **Enqueue.** Insert one QUEUED row for every order that is PAID, opted in and paid within the last 24 hours, and has no WhatsApp row yet:
+   `INSERT … SELECT … FROM CommerceOrder WHERE paymentState='PAID' AND whatsappOptInAt IS NOT NULL AND paidAt > now() - interval '24 hours' AND NOT EXISTS (…)`, then `ON CONFLICT (orderId, channel) DO NOTHING`.
+   - On MySQL, use a no-op `ON DUPLICATE KEY UPDATE`, never `INSERT IGNORE`, which hides other errors.
+   - Orders made while the feature was off store no opt-in, so turning it on sends nothing old.
+2. **Claim one row at a time,** up to 10 per run. Use the database clock and FOR UPDATE SKIP LOCKED:
+   - due rows are QUEUED with `nextAttemptAt <= now()`, or SENDING with `leaseUntil < now()`;
+   - set SENDING, `leaseUntil = now() + 2 min`, a new `claimToken`, and `attempts + 1`.
+3. **Re-check.** Re-read the order. If it is not PAID any more, has no opt-in, or was paid more than 24 h ago, set FAILED with `NOT_ELIGIBLE` or `GAVE_UP` and don't send.
+4. **Send.** POST the template with a 10 s timeout.
+5. **Fence every result write.** Use `UPDATE … WHERE id = ? AND claimToken = ?`, so a late worker can't overwrite a newer claim.
+   - **Success:** a 2xx with `messages[0].id` sets SENT, with `providerMessageId` and `sentAt`.
+   - **Temporary failure:** network errors, timeouts, 429, 5xx and Meta throttling put the row back to QUEUED with backoff (about 1, 2, 5, 15, 30 and 60 min).
+   - **Permanent failure:** the number is not on WhatsApp, an invalid number, a template or parameter error, or another 4xx. The row becomes FAILED with the code, with no retry.
+   - **Auth or config failure:** an invalid token or permission puts the row back to QUEUED with a 30 min backoff, and logs one warning code per run. These attempts don't count toward the cap: the fenced result write undoes the claim's `attempts + 1`, so an auth error leaves `attempts` unchanged.
+   - **Cap:** after 8 counted attempts, or 24 h after `paidAt` for every row, the row becomes FAILED with `GAVE_UP` (or the last code).
+6. **lastError codes, a fixed list:** NOT_WHATSAPP_USER, INVALID_NUMBER, TEMPLATE_ERROR, RATE_LIMITED, PROVIDER_ERROR, AUTH_ERROR, TIMEOUT, NOT_ELIGIBLE, GAVE_UP.
+
+This is at-least-once delivery: if the process dies after Meta accepts but before SENT is saved, the row is retried after the lease ends. Accepted, because the Graph API has no idempotency key.
 
 **Where it runs:**
-- Render, now: an in-process interval every 30 s while the feature is on. It stops on shutdown.
-- Hostinger, later: the same function from the 1-minute cron. The lease makes overlapping runs safe.
+- Render, now: in process, and non-reentrant. The next run is scheduled 30 s after the current one finishes, never on a fixed interval. It stops on shutdown.
+- Hostinger, later: the same function from the 1-minute cron. The claim token and lease make overlapping runs safe.
+
+**Cutover:** only one environment may have the feature on at a time. The copy tool doesn't copy QUEUED or SENDING rows (or the feature is off during cutover). On MySQL, SKIP LOCKED needs MySQL 8.0.1+ or MariaDB 10.6+.
 
 ## Configuration (server env only)
 
@@ -100,30 +119,32 @@ This is at-least-once delivery: if the process dies after Meta accepts but befor
 |---|---|
 | `WHATSAPP_ORDER_MESSAGES` | `1` turns the feature on; anything else means off |
 | `WHATSAPP_PHONE_NUMBER_ID` | digits only |
-| `WHATSAPP_TEMPLATE_NAME` | default `order_confirmed` |
-| `WHATSAPP_TEMPLATE_LANGUAGE` | default `en` |
+| `WHATSAPP_TEMPLATE_NAME` | default `order_confirmed`; must match `^[a-z0-9_]+$` |
+| `WHATSAPP_TEMPLATE_LANGUAGE` | default `en`; must match `^[a-z]{2}(_[A-Z]{2})?$` |
 | `WHATSAPP_ACCESS_TOKEN` | secret; the owner pastes it into the hosting panel |
 
 - The token never goes in chat, git, logs, API responses or the browser.
 - If `WHATSAPP_ORDER_MESSAGES=1` but a value is missing or malformed, log one `WHATSAPP_CONFIG_INVALID` warning and stay off. Never fail the API start for this.
-- Add `whatsappOrderMessages: boolean` to a public response the checkout already reads (Backend picks which one). It is true only when the feature is fully configured.
+- The public flag `whatsappOrderMessages` sits in `GET /api/v1/auth/checkout-profile` data. That response is no-store, never a CDN-cached list. It is true only when fully configured.
 
 ## API (docs/api-contracts.md)
 
-- **Order create body:** a new optional boolean `whatsappOptIn` in the strict schema, default false.
-  - It is stored as false while the feature is off, even if a client sends true.
-  - Include it in the idempotency intent hash.
-- **Admin order list and detail:** `whatsapp: { state, lastError } | null`, where null means not opted in.
+- **Order create:** `whatsappOptIn` (optional boolean, default false) at the top level, in the strict schema and the idempotency intent.
+  - True stores `whatsappOptInAt = now()` and the label version.
+  - It is ignored, so nothing is stored, when the feature is off or `address.giftMessage` is present.
+- **`GET /api/v1/payments/attempts/:orderId/status`:** adds `whatsappOptIn` (the stored value), for the success-page line.
+- **Admin order list and detail:** `whatsapp: { state, lastError } | null`, where null means not opted in or nothing queued.
 
 ## Frontend
 
 - **Checkout,** where `address.contact` is entered:
   - a native checkbox, unticked;
-  - label: "Send my order confirmation to this number on WhatsApp";
+  - label: "This is my WhatsApp number. Send my order confirmation here.";
   - hint: "Only messages about this order, from Sri Kanagadhara Sweets.";
-  - shown only when `whatsappOrderMessages` is true; its value is sent as `whatsappOptIn`.
-- **Order success page:** if the customer opted in, one line: "We'll send your confirmation on WhatsApp."
-- **Admin orders:** "WhatsApp: sent", "waiting", "failed (reason)" or "not chosen".
+  - shown only when `whatsappOrderMessages` is true and the order is not a gift. Ticking "This is a gift" hides the box and sends false.
+- **Order success page:** if the stored `whatsappOptIn` is true, one line: "We'll send your confirmation on WhatsApp."
+- **Admin orders:** "WhatsApp: sent", "waiting", "failed (CODE)" or "not chosen".
+- **Privacy page:** a line naming WhatsApp (Meta Platforms) as the service that receives the phone number and order details for customers who choose WhatsApp order messages.
 - Keyboard and screen-reader friendly, and works at 320 px.
 
 ## Commands
@@ -140,24 +161,39 @@ The repo's own commands:
 
 ## Testing
 
-Tests never call Meta. Production always uses `https://graph.facebook.com`. Tests inject the sender's fetch, or use a local stub URL that is honoured only outside production.
+Tests never call Meta. Production always uses `https://graph.facebook.com`. Tests inject the sender's fetch, or use a stub URL that is honoured only outside production.
 
 PostgreSQL tests:
-1. A paid, opted-in order queues exactly one row in the same transaction. A forced rollback leaves no row.
-2. Not opted in, feature off, PAYMENT_REVIEW, or unpaid: no row.
-3. Capture, webhook and reconcile racing still give one row.
-4. The sender:
-   - success sets SENT with the id;
+1. **Enqueue.** A paid, opted-in order paid within 24 h gets exactly one row. Each of these gets no row:
+   - not opted in;
+   - a gift (giftMessage present);
+   - the feature off at order time;
+   - PAYMENT_REVIEW, UNPAID or expired;
+   - paid more than 24 h ago.
+   Running enqueue twice still gives one row.
+2. **The payment path is unchanged.** applyCapture's results and responses are byte-identical to before; its diff is empty.
+3. **The sender:**
+   - success sets SENT;
    - 429, 5xx or a timeout re-queues with backoff;
-   - a permanent 400 sets FAILED with the code;
+   - a permanent 400 sets FAILED with its code;
+   - an auth error stays QUEUED without using an attempt;
+   - the 24 h cap sets GAVE_UP;
+   - an order that is no longer eligible gets NOT_ELIGIBLE;
    - an expired lease is claimed again;
-   - two senders in parallel never send the same row.
-5. Sanitising: a newline, a tab or a very long name.
-6. Logs and error responses never contain the phone number or the token. Assert on captured logs.
+   - a late worker's result write is refused by the claim-token fence;
+   - two senders in parallel never send the same row;
+   - the loop never overlaps itself.
+4. **The name parameter:** allowlisted, with bidi controls, a URL-like name or an empty name falling back to "there".
+5. **Redaction:** logs and error responses never contain the phone number or the token. Assert on captured logs.
 
-Frontend tests: the box is hidden when off, unticked by default, and sends `whatsappOptIn`; it has an accessible name; the admin status labels are right.
+Frontend tests:
+- the box is hidden when off and hidden for gifts;
+- it is unticked by default and sends `whatsappOptIn`;
+- it has an accessible name and hint;
+- the admin labels are right;
+- the privacy line is present.
 
-Mutation checks: queueing outside the transaction, and claiming without the lease, must make tests fail.
+Mutation checks: dropping the claim-token fence, dropping the 24 h filter, or dropping the gift rule must make tests fail.
 
 ## Boundaries
 
@@ -165,31 +201,34 @@ Mutation checks: queueing outside the transaction, and claiming without the leas
   - additive migrations, and the MySQL commit;
   - redact phone numbers and tokens;
   - keep the feature off unless fully configured;
-  - WhatsApp errors never change checkout or payment results.
-- **Ask master first:** any payment-flow change beyond the one queue insert; any new dependency.
+  - no WhatsApp code in the payment transaction.
+- **Ask master first:** any change to the payment path; any new dependency.
 - **Never:**
   - real Meta calls or real phone numbers in tests;
   - the token anywhere but the server env;
-  - messages without opt-in;
+  - messages without opt-in, or to gift recipients;
   - marketing messages.
 
 ## Success criteria
 
-1. With the feature on and a stub Graph API, a paid order with the box ticked makes exactly one POST to `/<PHONE_NUMBER_ID>/messages`, using template `order_confirmed`/`en` and the 5 parameters in order, within 60 s. The admin shows "sent".
-2. Not ticked, feature off, payment review, expired or unpaid: zero POSTs.
-3. If the stub returns 500 twice and then 200, the result is one SENT row. Checkout and payment responses are unchanged.
+1. With the feature on and a stub Graph API, a paid order with the box ticked (not a gift) makes exactly one POST to `/<PHONE_NUMBER_ID>/messages`, using template `order_confirmed`/`en` and the 5 parameters in order, within 60 s. The admin shows "sent".
+2. Not ticked, a gift, feature off at order time, payment review, unpaid, expired, or paid more than 24 h ago: zero POSTs.
+3. If the stub returns 500 twice and then 200, the result is one SENT row. Payment responses are unchanged, because the payment code is unchanged.
 4. A permanent error sets FAILED with its code, with no repeated retries.
 5. No phone number or token appears in logs, error responses, the browser bundle or git. Gitleaks is clean.
-6. Feature off: the box is hidden, and the API stores false even if true is sent.
+6. Feature off: the box is hidden, and the API stores no opt-in even if true is sent.
 7. All CI checks pass, including checkout:browser 1–3.
 
 ## Out of scope (V2)
 
-- Meta status webhooks (delivered or read) and an admin "Resend" button.
+- Meta status webhooks (delivered or read), which must verify X-Hub-Signature-256, and an admin "Resend" button.
 - Dispatch, delivery, refund, offer or marketing messages.
 - A Tamil template, and a "Track order" button, which needs the final domain.
+- A short, readable order number shown on the success page, account, admin and WhatsApp alike.
 - A manual wa.me "Send on WhatsApp" admin link.
 - Remembering the customer's choice in their profile.
+- An explicit server-side gift flag. Today the client hides the box for gifts and the server refuses an opt-in when there is a gift message.
+- One-time-code (OTP) verification of the WhatsApp number. Accepted risk in V1: a modified client could opt in someone else's number on a non-gift order. The cost of a paid order is the only barrier; the buyer's own name in {{1}} and the "This is my number" label keep the harm small.
 - Hostinger guide lines (env vars and the cron entry): DevOps adds them at the move.
 
 ## Owner setup (only the owner can do these)

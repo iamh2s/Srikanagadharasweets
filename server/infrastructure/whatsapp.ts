@@ -1,0 +1,204 @@
+import type { PrismaClient } from '../generated/prisma/client.js'
+import { deliverySlotLabel } from '../delivery.js'
+import type { WhatsAppError } from '../../shared/whatsapp.js'
+
+// WhatsApp order confirmation (docs/whatsapp-order-messages-spec.md, revision 2): one Utility template per paid,
+// opted-in order, sent through the Meta Cloud API. The payment code is untouched: the sender finds paid, opted-in orders
+// from stored data. Off unless WHATSAPP_ORDER_MESSAGES=1 and every value is valid. Logs carry codes and counts only,
+// never the phone number, the token or provider text.
+export const GRAPH_API = 'https://graph.facebook.com/v23.0'
+// The checkout label version the buyer saw when opting in; change it whenever the label text changes.
+export const WHATSAPP_OPT_IN_LABEL = 'wa-v1'
+export type WhatsAppConfig = { phoneNumberId: string, templateName: string, language: string, token: string }
+
+export function readWhatsAppConfig(env: Record<string, string | undefined> = process.env): WhatsAppConfig | undefined {
+  if (env.WHATSAPP_ORDER_MESSAGES !== '1') return undefined
+  const config = {
+    phoneNumberId: env.WHATSAPP_PHONE_NUMBER_ID ?? '',
+    templateName: env.WHATSAPP_TEMPLATE_NAME || 'order_confirmed',
+    language: env.WHATSAPP_TEMPLATE_LANGUAGE || 'en',
+    token: env.WHATSAPP_ACCESS_TOKEN ?? '',
+  }
+  if (/^\d{5,20}$/.test(config.phoneNumberId) && /^[a-z0-9_]{1,512}$/.test(config.templateName)
+    && /^[a-z]{2}(?:_[A-Z]{2})?$/.test(config.language) && /^[A-Za-z0-9._~+/=-]{20,1024}$/.test(config.token)) return config
+  console.warn(JSON.stringify({ event: 'whatsapp_config_invalid', code: 'WHATSAPP_CONFIG_INVALID' }))
+  return undefined
+}
+
+// Meta refuses newlines, tabs and long runs of spaces in template parameters.
+export function sanitize(text: string, max: number) {
+  return [...text.replace(/[\p{Cc}\u2028\u2029]/gu, ' ').replace(/\s+/gu, ' ').trim()].slice(0, max).join('').trim()
+}
+
+// {{1}}, the only parameter the customer controls: the first word of the buyer's own name, letters and . ' - only.
+export function buyerFirstName(name: string | null | undefined) {
+  const first = (name ?? '').replace(/\p{Cf}/gu, '').trim().split(/\s+/u)[0] ?? ''
+  return /^[\p{L}\p{M}.'-]{1,30}$/u.test(first) ? first : 'there'
+}
+
+type MessageOrder = { id: string, totalPaise: number, dispatchDate: Date, deliverySlot: string, buyerName: string | null }
+
+// The template's {{1}}..{{5}}: buyer's first name, order id, amount in rupees, delivery date and slot as the checkout shows them.
+export function orderParameters(order: MessageOrder) {
+  const rupees = (order.totalPaise / 100).toLocaleString('en-IN', { minimumFractionDigits: order.totalPaise % 100 ? 2 : 0, maximumFractionDigits: 2 })
+  // dispatchDate is a DATE column, so format it in UTC to avoid a day shift, as the checkout's "Delivery slot on" label does.
+  const date = order.dispatchDate.toLocaleDateString('en-IN', { dateStyle: 'long', timeZone: 'UTC' })
+  const slot = deliverySlotLabel(order.deliverySlot) ?? order.deliverySlot
+  return [buyerFirstName(order.buyerName), order.id, rupees, date, slot].map(text => sanitize(text, 60))
+}
+
+export type FailureCode = WhatsAppError
+export type Outcome = { kind: 'sent', id: string } | { kind: 'retry' | 'auth' | 'fail', code: FailureCode }
+const throttling = new Set([4, 80007, 130429, 131048, 131056])
+
+export function classify(status: number, body: unknown): Outcome {
+  const answer = body && typeof body === 'object' ? body as { error?: { code?: unknown }, messages?: { id?: unknown }[] } : {}
+  const meta = Number.isSafeInteger(answer.error?.code) ? answer.error!.code as number : undefined
+  if (status >= 200 && status < 300) {
+    const id = Array.isArray(answer.messages) ? answer.messages[0]?.id : undefined
+    return typeof id === 'string' && /^[\w.+/=:-]{1,128}$/.test(id) ? { kind: 'sent', id } : { kind: 'fail', code: 'PROVIDER_ERROR' }
+  }
+  if (status === 401 || meta === 190 || meta === 10 || (meta !== undefined && meta >= 200 && meta < 300)) return { kind: 'auth', code: 'AUTH_ERROR' }
+  if (meta === 131026) return { kind: 'fail', code: 'NOT_WHATSAPP_USER' }
+  if (meta !== undefined && meta >= 132000 && meta <= 132999) return { kind: 'fail', code: 'TEMPLATE_ERROR' }
+  if (status === 429 || (meta !== undefined && throttling.has(meta))) return { kind: 'retry', code: 'RATE_LIMITED' }
+  return { kind: status >= 500 ? 'retry' : 'fail', code: 'PROVIDER_ERROR' }
+}
+
+const backoffMinutes = [1, 2, 5, 15, 30, 60]
+const authBackoffMinutes = 30
+const maxAttempts = 8
+const maxRowsPerRun = 10
+type Claimed = { id: string, orderId: string, attempts: number, claimToken: string }
+type Recheck = { id: string, totalPaise: number, dispatchDate: Date, deliverySlot: string, deliveryAddress: unknown,
+  buyerName: string | null, eligible: boolean, inWindow: boolean }
+
+export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request: typeof fetch = fetch) {
+  const endpoint = `${GRAPH_API}/${config.phoneNumberId}/messages`
+
+  // Paid, opted-in orders paid within 24 h get one QUEUED row. Orders made while the feature was off have no opt-in.
+  function enqueue() {
+    return db.$executeRaw`INSERT INTO "CommerceNotification" ("id", "orderId", "channel", "state", "attempts", "nextAttemptAt", "createdAt")
+      SELECT gen_random_uuid(), o."id", 'WHATSAPP', 'QUEUED', 0, now(), now() FROM "CommerceOrder" o
+      WHERE o."paymentState" = 'PAID' AND o."whatsappOptInAt" IS NOT NULL AND o."paidAt" > now() - interval '24 hours'
+        AND NOT EXISTS (SELECT 1 FROM "CommerceNotification" n WHERE n."orderId" = o."id" AND n."channel" = 'WHATSAPP')
+      ON CONFLICT ("orderId", "channel") DO NOTHING`
+  }
+
+  // One row at a time, on the database clock: a due QUEUED row, or a SENDING row whose lease ran out (its holder died).
+  async function claim() {
+    const [row] = await db.$queryRaw<Claimed[]>`
+      WITH due AS (
+        SELECT "id" FROM "CommerceNotification"
+        WHERE "channel" = 'WHATSAPP' AND (("state" = 'QUEUED' AND "nextAttemptAt" <= now()) OR ("state" = 'SENDING' AND "leaseUntil" < now()))
+        ORDER BY "nextAttemptAt", "id" LIMIT 1 FOR UPDATE SKIP LOCKED
+      )
+      UPDATE "CommerceNotification" AS n
+      SET "state" = 'SENDING', "leaseUntil" = now() + interval '2 minutes', "claimToken" = gen_random_uuid(), "attempts" = n."attempts" + 1
+      FROM due WHERE n."id" = due."id"
+      RETURNING n."id", n."orderId", n."attempts", n."claimToken"::text AS "claimToken"`
+    return row
+  }
+
+  async function post(order: Recheck, contact: string): Promise<Outcome> {
+    const body = {
+      messaging_product: 'whatsapp', to: contact.slice(1), type: 'template',
+      template: { name: config.templateName, language: { code: config.language }, components: [{ type: 'body',
+        parameters: orderParameters(order).map(text => ({ type: 'text', text })) }] },
+    }
+    try {
+      const response = await request(endpoint, {
+        method: 'POST', headers: { Authorization: 'Bearer ' + config.token, 'Content-Type': 'application/json' },
+        body: JSON.stringify(body), signal: AbortSignal.timeout(10_000),
+      })
+      return classify(response.status, await response.json().catch(() => undefined))
+    } catch (error) {
+      return { kind: 'retry', code: (error as Error)?.name === 'TimeoutError' ? 'TIMEOUT' : 'PROVIDER_ERROR' }
+    }
+  }
+
+  // Re-read the order, then send unless it no longer qualifies.
+  async function attempt(row: Claimed): Promise<Outcome> {
+    const [order] = await db.$queryRaw<Recheck[]>`
+      SELECT o."id", o."totalPaise", o."dispatchDate", o."deliverySlot", o."deliveryAddress", c."name" AS "buyerName",
+        (o."paymentState" = 'PAID' AND o."whatsappOptInAt" IS NOT NULL) AS "eligible", (o."paidAt" > now() - interval '24 hours') AS "inWindow"
+      FROM "CommerceOrder" o JOIN "Customer" c ON c."id" = o."customerId" WHERE o."id" = ${row.orderId}::uuid`
+    if (!order?.eligible) return { kind: 'fail', code: 'NOT_ELIGIBLE' }
+    if (!order.inWindow) return { kind: 'fail', code: 'GAVE_UP' }
+    const contact = (order.deliveryAddress as { contact?: unknown } | null)?.contact
+    if (typeof contact !== 'string' || !/^\+91[6-9]\d{9}$/.test(contact)) return { kind: 'fail', code: 'INVALID_NUMBER' }
+    return post(order, contact)
+  }
+
+  // Every result write is fenced by the claim token, so a late worker can't overwrite a newer claim.
+  async function record(row: Claimed, outcome: Outcome) {
+    if (outcome.kind === 'sent') {
+      return db.$queryRaw<{ state: string }[]>`UPDATE "CommerceNotification" SET "state" = 'SENT', "providerMessageId" = ${outcome.id},
+        "sentAt" = now(), "leaseUntil" = NULL, "lastError" = NULL
+        WHERE "id" = ${row.id}::uuid AND "claimToken" = ${row.claimToken}::uuid RETURNING "state"`
+    }
+    if (outcome.kind === 'fail') {
+      return db.$queryRaw<{ state: string }[]>`UPDATE "CommerceNotification" SET "state" = 'FAILED', "lastError" = ${outcome.code},
+        "leaseUntil" = NULL WHERE "id" = ${row.id}::uuid AND "claimToken" = ${row.claimToken}::uuid RETURNING "state"`
+    }
+    // An auth error undoes the claim's attempt, so fixing the token sends the row. Every row gives up 24 h after payment.
+    const counted = outcome.kind === 'retry'
+    const minutes = counted ? backoffMinutes[Math.min(row.attempts, backoffMinutes.length) - 1] : authBackoffMinutes
+    const exhausted = counted && row.attempts >= maxAttempts
+    return db.$queryRaw<{ state: string }[]>`UPDATE "CommerceNotification" AS n SET
+      "state" = CASE WHEN ${exhausted} OR o."paidAt" <= now() - interval '24 hours' THEN 'FAILED' ELSE 'QUEUED' END,
+      "lastError" = CASE WHEN ${exhausted} OR o."paidAt" <= now() - interval '24 hours' THEN 'GAVE_UP' ELSE ${outcome.code} END,
+      "attempts" = n."attempts" - ${counted ? 0 : 1}, "nextAttemptAt" = now() + ${minutes}::int * interval '1 minute', "leaseUntil" = NULL
+      FROM "CommerceOrder" o
+      WHERE o."id" = n."orderId" AND n."id" = ${row.id}::uuid AND n."claimToken" = ${row.claimToken}::uuid RETURNING n."state"`
+  }
+
+  async function run() {
+    const counts = { enqueued: await enqueue(), claimed: 0, sent: 0, retried: 0, failed: 0 }
+    let authFailed = false
+    while (counts.claimed < maxRowsPerRun) {
+      const row = await claim()
+      if (!row) break
+      counts.claimed++
+      let outcome: Outcome
+      try {
+        outcome = await attempt(row)
+      } catch {
+        outcome = { kind: 'retry', code: 'PROVIDER_ERROR' }
+      }
+      if (outcome.kind === 'auth') authFailed = true
+      const [saved] = await record(row, outcome)
+      if (saved?.state === 'SENT') counts.sent++
+      else if (saved?.state === 'FAILED') counts.failed++
+      else if (saved?.state === 'QUEUED') counts.retried++
+    }
+    if (authFailed) console.warn(JSON.stringify({ event: 'whatsapp_auth_failed', code: 'AUTH_ERROR' }))
+    if (counts.enqueued || counts.claimed) console.info(JSON.stringify({ event: 'whatsapp_send_tick', ...counts }))
+    return counts
+  }
+
+  return { enqueue, run }
+}
+
+// Render: in process and non-reentrant; the next run starts 30 s after the current one finishes. Hostinger runs the same
+// run() from its cron instead; the claim token and lease make overlapping runs safe. The returned function stops the
+// loop and waits for a run in progress.
+export function startWhatsAppLoop(run: () => Promise<unknown>, everyMs = 30_000) {
+  let stopped = false
+  let timer: NodeJS.Timeout | undefined
+  let current: Promise<void> | undefined
+  const schedule = () => {
+    if (stopped) return
+    timer = setTimeout(() => {
+      current = run().then(() => {}, () => { console.warn(JSON.stringify({ event: 'whatsapp_send_unavailable' })) })
+        .finally(() => { current = undefined; schedule() })
+    }, everyMs)
+    timer.unref()
+  }
+  schedule()
+  return async () => {
+    stopped = true
+    clearTimeout(timer)
+    await current
+  }
+}

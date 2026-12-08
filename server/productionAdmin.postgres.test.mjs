@@ -234,6 +234,10 @@ test('persistent admin enforces production identity and edits only PostgreSQL re
   } })
   assert.equal((await change('PUT', '/admin/inventory/' + variant, { date: '2026-12-04', stock: 1 })).status, 409)
   assert.equal((await data(await get('/admin/orders?state=UNPAID&q=600001')))[0].reference, order.id)
+  assert.equal((await data(await get('/admin/orders/' + order.id))).whatsapp, null, 'no opt-in: no WhatsApp state')
+  await db.commerceOrder.update({ where: { id: order.id }, data: { whatsappOptInAt: new Date(), whatsappOptInLabel: 'wa-v1',
+    notifications: { create: { channel: 'WHATSAPP', state: 'FAILED', lastError: 'INVALID_NUMBER', nextAttemptAt: new Date() } } } })
+  assert.deepEqual((await data(await get('/admin/orders/' + order.id))).whatsapp, { state: 'FAILED', lastError: 'INVALID_NUMBER' })
   const orderPath = '/admin/orders/' + order.id
   const stockPath = '/admin/inventory/' + variant + '?date=2026-12-04'
   assert.equal((await change('DELETE', stockPath, undefined, customer)).status, 403)

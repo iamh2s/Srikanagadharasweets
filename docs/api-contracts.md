@@ -28,15 +28,18 @@ The signature is verified before fetching and matching the provider capture. A s
 
 ### WhatsApp order confirmation
 
-When an order becomes paid, a customer who opted in gets one WhatsApp message (docs/whatsapp-order-messages-spec.md). It is off unless the server is fully configured.
+When an order is paid, a customer who opted in gets one WhatsApp message (docs/whatsapp-order-messages-spec.md, revision 2). It is off unless the server is fully configured. The payment code does not send or queue it: a background sender finds paid, opted-in orders paid in the last 24 hours.
 
 | Where | Field | Behavior |
 | --- | --- | --- |
-| `POST /api/v1/orders` body | `whatsappOptIn` (optional boolean, default false) | Part of the strict schema and of the idempotency intent: replaying a key with a different value is `ORDER_CHANGED`. Stored as false while the feature is off, even if true is sent. A non-boolean is 400 `INVALID_INPUT`. |
+| `POST /api/v1/orders` body | `whatsappOptIn` (optional boolean, default false) | Part of the strict schema. A non-boolean is 400 `INVALID_INPUT`. True is part of the idempotency intent: replaying a key with true after absent or false, or the reverse, is `ORDER_CHANGED`; false and absent are the same. The opt-in is stored only while the feature is on and the order has no gift message; otherwise true is accepted and ignored. |
 | `GET /api/v1/auth/checkout-profile` → `data` | `whatsappOrderMessages` (boolean) | True only while the feature is on and fully configured. The checkout shows the WhatsApp box only when it is true. |
-| Admin order list and detail (`GET /api/v1/admin/orders`, `GET /api/v1/admin/orders/:id`) | `whatsapp`: `{state,lastError}` or null | null means the customer did not opt in, or nothing was queued. `state` is `QUEUED`, `SENDING`, `SENT` or `FAILED`. `lastError` is a short code or null, never provider text, the phone number or the token. |
+| `GET /api/v1/payments/attempts/:id/status` → `data` | `whatsappOptIn` (boolean) | True when the opt-in was stored for this order. The success page uses it for its WhatsApp line. |
+| Admin order list and detail (`GET /api/v1/admin/orders`, `GET /api/v1/admin/orders/:id`) | `whatsapp`: `{state,lastError}` or null | null means the customer did not opt in, or nothing was queued yet. `state` is `QUEUED`, `SENDING`, `SENT` or `FAILED`. `lastError` is null or one code from the list below, never provider text, the phone number or the token. |
 
-Checkout and payment responses never change because of WhatsApp, and a WhatsApp failure never fails them.
+`lastError` codes: `NOT_WHATSAPP_USER`, `INVALID_NUMBER`, `TEMPLATE_ERROR`, `RATE_LIMITED`, `PROVIDER_ERROR`, `AUTH_ERROR`, `TIMEOUT`, `NOT_ELIGIBLE`, `GAVE_UP`. `RATE_LIMITED`, `TIMEOUT` and `PROVIDER_ERROR` on a server or network error are retried with backoff. `AUTH_ERROR` is retried after 30 minutes. The rest are final. Every message gives up as `GAVE_UP` after 8 attempts or 24 hours after payment.
+
+Apart from `whatsappOptIn` on the status endpoint, checkout and payment responses never change because of WhatsApp, and a WhatsApp failure never fails them.
 
 With `VITE_POSTGRES_CHECKOUT=1`, the storefront uses the authenticated order and payment endpoints and shows the saved order in customer history. Build that frontend with Firebase public web settings and point its same-origin API proxy at the foundation server. Enable the order and payment pilot flags first. The standard build keeps the original preview flow.
 
