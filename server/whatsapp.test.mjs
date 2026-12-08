@@ -35,7 +35,7 @@ test('the buyer name is the first part with a letter that is not a title, split 
     ['evil.com', 'evil'], ['www.evil.example', 'www'], ['https://evil.example', 'example'], ['www.evil.example/x', 'www'], ['😀 Ravi', 'Ravi'],
     // A part needs a letter, and titles are skipped.
     ['-- Ramesh', 'Ramesh'], ["'' Priya", 'Priya'], ['Dr. Priya Devi', 'Priya'], ['DR Priya', 'Priya'], ['Smt. Lakshmi', 'Lakshmi'],
-    ['Thiru K. Murugan', 'Murugan'], ['Sri Kanagadhara Sweets', 'Kanagadhara'], ['Mrs.Selvi Rani', 'Rani'], ['Prof Miss Ms Mr Shri Anand', 'Anand'],
+    ['Thiru K. Murugan', 'Murugan'], ['Sri Kanagadhara Sweets', 'Kanagadhara'], ['Mrs.Selvi Rani', 'Selvi'], ['Selvi', 'Selvi'], ['Selvi Rani', 'Selvi'], ['Tamil Selvi', 'Tamil'], ['Prof Miss Ms Mr Shri Anand', 'Anand'],
   ]
   for (const [name, first] of names) {
     assert.equal(buyerFirstName(name), first, name)
