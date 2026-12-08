@@ -20,6 +20,8 @@ type Headers = {
   secure: boolean
   requireMfa?: boolean
   captcha?: { siteKey: string; verify: (token: string) => Promise<boolean> }
+  // True only while WhatsApp order messages are fully configured; the checkout then shows the opt-in box.
+  whatsappOrderMessages?: boolean
 }
 type AdminActivity = 'Signed in' | 'Signed out' | 'Sessions revoked'
 
@@ -292,7 +294,7 @@ export function identityRoutes(
   }
   router.get('/checkout-profile', customerOnly, async (req, res) => {
     const details = await services.checkoutProfile(res.locals.customerUid)
-    res.json({ data: { details, csrfToken: csrfToken(tokenHash(req, 'customer')) } })
+    res.json({ data: { details, csrfToken: csrfToken(tokenHash(req, 'customer')), whatsappOrderMessages: config.whatsappOrderMessages === true } })
   })
   router.put('/checkout-profile', customerOnly, json({ limit: '4kb', inflate: false }), async (req, res) => {
     const input = checkoutDetails.safeParse(req.body)

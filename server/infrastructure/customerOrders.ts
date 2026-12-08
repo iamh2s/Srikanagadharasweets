@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { Prisma, type PrismaClient } from '../generated/prisma/client.js'
 import { testDeliverySelection } from '../delivery.js'
 import type { testPaymentStore } from '../razorpayTest.js'
+import { WHATSAPP_OPT_IN_LABEL } from './whatsapp.js'
 
 const requiredText = (limit: number) => z.string().trim().min(1).max(limit)
 const orderInput = z.strictObject({
@@ -18,6 +19,7 @@ const orderInput = z.strictObject({
   items: z.array(z.strictObject({
     sku: z.string().regex(/^KS-[1-9]\d{0,15}-(?:250g|500g|1kg)$/), quantity: z.number().int().min(1).max(100),
   })).min(1).max(30).refine(items => new Set(items.map(item => item.sku)).size === items.length),
+  whatsappOptIn: z.boolean().optional(),
 })
 const reference = z.uuid()
 const orderLines = { lines: { orderBy: { variantId: 'asc' } } } satisfies Prisma.CommerceOrderInclude
@@ -40,7 +42,7 @@ function publicOrder(order: Order, now: number) {
 
 export function customerOrderRoutes(
   prisma: PrismaClient, customerOnly: RequestHandler, now = Date.now, allowTestCheckout = true,
-  localHistory?: ReturnType<typeof testPaymentStore>['customerHistory'],
+  localHistory?: ReturnType<typeof testPaymentStore>['customerHistory'], whatsapp = false,
 ) {
   const router = Router()
   const fail = (res: Response, status: number, code: string, message: string) =>
@@ -54,7 +56,9 @@ export function customerOrderRoutes(
     }
     const { address, date, slotId } = request.data
     const items = [...request.data.items].sort((a, b) => a.sku.localeCompare(b.sku))
-    const hash = createHash('sha256').update(JSON.stringify({ address, date, slotId, items })).digest('hex')
+    // A WhatsApp choice is part of the intent; left out when false, so earlier orders keep their hash.
+    const optIn = request.data.whatsappOptIn === true
+    const hash = createHash('sha256').update(JSON.stringify({ address, date, slotId, items, ...(optIn && { whatsappOptIn: true }) })).digest('hex')
     const uid: string = res.locals.customerUid
     const result = await prisma.$transaction(async tx => {
       const [owner] = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "Customer"
@@ -104,7 +108,9 @@ export function customerOrderRoutes(
         data: { customerId: owner.id, idempotencyKey: key.data, intentHash: hash, dispatchDate,
           deliverySlot: slotId, deliveryAddress: address, subtotalPaise, deliveryPaise: slot.chargePaise, totalPaise,
           heldUntil: new Date(instant + hold), expiresAt: new Date(instant + unpaidWindow),
-          createdAt: new Date(instant), lines: { create: lines } },
+          createdAt: new Date(instant), lines: { create: lines },
+          // The WhatsApp opt-in counts only while the feature is on, and never for a gift (the contact may be the receiver).
+          ...(optIn && whatsapp && address.giftMessage === undefined && { whatsappOptInAt: new Date(instant), whatsappOptInLabel: WHATSAPP_OPT_IN_LABEL }) },
         include: orderLines,
       })
       return { order, created: true } as const

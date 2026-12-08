@@ -197,7 +197,7 @@ test('Firebase session boundary checks origins, account status, verified Google 
   const adminEvents = []
   const { router, customerOnly, adminOnly } = identityRoutes(
     services, {
-      authOrigin: origin, secure: true, requireMfa: true,
+      authOrigin: origin, secure: true, requireMfa: true, whatsappOrderMessages: true,
       captcha: { siteKey: 'fixture', verify: async token => token === 'fixture-captcha' },
     },
     (event, requestId, reason) => adminEvents.push({ event, requestId, reason }),
@@ -335,7 +335,9 @@ test('Firebase session boundary checks origins, account status, verified Google 
   assert.equal((await fetch(base + '/checkout-profile', { method: 'PUT', headers: { ...headers, Cookie: customerCookie }, body: JSON.stringify(profile) })).status, 403)
   assert.equal((await fetch(base + '/checkout-profile', { method: 'PUT', headers: profileHeaders, body: JSON.stringify(profile) })).status, 204)
   const ownProfile = await fetch(base + '/checkout-profile', { headers: profileHeaders })
-  assert.deepEqual((await ownProfile.json()).data.details, profile)
+  const own = (await ownProfile.json()).data
+  assert.deepEqual(own.details, profile)
+  assert.equal(own.whatsappOrderMessages, true, 'the checkout shows the WhatsApp box only while the sender is configured')
   assert.equal((await fetch(base + '/checkout-profile', { headers: { Cookie: rotatedCookie } })).status, 401)
   const otherCustomer = await login('fixture-phone-token-ok', 'customer')
   assert.deepEqual((await (await fetch(base + '/checkout-profile', { headers: { Cookie: cookie(otherCustomer) } })).json()).data.details, {})

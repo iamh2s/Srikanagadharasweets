@@ -144,6 +144,11 @@ model CommerceOrder {
   adminNote      String?              @db.VarChar(500)
   paymentState   OrderPaymentState   @default(UNPAID)
   paidAt         DateTime?           @db.Timestamptz(3)
+  // When the buyer opted in to the WhatsApp confirmation, and the label version they saw. Null: no opt-in (feature off,
+  // a gift order, or not ticked). The API's whatsappOptIn boolean is whatsappOptInAt != null.
+  whatsappOptInAt    DateTime?       @db.Timestamptz(3)
+  whatsappOptInLabel String?         @db.VarChar(16)
+  notifications  CommerceNotification[]
   payment        CommercePayment?
   lines          CommerceOrderLine[]
 
@@ -217,6 +222,28 @@ model CommercePaymentEvent {
   receivedAt    DateTime        @default(now()) @db.Timestamptz(3)
 
   @@index([paymentId])
+}
+
+// One message per order and channel (docs/whatsapp-order-messages-spec.md). The sender enqueues paid, opted-in orders and
+// claims one row at a time with a lease and a claim token; every result write is fenced by the token. No phone number is
+// stored here: it is read from the order at send time. lastError is a code from a fixed list.
+model CommerceNotification {
+  id                String        @id @default(uuid()) @db.Uuid
+  orderId           String        @db.Uuid
+  order             CommerceOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  channel           String        @db.VarChar(16)
+  state             String        @default("QUEUED") @db.VarChar(16)
+  attempts          Int           @default(0)
+  nextAttemptAt     DateTime      @db.Timestamptz(3)
+  leaseUntil        DateTime?     @db.Timestamptz(3)
+  claimToken        String?       @db.Uuid
+  providerMessageId String?       @db.VarChar(128)
+  lastError         String?       @db.VarChar(32)
+  createdAt         DateTime      @default(now()) @db.Timestamptz(3)
+  sentAt            DateTime?     @db.Timestamptz(3)
+
+  @@unique([orderId, channel])
+  @@index([state, nextAttemptAt])
 }
 
 model CommerceOrderLine {

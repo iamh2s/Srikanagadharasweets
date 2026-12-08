@@ -200,7 +200,9 @@ export function commercePaymentRoutes(
     if (!id.success) return fail(res, 400, 'INVALID_INPUT', 'Provide an order ID.')
     const order = await owned(id.data, res.locals.customerUid)
     if (!order) return fail(res, 404, 'ORDER_NOT_FOUND', 'Order unavailable.')
-    res.json({ data: describe(order) })
+    // The stored WhatsApp choice, for the success page's line (docs/whatsapp-order-messages-spec.md).
+    const { whatsappOptInAt } = await db.commerceOrder.findUniqueOrThrow({ where: { id: order.id }, select: { whatsappOptInAt: true } })
+    res.json({ data: { ...describe(order), whatsappOptIn: whatsappOptInAt !== null } })
   })
   routes.post('/payments/verify', customerOnly, parser, async (req, res) => {
     const parsed = callback.safeParse(req.body)
