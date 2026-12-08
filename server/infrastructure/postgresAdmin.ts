@@ -36,8 +36,10 @@ function asOrder(row: Prisma.CommerceOrderGetPayload<{ include: typeof orderData
     reference: row.id, amountPaise: row.totalPaise, createdAt: row.createdAt,
     providerOrderId: row.payment?.providerOrderId, providerPaymentId: row.payment?.providerPaymentId,
     adminNote: row.adminNote, paymentState: row.paymentState, gatewayState: row.payment?.state ?? null,
-    // null: not opted in, or nothing queued yet. Never the phone number or provider text.
-    whatsapp: row.whatsappOptInAt && row.notifications[0] ? { state: row.notifications[0].state, lastError: row.notifications[0].lastError } : null,
+    // null means only "not opted in"; opted in with no row yet (unpaid, or not queued yet) reads QUEUED, so the admin shows
+    // Waiting. Never the phone number or provider text.
+    whatsapp: !row.whatsappOptInAt ? null : row.notifications[0]
+      ? { state: row.notifications[0].state, lastError: row.notifications[0].lastError } : { state: 'QUEUED', lastError: null },
     orderStatus: row.paymentState === 'PAID' ? 'Paid' : row.paymentState === 'PAYMENT_REVIEW' ? 'Payment review'
       : row.expiresAt.getTime() <= Date.now() ? 'Expired' : 'Awaiting payment',
     quote: { pincode: address.pincode ?? '', slot: { startsAt: start ? date + 'T' + start : date, endsAt: end ? date + 'T' + end : date },

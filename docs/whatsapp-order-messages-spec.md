@@ -4,6 +4,8 @@ Status: decided by master on 7 Dec 2026, under the owner's standing delegation. 
 
 Revision 2: changed after the auditor's spec read (M1, M2, M3, L1–L3 and nits).
 
+Revision 3 (8 Dec 2026), done before the feature is switched on: follows the code review of 9132945 (WA-1 to WA-3) and the Tester's admin-label note. The name allowlist has no dot, and it skips initials, so Tamil-style names like "S. Ramesh" still give "Ramesh". Admin null means only "not opted in". The privacy line also names the first name.
+
 The owner can override any default below.
 
 ## Objective
@@ -46,7 +48,7 @@ The owner submits this in WhatsApp Manager. The text must match the code's param
 
 | Param | Value |
 |---|---|
-| {{1}} | The buyer's first name, from the first word of `Customer.name`. Strip `\p{Cf}` (including bidi controls), then allowlist it with `^[\p{L}\p{M}.'-]{1,30}$`. Anything else becomes "there". This is the only parameter the customer controls. |
+| {{1}} | The buyer's first name, from `Customer.name`. Strip `\p{Cf}` (including bidi controls), split the name on spaces and dots, then use the first part that matches `^[\p{L}\p{M}'-]{2,30}$`. This skips initials: "S. Ramesh", "S Ramesh" and "K.S. Ramesh" all give "Ramesh". If no part matches, use "there". A dot can never appear, so a name like "evil.com" never shows as a link. This is the only parameter the customer controls. |
 | {{2}} | The full order id (UUID), the reference the success page, account orders and admin already show. A short order number shown everywhere is V2. |
 | {{3}} | `totalPaise` in rupees, formatted en-IN, for example `1,249` or `1,249.50`. |
 | {{4}} | `dispatchDate` formatted like the checkout's "Delivery slot on" label: en-IN, dateStyle long, in UTC (for example `12 December 2026`). |
@@ -133,7 +135,7 @@ This is at-least-once delivery: if the process dies after Meta accepts but befor
   - True stores `whatsappOptInAt = now()` and the label version.
   - It is ignored, so nothing is stored, when the feature is off or `address.giftMessage` is present.
 - **`GET /api/v1/payments/attempts/:orderId/status`:** adds `whatsappOptIn` (the stored value), for the success-page line.
-- **Admin order list and detail:** `whatsapp: { state, lastError } | null`, where null means not opted in or nothing queued.
+- **Admin order list and detail:** `whatsapp: { state, lastError } | null`, where null means not opted in. An opted-in order with no row yet (unpaid, or paid but not yet queued) reads `{ state: 'QUEUED', lastError: null }`, so the admin sees "waiting".
 
 ## Frontend
 
@@ -144,7 +146,7 @@ This is at-least-once delivery: if the process dies after Meta accepts but befor
   - shown only when `whatsappOrderMessages` is true and the order is not a gift. Ticking "This is a gift" hides the box and sends false.
 - **Order success page:** if the stored `whatsappOptIn` is true, one line: "We'll send your confirmation on WhatsApp."
 - **Admin orders:** "WhatsApp: sent", "waiting", "failed (CODE)" or "not chosen".
-- **Privacy page:** a line naming WhatsApp (Meta Platforms) as the service that receives the phone number and order details for customers who choose WhatsApp order messages.
+- **Privacy page:** a line naming WhatsApp (Meta Platforms) as the service that receives the phone number, first name and order details for customers who choose WhatsApp order messages.
 - Keyboard and screen-reader friendly, and works at 320 px.
 
 ## Commands
