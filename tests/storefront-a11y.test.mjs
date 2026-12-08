@@ -568,7 +568,7 @@ test('the privacy page names WhatsApp (Meta Platforms) for customers who tick th
   const [, text] = topics.privacy.entries.find(([title]) => /WhatsApp/.test(title)) ?? []
   assert.match(text ?? '', /tick the WhatsApp box/)
   assert.match(text, /WhatsApp \(Meta Platforms\)/)
-  assert.match(text, /phone number/)
+  assert.match(text, /receives your phone number, your first name and the order details/, 'everything the message carries')
   assert.match(text, /nothing else/)
 })
 
