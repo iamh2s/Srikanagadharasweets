@@ -10,6 +10,7 @@ import { adminCatalog, adminFailure, identifier, managementJson, noStore, rechec
 import { superAdminRoutes, type GoogleDirectory } from './superAdminManagement.js'
 import { AdminMediaError, adminMedia } from './adminMedia.js'
 import { announcementAdminRoutes, announcementStore } from './announcements.js'
+import { unqueuedWhatsApp } from './whatsapp.js'
 
 const day = z.iso.date()
 const adminEnquiryInput = enquiryInput.omit({ location: true })
@@ -36,10 +37,10 @@ function asOrder(row: Prisma.CommerceOrderGetPayload<{ include: typeof orderData
     reference: row.id, amountPaise: row.totalPaise, createdAt: row.createdAt,
     providerOrderId: row.payment?.providerOrderId, providerPaymentId: row.payment?.providerPaymentId,
     adminNote: row.adminNote, paymentState: row.paymentState, gatewayState: row.payment?.state ?? null,
-    // null means only "not opted in"; opted in with no row yet (unpaid, or not queued yet) reads QUEUED, so the admin shows
-    // Waiting. Never the phone number or provider text.
+    // null means only "not opted in". Opted in with no row reads QUEUED (Waiting) only while a message can still come.
+    // Never the phone number or provider text.
     whatsapp: !row.whatsappOptInAt ? null : row.notifications[0]
-      ? { state: row.notifications[0].state, lastError: row.notifications[0].lastError } : { state: 'QUEUED', lastError: null },
+      ? { state: row.notifications[0].state, lastError: row.notifications[0].lastError } : unqueuedWhatsApp(row),
     orderStatus: row.paymentState === 'PAID' ? 'Paid' : row.paymentState === 'PAYMENT_REVIEW' ? 'Payment review'
       : row.expiresAt.getTime() <= Date.now() ? 'Expired' : 'Awaiting payment',
     quote: { pincode: address.pincode ?? '', slot: { startsAt: start ? date + 'T' + start : date, endsAt: end ? date + 'T' + end : date },

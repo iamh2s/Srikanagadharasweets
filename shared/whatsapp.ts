@@ -5,5 +5,6 @@ export type WhatsAppState = typeof whatsAppStates[number]
 export const whatsAppErrors = ['NOT_WHATSAPP_USER', 'INVALID_NUMBER', 'TEMPLATE_ERROR', 'RATE_LIMITED', 'PROVIDER_ERROR',
   'AUTH_ERROR', 'TIMEOUT', 'NOT_ELIGIBLE', 'GAVE_UP'] as const
 export type WhatsAppError = typeof whatsAppErrors[number]
-// null: the customer did not opt in. Opted in with no message row yet (unpaid, or not queued yet) is QUEUED with no error.
+// null: the customer did not opt in. Opted in with no message row is QUEUED while a message can still come, else FAILED
+// with NOT_ELIGIBLE (unpaid and expired) or GAVE_UP (paid more than 24 h ago).
 export type OrderWhatsApp = { state: WhatsAppState, lastError: WhatsAppError | null } | null

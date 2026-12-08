@@ -36,12 +36,15 @@ test('the buyer name is the first part with a letter that is not a title, split 
     // A part needs a letter, and titles are skipped.
     ['-- Ramesh', 'Ramesh'], ["'' Priya", 'Priya'], ['Dr. Priya Devi', 'Priya'], ['DR Priya', 'Priya'], ['Smt. Lakshmi', 'Lakshmi'],
     ['Thiru K. Murugan', 'Murugan'], ['Sri Kanagadhara Sweets', 'Kanagadhara'], ['Mrs.Selvi Rani', 'Selvi'], ['Selvi', 'Selvi'], ['Selvi Rani', 'Selvi'], ['Tamil Selvi', 'Tamil'], ['Prof Miss Ms Mr Shri Anand', 'Anand'],
+    // Hangul fillers look blank in many apps, so they split like spaces (WA-4); Tamil-script titles are skipped.
+    ['Your\u3164order', 'Your'], ['Your\uFFA0order', 'Your'], ['Your\u115Forder', 'Your'], ['Your\u1160order', 'Your'],
+    ['திரு. முருகன்', 'முருகன்'], ['திருமதி லட்சுமி', 'லட்சுமி'], ['திருமலை', 'திருமலை'],
   ]
   for (const [name, first] of names) {
     assert.equal(buyerFirstName(name), first, name)
     assert.doesNotMatch(buyerFirstName(name), /[.\s]/u)
   }
-  for (const name of [null, undefined, '', '   ', 'S', 'S.', 'K.S.', 'Ravi2', 'R@vi', '<b>Ravi</b>', 'A'.repeat(31), '+919000000001', 'Dr.', '--', "'-'", 'Mr Smt', '\u2028\t']) {
+  for (const name of [null, undefined, '', '   ', 'S', 'S.', 'K.S.', 'Ravi2', 'R@vi', '<b>Ravi</b>', 'A'.repeat(31), '+919000000001', 'Dr.', '--', "'-'", 'Mr Smt', '\u3164\u3164', 'திரு.', '\u2028\t']) {
     assert.equal(buyerFirstName(name), 'there', String(name))
   }
 })
