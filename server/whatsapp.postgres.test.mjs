@@ -302,6 +302,11 @@ test('order create stores the opt-in only while the feature is on and never for 
   assert.deepEqual(await stored(await post(off, randomUUID(), { ...input, whatsappOptIn: true })), [null, null], 'nothing stored while off')
   const gift = { ...input, address: { ...input.address, giftMessage: 'Happy Diwali' } }
   assert.deepEqual(await stored(await post(on, randomUUID(), { ...gift, whatsappOptIn: true })), [null, null], 'never for a gift')
+  // The checkout sends giftMessage whenever its gift option is on, even empty: any giftMessage, '' included, is a gift.
+  for (const giftMessage of ['', '   ']) {
+    const emptyGift = { ...input, address: { ...input.address, giftMessage } }
+    assert.deepEqual(await stored(await post(on, randomUUID(), { ...emptyGift, whatsappOptIn: true })), [null, null], JSON.stringify(giftMessage))
+  }
   const plain = randomUUID()
   assert.deepEqual(await stored(await post(on, plain, input)), [null, null])
   assert.equal((await post(on, plain, { ...input, whatsappOptIn: false })).status, 200, 'false is the same intent as leaving it out')
