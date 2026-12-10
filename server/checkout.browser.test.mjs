@@ -210,8 +210,8 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   assert.equal(await run("document.querySelector('a[href=\"/account?next=checkout\"]') !== null"), true)
   await wait("Boolean(document.querySelector('.store-welcome a[href*=account]'))")
   await click('Continue as guest')
-  await wait("Boolean(document.querySelector('.store-welcome a[href*=privacy]'))")
-  assert.equal(await run("document.querySelector('.store-welcome a[href*=privacy]').pathname"), '/privacy')
+  await wait("Boolean(document.querySelector('.store-welcome a[href*=cookies]'))")
+  assert.equal(await run("document.querySelector('.store-welcome a[href*=cookies]').pathname"), '/cookies')
   await click('Essential only')
   await run("document.querySelector('a[href*=\u0022next=checkout\u0022]').click()")
   await wait("location.pathname === '/account' && document.body?.innerText.includes('Continue with Google')")
@@ -435,6 +435,33 @@ test('the welcome panel lifts a focused control clear of it, then leaves wheel s
   assert.ok(openSliding.back <= 2, `during the heading's slide the page was pulled back ${openSliding.back} px`)
   assert.ok(Math.abs(openSliding.travel - closedSliding.travel) <= 10,
     `during the slide the page moved ${openSliding.travel} px with the panel open, ${closedSliding.travel} px with it closed`)
+})
+
+test('the cookie policy opens uncovered, offers the cookie settings, and is linked from the footer', { timeout: 60_000 }, async t => {
+  assert.ok(process.env.SKS_TEST_CHROME)
+  const dist = resolve('server/data/checkout-browser-dist')
+  const web = express()
+  web.use(express.static(dist))
+  web.get(/.*/, (_req, res) => res.sendFile(join(dist, 'index.html')))
+  const server = web.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => new Promise(resolve => {
+    server.close(resolve)
+    server.closeAllConnections()
+  }))
+  const { send, run, wait } = await openChrome(t)
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
+  // The old policies/ address opens the same section; the canonical link names /cookies.
+  await send('Page.navigate', { url: 'http://127.0.0.1:' + server.address().port + '/policies/cookies' })
+  await wait("document.querySelector('#info-cookies[open] > summary h2')?.textContent === 'Cookie policy'")
+  assert.equal(await run("new URL(document.querySelector('link[rel=canonical]').href).pathname"), '/cookies')
+  // A first visit: once the account check has answered, the welcome panel still leaves the policy uncovered.
+  await wait("performance.getEntriesByType('resource').some(entry => entry.name.endsWith('/api/v1/auth/me'))")
+  await delay(500)
+  assert.equal(await run("document.querySelector('.store-welcome') === null"), true)
+  assert.ok(await run("[...document.querySelectorAll('footer a[href=\"/cookies\"]')].some(link => link.textContent === 'Cookies')"))
+  await run("[...document.querySelectorAll('#info-cookies button')].find(button => button.textContent === 'Change cookie settings').click()")
+  await wait("document.querySelector('.store-welcome h2')?.textContent === 'Cookie preferences'")
 })
 
 test('the enquiry security check retries in place, and once drawn never says it did not load', { timeout: 60_000 }, async t => {

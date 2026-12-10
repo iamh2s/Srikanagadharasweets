@@ -34,7 +34,7 @@ export const topics: Record<string, Topic> = {
   },
   privacy: {
     title: 'Privacy',
-    intro: 'This page explains the information and browser storage used by the current storefront. You can change optional analytics consent from Cookie settings in the footer.',
+    intro: 'This page explains the information and browser storage used by the current storefront. You can change optional analytics consent from Cookie settings in the footer. The Cookie policy lists every cookie and storage item, with how long each one lasts.',
     entries: [
       ['Account and payment', 'Firebase handles sign-in. An essential session cookie identifies your account to the shop. Checkout uses your contact and delivery details to process your order with Razorpay. Select the save option at checkout to reuse these details on your account.'],
       ['WhatsApp order messages', 'If you tick the WhatsApp box at checkout, the shop sends that order’s confirmation through WhatsApp (Meta Platforms), which receives your phone number, your first name and the order details. The shop sends nothing else there.'],
@@ -44,6 +44,19 @@ export const topics: Record<string, Topic> = {
       ['Saved bags and wishlists', 'The storefront uses this browser’s local storage to remember selected product IDs, bag quantities, pack sizes and favourites. Clearing this site’s browser data also clears those selections.'],
       ['Demo addresses and orders', 'Saved demo addresses and order summaries are visible to anyone using this browser profile. Use fictional contact and delivery details. Remove saved addresses in the address book, or clear this site’s browser data to remove stored entries.'],
       ['Email enquiries', 'When the shop inbox is available, you can open and review a draft in your email app. Otherwise you can prepare and copy an unsent enquiry on this page.'],
+    ],
+  },
+  cookies: {
+    title: 'Cookie policy',
+    intro: 'This page lists every cookie and browser storage item this storefront uses: its name, what it is for, how long it lasts and whether it is essential or optional. You can change your choice at any time with Cookie settings. Last updated: 10 December 2026.',
+    entries: [
+      ['Essential sign-in cookies', 'The shop’s server sets these only when you sign in. Page scripts cannot read them, and sign-in and checkout need them, so they cannot be switched off. __Host-sks_session keeps a customer signed in and ends after 12 hours, after 30 minutes without activity, or when you sign out. __Host-sks_admin_session is used only by shop staff on the admin pages and ends after 4 hours, or after 15 minutes without activity.'],
+      ['Optional Google Analytics cookies', 'Used only if the shop switches it on and you choose Allow optional analytics, and never on the admin pages. Google Analytics, through Firebase, sets _ga, which tells visits from the same browser apart, and _ga_<ID>, which keeps one visit together. On this site both last 2 months. Advertising storage, Google signals and ad personalization stay off. Google’s privacy policy: policies.google.com/privacy.'],
+      ['Optional Microsoft Clarity cookies', 'Used only if the shop switches it on and you choose Allow optional analytics, and never on the admin pages. Clarity sets _clck, which keeps its visitor ID and preferences, and _clsk, which joins the pages of one visit into one recording. Microsoft sets how long they last and lists them, with the cookies Clarity can set on Microsoft’s own domains, at learn.microsoft.com/clarity (Clarity cookies). Microsoft’s privacy statement: privacy.microsoft.com.'],
+      ['Local storage in this browser', 'These are not cookies: the browser keeps them for this site and does not send them with each request. They stay until you clear this site’s data. kanagadhara.cart.v2 keeps your bag, kanagadhara.wishlist.v2 your favourites and kanagadhara.cookie-choice.v1 your cookie choice. kanagadhara.announcements.v1 and kanagadhara.announcements.saved-at let the message bar show at once. kanagadhara.catalog.changed tells other open tabs of this site to reload products and prices. kanagadhara.catalog-review.v2 records that you checked items saved by an older version of the site.'],
+      ['Session storage for this visit', 'These stay only until you close the tab. sks-welcomed keeps the welcome box closed for the rest of your visit. After an online payment, ks-payment:<reference> lets the payment status page show that payment.'],
+      ['Sign-in and services in their own windows', 'Sign-in is kept in the open page’s memory, not in browser storage. Google sign-in, the Cloudflare security check (Turnstile) on sign-in and forms, and the Razorpay payment window, when online payment is on, may use their own cookies under their own policies: policies.google.com/privacy, cloudflare.com/turnstile-privacy-policy and razorpay.com/privacy.'],
+      ['How to change your choice', 'Use Change cookie settings on this page, or Cookie settings in the footer. Choosing Essential only withdraws consent: both analytics services stop and their cookies are deleted. Your browser settings can also block or delete cookies, but blocking the essential cookies stops sign-in and checkout. Clearing this site’s data also clears your bag and favourites.'],
     ],
   },
   terms: {

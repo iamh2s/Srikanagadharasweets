@@ -310,6 +310,8 @@ export function InfoPage({ page }: { page: string }) {
               <summary><h2>{topic.title}</h2></summary>
               <p>{topic.intro}</p>
               {topic.entries.map(([heading, copy]) => <div key={heading}><h3>{heading}</h3><p>{copy}</p></div>)}
+              {route === 'cookies' && <p><button type="button" className="button button-primary"
+                onClick={() => window.dispatchEvent(new Event('sks-cookie-settings'))}>Change cookie settings</button></p>}
             </details>
           ))}
         </div>

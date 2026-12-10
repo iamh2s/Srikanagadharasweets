@@ -78,6 +78,7 @@ const supportRoutes = [
   'shipping',
   'returns',
   'privacy',
+  'cookies',
   'terms',
   'grievance',
   'bulk-enquiry',
@@ -101,6 +102,7 @@ const aliases = new Map([
   ['policies/shipping', 'shipping'],
   ['policies/returns', 'returns'],
   ['policies/privacy', 'privacy'],
+  ['policies/cookies', 'cookies'],
   ['policies/terms', 'terms'],
   ['policies/grievance', 'grievance'],
 ])

@@ -72,7 +72,7 @@ export function StoreWelcome({ page }: { page: string }) {
   const waitingForAccount = accountGate === 'checking' && !dismissed && !accountPage
   const verificationInProgress = accountPage && firebaseSignInEnabled && accountGate !== 'complete'
   const shown = !waitingForAccount && !verificationInProgress
-    && (settings || !(page === 'privacy' || page === 'payment/status' || (choice && !invite)))
+    && (settings || !(page === 'privacy' || page === 'cookies' || page === 'payment/status' || (choice && !invite)))
   useEffect(() => {
     const aside = panel.current
     if (!shown || !aside) return
@@ -144,7 +144,8 @@ export function StoreWelcome({ page }: { page: string }) {
   }, [shown])
   if (!shown) return null
   return <aside ref={panel} className="store-welcome" aria-label="Shopping and cookie preferences">
-    {invite && <section aria-labelledby="welcome-account">
+    {/* Cookie settings, asked for from the footer or the cookie policy, come before the account invite. */}
+    {invite && !settings && <section aria-labelledby="welcome-account">
       <h2 id="welcome-account">Account verification</h2>
       <p>Sign in or create an account to verify your details and use saved checkout information. You can also continue as a guest.</p>
       <div className="welcome-actions">
@@ -152,14 +153,14 @@ export function StoreWelcome({ page }: { page: string }) {
         <button type="button" onClick={dismiss}>Continue as guest</button>
       </div>
     </section>}
-    {!invite && (!choice || settings) && <section aria-labelledby="welcome-cookies">
+    {(settings || (!invite && !choice)) && <section aria-labelledby="welcome-cookies">
       <h2 id="welcome-cookies">Cookie preferences</h2>
       <p>
         Essential storage supports secure sign-in, your basket and checkout.
         {analyticsAvailable
           ? ` ${analyticsNotice} Your choice is saved on this browser.`
           : ' Optional analytics are not enabled in this environment.'}
-        {' '}<Link to="/privacy" onClick={() => setSettings(false)}>Read the privacy policy</Link>
+        {' '}<Link to="/cookies" onClick={() => setSettings(false)}>Read the cookie policy</Link>
       </p>
       <div className="welcome-actions">
         <button type="button" onClick={() => choose('essential')}>Essential only</button>

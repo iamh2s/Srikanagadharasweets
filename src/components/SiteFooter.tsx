@@ -45,7 +45,7 @@ export function SiteFooter({ footerRef, onNavigate }: SiteFooterProps) {
       </div>
       <div className="footer-bottom">
         <span>© {new Date().getFullYear()} Kanagadhara Sweets. Made with a little sweetness.</span>
-        <div><button type="button" onClick={() => window.dispatchEvent(new Event('sks-cookie-settings'))}>Cookie settings</button><Link to="/privacy">Privacy</Link><Link to="/terms">Terms</Link><button type="button" onClick={() => window.scrollTo({top:0})}>Back to top ↑</button></div>
+        <div><button type="button" onClick={() => window.dispatchEvent(new Event('sks-cookie-settings'))}>Cookie settings</button><Link to="/privacy">Privacy</Link><Link to="/cookies">Cookies</Link><Link to="/terms">Terms</Link><button type="button" onClick={() => window.scrollTo({top:0})}>Back to top ↑</button></div>
       </div>
     </footer>
   )

@@ -22,6 +22,7 @@ export const contactLinks = [
   { label: 'Shipping and delivery', route: 'shipping' },
   { label: 'Returns and refunds', route: 'returns' },
   { label: 'Privacy', route: 'privacy' },
+  { label: 'Cookie policy', route: 'cookies' },
   { label: 'Terms of purchase', route: 'terms' },
   { label: 'Raise a concern', route: 'grievance' },
   { label: 'Bulk enquiries', route: 'bulk-enquiry' },

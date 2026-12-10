@@ -34,6 +34,7 @@ const informationPages = [
   page('/shipping', 'Shipping and Delivery Enquiries', 'Ask the shop about delivery coverage, dispatch times and shipping charges before placing an order.'),
   page('/returns', 'Returns and Refund Enquiries', 'Find out how to contact Sri Kanagadhara Sweets about returns, cancellations or a refund for your order.'),
   page('/privacy', 'Privacy Information', 'Learn how the storefront handles your saved shopping selections and how to contact the shop with a privacy question.'),
+  page('/cookies', 'Cookie Policy', 'See each cookie and browser storage item this storefront uses, what it is for and how long it lasts, and change your cookie settings.'),
   page('/terms', 'Terms of Purchase', 'Read the purchase information for this storefront and find out which order details to confirm directly with Sri Kanagadhara Sweets.'),
   page('/grievance', 'Raise a Concern', 'Contact the shop about a product, delivery or shopping concern and prepare the details needed for follow-up.'),
   page('/bulk-enquiry', 'Bulk Sweet Orders and Corporate Gifts', 'Planning wedding gifts or sweets for the office? Enquire about quantities, preferred sweets and a quote from Sri Kanagadhara Sweets in Ambur.'),
@@ -64,6 +65,7 @@ export const seoAliases: Record<string, string> = {
   '/policies/shipping': '/shipping',
   '/policies/returns': '/returns',
   '/policies/privacy': '/privacy',
+  '/policies/cookies': '/cookies',
   '/policies/terms': '/terms',
   '/policies/grievance': '/grievance',
   ...Object.fromEntries(categories.filter(item => item.route === 'gift-boxes')
