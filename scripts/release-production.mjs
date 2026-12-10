@@ -72,6 +72,8 @@ export function vercelRollbackTarget(prior, deployments, renderSha) {
   if (prior.meta?.releaseSha) return prior
   return deployments.filter(d => (d.readyState ?? d.state) === 'READY' && d.meta?.releaseSha === renderSha)
     .sort((a, b) => (b.created ?? 0) - (a.created ?? 0))[0]
+    // With no release of Render's commit, a Git build of that same commit already pairs with it: keeping it changes nothing (VR-1d).
+    ?? (prior.meta?.githubCommitSha === renderSha ? prior : undefined)
 }
 // The deployment ID to roll Vercel back to, or null when the live frontend can stay.
 export function vercelRecovery({ live, candidate, prior, target, promotionMayBePending }) {
