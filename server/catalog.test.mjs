@@ -462,3 +462,10 @@ test('announcement input follows the storefront client rules', async () => {
   assert.equal(announcementInput.safeParse({ messages: ['a'], version: 2_147_483_646 }).success, true)
   assert.equal(announcementInput.safeParse({ messages: ['a'], version: 2_147_483_647 }).success, false)
 })
+
+test('an admin-added Seasonal Fruits category gets its own picture; other new categories keep the default', async () => {
+  const { postgresCatalog } = await import('./dist/server/infrastructure/postgresCatalog.js')
+  const rows = [{ name: 'Seasonal Fruits', slug: 'seasonal-fruits' }, { name: 'Fixture', slug: 'fixture' }, { name: 'Gift Boxes', slug: 'gift-boxes' }]
+  const categories = await postgresCatalog({ category: { findMany: async () => rows } }).categories()
+  assert.deepEqual(categories.map(item => item.image), ['/brand/seasonal-fruits.webp', '/brand/indian-sweets-hero.webp', '/brand/sweetbox.webp'])
+})

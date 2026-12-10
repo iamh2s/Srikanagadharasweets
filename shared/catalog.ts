@@ -192,6 +192,9 @@ export const categories = [
 ]
 
 
+// Pictures for categories an admin added, until the admin panel can change a category picture.
+export const defaultCategoryImages: Record<string, string> = { 'seasonal-fruits': '/brand/seasonal-fruits.webp' }
+
 export const defaultOfferImages: Record<string, string> = {
   'signature-sweets': '/brand/offers/signature-sweets.webp',
   'custom-combo': '/brand/offers/custom-combo.webp',
