@@ -575,6 +575,16 @@ test('a failed and rolled-back release is never the recovery target; the Render 
   assert.equal(vercelRollbackTarget(prior, [gitBuild('READY'), failed, good], '1'.repeat(40)), good)
 })
 
+test('with no release of the Render commit, a Git build of that same commit holding the domain is kept (VR-1d)', () => {
+  const render = 'b'.repeat(40)
+  // 10 Dec: a release failed after Render went live, and Vercel's Git build of that commit held the domain.
+  const paired = { id: 'dpl_git_live', readyState: 'READY', meta: { githubCommitSha: render } }
+  assert.equal(vercelRollbackTarget(paired, [gitBuild('READY'), releaseBuild('dpl_failed', '2'.repeat(40), 2)], render), paired)
+  const release = releaseBuild('dpl_release', render, 1)
+  assert.equal(vercelRollbackTarget(paired, [release], render), release, 'a release deployment of the Render commit still comes first')
+  assert.equal(vercelRollbackTarget({ ...paired, meta: { githubCommitSha: own } }, [], render), undefined, 'a Git build of another commit is never kept')
+})
+
 test('recovery after a failed promotion over a Git build restores the last release, not the Git build (VR-1)', () => {
   const git = { id: 'dpl_git' }, last = { uid: 'dpl_last' }, candidate = { id: 'dpl_candidate' }
   // Failed after promotion: the candidate is live.
