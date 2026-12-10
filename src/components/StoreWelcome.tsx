@@ -80,7 +80,11 @@ export function StoreWelcome({ page }: { page: string }) {
   const shown = !waitingForAccount && !verificationInProgress
     && (settings || !(page === 'privacy' || page === 'cookies' || page === 'payment/status' || (choice && !invite)))
   // Settings someone asked for take focus to their heading, so a keyboard or screen reader user lands on them.
-  useEffect(() => { if (settings && shown) heading.current?.focus() }, [settings, shown])
+  // Not if the shopper moved on while the panel was held back (an account check): only from the opener or nowhere.
+  useEffect(() => {
+    const active = document.activeElement
+    if (settings && shown && (active === opener.current || active === document.body || active === null)) heading.current?.focus()
+  }, [settings, shown])
   useEffect(() => {
     if (settings) return
     const target = opener.current

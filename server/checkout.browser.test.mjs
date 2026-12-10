@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHmac, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
+import { readdirSync } from 'node:fs'
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -604,6 +605,85 @@ test('the cookie policy opens uncovered, offers the cookie settings, and is link
   await wait("document.activeElement?.id === 'welcome-cookies'")
   await press("[...document.querySelectorAll('.store-welcome button')].find(button => button.textContent === 'Essential only')")
   await wait("document.querySelector('.store-welcome') === null && document.activeElement?.closest('footer') && document.activeElement.textContent === 'Cookie settings'")
+})
+
+// The built storefront on a local port, for tests that need no API behind it.
+async function serveSite(t) {
+  assert.ok(process.env.SKS_TEST_CHROME)
+  const dist = resolve('server/data/checkout-browser-dist')
+  const web = express()
+  web.use(express.static(dist))
+  web.get(/.*/, (_req, res) => res.sendFile(join(dist, 'index.html')))
+  const server = web.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => new Promise(resolve => {
+    server.close(resolve)
+    server.closeAllConnections()
+  }))
+  return 'http://127.0.0.1:' + server.address().port
+}
+
+test('Cookie settings asked for during the account check leave focus where the shopper has moved', { timeout: 60_000 }, async t => {
+  const origin = await serveSite(t)
+  const { ws, send, run, wait } = await openChrome(t)
+  // The account check waits until the test answers it, so the panel is held back meanwhile.
+  const paused = []
+  ws.addEventListener('message', ({ data }) => {
+    const message = JSON.parse(data)
+    if (message.method === 'Fetch.requestPaused') paused.push(message.params.requestId)
+  })
+  await send('Fetch.enable', { patterns: [{ urlPattern: '*/api/v1/auth/me*' }] })
+  await send('Page.navigate', { url: origin + '/cookies' })
+  const change = "[...document.querySelectorAll('#info-cookies button')].find(button => button.textContent === 'Change cookie settings')"
+  await wait(`Boolean(${change})`)
+  for (let i = 0; !paused.length && i < 50; i++) await pause()
+  assert.ok(paused.length, 'the account check is waiting')
+  await run(`(button => { button.focus(); button.click() })(${change})`)
+  await delay(300)
+  assert.equal(await run("document.querySelector('.store-welcome') === null"), true, 'held back while the account check runs')
+  // The shopper moves on before the check answers.
+  await run("document.querySelector('footer a[href=\"/privacy\"]').focus()")
+  await send('Fetch.fulfillRequest', { requestId: paused[0], responseCode: 200,
+    responseHeaders: [{ name: 'Content-Type', value: 'application/json' }], body: Buffer.from('{"data":null}').toString('base64') })
+  await wait("document.querySelector('.store-welcome #welcome-cookies') !== null")
+  await delay(300)
+  assert.equal(await run("document.activeElement?.getAttribute('href')"), '/privacy', 'the late panel does not take focus')
+})
+
+test('the About story stays plain text and never fetches the 3D code with reduced motion or without WebGL 2', { timeout: 60_000 }, async t => {
+  const chunk = readdirSync(resolve('server/data/checkout-browser-dist/assets')).find(name => /^KitchenExperience-.*\.js$/.test(name))
+  assert.ok(chunk, 'the build has the 3D chunk this test watches for')
+  const origin = await serveSite(t)
+  const { ws, send, run, wait } = await openChrome(t)
+  const requested = []
+  ws.addEventListener('message', ({ data }) => {
+    const message = JSON.parse(data)
+    if (message.method === 'Network.requestWillBeSent') requested.push(message.params.request.url)
+  })
+  await send('Network.enable')
+  await send('Page.enable')
+  // WebGL 2 is faked present (?webgl2=1) or absent (?webgl2=0), so with it present only reduced motion keeps the 3D away.
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: `{
+    const present = new URLSearchParams(location.search).get('webgl2') === '1', real = HTMLCanvasElement.prototype.getContext
+    HTMLCanvasElement.prototype.getContext = function (type, ...rest) {
+      return type === 'webgl2' ? (present ? { getExtension: () => null } : null) : real.call(this, type, ...rest)
+    } }` })
+  for (const [label, motion, webgl2] of [['reduced motion', 'reduce', 1], ['no WebGL 2', 'no-preference', 0]]) {
+    requested.length = 0
+    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: motion }] })
+    await send('Page.navigate', { url: origin + '/our-story?webgl2=' + webgl2 })
+    await wait("document.readyState === 'complete' && document.querySelectorAll('.ks-kitchen__chapter').length === 6")
+    // Near the screen after load is when the 3D would start loading.
+    await run("document.querySelector('.ks-kitchen').scrollIntoView()")
+    await run('new Promise(resolve => { let frames = 0; const frame = () => ++frames < 20 ? requestAnimationFrame(frame) : resolve() ; requestAnimationFrame(frame) })')
+    await delay(500)
+    assert.equal(requested.some(url => url.includes('/assets/KitchenExperience-')), false, label + ': the 3D code was fetched')
+    assert.equal(await run("document.querySelector('.ks-kitchen').classList.contains('ks-kitchen--plain') && !document.querySelector('.ks-kitchen__canvas')"), true, label + ': the story is plain')
+    assert.equal(await run(`[...document.querySelectorAll('.ks-kitchen__chapter')].every(chapter => {
+      const style = getComputedStyle(chapter)
+      return chapter.innerText.trim().length > 20 && chapter.offsetHeight > 0 && style.visibility === 'visible' && style.opacity !== '0'
+    })`), true, label + ': all six chapters show as text')
+  }
 })
 
 // Cloudflare's widget, faked: it counts each draw and hands its callbacks to the test.
