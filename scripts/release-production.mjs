@@ -48,6 +48,22 @@ export function httpsOrigin(value) {
 }
 
 const requireCondition = (condition, message) => { if (!condition) throw new ReleaseError(message) }
+// VR-1: Vercel's Git integration can build a pushed commit by itself while this release starts. Wait that build out
+// (it has no releaseSha), but stop at once for a promotion, a rollback or another release run's deployment.
+export async function vercelIdle(read, projectId, { timeout = 600_000, interval = 10_000, wait = sleep, now = Date.now } = {}) {
+  const deadline = now() + timeout
+  for (;;) {
+    const state = await read()
+    requireCondition(state.project?.id === projectId &&
+      (!state.project.lastAliasRequest || ['failed', 'skipped', 'succeeded'].includes(state.project.lastAliasRequest.jobStatus)),
+      'Vercel promotion or rollback is already in progress')
+    const pending = (state.deployments ?? []).filter(d => vercelPending.has(d.readyState ?? d.state))
+    requireCondition(!pending.some(d => d.meta?.releaseSha), 'Another Vercel production deployment is in progress')
+    if (!pending.length) return state
+    requireCondition(now() < deadline, 'Another Vercel production deployment was still building after 10 minutes')
+    await wait(interval)
+  }
+}
 const describe = error => error instanceof ReleaseError ? error.message : 'Unexpected release error. Inspect the failed step.'
 // GitHub shows these in the run summary without a sign-in. Only our own fixed messages go in: never CLI output, env values or URLs.
 export const annotation = (level, title, text) =>
@@ -562,15 +578,14 @@ async function main() {
     (renderSettings.autoDeployTrigger === undefined && renderSettings.autoDeploy === 'no'), 'Render independent deploys are still enabled')
   console.log('Independent Render Git deployments are disabled')
 
-  const project = await vercel('/v9/projects/' + env.VERCEL_PROJECT_ID, { rollbackInfo: 'true' })
-  requireCondition(project.id === env.VERCEL_PROJECT_ID &&
-    (!project.lastAliasRequest || ['failed', 'skipped', 'succeeded'].includes(project.lastAliasRequest.jobStatus)),
-    'Vercel promotion or rollback is already in progress')
+  const { deployments } = await vercelIdle(async () => ({
+    project: await vercel('/v9/projects/' + env.VERCEL_PROJECT_ID, { rollbackInfo: 'true' }),
+    deployments: (await vercel('/v6/deployments', { projectId: env.VERCEL_PROJECT_ID, target: 'production', limit: '30' })).deployments,
+  }), env.VERCEL_PROJECT_ID)
+  // Read after the wait: a finished Git build may now hold the production domain, and it is the rollback target.
   const priorVercel = await vercelDeployment(storefrontHost)
   requireCondition(priorVercel.readyState === 'READY', 'Existing Vercel production deployment is not ready')
-  const deployments = await vercel('/v6/deployments', { projectId: env.VERCEL_PROJECT_ID, target: 'production', limit: '30' })
-  requireCondition(!deployments.deployments.some(d => vercelPending.has(d.readyState ?? d.state)), 'Another Vercel production deployment is in progress')
-  const existing = deployments.deployments.find(d => d.meta?.releaseSha === sha && (d.readyState ?? d.state) === 'READY')
+  const existing = deployments.find(d => d.meta?.releaseSha === sha && (d.readyState ?? d.state) === 'READY')
 
   if (priorVercel.meta?.releaseSha !== sha && !existing) {
     await cli('pull', '--yes', '--environment=production')

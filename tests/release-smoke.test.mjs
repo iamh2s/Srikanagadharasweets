@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { annotation, buildSummary, eventReasons, failedDeploysToInspect, httpsOrigin, ingestionDelay, logSignals, logSummary, logTimeline, logTokens,
-  logWindow, oldestFirst, provisionAlert, readLogPages, renderDiagnostics, renderSettingsCheck, requestPromotion, smoke } from '../scripts/release-production.mjs'
+  logWindow, oldestFirst, provisionAlert, readLogPages, renderDiagnostics, renderSettingsCheck, requestPromotion, smoke, vercelIdle } from '../scripts/release-production.mjs'
 
 const origin = 'https://fixture.vercel.app'
 const admin = origin + '/adminofkanagadhara'
@@ -492,4 +492,46 @@ test('v3 label patterns stay fast on hostile 200 KB lines', () => {
     const took = performance.now() - started
     assert.ok(took < 200, line.slice(0, 24) + ' took ' + Math.round(took) + ' ms')
   }
+})
+
+// VR-1: a Vercel Git build can be running when the release starts (5f8023b, run 48502406601).
+const fakeClock = () => {
+  let t = 0
+  return { now: () => t, wait: async ms => { t += ms }, waits: () => t }
+}
+const vercelState = (deployments, jobStatus = 'succeeded') => ({ project: { id: 'prj_fixture', lastAliasRequest: { jobStatus } }, deployments })
+const gitBuild = state => ({ uid: 'dpl_git', readyState: state, meta: { githubCommitSha: 'a'.repeat(40) } })
+
+test('a Vercel Git build in progress is waited out until it is ready (VR-1)', async () => {
+  const clock = fakeClock()
+  const states = [vercelState([gitBuild('QUEUED')]), vercelState([gitBuild('BUILDING')]), vercelState([gitBuild('READY')])]
+  let reads = 0
+  const state = await vercelIdle(async () => states[reads++], 'prj_fixture', { wait: clock.wait, now: clock.now })
+  assert.equal(reads, 3)
+  assert.equal(state, states[2])
+  assert.equal(clock.waits(), 20_000)
+})
+
+test('a Vercel build still running after 10 minutes stops the release with a clear error (VR-1)', { timeout: 5000 }, async () => {
+  const clock = fakeClock()
+  let reads = 0
+  await assert.rejects(vercelIdle(async () => { reads++; return vercelState([gitBuild('INITIALIZING')]) }, 'prj_fixture', { wait: clock.wait, now: clock.now }),
+    { message: 'Another Vercel production deployment was still building after 10 minutes' })
+  assert.equal(clock.waits(), 600_000)
+  assert.equal(reads, 61)
+})
+
+test('a promotion, a rollback or another release run still stops the release at once (VR-1)', async () => {
+  for (const [state, message] of [
+    [vercelState([], 'in-progress'), 'Vercel promotion or rollback is already in progress'],
+    [vercelState([gitBuild('READY')], 'pending'), 'Vercel promotion or rollback is already in progress'],
+    [vercelState([{ uid: 'dpl_release', readyState: 'BUILDING', meta: { releaseSha: 'b'.repeat(40) } }]), 'Another Vercel production deployment is in progress'],
+    [{ ...vercelState([]), project: { id: 'prj_other' } }, 'Vercel promotion or rollback is already in progress'],
+  ]) {
+    const clock = fakeClock()
+    await assert.rejects(vercelIdle(async () => state, 'prj_fixture', { wait: clock.wait, now: clock.now }), { message })
+    assert.equal(clock.waits(), 0)
+  }
+  const idle = vercelState([gitBuild('READY'), { uid: 'dpl_old', state: 'ERROR' }])
+  assert.equal(await vercelIdle(async () => idle, 'prj_fixture', fakeClock()), idle)
 })
