@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom'
 import { ArrowRight } from 'lucide-react'
 import { optimizedCloudinaryImage } from '../../shared/cloudinaryMedia'
 import { aboutPhotos } from './about/photos'
+import { KitchenStory } from './about/kitchen/KitchenStory'
 import './AboutPage.css'
 
 const { story } = aboutPhotos
@@ -68,6 +69,8 @@ export function AboutPage() {
           </div>
         </div>
       </header>
+
+      <KitchenStory />
 
       <section className="ks-about-inner ks-about-story" aria-labelledby="about-story-title">
         <header className="ks-about-story-head">

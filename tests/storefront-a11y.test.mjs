@@ -113,6 +113,14 @@ test('the page loader is a polite status with the logo and its line, and never t
   assert.doesNotMatch(html, /Please wait…/, 'the slow line waits 2 s')
 })
 
+test('the kitchen camera reaches each shot at its time, and every cut Kaju Katli piece fits on the rolled sheet', async () => {
+  const { keyParam, piecePositions, PIECE, SHEET } = await vite.ssrLoadModule('/src/pages/about/kitchen/layout.ts')
+  assert.deepEqual([-1, 0, 1, 2, 3, 9].map(t => keyParam([0, 1, 3], t)), [0, 0, 0.5, 0.75, 1, 1])
+  const pieces = piecePositions()
+  assert.equal(pieces.length, 49)
+  assert.ok(pieces.every(([x, z]) => Math.abs(x) + PIECE.a < SHEET.w && Math.abs(z) + PIECE.b < SHEET.d))
+})
+
 test('About opens its own page, and the contact and help page no longer carries it', async () => {
   const { AboutPage } = await vite.ssrLoadModule('/src/pages/AboutPage.tsx')
   // The enquiry client reads the host name when it loads; a hosted name keeps the static inbox switch.
@@ -120,7 +128,12 @@ test('About opens its own page, and the contact and help page no longer carries 
   const { InfoPage } = await vite.ssrLoadModule('/src/pages/InfoPage.tsx').finally(() => { delete globalThis.window })
   const about = renderToString(createElement(MemoryRouter, null, createElement(AboutPage)))
   assert.match(about, /<h1>Some recipes carry <em>memories.<\/em><\/h1>/)
-  assert.deepEqual(about.match(/<h[1-6]/g).map(tag => Number(tag[2])), [1, 2, 3, 3, 3, 3, 2, 2], 'one h1, no skipped levels')
+  assert.deepEqual(about.match(/<h[1-6]/g).map(tag => Number(tag[2])), [1, 2, 3, 3, 3, 3, 3, 3, 2, 3, 3, 3, 3, 2, 2], 'one h1, no skipped levels')
+  // The kitchen story reads as six chapters on its own; the 3D only loads in the browser, hidden from screen readers.
+  const kitchen = about.match(/<ol class="ks-kitchen__chapters">(.*?)<\/ol>/)[1]
+  assert.equal(kitchen.match(/<li class="ks-kitchen__chapter">/g).length, 6)
+  assert.match(about, /<div class="ks-kitchen__canvas" aria-hidden="true">/)
+  assert.doesNotMatch(about, /<canvas/)
   const images = about.match(/<img [^>]*>/g)
   assert.ok(images.every(img => /width="\d+"/.test(img) && /height="\d+"/.test(img)), 'every picture keeps its room')
   for (const group of ['start', 'end']) {
