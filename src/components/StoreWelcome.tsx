@@ -30,9 +30,15 @@ export function StoreWelcome({ page }: { page: string }) {
   )
   const [settings, setSettings] = useState(false)
   const panel = useRef<HTMLElement>(null)
+  const heading = useRef<HTMLHeadingElement>(null)
+  // The control that opened Cookie settings, which gets focus back when they close.
+  const opener = useRef<HTMLElement | null>(null)
   const accountPage = page.startsWith('account')
   useEffect(() => {
-    const open = () => setSettings(true)
+    const open = () => {
+      opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
+      setSettings(true)
+    }
     const sync = () => setChoice(cookieChoice())
     const verified = () => setAccountGate('complete')
     window.addEventListener('sks-cookie-settings', open)
@@ -73,6 +79,16 @@ export function StoreWelcome({ page }: { page: string }) {
   const verificationInProgress = accountPage && firebaseSignInEnabled && accountGate !== 'complete'
   const shown = !waitingForAccount && !verificationInProgress
     && (settings || !(page === 'privacy' || page === 'cookies' || page === 'payment/status' || (choice && !invite)))
+  // Settings someone asked for take focus to their heading, so a keyboard or screen reader user lands on them.
+  useEffect(() => { if (settings && shown) heading.current?.focus() }, [settings, shown])
+  useEffect(() => {
+    if (settings) return
+    const target = opener.current
+    opener.current = null
+    // Only when focus went with the closed settings, never away from something the shopper moved to.
+    const lost = document.activeElement === document.body || panel.current?.contains(document.activeElement)
+    if (target?.isConnected && lost) target.focus()
+  }, [settings])
   useEffect(() => {
     const aside = panel.current
     if (!shown || !aside) return
@@ -154,13 +170,13 @@ export function StoreWelcome({ page }: { page: string }) {
       </div>
     </section>}
     {(settings || (!invite && !choice)) && <section aria-labelledby="welcome-cookies">
-      <h2 id="welcome-cookies">Cookie preferences</h2>
+      <h2 id="welcome-cookies" ref={heading} tabIndex={-1}>Cookie preferences</h2>
       <p>
         Essential storage supports secure sign-in, your basket and checkout.
         {analyticsAvailable
           ? ` ${analyticsNotice} Your choice is saved on this browser.`
           : ' Optional analytics are not enabled in this environment.'}
-        {' '}<Link to="/cookies" onClick={() => setSettings(false)}>Read the cookie policy</Link>
+        {' '}<Link to="/cookies" onClick={() => { opener.current = null; setSettings(false) }}>Read the cookie policy</Link>
       </p>
       <div className="welcome-actions">
         <button type="button" onClick={() => choose('essential')}>Essential only</button>

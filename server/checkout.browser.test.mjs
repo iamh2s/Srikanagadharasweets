@@ -587,8 +587,17 @@ test('the cookie policy opens uncovered, offers the cookie settings, and is link
   await delay(500)
   assert.equal(await run("document.querySelector('.store-welcome') === null"), true)
   assert.ok(await run("[...document.querySelectorAll('footer a[href=\"/cookies\"]')].some(link => link.textContent === 'Cookies')"))
-  await run("[...document.querySelectorAll('#info-cookies button')].find(button => button.textContent === 'Change cookie settings').click()")
-  await wait("document.querySelector('.store-welcome h2')?.textContent === 'Cookie preferences'")
+  // Opening the settings moves focus to the panel's heading; closing them hands it back to the button that opened them.
+  // A script's click() does not focus the button, as a real click does, so each button is focused first.
+  const press = finder => run(`(button => { button.focus(); button.click() })(${finder})`)
+  await press("[...document.querySelectorAll('#info-cookies button')].find(button => button.textContent === 'Change cookie settings')")
+  await wait("document.activeElement?.id === 'welcome-cookies' && document.activeElement.textContent === 'Cookie preferences'")
+  await press("[...document.querySelectorAll('.store-welcome button')].find(button => button.textContent === 'Essential only')")
+  await wait("document.querySelector('.store-welcome') === null && document.activeElement?.textContent === 'Change cookie settings'")
+  await press("[...document.querySelectorAll('footer button')].find(button => button.textContent === 'Cookie settings')")
+  await wait("document.activeElement?.id === 'welcome-cookies'")
+  await press("[...document.querySelectorAll('.store-welcome button')].find(button => button.textContent === 'Essential only')")
+  await wait("document.querySelector('.store-welcome') === null && document.activeElement?.closest('footer') && document.activeElement.textContent === 'Cookie settings'")
 })
 
 // Cloudflare's widget, faked: it counts each draw and hands its callbacks to the test.
