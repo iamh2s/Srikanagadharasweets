@@ -80,6 +80,8 @@ model Category {
   name        String    @db.VarChar(120)
   description String?
   active      Boolean   @default(true)
+  // An admin-set Cloudinary picture; null means the shop shows the built-in or default one.
+  imageObjectKey String? @db.VarChar(512)
   products    Product[]
 }
 

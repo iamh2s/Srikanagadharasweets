@@ -436,3 +436,195 @@ test('admins edit the announcement bar with a version check; the public list nev
   assert.equal((await admin())[2].version, 1)
   assert.equal(await saves(), 3)
 })
+
+// docs/category-management-spec.md: add, rename, delete and restore categories, and set or remove their pictures. The
+// uploader is a stub; tests never call Cloudinary.
+test('admins add, rename, delete and restore categories and change their pictures', async t => {
+  const connectionString = new URL(process.env.SKS_ORDER_TEST_DATABASE_URL)
+  assert.equal(connectionString.hostname, '127.0.0.1')
+  assert.match(connectionString.pathname, /^\/sks_order_test_[a-z0-9]+$/)
+  const redisUrl = new URL(process.env.SKS_RATE_LIMIT_TEST_REDIS_URL)
+  assert.equal(redisUrl.hostname, '127.0.0.1')
+  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: connectionString.href }) })
+  const redis = createClient({ url: redisUrl.href })
+  const owner = 'admin-category-' + randomUUID()
+  const store = foundationSpecialOfferStore(db)
+  const catalog = catalogDatabase(':memory:', store)
+  t.after(async () => { if (redis.isOpen) redis.destroy(); await db.$disconnect(); catalog.close() })
+  const priorCloud = process.env.CLOUDINARY_CLOUD_NAME
+  process.env.CLOUDINARY_CLOUD_NAME = 'fixture'
+  t.after(() => { if (priorCloud === undefined) delete process.env.CLOUDINARY_CLOUD_NAME; else process.env.CLOUDINARY_CLOUD_NAME = priorCloud })
+  await redis.connect()
+  await db.administrator.create({ data: { firebaseUid: owner } })
+  const origin = 'https://store.example.invalid'
+  const services = firebaseIdentity(db, redis, 'fixture-category', undefined, true)
+  const session = identityRoutes({ ...services,
+    async verify(token) {
+      return token === 'known-admin-token-fixture' &&
+        { uid: owner, provider: 'google.com', authTime: Math.floor(Date.now() / 1000), emailVerified: true, mfa: false }
+    },
+    async account() { return { disabled: false, validAfter: 0 } },
+  }, { authOrigin: origin, secure: true, captcha: { siteKey: 'fixture', async verify(token) { return token === 'fixture' } } })
+  const uploads = []
+  let revokeDuringUpload = false
+  const media = adminMedia(async file => {
+    uploads.push(file)
+    if (revokeDuringUpload) await db.administrator.update({ where: { firebaseUid: owner }, data: { revokedAt: new Date() } })
+    return { id: String(uploads.length), url: 'https://res.cloudinary.com/fixture/image/upload/category-' + uploads.length + '.webp' }
+  }, async () => { throw new Error('no downloads') }, async () => true)
+  const server = createApp(240, catalog, false, undefined, async () => true, session.router, postgresCatalog(db),
+    undefined, undefined, undefined, false, session.customerOnly, undefined, false,
+    { captcha: { siteKey: 'fixture', async verify() { return false } } },
+    { admin: postgresAdminRoutes(db, store, session.adminOnly, media), enquiries: postgresEnquiries(db), origin }).listen(0, '127.0.0.1')
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  await once(server, 'listening')
+  const base = 'http://127.0.0.1:' + server.address().port + '/api/v1'
+  const signedIn = await fetch(base + '/auth/session', { method: 'POST', headers: { Origin: origin, 'X-SKS-Auth': '1', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ intent: 'admin', idToken: 'known-admin-token-fixture', captchaToken: 'fixture' }) })
+  assert.equal(signedIn.status, 200)
+  const staff = { Cookie: signedIn.headers.get('set-cookie').split(';')[0], 'X-CSRF-Token': (await signedIn.json()).data.csrfToken,
+    Origin: origin, 'X-SKS-Auth': '1' }
+  const send = (method, path, body, headers = staff) => fetch(base + path, { method, headers: {
+    ...headers, ...(body !== undefined && { 'Content-Type': 'application/json' }),
+  }, body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body) })
+  const read = async response => ({ status: response.status, body: response.status === 204 ? undefined : await response.json() })
+  const adminList = async () => (await (await send('GET', '/admin/categories')).json()).data
+  const publicList = async () => (await (await fetch(base + '/categories')).json()).data
+  const actions = async action => db.adminAuditEvent.count({ where: { actor: owner, action } })
+  const png = await sharp({ create: { width: 24, height: 12, channels: 3, background: '#c0392b' } }).png().toBuffer()
+  const picture = (bytes = png, mime = 'image/png') => ({ imageData: 'data:' + mime + ';base64,' + bytes.toString('base64') })
+  const hero = '/brand/indian-sweets-hero.webp'
+
+  // Add and list: image is the shop's picture; customImage says whether an admin picture is set.
+  assert.equal((await send('POST', '/admin/categories', { name: 'Kaju Specials' })).status, 201)
+  assert.deepEqual((await adminList()).find(item => item.slug === 'kaju-specials'),
+    { name: 'Kaju Specials', slug: 'kaju-specials', image: hero, customImage: false })
+
+  // Refused without a session, and without the CSRF header, before anything changes or uploads.
+  assert.equal((await send('GET', '/admin/categories', undefined, { Origin: origin, 'X-SKS-Auth': '1' })).status, 403)
+  for (const headers of [{ Origin: origin, 'X-SKS-Auth': '1' }, { ...staff, 'X-CSRF-Token': 'invalid' }]) {
+    assert.equal((await send('PUT', '/admin/categories/kaju-specials/image', picture(), headers)).status, 403)
+    assert.equal((await send('DELETE', '/admin/categories/kaju-specials/image', undefined, headers)).status, 403)
+    assert.equal((await send('DELETE', '/admin/categories/kaju-specials', undefined, headers)).status, 403)
+  }
+  assert.equal(uploads.length, 0)
+
+  // Set and replace a picture.
+  const set = await read(await send('PUT', '/admin/categories/kaju-specials/image', picture()))
+  assert.equal(set.status, 200)
+  assert.deepEqual(set.body.data, { slug: 'kaju-specials', name: 'Kaju Specials',
+    image: 'https://res.cloudinary.com/fixture/image/upload/category-1.webp', customImage: true })
+  assert.deepEqual([uploads.length, uploads[0].mime], [1, 'image/webp'], 'normalized to WebP before upload')
+  const replaced = await read(await send('PUT', '/admin/categories/kaju-specials/image', picture()))
+  assert.equal(replaced.body.data.image, 'https://res.cloudinary.com/fixture/image/upload/category-2.webp')
+  assert.equal((await publicList()).find(item => item.slug === 'kaju-specials').image, replaced.body.data.image)
+  assert.equal(await actions('Category picture changed'), 2)
+
+  // Refused pictures upload nothing: not an image, over 2 MB, a type that doesn't match, an extra field, a bad slug.
+  const invalidImage = { error: { code: 'INVALID_IMAGE', message: 'Use a JPEG, PNG or WebP picture up to 2 MB.' } }
+  const oversized = Buffer.concat([png, Buffer.alloc(2 * 1024 * 1024)])
+  for (const body of [picture(Buffer.from('not a picture at all, just text')), picture(oversized), picture(png, 'image/jpeg'),
+    { imageData: 'https://res.cloudinary.com/fixture/image/upload/category-1.webp' }, picture(png, 'image/gif')]) {
+    const refused = await read(await send('PUT', '/admin/categories/kaju-specials/image', body))
+    assert.deepEqual([refused.status, refused.body.error], [400, invalidImage.error], body.imageData.slice(0, 30))
+  }
+  assert.equal((await send('PUT', '/admin/categories/kaju-specials/image', { ...picture(), name: 'x' })).status, 400)
+  assert.equal((await read(await send('PUT', '/admin/categories/Kaju_Specials/image', picture()))).body.error.code, 'INVALID_INPUT')
+  assert.equal((await send('PUT', '/admin/categories/kaju-specials/image', '{"imageData":"' + 'A'.repeat(3 * 1024 * 1024) + '"}')).status, 413)
+  assert.equal(uploads.length, 2)
+
+  // An unknown category is a 404 before any upload.
+  const unknown = await read(await send('PUT', '/admin/categories/no-such-category/image', picture()))
+  assert.deepEqual([unknown.status, unknown.body.error.code, uploads.length], [404, 'NOT_FOUND', 2])
+
+  // A category named after an Object member works like any other (rule 7).
+  assert.equal((await send('POST', '/admin/categories', { name: 'Constructor' })).status, 201)
+  assert.equal((await adminList()).find(item => item.slug === 'constructor').image, hero)
+  assert.equal((await send('PUT', '/admin/categories/constructor/image', picture())).status, 200)
+  assert.equal((await publicList()).find(item => item.slug === 'constructor').image, 'https://res.cloudinary.com/fixture/image/upload/category-3.webp')
+
+  // Remove the picture: back to the built-in or default one; repeating it is safe and audits once.
+  await db.category.upsert({ where: { slug: 'gift-boxes' }, update: { active: true }, create: { name: 'Gift Boxes', slug: 'gift-boxes' } })
+  assert.equal((await send('PUT', '/admin/categories/gift-boxes/image', picture())).status, 200)
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const removed = await read(await send('DELETE', '/admin/categories/gift-boxes/image'))
+    assert.deepEqual([removed.status, removed.body.data], [200, { slug: 'gift-boxes', name: 'Gift Boxes', image: '/brand/sweetbox.webp', customImage: false }])
+  }
+  assert.equal((await publicList()).find(item => item.slug === 'gift-boxes').image, '/brand/sweetbox.webp')
+  assert.equal(await actions('Category picture removed'), 1)
+  assert.equal((await send('DELETE', '/admin/categories/no-such-category/image')).status, 404)
+
+  // A revoked admin's upload lands nowhere.
+  revokeDuringUpload = true
+  assert.equal((await send('PUT', '/admin/categories/constructor/image', picture())).status, 403)
+  revokeDuringUpload = false
+  await db.administrator.update({ where: { firebaseUid: owner }, data: { revokedAt: null } })
+  assert.equal((await db.category.findUniqueOrThrow({ where: { slug: 'constructor' } })).imageObjectKey,
+    'https://res.cloudinary.com/fixture/image/upload/category-3.webp')
+  const again = await fetch(base + '/auth/session', { method: 'POST', headers: { Origin: origin, 'X-SKS-Auth': '1', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ intent: 'admin', idToken: 'known-admin-token-fixture', captchaToken: 'fixture' }) })
+  Object.assign(staff, { Cookie: again.headers.get('set-cookie').split(';')[0], 'X-CSRF-Token': (await again.json()).data.csrfToken })
+
+  // Delete: refused while an active product uses it; archived products don't count.
+  const category = await db.category.findUniqueOrThrow({ where: { slug: 'kaju-specials' } })
+  const laddu = await db.product.create({ data: { slug: 'kaju-category-laddu', name: 'Kaju category laddu', description: 'Fixture', categoryId: category.id } })
+  const inUse = await read(await send('DELETE', '/admin/categories/kaju-specials'))
+  assert.deepEqual([inUse.status, inUse.body.error], [409, { code: 'CATEGORY_IN_USE', message: "Move or archive this category's products first." }])
+  await db.product.update({ where: { id: laddu.id }, data: { active: false } })
+  assert.equal((await send('DELETE', '/admin/categories/kaju-specials')).status, 204)
+  for (const slug of ['kaju-specials', 'no-such-category']) {
+    assert.equal((await read(await send('DELETE', '/admin/categories/' + slug))).body.error.code, 'NOT_FOUND', slug)
+  }
+  assert.equal((await send('DELETE', '/admin/categories/Kaju_Specials')).status, 400)
+  assert.equal((await adminList()).some(item => item.slug === 'kaju-specials'), false)
+  assert.equal((await publicList()).some(item => item.slug === 'kaju-specials'), false)
+  assert.equal((await send('PUT', '/admin/categories/kaju-specials/image', picture())).status, 404)
+  assert.equal((await send('PATCH', '/admin/categories/kaju-specials', { name: 'Kaju Again' })).status, 404)
+  assert.equal(uploads.length, 5, 'no upload for a deleted category; the revoked attempt was the fifth')
+
+  // Name checks count active categories only: another category may take the deleted one's name.
+  assert.equal((await send('PATCH', '/admin/categories/constructor', { name: 'kaju specials' })).status, 200)
+  assert.equal((await send('PATCH', '/admin/categories/constructor', { name: 'Constructor' })).status, 200)
+
+  // Adding the deleted category's name again restores it with the typed name and its old picture (rule 4).
+  const restored = await read(await send('POST', '/admin/categories', { name: 'KAJU specials' }))
+  assert.deepEqual([restored.status, restored.body.data], [201, { name: 'KAJU specials', slug: 'kaju-specials' }])
+  assert.deepEqual((await adminList()).find(item => item.slug === 'kaju-specials'), { name: 'KAJU specials', slug: 'kaju-specials',
+    image: 'https://res.cloudinary.com/fixture/image/upload/category-2.webp', customImage: true })
+  assert.equal((await send('POST', '/admin/categories', { name: 'Kaju Specials' })).status, 409, 'an active match is still a conflict')
+  assert.deepEqual(await Promise.all(['Category deleted', 'Category restored', 'Category created'].map(actions)), [1, 1, 2])
+  const audit = await db.adminAuditEvent.findMany({ where: { actor: owner, action: { startsWith: 'Category' } }, select: { reference: true } })
+  assert.ok(audit.every(row => /^[a-z0-9-]+$/.test(row.reference)), 'audit rows name the slug only')
+})
+
+// The category picture column is additive: on a fresh schema, and on one at the previous migration with rows in it.
+test('the category picture migration applies to a fresh database and to one at the previous migration', async t => {
+  const { default: pg } = await import('pg')
+  const { readdir, readFile } = await import('node:fs/promises')
+  const url = new URL(process.env.SKS_ORDER_TEST_DATABASE_URL)
+  assert.equal(url.hostname, '127.0.0.1')
+  const folder = new URL('./prisma/migrations/', import.meta.url)
+  const revisions = (await readdir(folder, { withFileTypes: true })).filter(entry => entry.isDirectory()).map(entry => entry.name).sort()
+  assert.equal(revisions.at(-1), '20261210000100_category_image')
+  const sql = revision => readFile(new URL(revision + '/migration.sql', folder), 'utf8')
+  const column = client => client.query(`SELECT data_type, character_maximum_length, is_nullable FROM information_schema.columns
+    WHERE table_schema = current_schema() AND table_name = 'Category' AND column_name = 'imageObjectKey'`)
+  for (const previous of [false, true]) {
+    const schema = 'category_image_' + randomUUID().replaceAll('-', '')
+    const client = new pg.Client({ connectionString: url.href, options: '-c search_path=' + schema })
+    await client.connect()
+    t.after(async () => { await client.query('DROP SCHEMA "' + schema + '" CASCADE'); await client.end() })
+    await client.query('CREATE SCHEMA "' + schema + '"')
+    for (const revision of revisions.slice(0, -1)) await client.query(await sql(revision))
+    if (previous) {
+      assert.equal((await column(client)).rowCount, 0)
+      await client.query(`INSERT INTO "Category" ("slug", "name") VALUES ('fixture-before', 'Fixture before')`)
+    }
+    await client.query(await sql(revisions.at(-1)))
+    assert.deepEqual((await column(client)).rows, [{ data_type: 'character varying', character_maximum_length: 512, is_nullable: 'YES' }])
+    if (previous) {
+      assert.deepEqual((await client.query(`SELECT "name", "imageObjectKey" FROM "Category" WHERE "slug" = 'fixture-before'`)).rows,
+        [{ name: 'Fixture before', imageObjectKey: null }])
+    }
+  }
+})
