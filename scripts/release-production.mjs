@@ -66,10 +66,11 @@ export async function vercelIdle(read, projectId, sha, { timeout = 600_000, inte
     await wait(interval)
   }
 }
-// A Git build has no releaseSha and may already carry this release's frontend, so recovery restores the last release.
-export function vercelRollbackTarget(prior, deployments, sha) {
+// A Git build has no releaseSha and may already carry this release's frontend. Recovery then restores the release
+// deployment of the commit Render served before this release (VR-1a), never a newer release that failed and rolled back.
+export function vercelRollbackTarget(prior, deployments, renderSha) {
   if (prior.meta?.releaseSha) return prior
-  return deployments.filter(d => (d.readyState ?? d.state) === 'READY' && d.meta?.releaseSha && d.meta.releaseSha !== sha)
+  return deployments.filter(d => (d.readyState ?? d.state) === 'READY' && d.meta?.releaseSha === renderSha)
     .sort((a, b) => (b.created ?? 0) - (a.created ?? 0))[0]
 }
 // The deployment ID to roll Vercel back to, or null when the live frontend can stay.
@@ -601,9 +602,6 @@ async function main() {
   // Read after the wait: a finished Git build may now hold the production domain, and it is the rollback target.
   const priorVercel = await vercelDeployment(storefrontHost)
   requireCondition(priorVercel.readyState === 'READY', 'Existing Vercel production deployment is not ready')
-  const rollbackVercel = vercelRollbackTarget(priorVercel, deployments, sha)
-  requireCondition(rollbackVercel, 'No earlier Vercel release deployment to recover to')
-  if (rollbackVercel !== priorVercel) notice('Vercel production holds a Git build; recovery would restore the last release')
   const existing = deployments.find(d => d.meta?.releaseSha === sha && (d.readyState ?? d.state) === 'READY')
 
   if (priorVercel.meta?.releaseSha !== sha && !existing) {
@@ -672,6 +670,9 @@ async function main() {
   requireCondition(active.length <= 1 && active.every(d => d.commit?.id === sha), 'Another Render deployment is already in progress')
   await checkReady()
   const backendChange = priorRender.commit.id !== sha
+  const rollbackVercel = vercelRollbackTarget(priorVercel, deployments, priorRender.commit.id)
+  requireCondition(rollbackVercel, 'No Vercel release deployment of the live Render commit to recover to')
+  if (rollbackVercel !== priorVercel) notice('Vercel production holds a Git build; recovery would restore the last release')
   let candidate
   let promotionMayBePending = false
   try {

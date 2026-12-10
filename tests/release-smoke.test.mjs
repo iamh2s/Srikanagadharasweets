@@ -497,7 +497,7 @@ test('v3 label patterns stay fast on hostile 200 KB lines', () => {
 // VR-1: a Vercel Git build can be running when the release starts (5f8023b, run 48502406601).
 const fakeClock = () => {
   let t = 0
-  return { now: () => t, wait: async ms => { t += ms }, waits: () => t }
+  return { now: () => t, wait: async ms => { t += ms; await new Promise(resolve => setImmediate(resolve)) }, waits: () => t }
 }
 const vercelState = (deployments, jobStatus = 'succeeded') => ({ project: { id: 'prj_fixture', lastAliasRequest: { jobStatus } }, deployments })
 const own = 'a'.repeat(40)
@@ -518,7 +518,7 @@ test('a Vercel Git build in progress is waited out until it is ready (VR-1)', as
 test('a Vercel build still running after 10 minutes stops the release with a clear error (VR-1)', { timeout: 5000 }, async () => {
   const clock = fakeClock()
   let reads = 0
-  await assert.rejects(vercelIdle(async () => { reads++; return vercelState([gitBuild('INITIALIZING')]) }, 'prj_fixture', own, { wait: clock.wait, now: clock.now }),
+  await assert.rejects(vercelIdle(async () => { if (++reads > 100) throw new Error('runaway wait loop'); return vercelState([gitBuild('INITIALIZING')]) }, 'prj_fixture', own, { wait: clock.wait, now: clock.now }),
     { message: 'Another Vercel production deployment was still building after 10 minutes' })
   assert.equal(clock.waits(), 600_000)
   assert.equal(reads, 61)
@@ -546,6 +546,7 @@ test('only a Git build of this release commit is waited out; any other pending d
     { uid: 'dpl_old_commit', readyState: 'BUILDING', meta: { githubCommitSha: 'c'.repeat(40) } },
     { uid: 'dpl_hook_or_cli', readyState: 'QUEUED' },
     { uid: 'dpl_redeploy', readyState: 'INITIALIZING', meta: {} },
+    { uid: 'dpl_rerun', readyState: 'BUILDING', meta: { releaseSha: own, githubCommitSha: own } },
   ]) {
     const clock = fakeClock()
     await assert.rejects(vercelIdle(async () => vercelState([gitBuild('BUILDING'), pending]), 'prj_fixture', own, { wait: clock.wait, now: clock.now }),
@@ -560,10 +561,18 @@ test('the Vercel rollback target is the last release when a Git build holds the 
   const deployments = [gitBuild('READY'), releaseBuild('dpl_this_failed', own, 5), releaseBuild('dpl_broken', 'e'.repeat(40), 4, 'ERROR'),
     lastRelease, releaseBuild('dpl_older', 'f'.repeat(40), 1)]
   const prior = { id: 'dpl_git', readyState: 'READY', meta: { githubCommitSha: own } }
-  assert.equal(vercelRollbackTarget(prior, deployments, own), lastRelease)
+  assert.equal(vercelRollbackTarget(prior, deployments, 'd'.repeat(40)), lastRelease)
   const released = { id: 'dpl_prior', readyState: 'READY', meta: { releaseSha: 'd'.repeat(40) } }
-  assert.equal(vercelRollbackTarget(released, deployments, own), released)
-  assert.equal(vercelRollbackTarget(prior, [gitBuild('READY')], own), undefined)
+  assert.equal(vercelRollbackTarget(released, deployments, 'd'.repeat(40)), released)
+  assert.equal(vercelRollbackTarget(prior, [gitBuild('READY')], 'd'.repeat(40)), undefined)
+  assert.equal(vercelRollbackTarget(prior, deployments, 'e'.repeat(40)), undefined, 'an ERROR deployment of the Render commit is no target')
+})
+
+test('a failed and rolled-back release is never the recovery target; the Render commit decides (VR-1a)', () => {
+  const good = releaseBuild('dpl_good', '1'.repeat(40), 1)
+  const failed = releaseBuild('dpl_failed', '2'.repeat(40), 2)
+  const prior = { id: 'dpl_git', readyState: 'READY', meta: { githubCommitSha: own } }
+  assert.equal(vercelRollbackTarget(prior, [gitBuild('READY'), failed, good], '1'.repeat(40)), good)
 })
 
 test('recovery after a failed promotion over a Git build restores the last release, not the Git build (VR-1)', () => {
