@@ -29,7 +29,7 @@ function asPublic(row: Product) {
 export function postgresCatalog(prisma: PrismaClient) {
   return {
     categories: async () => (await prisma.category.findMany({ where: { active: true }, orderBy: { id: 'asc' } }))
-      .map(({ name, slug }) => ({ name, slug, image: presentation.get(slug)?.image ?? defaultCategoryImages[slug] ?? '/brand/indian-sweets-hero.webp',
+      .map(({ name, slug }) => ({ name, slug, image: presentation.get(slug)?.image ?? defaultCategoryImages.get(slug) ?? '/brand/indian-sweets-hero.webp',
         route: presentation.get(slug)?.route ?? 'sweets/' + slug })),
     async page(query: string, category: string | undefined, cursor: number, limit: number) {
       if (cursor >= 2_147_483_647) return { data: [], nextCursor: null }

@@ -465,7 +465,7 @@ test('announcement input follows the storefront client rules', async () => {
 
 test('an admin-added Seasonal Fruits category gets its own picture; other new categories keep the default', async () => {
   const { postgresCatalog } = await import('./dist/server/infrastructure/postgresCatalog.js')
-  const rows = [{ name: 'Seasonal Fruits', slug: 'seasonal-fruits' }, { name: 'Fixture', slug: 'fixture' }, { name: 'Gift Boxes', slug: 'gift-boxes' }]
+  const rows = [{ name: 'Seasonal Fruits', slug: 'seasonal-fruits' }, { name: 'Fixture', slug: 'fixture' }, { name: 'Gift Boxes', slug: 'gift-boxes' }, { name: 'Constructor', slug: 'constructor' }]
   const categories = await postgresCatalog({ category: { findMany: async () => rows } }).categories()
-  assert.deepEqual(categories.map(item => item.image), ['/brand/seasonal-fruits.webp', '/brand/indian-sweets-hero.webp', '/brand/sweetbox.webp'])
+  assert.deepEqual(categories.map(item => item.image), ['/brand/seasonal-fruits.webp', '/brand/indian-sweets-hero.webp', '/brand/sweetbox.webp', '/brand/indian-sweets-hero.webp'], 'a slug that names an Object member still gets the default picture')
 })

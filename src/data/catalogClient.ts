@@ -7,7 +7,7 @@ import type { Product, Weight } from '../pages/ModulePages'
 const catalogChangeKey = 'kanagadhara.catalog.changed'
 export type CatalogCategory = { name: string; slug: string; route: string; image: string }
 // Category pictures bundled with the storefront instead of stored on Cloudinary.
-const bundledImages: Record<string, string> = { '/brand/seasonal-fruits.webp': seasonalFruitsImage }
+const bundledImages = new Map([['/brand/seasonal-fruits.webp', seasonalFruitsImage]])
 export const defaultCatalogCategories = bundledCategories.map(item => ({ ...item, slug: catalogSlug(item.name) }))
 
 export function categoryShopPath(item: CatalogCategory) {
@@ -22,7 +22,7 @@ export async function fetchCatalogCategories(signal: AbortSignal, cache?: Reques
   return data.map(item => {
     if (typeof item?.name !== 'string' || typeof item.image !== 'string' ||
         typeof item.slug !== 'string' || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(item.slug)) throw new Error('Invalid catalog category.')
-    return { name: item.name, slug: item.slug, image: bundledImages[item.image] ?? cloudinaryMedia(item.image),
+    return { name: item.name, slug: item.slug, image: bundledImages.get(item.image) ?? cloudinaryMedia(item.image),
       route: item.route === 'gift-boxes' ? 'gift-boxes' : 'sweets/' + item.slug }
   })
 }

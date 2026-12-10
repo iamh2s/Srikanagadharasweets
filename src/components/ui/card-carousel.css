@@ -38,6 +38,8 @@
   height: 116px;
   flex: 0 0 auto;
   place-items: center;
+  /* A fixed track keeps a portrait photo square: the img's height: 100% resolves against this row. */
+  grid-template: 100% / 100%;
   padding: 5px;
   border: 1px solid #c9a75e;
   border-radius: 50%;
