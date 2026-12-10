@@ -358,15 +358,29 @@ test('the welcome panel lifts a focused control clear of it, then leaves wheel s
   await wait("Boolean(document.querySelector('.store-welcome') && document.querySelector('.bestsellers-view-all'))")
   const link = "document.querySelector('.bestsellers-view-all').getBoundingClientRect()"
   const panelTop = "document.querySelector('.store-welcome').getBoundingClientRect().top"
-  // Half of "View all products" under the panel, again until its section's reveal animation stops moving it.
+  const sliding = "document.getAnimations().some(a => a.playState === 'running' && a.effect?.target?.contains(document.querySelector('.bestsellers-view-all')))"
+  // Resolves with `test` once scrollY has stood still for 10 frames. Frames, not milliseconds: a busy machine can
+  // skip frames for longer than any fixed wait, and a scroll that has not moved yet looks finished.
+  const stillThen = test => `new Promise(resolve => { let y = scrollY, still = 0; const frame = () => {
+    still = y === scrollY ? still + 1 : 0; y = scrollY
+    if (still < 10) return requestAnimationFrame(frame)
+    resolve(${test})
+  }; requestAnimationFrame(frame) })`
+  // Half of "View all products" under the panel, again until its section's reveal animation has run: on a busy
+  // machine the reveal can start after a measurement that found the link in place, and then move it.
   let offset
-  while (Math.abs(offset = await run(`${link}.top + ${link}.height / 2 - ${panelTop}`)) > 1) {
+  while (Math.abs(offset = await run(`${link}.top + ${link}.height / 2 - ${panelTop}`)) > 1 || await run(sliding)) {
     await run(`scrollBy({ top: ${offset}, behavior: 'instant' })`)
     await delay(1000)
   }
   // preventScroll: the browser leaves the control half hidden, so only the panel's lift can clear it (WCAG 2.4.11).
-  await run("document.querySelector('.bestsellers-view-all').focus({ preventScroll: true })")
-  await wait(`${link}.bottom <= ${panelTop} && ${link}.top >= parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop)`)
+  await run("window.beforeLift = scrollY; document.querySelector('.bestsellers-view-all').focus({ preventScroll: true })")
+  // The lift itself (not the link merely looking clear), then a quiet spell with nothing around the link animating:
+  // the watch has measured and nothing restarts it (a reveal animation ending does, by design), however slow the frames.
+  // 1 px to spare: the browser rounds the lift's scroll to whole pixels.
+  await wait(`scrollY !== beforeLift && ${link}.bottom <= ${panelTop} + 1
+    && ${link}.top >= parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) - 1 && !${sliding}`)
+  await delay(200) // past the 150 ms the watch waits after its last trigger
   await run("window.positions = []; addEventListener('scroll', () => positions.push(scrollY))")
   // R3-7, the scroll-listener drop: after the first measurement, a scroll from the page's own script (no wheel, key
   // or touch to end the watch) leaves the link under the header, and the watch must not pull it back.
@@ -380,6 +394,7 @@ test('the welcome panel lifts a focused control clear of it, then leaves wheel s
       await delay(250) // longer than the 150 ms the lift waits for scrolling to stop
     }
     await delay(after)
+    await run(stillThen('true')) // the last notch's smooth scroll has run, however slow the frames
     const positions = await run('positions')
     let peak = positions[0], back = 0
     for (const y of positions) { peak = Math.max(peak, y); back = Math.max(back, peak - y) }
@@ -390,16 +405,18 @@ test('the welcome panel lifts a focused control clear of it, then leaves wheel s
     await run("document.activeElement.blur(); scrollTo({ top: 0, behavior: 'instant' })")
     // Off screen, the heading fades out again: wait until it is hidden, so the only slide is the one the focus starts.
     await wait("(heading => !heading.classList.contains('aos-animate') && !heading.getAnimations().length)(document.querySelector('.bestsellers-heading'))")
+    // AOS's longest slide (3 s, inside the 4 s watch): on a busy machine the focus scroll alone can outlast the usual
+    // 750 ms, and the slide must still be running when the wheel comes.
+    await run("document.querySelector('.bestsellers-heading').dataset.aosDuration = '3000'")
     await run("document.querySelector('.bestsellers-view-all').focus()")
-    // The browser's own focus scroll has stopped, and the heading still slides.
-    await wait(`new Promise(resolve => { const y = scrollY; setTimeout(() => resolve(y === scrollY
-      && document.getAnimations().some(a => a.playState === 'running' && a.effect?.target?.contains(document.activeElement))), 50) })`)
+    // The browser's own focus scroll has started and stopped (a wheel during it would add to it), and the heading still slides.
+    await wait(stillThen(`scrollY > 0 && ${sliding}`))
     // R3-7, the active check: wait until the watch has measured once and is waiting for the slide to end, so the
     // wheel must also cancel that pending wait.
     await delay(200)
-    const sliding = await run("document.getAnimations().some(a => a.playState === 'running' && a.effect?.target?.contains(document.activeElement))")
+    const slid = await run(sliding)
     // A small nudge (a touchpad's), so the link is still on screen, under the header, when the slide ends.
-    return { sliding, ...await wheel(1, 4500, 20) } // ends past the 4 s focus watch
+    return { sliding: slid, ...await wheel(1, 4500, 20) } // ends past the 4 s focus watch
   }
   const open = await wheel() // inside the 4 s the focus watch lasts
   const openSliding = await scrollDuringSlide()
