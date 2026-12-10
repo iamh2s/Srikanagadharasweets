@@ -50,8 +50,9 @@ export function httpsOrigin(value) {
 const requireCondition = (condition, message) => { if (!condition) throw new ReleaseError(message) }
 // VR-1: Vercel's Git integration can build a pushed commit by itself while this release starts. Wait that build out
 // (it has no releaseSha), but stop at once for a promotion, a rollback or another release run's deployment.
-export async function vercelIdle(read, projectId, { timeout = 600_000, interval = 10_000, wait = sleep, now = Date.now } = {}) {
+export async function vercelIdle(read, projectId, { timeout = 600_000, interval = 10_000, wait = sleep, now = Date.now, onWait = () => {} } = {}) {
   const deadline = now() + timeout
+  let waited = false
   for (;;) {
     const state = await read()
     requireCondition(state.project?.id === projectId &&
@@ -61,6 +62,7 @@ export async function vercelIdle(read, projectId, { timeout = 600_000, interval 
     requireCondition(!pending.some(d => d.meta?.releaseSha), 'Another Vercel production deployment is in progress')
     if (!pending.length) return state
     requireCondition(now() < deadline, 'Another Vercel production deployment was still building after 10 minutes')
+    if (!waited) { waited = true; onWait() }
     await wait(interval)
   }
 }
@@ -581,7 +583,7 @@ async function main() {
   const { deployments } = await vercelIdle(async () => ({
     project: await vercel('/v9/projects/' + env.VERCEL_PROJECT_ID, { rollbackInfo: 'true' }),
     deployments: (await vercel('/v6/deployments', { projectId: env.VERCEL_PROJECT_ID, target: 'production', limit: '30' })).deployments,
-  }), env.VERCEL_PROJECT_ID)
+  }), env.VERCEL_PROJECT_ID, { onWait: () => notice('Waiting for a Vercel Git build to finish (up to 10 minutes)') })
   // Read after the wait: a finished Git build may now hold the production domain, and it is the rollback target.
   const priorVercel = await vercelDeployment(storefrontHost)
   requireCondition(priorVercel.readyState === 'READY', 'Existing Vercel production deployment is not ready')

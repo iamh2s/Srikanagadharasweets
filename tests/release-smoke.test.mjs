@@ -506,8 +506,10 @@ test('a Vercel Git build in progress is waited out until it is ready (VR-1)', as
   const clock = fakeClock()
   const states = [vercelState([gitBuild('QUEUED')]), vercelState([gitBuild('BUILDING')]), vercelState([gitBuild('READY')])]
   let reads = 0
-  const state = await vercelIdle(async () => states[reads++], 'prj_fixture', { wait: clock.wait, now: clock.now })
+  let notices = 0
+  const state = await vercelIdle(async () => states[reads++], 'prj_fixture', { wait: clock.wait, now: clock.now, onWait: () => notices++ })
   assert.equal(reads, 3)
+  assert.equal(notices, 1, 'one notice when the wait starts, not one per poll')
   assert.equal(state, states[2])
   assert.equal(clock.waits(), 20_000)
 })
@@ -533,5 +535,7 @@ test('a promotion, a rollback or another release run still stops the release at 
     assert.equal(clock.waits(), 0)
   }
   const idle = vercelState([gitBuild('READY'), { uid: 'dpl_old', state: 'ERROR' }])
-  assert.equal(await vercelIdle(async () => idle, 'prj_fixture', fakeClock()), idle)
+  let notices = 0
+  assert.equal(await vercelIdle(async () => idle, 'prj_fixture', { ...fakeClock(), onWait: () => notices++ }), idle)
+  assert.equal(notices, 0)
 })
