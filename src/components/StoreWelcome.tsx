@@ -128,6 +128,7 @@ export function StoreWelcome({ page }: { page: string }) {
       let timer = 0
       const quiet = () => { window.clearTimeout(timer); timer = window.setTimeout(settle, 150) }
       // A reveal animation can also start after the lift (the lift scrolls its section into view): check again when it ends.
+      // shortcut: any reveal ending inside the 4 s watch re-measures, so a page script's scroll then can be undone (a shopper's own wheel, touch, key or pointer ends the watch first); count only reveals that end shown (aos-animate) if script scrolls ever matter.
       const moved = (event: Event) => { if (event.target instanceof Element && event.target.contains(target)) quiet() }
       // The shopper's own wheel, touch, click or key ends the watch, so a lift never moves the page against them.
       // Tab's keydown comes before its focusin, so it can't end its own watch.

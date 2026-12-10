@@ -45,7 +45,7 @@
 .ks-admin-offer-thumb { width: 72px; height: 60px; flex: 0 0 72px; object-fit: cover; border-radius: 6px; }
 .ks-admin-offer-row > div { flex: 1; }
 .ks-admin-dialog .ks-admin-checkbox { display: flex; align-items: center; }
-.ks-admin-icon-btn { display: grid; place-items: center; padding: 8px; }
+.ks-admin-icon-btn { display: grid; place-items: center; min-width: 44px; min-height: 44px; padding: 8px; }
 .ks-admin-prices { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; }
 .ks-admin-primary { padding: 12px 16px; border: none; border-radius: 6px; background: var(--admin-green, #123e32); color: ivory; cursor: pointer; }
 .ks-admin :focus-visible { outline: 3px solid #ae792c; outline-offset: 2px; }

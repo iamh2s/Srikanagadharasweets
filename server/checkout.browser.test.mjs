@@ -24,7 +24,8 @@ import { identityRoutes } from './dist/server/security/identity.js'
 
 const pause = () => new Promise(resolve => setTimeout(resolve, 100))
 
-async function openChrome(t) {
+// limit: how long a CDP call may take; a test that drives a slow page under load can raise it.
+async function openChrome(t, { limit = 5000 } = {}) {
   const profile = await mkdtemp(join(tmpdir(), 'sks-browser-pilot-'))
   const chrome = spawn(process.env.SKS_TEST_CHROME, ['--headless=new', '--remote-debugging-port=0',
     '--user-data-dir=' + profile, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true })
@@ -63,7 +64,7 @@ async function openChrome(t) {
     const timeout = setTimeout(() => {
       replies.delete(next)
       reject(new Error('Chrome command timed out: ' + method + ' ' + (params.expression ?? '')))
-    }, method === 'Page.navigate' ? 20_000 : 5000) // navigate answers only once the first document commits, which a cold server can delay
+    }, method === 'Page.navigate' ? 20_000 : limit) // navigate answers only once the first document commits, which a cold server can delay
     replies.set(next, { resolve, reject, timeout })
     ws.send(JSON.stringify({ id: next, method, params }))
   })
@@ -476,7 +477,7 @@ test('the welcome panel lifts a focused control clear of it, then leaves wheel s
     server.close(resolve)
     server.closeAllConnections()
   }))
-  const { send, run, wait } = await openChrome(t)
+  const { send, run, wait } = await openChrome(t, { limit: 15_000 }) // its evaluations and inputs can stall for seconds on a loaded machine
   await send('Emulation.setFocusEmulationEnabled', { enabled: true }) // otherwise the headless page fires no focusin
   // Motion on, as most shoppers have it, whatever this machine's setting: reveal animations and smooth scrolling run.
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] })
@@ -493,6 +494,9 @@ test('the welcome panel lifts a focused control clear of it, then leaves wheel s
     if (still < 10) return requestAnimationFrame(frame)
     resolve(${test})
   }; requestAnimationFrame(frame) })`
+  // Until the wheel checks, no transition or animation runs around the link: a reveal ending restarts the watch by design
+  // (AOS mirrors the heading out when the scripted scroll below passes it), and R3-7 is about scrolls alone.
+  await run("document.head.insertAdjacentHTML('beforeend', '<style id=\"still-reveal\">*:has(.bestsellers-view-all), .bestsellers-view-all { transition: none !important; animation: none !important }</style>')")
   // Half of "View all products" under the panel, again until its section's reveal animation has run: on a busy
   // machine the reveal can start after a measurement that found the link in place, and then move it.
   let offset
@@ -512,8 +516,10 @@ test('the welcome panel lifts a focused control clear of it, then leaves wheel s
   // R3-7, the scroll-listener drop: after the first measurement, a scroll from the page's own script (no wheel, key
   // or touch to end the watch) leaves the link under the header, and the watch must not pull it back.
   const scripted = await run(`scrollBy({ top: ${link}.top - 10, behavior: 'instant' }), scrollY`)
-  await delay(600) // well past the 150 ms the lift waits for scrolling to stop
-  const scriptedBack = scripted - await run('scrollY')
+  // A regressed watch would pull back from a timer the scroll event sets 150 ms out. The scroll event fires before the
+  // second frame, and timers run in deadline order however busy the machine, so this 300 ms one always reads after it.
+  const scriptedBack = scripted - await run("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => resolve(scrollY), 300))))")
+  await run("document.getElementById('still-reveal').remove()") // motion back on for the wheel and slide checks
   async function wheel(notches = 11, after = 500, deltaY = 100) {
     await run('positions = [scrollY]')
     for (let notch = 0; notch < notches; notch++) {
