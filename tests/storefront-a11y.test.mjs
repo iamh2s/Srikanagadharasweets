@@ -156,7 +156,7 @@ test('About opens its own page, and the contact and help page no longer carries 
   assert.match(grievance, /<textarea[^>]* name="details"[^>]* data-missing="Describe what happened"/, 'not "Enter your what happened"')
   // The privacy intro names the Cookie policy, so its section links there.
   const privacy = info.match(/<details id="info-privacy">[\s\S]*?<\/details>/)[0]
-  assert.match(privacy, /<a href="\/cookies">Read the cookie policy<\/a>/)
+  assert.match(privacy, /<a href="\/cookies"[^>]*>Read the cookie policy<\/a>/)
 })
 
 test('a field links its label, required star, hint and error line to its control', async () => {
