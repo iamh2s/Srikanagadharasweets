@@ -15,7 +15,7 @@ Today the bar shows a fixed list from the code. Any signed-in admin can change, 
 ### Shared defaults
 
 `shared/announcements.ts` holds:
-- `defaultAnnouncements`: today's 6 messages as literal text. The first is `Free Shipping on Orders Above ₹999`.
+- `defaultAnnouncements`: today's 6 messages as literal text. The first is `Delivery All Over India` (until 10 Dec 2026 it was `Free Shipping on Orders Above ₹999`, which the delivery policy no longer offers).
 - `ANNOUNCEMENT_LIMITS = { maxMessages: 8, maxLength: 90 }`.
 
 ### Routes

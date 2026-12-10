@@ -1,3 +1,5 @@
+import { storeAddress, storePhone } from './storeLocation'
+
 export type Topic = {
   title: string
   intro: string
@@ -18,18 +20,23 @@ export const topics: Record<string, Topic> = {
   },
   shipping: {
     title: 'Shipping and delivery',
-    intro: 'Delivery coverage, charges and dispatch timelines are awaiting confirmation from the shop.',
+    intro: 'Where we deliver, what it costs and how long it takes.',
     entries: [
-      ['Check a destination', 'Include the delivery PIN code, product and pack size in your enquiry so the shop can check serviceability.'],
-      ['Plan a delivery date', 'For gifts and events, include the date you need the order. Ask for confirmation before relying on a delivery estimate.'],
+      ['Delivery area', 'We deliver all over India.'],
+      ['Delivery charge', 'The delivery charge depends on the distance to your address. You see the charge before you pay.'],
+      ['Delivery time', 'How long delivery takes depends on the distance to your address. Ask us for the expected time for your PIN code before you order. We dispatch an order only after its payment is confirmed.'],
+      ['Gifts and events', 'If you need the order by a set date, tell us the date before you order. We will confirm whether we can deliver in time.'],
     ],
   },
   returns: {
-    title: 'Returns and refunds',
-    intro: 'The shop’s return windows, eligibility criteria and refund timelines are awaiting publication.',
+    title: 'Cancellation and refunds',
+    intro: 'Our sweets are freshly made and perishable. This page explains when you can cancel and how refunds work.',
     entries: [
-      ['Report an issue with a delivery', 'Describe the issue and include the item name, delivery date and order reference if available. Keep the packaging and a photo available for follow-up.'],
-      ['Ask about a refund', 'Contact the shop with the order reference and a short description of the problem. Share only the details needed to identify the purchase.'],
+      ['Cancel an order', 'You can cancel free of charge within 1 hour of placing your order. After 1 hour, a cancellation fee of 10% of the order value applies, and we refund the rest to your original payment method. Once we dispatch your order, it can no longer be cancelled.'],
+      ['Returns', 'Sweets are perishable, so we do not accept returns or exchanges.'],
+      ['Damaged, wrong or missing items', 'Tell us within 24 hours of delivery. Send your order number and photos of the items and packaging. We will replace the affected items or refund them in full.'],
+      ['When refunds arrive', 'After we approve a refund, it reaches your bank account in 5 to 10 working days.'],
+      ['Failed payments', 'If money was debited but your order was not placed, it is refunded automatically, usually within 5 to 10 working days.'],
     ],
   },
   privacy: {
@@ -48,16 +55,23 @@ export const topics: Record<string, Topic> = {
   },
   terms: {
     title: 'Terms of purchase',
-    intro: 'The shop’s formal terms of purchase are awaiting publication.',
+    intro: 'These terms apply when you buy from this shop online.',
     entries: [
-      ['Catalog prices', 'The catalog displays indicative prices by weight. Ask the shop to confirm the final price, availability and delivery arrangements for your selection.'],
-      ['Bulk and festival enquiries', 'The shop must confirm pricing and availability before an enquiry becomes a booking.'],
+      ['Who we are', `Sri Kanagadhara Sweets, ${storeAddress}. Phone ${storePhone}.`],
+      ['Prices', 'Prices are in Indian rupees and include GST. You see the full amount, including delivery, before you pay.'],
+      ['Payment', 'Payment is online only, through Razorpay. You can pay by UPI, card, net banking or wallet. Your order is confirmed only after your payment is confirmed.'],
+      ['Cancellation and refunds', 'Our Cancellation and refunds page explains cancellations, damaged items and refund times.'],
+      ['Bulk and festival enquiries', 'An enquiry becomes a booking only after the shop confirms the price and availability.'],
+      ['Governing law', 'These terms are governed by the laws of India. The courts at Ambur, Tamil Nadu, have jurisdiction. This does not limit your rights as a consumer.'],
     ],
   },
   grievance: {
     title: 'Raise a concern',
-    intro: 'Describe an issue with a product, delivery or shopping experience. Published grievance officer details are pending.',
-    entries: [],
+    intro: 'Tell us about a problem with a product, a delivery or your shopping experience.',
+    entries: [
+      ['Who handles concerns', `The shop owner handles every concern. Call ${storePhone} or use the form below.`],
+      ['What happens next', 'We acknowledge your concern within 48 hours and resolve it within one month.'],
+    ],
     request: 'grievance',
   },
   'bulk-enquiry': {

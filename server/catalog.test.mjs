@@ -423,7 +423,7 @@ test('preview mode serves the default announcements, cached for a minute', async
   assert.equal(response.status, 200)
   assert.equal(response.headers.get('cache-control'), 'public, max-age=60')
   assert.deepEqual(await response.json(), { data: { messages: [...defaultAnnouncements] } })
-  assert.equal(defaultAnnouncements[0], 'Free Shipping on Orders Above ₹999')
+  assert.equal(defaultAnnouncements[0], 'Delivery All Over India')
 })
 
 // The home page lists: Vercel's CDN may answer them for a minute, and serve its last copy while Render wakes up.

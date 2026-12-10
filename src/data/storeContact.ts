@@ -20,7 +20,7 @@ export const contactLinks = [
   { label: 'Frequently asked questions', route: 'faq' },
   { label: 'Track an order', route: 'track-order' },
   { label: 'Shipping and delivery', route: 'shipping' },
-  { label: 'Returns and refunds', route: 'returns' },
+  { label: 'Cancellation and refunds', route: 'returns' },
   { label: 'Privacy', route: 'privacy' },
   { label: 'Terms of purchase', route: 'terms' },
   { label: 'Raise a concern', route: 'grievance' },

@@ -321,7 +321,7 @@ test('the announcement bar shows saved messages as plain text, the first in bold
       assert.equal(items.get('kanagadhara.announcements.v1'), stored)
     })
   }
-  assert.equal(defaultAnnouncements[0], 'Free Shipping on Orders Above ₹999')
+  assert.equal(defaultAnnouncements[0], 'Delivery All Over India')
 })
 
 test('the announcement editor keeps to the limits, and a stale save is reported, not written', async () => {
