@@ -578,6 +578,16 @@ test('the privacy page names WhatsApp (Meta Platforms) for customers who tick th
   assert.match(text, /nothing else/)
 })
 
+test('the cookie policy names the database Firebase keeps after a sign-in starts, which Essential only leaves', async () => {
+  const { topics } = await vite.ssrLoadModule('/shared/supportTopics.ts')
+  const [, text] = topics.cookies.entries.find(([title]) => title === 'Sign-in and services in their own windows') ?? []
+  assert.match(text ?? '', /^Sign-in is kept in the open page’s memory, not in browser storage\. /, 'the earlier statements stay')
+  assert.match(text, /IndexedDB database named firebase-heartbeat-database/)
+  assert.match(text, /only dates and Firebase library versions, no personal details/)
+  assert.match(text, /even after Essential only/)
+  assert.match(text, /policies\.google\.com\/privacy, cloudflare\.com\/turnstile-privacy-policy and razorpay\.com\/privacy\.$/)
+})
+
 test('the payment success page says the confirmation goes to WhatsApp only for a customer who opted in', () => postgresCheckout(({ PaymentSuccessful }) => {
   const success = whatsApp => renderToString(createElement(MemoryRouter, null, createElement(PaymentSuccessful, { reference: 'order-1', amount: 36000, whatsApp })))
   assert.match(success(true), /<p>We’ll send your confirmation on WhatsApp.<\/p>/)
