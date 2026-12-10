@@ -1,7 +1,7 @@
 import { adminPath } from '../data/adminRoute'
-import { lazy, Suspense, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { ArrowRight, Boxes, ChartNoAxesColumnIncreasing, ClipboardList, History, LayoutDashboard, Mail, Package, Percent, Pencil, Search, UserRoundCog, X } from 'lucide-react'
+import { ArrowRight, Boxes, ChartNoAxesColumnIncreasing, ClipboardList, History, LayoutDashboard, Mail, Package, Percent, Pencil, Search, Trash2, UserRoundCog, X } from 'lucide-react'
 import { categories, formatPrice } from '../data/storefront'
 import { reportFieldError } from '../data/formValidation'
 import StoreLoading from '../components/StoreLoading'
@@ -9,7 +9,8 @@ import { PhoneField, fullPhone } from '../components/PhoneField'
 import { Field, RequiredNote } from '../components/Field'
 import { validImageUrl } from '../../shared/catalogImageSource'
 import type { OrderWhatsApp } from '../../shared/whatsapp'
-import { catalogProduct, fetchCatalog, notifyCatalogChanged } from '../data/catalogClient'
+import { catalogProduct, categoryImage, fetchCatalog, notifyCatalogChanged } from '../data/catalogClient'
+import { optimizedCloudinaryImage } from '../../shared/cloudinaryMedia'
 import { fetchAdminSpecialOffers, formatOfferPrice, type SpecialOffer } from '../data/specialOfferClient'
 import type { Product as CatalogProduct } from './ModulePages'
 import { firebaseSignInEnabled } from '../data/firebaseConfig'
@@ -88,8 +89,13 @@ function EditDialog({ title, children, close, className = '' }: { title: string;
   const ref = useRef<HTMLDialogElement>(null)
   useEffect(() => {
     const dialog = ref.current
+    const opener = document.activeElement
     dialog?.showModal()
-    return () => dialog?.close()
+    return () => {
+      dialog?.close()
+      // React has already removed the dialog, so the browser cannot hand focus back itself.
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus()
+    }
   }, [])
   return <dialog className={`ks-admin-dialog ${className}`.trim()} ref={ref} aria-labelledby="admin-edit-title" onCancel={(e) => { e.preventDefault(); close() }}>
     <header><h2 id="admin-edit-title">{title}</h2><button className="ks-admin-icon-btn" onClick={close} aria-label="Close editor"><X size={19} /></button></header>
@@ -239,6 +245,133 @@ function ProductEditor({ product, names, save, close, remove, csrfToken }: {
       <button className="ks-admin-primary" type="submit" disabled={saving} aria-busy={saving}>{saving ? 'Saving…' : 'Save product'}</button>
       {product && <button className="ks-admin-edit" type="button" onClick={archive} disabled={saving}>Archive product</button>}
     </form>
+  </EditDialog>
+}
+
+type CategoryRow = { name: string; slug: string; image?: string; customImage?: boolean }
+const pictureRule = 'Use a JPEG, PNG or WebP picture up to 2 MB.'
+const categoryPicture = (image: string) => optimizedCloudinaryImage(categoryImage(image), 160)
+
+// Add (row null) or edit a category. Save sends the name, then the picture; in the preview only the name.
+export function CategoryEditor({ row, persistent, csrfToken, taken, close, saved }: {
+  row: CategoryRow | null
+  persistent: boolean
+  csrfToken: string
+  taken: (name: string) => boolean
+  close: () => void
+  // done false: the name is saved and the dialog stays open for the picture.
+  saved: (name: string, done: boolean) => void
+}) {
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const [name, setName] = useState(row?.name ?? '')
+  const [file, setFile] = useState<File | null>(null)
+  const preview = useMediaPreview()
+  // What the server holds, so a retry after a failed picture sends only the picture.
+  const [kept, setKept] = useState(row && { slug: row.slug, name: row.name })
+  const choose = (event: ChangeEvent<HTMLInputElement>) => {
+    const input = event.currentTarget
+    const picked = input.files?.[0] ?? null
+    const fits = !picked || (picked.size <= 2 * 1024 * 1024 && ['image/jpeg', 'image/png', 'image/webp'].includes(picked.type))
+    input.setCustomValidity('')
+    setFile(fits ? picked : null)
+    preview.select(fits ? picked : null)
+    if (!fits && input.form) reportFieldError(input.form, 'imageFile', pictureRule)
+  }
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (saving) return
+    const form = event.currentTarget
+    const value = (form.elements.namedItem('name') as HTMLInputElement).value.trim()
+    if (!value) return reportFieldError(form, 'name', 'Enter a category name.')
+    if (value !== kept?.name && taken(value)) return reportFieldError(form, 'name', 'Choose a different category name.')
+    if (!persistent) return saved(value, true)
+    const remove = !file && (form.elements.namedItem('removeImage') as HTMLInputElement | null)?.checked
+    setSaving(true)
+    setError('')
+    let current = kept
+    let renamed = false
+    try {
+      if (!current || current.name !== value) {
+        const response = await fetch('/api/v1/admin/categories' + (current ? '/' + encodeURIComponent(current.slug) : ''), {
+          method: current ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json', ...adminMutationHeaders(csrfToken) },
+          body: JSON.stringify({ name: value }),
+        })
+        if (response.status === 409) return reportFieldError(form, 'name', 'Choose a different category name.')
+        const body = await response.json().catch(() => null)
+        if (!response.ok || body?.data?.name !== value || typeof body.data.slug !== 'string' || (current && body.data.slug !== current.slug)) {
+          throw new Error('Category could not be saved. Try again.')
+        }
+        current = { slug: body.data.slug, name: value }
+        setKept(current)
+        renamed = true
+      }
+      if (file || remove) {
+        const response = await fetch(`/api/v1/admin/categories/${encodeURIComponent(current.slug)}/image`, file
+          ? { method: 'PUT', headers: { 'Content-Type': 'application/json', ...adminMutationHeaders(csrfToken) },
+            body: JSON.stringify({ imageData: await imageFileData(file) }) }
+          : { method: 'DELETE', headers: adminMutationHeaders(csrfToken) })
+        const body = await response.json().catch(() => null)
+        if (!response.ok || !body?.data) {
+          throw new Error(body?.error?.code === 'INVALID_IMAGE' ? pictureRule : 'The picture could not be saved. Try again.')
+        }
+      }
+      saved(value, true)
+    } catch (problem) {
+      if (renamed) saved(value, false)
+      setError(renamed ? "The name was saved, but the picture wasn't. Try again."
+        : problem instanceof Error ? problem.message : 'Category could not be saved. Try again.')
+    } finally { setSaving(false) }
+  }
+  return <EditDialog title={row ? 'Edit category' : 'Add category'} close={() => { if (!saving) close() }}>
+    <form className="ks-form" onSubmit={submit}>
+      <RequiredNote />
+      {/* .*\S.* (any non-space): the old ".*S.*" lost its backslash and wanted a capital S. */}
+      <Field label="Category name">
+        <input name="name" required maxLength={80} pattern=".*\S.*" data-error="Enter a category name" defaultValue={row?.name}
+          onChange={event => setName(event.currentTarget.value.trim())} />
+      </Field>
+      {persistent && <fieldset className="ks-admin-picture" disabled={saving}>
+        <legend>Picture</legend>
+        {row?.image && <img className="ks-admin-category-photo" src={categoryPicture(row.image)} alt={`Current picture for ${row.name}`} />}
+        <Field label="Choose a picture" hint="JPEG, PNG or WebP, up to 2 MB.">
+          <input name="imageFile" type="file" accept="image/jpeg,image/png,image/webp" onChange={choose} />
+        </Field>
+        {preview.url && <img className="ks-admin-category-photo" src={preview.url} alt={`Chosen picture for ${name || 'the new category'}`} />}
+        {row?.customImage && <label className="ks-admin-checkbox"><input name="removeImage" type="checkbox" /> Remove picture</label>}
+      </fieldset>}
+      {error && <p role="alert">{error}</p>}
+      <button type="submit" className="ks-admin-primary" disabled={saving} aria-busy={saving}>{saving ? 'Saving…' : persistent ? 'Save category' : 'Save preview changes'}</button>
+    </form>
+  </EditDialog>
+}
+
+export function CategoryDelete({ row, csrfToken, close, deleted }: {
+  row: CategoryRow
+  csrfToken: string
+  close: () => void
+  deleted: () => void
+}) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  async function remove() {
+    if (busy) return
+    setBusy(true)
+    setError('')
+    try {
+      const response = await fetch('/api/v1/admin/categories/' + encodeURIComponent(row.slug), { method: 'DELETE', headers: adminMutationHeaders(csrfToken) })
+      if (response.status === 204) return deleted()
+      setError(response.status === 409 ? `Move or archive the products in ${row.name} first.` : 'Category could not be deleted. Try again.')
+    } catch { setError('Category could not be deleted. Try again.') }
+    finally { setBusy(false) }
+  }
+  return <EditDialog title="Delete category" close={() => { if (!busy) close() }}>
+    <p>{`Delete ${row.name}? Shoppers won't see this category any more. You can bring it back by adding the same name again.`}</p>
+    {error && <p role="alert">{error}</p>}
+    <div className="ks-admin-dialog-actions">
+      <button type="button" className="ks-admin-primary" onClick={remove} disabled={busy} aria-busy={busy}>Delete category</button>
+      <button type="button" className="ks-admin-edit" onClick={close} disabled={busy}>Cancel</button>
+    </div>
   </EditDialog>
 }
 
@@ -669,7 +802,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
     })
     return () => controller.abort()
   }, [persistent, archived, catalogReload])
-  const [categoryRows, setCategoryRows] = useState(() => (persistent ? [] : categories).map(item => ({ name: item.name, slug: item.name })))
+  const [categoryRows, setCategoryRows] = useState<CategoryRow[]>(() => (persistent ? [] : categories).map(item => ({ name: item.name, slug: item.name })))
   const [categoryNames, setCategoryNames] = useState<Record<string, string>>(() =>
     Object.fromEntries((persistent ? [] : categories).map(item => [item.name, item.name])),
   )
@@ -757,9 +890,13 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
   const [category, setCategory] = useState('')
   const [bestsellersOnly, setBestsellersOnly] = useState(false)
   const [productEdit, setProductEdit] = useState<CatalogProduct | null | undefined>()
-  const [categoryEdit, setCategoryEdit] = useState<string | null>('')
-  const [categorySaving, setCategorySaving] = useState(false)
-  const [categorySaveError, setCategorySaveError] = useState('')
+  // undefined: closed; null: adding. The row stays the one opened, even after a rename reloads the list.
+  const [categoryEdit, setCategoryEdit] = useState<CategoryRow | null>()
+  const [categoryDelete, setCategoryDelete] = useState<CategoryRow>()
+  const addCategoryButton = useRef<HTMLButtonElement>(null)
+  const [refocusAddCategory, setRefocusAddCategory] = useState(false)
+  // After a delete the row and its button are gone, so focus goes to Add category (after the dialog hands it back).
+  useEffect(() => { if (refocusAddCategory) { addCategoryButton.current?.focus(); setRefocusAddCategory(false) } }, [refocusAddCategory])
   const [notice, setNotice] = useState('')
   const [removing, setRemoving] = useState(false)
   async function removeRecords(kind: 'orders' | 'inquiries', id?: string) {
@@ -835,8 +972,8 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
   }
   useEffect(() => {
     setProductEdit(undefined)
-    setCategoryEdit('')
-    setCategorySaveError('')
+    setCategoryEdit(undefined)
+    setCategoryDelete(undefined)
     setEnquiryEdit(undefined)
     setOrderEdit(null)
     setNotice('')
@@ -899,44 +1036,27 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
       </div>
     </article>)}
   </>
-  const saveCategory = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    if (categorySaving) return
-    const form = event.currentTarget
-    const input = form.elements.namedItem('name') as HTMLInputElement
-    const name = input.value.trim()
-    if (!name) return reportFieldError(form, 'name', 'Enter a category name.')
-    if (Object.entries(categoryNames).some(([id, value]) => id !== categoryEdit && value.toLowerCase() === name.toLowerCase())) {
-      return reportFieldError(form, 'name', 'Choose a different category name.')
-    }
-    setNotice('')
-    setCategorySaveError('')
-    if (persistent) {
-      const slug = categoryRows.find(item => item.name === categoryEdit)?.slug
-      if (categoryEdit !== null && !slug) { setCategorySaveError('This category is unavailable.'); return }
-      setCategorySaving(true)
-      try {
-        const response = await fetch('/api/v1/admin/categories' + (slug ? '/' + encodeURIComponent(slug) : ''), {
-          method: slug ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json', ...adminMutationHeaders(csrfToken) },
-          body: JSON.stringify({ name }),
-        })
-        if (response.status === 409) return reportFieldError(form, 'name', 'Choose a different category name.')
-        if (!response.ok) throw new Error('Category could not be saved.')
-        const { data } = await response.json()
-        if ((slug && data?.slug !== slug) || data?.name !== name) throw new Error('Category update could not be confirmed.')
-        setCategoryEdit('')
-        if (category === categoryEdit) setCategory(name)
-        setCatalogReload(value => value + 1)
-        setNotice('Category saved.' + shoppersSee)
-        notifyCatalogChanged()
-      } catch { setCategorySaveError('Category could not be saved. Try again.') }
-      finally { setCategorySaving(false) }
+  const categoryName = (row: CategoryRow) => categoryNames[row.name] ?? row.name
+  const categorySaved = (name: string, done: boolean) => {
+    const opened = categoryEdit
+    if (!persistent) {
+      if (opened) setCategoryNames(old => ({ ...old, [opened.name]: name }))
+      setCategoryEdit(undefined)
+      setNotice('Category updated in this preview.')
       return
     }
-    if (categoryEdit === null) return
-    setCategoryNames((old) => ({ ...old, [categoryEdit]: name }))
-    setCategoryEdit('')
-    setNotice('Category updated in this preview.')
+    if (opened && category === opened.name) setCategory(name)
+    setCatalogReload(value => value + 1)
+    notifyCatalogChanged()
+    if (done) { setCategoryEdit(undefined); setNotice('Category saved.' + shoppersSee) }
+  }
+  const categoryDeleted = (row: CategoryRow) => {
+    if (category === row.name) setCategory('')
+    setCategoryDelete(undefined)
+    setRefocusAddCategory(true)
+    setCatalogReload(value => value + 1)
+    notifyCatalogChanged()
+    setNotice('Category deleted.' + shoppersSee)
   }
   return <GlassyDashboard routes={routes} currentPath={path} title={section === 'Overview' ? 'Store overview' : section ?? 'Page unavailable'}
     onSignOut={signOut} busy={busy} photoUrl={photoUrl} workspaceLabel={persistent ? 'PostgreSQL workspace' : 'Local preview'}>
@@ -983,9 +1103,16 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
       </section>}
       {section === 'Products' && bundledCatalog && <StorefrontCatalogPreview {...storefront} />}
       {section === 'Categories' && <section className="ks-admin-panel"><div className="ks-admin-panel-title"><h2>Catalog categories</h2><div className="ks-admin-record-actions"><span>{categoryRows.length} categories</span>
-          {persistent && <button type="button" className="ks-admin-primary" onClick={() => setCategoryEdit(null)}>Add category</button>}</div></div>
+          {persistent && <button type="button" className="ks-admin-primary" ref={addCategoryButton} onClick={() => setCategoryEdit(null)}>Add category</button>}</div></div>
         {categoryError && <p role="status">Categories are unavailable.</p>}
-        {categoryRows.map((c) => <article key={c.name} className="ks-admin-row"><div><h3>{categoryNames[c.name]}</h3><p>{catalog.filter((p) => p.category === c.name).length} products</p></div><button className="ks-admin-edit" onClick={() => setCategoryEdit(c.name)} aria-label={`Edit ${categoryNames[c.name]}`}><Pencil size={14} /> Edit</button></article>)}
+        {categoryRows.map(c => <article key={c.slug} className="ks-admin-row ks-admin-category-row">
+          {persistent && c.image && <img className="ks-admin-category-photo" src={categoryPicture(c.image)} alt="" />}
+          <div><h3>{categoryName(c)}</h3><p>{catalog.filter((p) => p.category === c.name).length} products</p></div>
+          <div className="ks-admin-row-actions">
+            <button className="ks-admin-edit" onClick={() => setCategoryEdit(c)} aria-label={`Edit ${categoryName(c)}`}><Pencil size={14} /> Edit</button>
+            {persistent && <button className="ks-admin-edit" onClick={() => setCategoryDelete(c)} aria-label={`Delete ${categoryName(c)}`}><Trash2 size={14} /> Delete</button>}
+          </div>
+        </article>)}
       </section>}
       {section === ordersSection && <section className="ks-admin-panel">
         <div className="ks-admin-panel-title"><h2>{persistent ? 'Order history' : 'Verified test orders'}</h2><div className="ks-admin-record-actions">
@@ -1052,14 +1179,10 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
         setInquiryRefresh(value => value + 1)
         setNotice('Enquiry saved.')
       }} />}
-    {categoryEdit !== '' && <EditDialog title={categoryEdit === null ? 'Add category' : 'Edit category'} close={() => { if (!categorySaving) { setCategoryEdit(''); setCategorySaveError('') } }}><form className="ks-form" onSubmit={saveCategory}>
-      <RequiredNote />
-      {/* .*\S.* (any non-space): the old ".*S.*" lost its backslash and wanted a capital S. */}
-      <Field label="Category name">
-        <input name="name" required maxLength={80} pattern=".*\S.*" data-error="Enter a category name" defaultValue={categoryEdit === null ? '' : categoryNames[categoryEdit]} />
-      </Field>
-      {categorySaveError && <p role="alert">{categorySaveError}</p>}
-      <button type="submit" className="ks-admin-primary" disabled={categorySaving} aria-busy={categorySaving}>{categorySaving ? 'Saving…' : persistent ? 'Save category' : 'Save preview changes'}</button>
-    </form></EditDialog>}
+    {categoryEdit !== undefined && <CategoryEditor row={categoryEdit && { ...categoryEdit, name: categoryName(categoryEdit) }} persistent={persistent}
+      csrfToken={csrfToken} close={() => setCategoryEdit(undefined)} saved={categorySaved}
+      taken={name => Object.entries(categoryNames).some(([id, value]) => id !== categoryEdit?.name && value.toLowerCase() === name.toLowerCase())} />}
+    {categoryDelete && <CategoryDelete row={{ ...categoryDelete, name: categoryName(categoryDelete) }} csrfToken={csrfToken}
+      close={() => setCategoryDelete(undefined)} deleted={() => categoryDeleted(categoryDelete)} />}
   </GlassyDashboard>
 }

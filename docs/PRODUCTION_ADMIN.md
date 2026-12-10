@@ -71,6 +71,16 @@ Open `/adminofkanagadhara` for administrator sign-in and `/account` for customer
 
 Use Products to create, update, archive and restore managed products. Add a category there or in Categories before creating the first product. When the public source is bundled, the read-only storefront catalog shows the currently published product names and prices. Public catalog changes require the approved PostgreSQL catalog cutover.
 
+### Categories
+
+Categories lists each category with the picture the shop shows for it, its name and its product count.
+
+- **Add category** and **Edit** open a dialog with the name and a Picture part. Choose a JPEG, PNG or WebP picture up to 2 MB. The browser refuses other files with "Use a JPEG, PNG or WebP picture up to 2 MB." and the server checks the file again. **Remove picture** appears only when an admin picture is set, and the shop then shows its standard picture again. **Save category** saves the name first, then the picture. If the name saves but the picture doesn't, the dialog stays open with the chosen file. Try again to send only the picture.
+- A rename keeps the category's web address (`/sweets/{slug}`).
+- **Delete** asks for confirmation. A category that still has active products can't be deleted: move or archive those products first. A deleted category disappears from the shop and from the admin lists. Adding the same name again brings it back with its picture.
+- Pictures are cropped to a circle from the centre. Shoppers see every change within about a minute.
+- In the local preview, only names can be changed, and only in that browser.
+
 Order history supports internal notes, archives and restoration. Orders originate from the authorized checkout flow and payment state comes from gateway verification. Enquiries can be recorded, edited, archived and restored. Inventory supports setting and removing stock by dispatch date, with active reservations protected. The audit log records administrative actions and remains append-only. The order note migration adds one nullable field.
 
 The production checkout page explains that website orders and payments are unavailable and links to the shop contact page and saved bag. The existing local test checkout uses disposable data and test payments.

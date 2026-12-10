@@ -587,3 +587,38 @@ test('the Seasonal Fruits picture comes from the storefront bundle; other catego
     assert.match(boxes.image, /^https:\/\/res\.cloudinary\.com\//)
   })
 })
+
+test('picture lookups treat names like "constructor" as plain keys', async () => {
+  const { cloudinaryMedia } = await vite.ssrLoadModule('/shared/cloudinaryMedia.ts')
+  const { categoryImage } = await vite.ssrLoadModule('/src/data/catalogClient.ts')
+  for (const key of ['constructor', '__proto__', 'toString', 'hasOwnProperty']) {
+    assert.equal(cloudinaryMedia(key), key)
+    assert.equal(categoryImage(key), key)
+  }
+  assert.match(categoryImage('/brand/seasonal-fruits.webp'), /seasonal-fruits.*\.webp$/)
+})
+
+test('the category dialogs label every control and offer pictures only where the server keeps them', async () => {
+  const { CategoryEditor, CategoryDelete } = await vite.ssrLoadModule('/src/pages/AdminPage.tsx')
+  const row = { name: 'Ghee Sweets', slug: 'ghee-sweets', image: 'https://res.cloudinary.com/fixture/image/upload/v1/ghee.webp', customImage: true }
+  const editor = props => renderToString(createElement(CategoryEditor,
+    { row, persistent: true, csrfToken: 'csrf-1', taken: () => false, close() {}, saved() {}, ...props }))
+  const custom = editor({})
+  // The shop's picture, at thumbnail size.
+  assert.match(custom, /<img class="ks-admin-category-photo" src="https:\/\/res\.cloudinary\.com\/fixture\/image\/upload\/c_limit,w_160\/q_auto\/f_auto\/v1\/ghee\.webp" alt="Current picture for Ghee Sweets"\/>/)
+  assert.match(custom, /<label for="([^"]+)">Choose a picture<\/label>.*<input[^>]*name="imageFile"[^>]*type="file"[^>]*accept="image\/jpeg,image\/png,image\/webp"[^>]*id="\1"/s)
+  assert.match(custom, /<label class="ks-admin-checkbox"><input[^>]*name="removeImage"[^>]*type="checkbox"[^>]*\/> Remove picture<\/label>/)
+  assert.match(custom, /JPEG, PNG or WebP, up to 2 MB/)
+  assert.match(custom, /<button type="submit" class="ks-admin-primary" aria-busy="false">Save category<\/button>/)
+  assert.doesNotMatch(editor({ row: { ...row, customImage: false } }), /Remove picture/, 'nothing to remove without an admin picture')
+  assert.doesNotMatch(editor({ row: null }), /Current picture/, 'a new category has no picture yet')
+  assert.match(editor({ row: null }), /name="imageFile"/)
+  const preview = editor({ persistent: false })
+  assert.doesNotMatch(preview, /imageFile|Remove picture|Current picture/, 'the preview keeps no pictures')
+  assert.match(preview, /Save preview changes/)
+
+  const remove = renderToString(createElement(CategoryDelete, { row, csrfToken: 'csrf-1', close() {}, deleted() {} }))
+  assert.match(remove, /Delete Ghee Sweets\? Shoppers won(’|&#x27;|')t see this category any more\. You can bring it back by adding the same name again\./)
+  assert.match(remove, /<button type="button" class="ks-admin-primary" aria-busy="false">Delete category<\/button>/)
+  assert.match(remove, /<button type="button" class="ks-admin-edit">Cancel<\/button>/)
+})

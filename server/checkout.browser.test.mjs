@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHmac, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdtemp, readFile } from 'node:fs/promises'
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { test } from 'node:test'
@@ -13,6 +13,7 @@ import { PrismaClient } from './dist/server/generated/prisma/client.js'
 import { createApp } from './dist/server/app.js'
 import { catalogDatabase } from './dist/server/catalogDatabase.js'
 import { commercePaymentRoutes } from './dist/server/infrastructure/commercePayments.js'
+import { adminMedia } from './dist/server/infrastructure/adminMedia.js'
 import { postgresAdminRoutes } from './dist/server/infrastructure/postgresAdmin.js'
 import { postgresCatalog } from './dist/server/infrastructure/postgresCatalog.js'
 import { postgresEnquiries } from './dist/server/infrastructure/postgresEnquiries.js'
@@ -78,7 +79,7 @@ async function openChrome(t) {
   return { ws, send, run, wait }
 }
 
-test('configured checkout and the admin review queue work in Chrome using disposable services', { timeout: 90_000 }, async t => {
+test('configured checkout and the admin review queue work in Chrome using disposable services', { timeout: 180_000 }, async t => {
   const connectionString = process.env.SKS_ORDER_TEST_DATABASE_URL ?? ''
   const database = new URL(connectionString)
   assert.equal(database.hostname, '127.0.0.1')
@@ -155,7 +156,13 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   const payments = commercePaymentRoutes(db, identity.customerOnly, { keyId: 'rzp_test_fixture', keySecret: secret },
     provider, Date.now, identity.adminOnly)
   await db.administrator.create({ data: { firebaseUid: 'fixture-admin', isOwner: true, email: 'browser.owner@gmail.com' } })
-  const admin = postgresAdminRoutes(db, foundationSpecialOfferStore(db), identity.adminOnly, undefined,
+  // Picture uploads stop here: the stub answers as Cloudinary would, for a fixture cloud.
+  const cloud = process.env.CLOUDINARY_CLOUD_NAME
+  process.env.CLOUDINARY_CLOUD_NAME = 'fixture'
+  t.after(() => { if (cloud === undefined) delete process.env.CLOUDINARY_CLOUD_NAME; else process.env.CLOUDINARY_CLOUD_NAME = cloud })
+  const uploads = []
+  const media = adminMedia(async file => { uploads.push(file); return { url: 'https://res.cloudinary.com/fixture/image/upload/v1/category-' + uploads.length + '.webp' } })
+  const admin = postgresAdminRoutes(db, foundationSpecialOfferStore(db), identity.adminOnly, media,
     { byEmail: async () => null, byUid: async () => null }, { catalogSource: 'bundled', checkoutMode: 'razorpay_test' })
   api = createApp(undefined, catalog, false, undefined, async () => true, identity.router, postgresCatalog(db), orders, payments,
     undefined, false, undefined, undefined, true, undefined, { admin, enquiries: postgresEnquiries(db), origin })
@@ -309,6 +316,121 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   await click('Add product')
   await wait("Boolean(document.querySelector('dialog[open] input[name=image]') && document.querySelector('dialog[open] input[name=imageFile]'))")
   await run("document.querySelector('dialog[open] button[aria-label=\"Close editor\"]').click()")
+  // Categories: every picture "upload" is answered on this machine, and Chrome gets the fixture photo for it.
+  const photo = await readFile('src/assets/seasonal-fruits.webp')
+  const tooBig = join(await mkdtemp(join(tmpdir(), 'sks-category-')), 'too-big.webp')
+  await writeFile(tooBig, Buffer.alloc(2 * 1024 * 1024 + 1))
+  const stored = url => run(`(async () => { const { data } = await fetch('/api/v1/admin/categories', { cache: 'no-store' }).then(r => r.json());
+    return data.find(item => item.slug === 'test-category') ?? null })()`).then(row => url ? row?.image : row)
+  ws.addEventListener('message', ({ data }) => {
+    const message = JSON.parse(data)
+    if (message.method === 'Fetch.requestPaused') void send('Fetch.fulfillRequest', { requestId: message.params.requestId, responseCode: 200,
+      responseHeaders: [{ name: 'Content-Type', value: 'image/webp' }], body: photo.toString('base64') })
+  })
+  await send('Fetch.enable', { patterns: [{ urlPattern: 'https://res.cloudinary.com/fixture/*' }] })
+  const press = async key => {
+    const code = { Enter: 13, Tab: 9 }[key]
+    await send('Input.dispatchKeyEvent', { type: 'keyDown', key, code: key, windowsVirtualKeyCode: code, ...(key === 'Enter' && { text: '\r' }) })
+    await send('Input.dispatchKeyEvent', { type: 'keyUp', key, code: key, windowsVirtualKeyCode: code })
+  }
+  const choose = async file => {
+    const { result } = await send('Runtime.evaluate', { expression: "document.querySelector('dialog[open] input[name=imageFile]')" })
+    await send('DOM.setFileInputFiles', { files: [resolve(file)], objectId: result.objectId })
+  }
+  const typeName = name => run(`(() => {
+    const field = document.querySelector('dialog[open] input[name=name]')
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(field, ${JSON.stringify(name)})
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })()`)
+  const rowPicture = name => `document.querySelector('[aria-label="Edit ${name}"]')?.closest('article')?.querySelector('img')?.getAttribute('src')`
+  await send('Page.navigate', { url: origin + '/adminofkanagadhara/categories' })
+  await wait("document.body?.innerText.includes('Catalog categories') && Boolean(document.querySelector('[aria-label=\"Edit Updated fixture category\"]'))")
+  assert.match(await run(rowPicture('Updated fixture category')), /indian-sweets-hero/, 'each row shows the picture the shop shows')
+  await click('Add category')
+  await wait("Boolean(document.querySelector('dialog[open] input[name=imageFile]'))")
+  await typeName('Test Category')
+  await choose(tooBig)
+  await wait("document.querySelector('dialog[open] input[name=imageFile]').closest('.ks-field').querySelector('.ks-field-error').textContent === 'Use a JPEG, PNG or WebP picture up to 2 MB.'")
+  assert.equal(uploads.length, 0, 'a file the browser refuses is not sent')
+  await choose('src/assets/seasonal-fruits.webp')
+  await wait("document.querySelector('dialog[open] img[alt=\"Chosen picture for Test Category\"]')?.naturalWidth > 0")
+  await click('Save category')
+  await wait("!document.querySelector('dialog[open]') && document.querySelector('.ks-admin-status').textContent === 'Category saved. Shoppers see the change within about a minute.'")
+  assert.equal(uploads.length, 1)
+  assert.equal(await stored(true), 'https://res.cloudinary.com/fixture/image/upload/v1/category-1.webp')
+  await wait(`${rowPicture('Test Category')}?.endsWith('category-1.webp')`)
+  assert.equal(await run("document.activeElement?.textContent.trim()"), 'Add category', 'focus goes back to the button that opened the dialog')
+
+  // The shop's carousel shows the new picture, inside its circle.
+  await send('Page.navigate', { url: origin + '/' })
+  const tile = "[...document.querySelectorAll('.category-carousel__title')].find(title => title.textContent === 'Test Category')?.parentElement.querySelector('img')"
+  await wait(`Boolean(${tile})`)
+  await run(`${tile}.scrollIntoView({ block: 'center' })`)
+  await wait(`${tile}.complete && ${tile}.naturalWidth > 0 && ${tile}.currentSrc.includes('/fixture/image/upload/') && ${tile}.currentSrc.endsWith('category-1.webp')`)
+
+  // Rename by keyboard alone: Enter opens the dialog, Tab reaches the name, Enter saves, focus comes back.
+  await send('Page.navigate', { url: origin + '/adminofkanagadhara/categories' })
+  await wait("Boolean(document.querySelector('[aria-label=\"Edit Test Category\"]'))")
+  await run("document.querySelector('[aria-label=\"Edit Test Category\"]').focus()")
+  await press('Enter')
+  await wait("document.querySelector('dialog[open]')?.contains(document.activeElement)")
+  while (!await run("document.activeElement?.name === 'name'")) await press('Tab')
+  await send('Input.insertText', { text: 'Test Category Renamed' })
+  await press('Enter')
+  await wait("!document.querySelector('dialog[open]') && document.activeElement?.getAttribute('aria-label') === 'Edit Test Category Renamed'")
+  assert.equal((await stored()).name, 'Test Category Renamed', 'the web address stays test-category')
+  assert.equal(uploads.length, 1, 'a rename sends no picture')
+
+  // Change the picture, then remove it: the shop shows its standard picture again.
+  await run("document.querySelector('[aria-label=\"Edit Test Category Renamed\"]').click()")
+  await wait("Boolean(document.querySelector('dialog[open] img[alt=\"Current picture for Test Category Renamed\"]'))")
+  await choose('src/assets/seasonal-fruits.webp')
+  await click('Save category')
+  await wait("!document.querySelector('dialog[open]')")
+  assert.equal(await stored(true), 'https://res.cloudinary.com/fixture/image/upload/v1/category-2.webp')
+  await run("document.querySelector('[aria-label=\"Edit Test Category Renamed\"]').click()")
+  await wait("Boolean(document.querySelector('dialog[open] input[name=removeImage]'))")
+  await run("document.querySelector('dialog[open] input[name=removeImage]').click()")
+  await click('Save category')
+  await wait("!document.querySelector('dialog[open]') && document.querySelector('.ks-admin-status').textContent.startsWith('Category saved.')")
+  assert.equal((await stored()).customImage, false)
+  await wait(`${rowPicture('Test Category Renamed')}?.includes('indian-sweets-hero')`)
+  await run("document.querySelector('[aria-label=\"Edit Test Category Renamed\"]').click()")
+  await wait("Boolean(document.querySelector('dialog[open] input[name=imageFile]'))")
+  assert.equal(await run("Boolean(document.querySelector('dialog[open] input[name=removeImage]'))"), false, 'nothing left to remove')
+  await run("document.querySelector('dialog[open] button[aria-label=\"Close editor\"]').click()")
+
+  // A category with products is refused, and nothing changes.
+  await run("document.querySelector('[aria-label=\"Delete Updated fixture category\"]').click()")
+  await wait("document.querySelector('dialog[open]')?.innerText.includes('Delete Updated fixture category? Shoppers won')")
+  await click('Delete category')
+  await wait("document.querySelector('dialog[open] [role=alert]')?.textContent === 'Move or archive the products in Updated fixture category first.'")
+  assert.equal((await db.category.findUnique({ where: { slug: 'fixture' } })).active, true)
+  await click('Cancel')
+  await wait("!document.querySelector('dialog[open]') && document.activeElement?.getAttribute('aria-label') === 'Delete Updated fixture category'")
+
+  // Delete an empty category by keyboard alone.
+  await run("document.querySelector('[aria-label=\"Delete Test Category Renamed\"]').focus()")
+  await press('Enter')
+  await wait("document.querySelector('dialog[open]')?.contains(document.activeElement)")
+  while (!await run("document.activeElement?.textContent.trim() === 'Delete category'")) await press('Tab')
+  await press('Enter')
+  await wait("document.querySelector('.ks-admin-status').textContent === 'Category deleted. Shoppers see the change within about a minute.' && !document.querySelector('[aria-label=\"Edit Test Category Renamed\"]')")
+  await wait("document.activeElement?.textContent.trim() === 'Add category'")
+  assert.equal((await db.category.findUnique({ where: { slug: 'test-category' } })).active, false)
+  assert.equal(await run("fetch('/api/v1/categories').then(r => r.json()).then(({ data }) => data.some(item => item.slug === 'test-category'))"), false)
+
+  // Nothing scrolls sideways at 320 px, with or without a dialog open.
+  await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 640, deviceScaleFactor: 1, mobile: true })
+  await send('Page.reload')
+  await wait("Boolean(document.querySelector('[aria-label=\"Edit Updated fixture category\"]'))")
+  assert.equal(await run('document.documentElement.scrollWidth <= innerWidth'), true)
+  await run("document.querySelector('[aria-label=\"Edit Updated fixture category\"]').click()")
+  await wait("Boolean(document.querySelector('dialog[open] input[name=imageFile]'))")
+  assert.equal(await run("(dialog => dialog.scrollWidth <= dialog.clientWidth && dialog.getBoundingClientRect().right <= innerWidth)(document.querySelector('dialog[open]'))"), true)
+  await run("document.querySelector('dialog[open] button[aria-label=\"Close editor\"]').click()")
+  await send('Emulation.clearDeviceMetricsOverride')
+  await send('Fetch.disable')
   await run(`(() => {
     const realFetch = window.fetch.bind(window)
     let holdNextSession = true
