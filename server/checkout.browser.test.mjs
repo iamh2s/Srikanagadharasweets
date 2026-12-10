@@ -346,6 +346,8 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   await send('Page.navigate', { url: origin + '/adminofkanagadhara/categories' })
   await wait("document.body?.innerText.includes('Catalog categories') && Boolean(document.querySelector('[aria-label=\"Edit Updated fixture category\"]'))")
   assert.match(await run(rowPicture('Updated fixture category')), /indian-sweets-hero/, 'each row shows the picture the shop shows')
+  // A script's click() does not focus the button, as a real click does, so focus it first.
+  await run("[...document.querySelectorAll('button')].find(button => button.textContent.trim() === 'Add category').focus()")
   await click('Add category')
   await wait("Boolean(document.querySelector('dialog[open] input[name=imageFile]'))")
   await typeName('Test Category')
@@ -363,6 +365,9 @@ test('configured checkout and the admin review queue work in Chrome using dispos
 
   // The shop's carousel shows the new picture, inside its circle.
   await send('Page.navigate', { url: origin + '/' })
+  // The list this browser read a moment ago is cached for a minute; the admin's change event makes the shop read past it.
+  await wait("document.querySelectorAll('.category-carousel__title').length > 0")
+  await run("window.dispatchEvent(new StorageEvent('storage', { key: 'kanagadhara.catalog.changed' }))")
   const tile = "[...document.querySelectorAll('.category-carousel__title')].find(title => title.textContent === 'Test Category')?.parentElement.querySelector('img')"
   await wait(`Boolean(${tile})`)
   await run(`${tile}.scrollIntoView({ block: 'center' })`)
@@ -401,7 +406,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   await run("document.querySelector('dialog[open] button[aria-label=\"Close editor\"]').click()")
 
   // A category with products is refused, and nothing changes.
-  await run("document.querySelector('[aria-label=\"Delete Updated fixture category\"]').click()")
+  await run("(button => { button.focus(); button.click() })(document.querySelector('[aria-label=\"Delete Updated fixture category\"]'))")
   await wait("document.querySelector('dialog[open]')?.innerText.includes('Delete Updated fixture category? Shoppers won')")
   await click('Delete category')
   await wait("document.querySelector('dialog[open] [role=alert]')?.textContent === 'Move or archive the products in Updated fixture category first.'")
@@ -418,7 +423,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   await wait("document.querySelector('.ks-admin-status').textContent === 'Category deleted. Shoppers see the change within about a minute.' && !document.querySelector('[aria-label=\"Edit Test Category Renamed\"]')")
   await wait("document.activeElement?.textContent.trim() === 'Add category'")
   assert.equal((await db.category.findUnique({ where: { slug: 'test-category' } })).active, false)
-  assert.equal(await run("fetch('/api/v1/categories').then(r => r.json()).then(({ data }) => data.some(item => item.slug === 'test-category'))"), false)
+  assert.equal(await run("fetch('/api/v1/categories', { cache: 'reload' }).then(r => r.json()).then(({ data }) => data.some(item => item.slug === 'test-category'))"), false)
 
   // Nothing scrolls sideways at 320 px, with or without a dialog open.
   await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 640, deviceScaleFactor: 1, mobile: true })
