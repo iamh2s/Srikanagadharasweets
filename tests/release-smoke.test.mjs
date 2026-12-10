@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { annotation, buildSummary, eventReasons, failedDeploysToInspect, httpsOrigin, ingestionDelay, logSignals, logSummary, logTimeline, logTokens,
-  logWindow, oldestFirst, provisionAlert, readLogPages, renderDiagnostics, renderSettingsCheck, requestPromotion, smoke, vercelIdle } from '../scripts/release-production.mjs'
+  logWindow, oldestFirst, provisionAlert, readLogPages, renderDiagnostics, renderSettingsCheck, requestPromotion, smoke, vercelIdle, vercelRecovery, vercelRollbackTarget } from '../scripts/release-production.mjs'
 
 const origin = 'https://fixture.vercel.app'
 const admin = origin + '/adminofkanagadhara'
@@ -500,6 +500,7 @@ const fakeClock = () => {
   return { now: () => t, wait: async ms => { t += ms }, waits: () => t }
 }
 const vercelState = (deployments, jobStatus = 'succeeded') => ({ project: { id: 'prj_fixture', lastAliasRequest: { jobStatus } }, deployments })
+const own = 'a'.repeat(40)
 const gitBuild = state => ({ uid: 'dpl_git', readyState: state, meta: { githubCommitSha: 'a'.repeat(40) } })
 
 test('a Vercel Git build in progress is waited out until it is ready (VR-1)', async () => {
@@ -507,7 +508,7 @@ test('a Vercel Git build in progress is waited out until it is ready (VR-1)', as
   const states = [vercelState([gitBuild('QUEUED')]), vercelState([gitBuild('BUILDING')]), vercelState([gitBuild('READY')])]
   let reads = 0
   let notices = 0
-  const state = await vercelIdle(async () => states[reads++], 'prj_fixture', { wait: clock.wait, now: clock.now, onWait: () => notices++ })
+  const state = await vercelIdle(async () => states[reads++], 'prj_fixture', own, { wait: clock.wait, now: clock.now, onWait: () => notices++ })
   assert.equal(reads, 3)
   assert.equal(notices, 1, 'one notice when the wait starts, not one per poll')
   assert.equal(state, states[2])
@@ -517,7 +518,7 @@ test('a Vercel Git build in progress is waited out until it is ready (VR-1)', as
 test('a Vercel build still running after 10 minutes stops the release with a clear error (VR-1)', { timeout: 5000 }, async () => {
   const clock = fakeClock()
   let reads = 0
-  await assert.rejects(vercelIdle(async () => { reads++; return vercelState([gitBuild('INITIALIZING')]) }, 'prj_fixture', { wait: clock.wait, now: clock.now }),
+  await assert.rejects(vercelIdle(async () => { reads++; return vercelState([gitBuild('INITIALIZING')]) }, 'prj_fixture', own, { wait: clock.wait, now: clock.now }),
     { message: 'Another Vercel production deployment was still building after 10 minutes' })
   assert.equal(clock.waits(), 600_000)
   assert.equal(reads, 61)
@@ -531,11 +532,52 @@ test('a promotion, a rollback or another release run still stops the release at 
     [{ ...vercelState([]), project: { id: 'prj_other' } }, 'Vercel promotion or rollback is already in progress'],
   ]) {
     const clock = fakeClock()
-    await assert.rejects(vercelIdle(async () => state, 'prj_fixture', { wait: clock.wait, now: clock.now }), { message })
+    await assert.rejects(vercelIdle(async () => state, 'prj_fixture', own, { wait: clock.wait, now: clock.now }), { message })
     assert.equal(clock.waits(), 0)
   }
   const idle = vercelState([gitBuild('READY'), { uid: 'dpl_old', state: 'ERROR' }])
   let notices = 0
-  assert.equal(await vercelIdle(async () => idle, 'prj_fixture', { ...fakeClock(), onWait: () => notices++ }), idle)
+  assert.equal(await vercelIdle(async () => idle, 'prj_fixture', own, { ...fakeClock(), onWait: () => notices++ }), idle)
   assert.equal(notices, 0)
+})
+
+test('only a Git build of this release commit is waited out; any other pending deployment stops it at once (VR-1)', async () => {
+  for (const pending of [
+    { uid: 'dpl_old_commit', readyState: 'BUILDING', meta: { githubCommitSha: 'c'.repeat(40) } },
+    { uid: 'dpl_hook_or_cli', readyState: 'QUEUED' },
+    { uid: 'dpl_redeploy', readyState: 'INITIALIZING', meta: {} },
+  ]) {
+    const clock = fakeClock()
+    await assert.rejects(vercelIdle(async () => vercelState([gitBuild('BUILDING'), pending]), 'prj_fixture', own, { wait: clock.wait, now: clock.now }),
+      { message: 'Another Vercel production deployment is in progress' })
+    assert.equal(clock.waits(), 0)
+  }
+})
+
+const releaseBuild = (uid, releaseSha, created, readyState = 'READY') => ({ uid, readyState, created, meta: { releaseSha } })
+test('the Vercel rollback target is the last release when a Git build holds the domain (VR-1)', () => {
+  const lastRelease = releaseBuild('dpl_last', 'd'.repeat(40), 3)
+  const deployments = [gitBuild('READY'), releaseBuild('dpl_this_failed', own, 5), releaseBuild('dpl_broken', 'e'.repeat(40), 4, 'ERROR'),
+    lastRelease, releaseBuild('dpl_older', 'f'.repeat(40), 1)]
+  const prior = { id: 'dpl_git', readyState: 'READY', meta: { githubCommitSha: own } }
+  assert.equal(vercelRollbackTarget(prior, deployments, own), lastRelease)
+  const released = { id: 'dpl_prior', readyState: 'READY', meta: { releaseSha: 'd'.repeat(40) } }
+  assert.equal(vercelRollbackTarget(released, deployments, own), released)
+  assert.equal(vercelRollbackTarget(prior, [gitBuild('READY')], own), undefined)
+})
+
+test('recovery after a failed promotion over a Git build restores the last release, not the Git build (VR-1)', () => {
+  const git = { id: 'dpl_git' }, last = { uid: 'dpl_last' }, candidate = { id: 'dpl_candidate' }
+  // Failed after promotion: the candidate is live.
+  assert.equal(vercelRecovery({ live: candidate, candidate, prior: git, target: last, promotionMayBePending: false }), 'dpl_last')
+  // Failed before promotion: the Git build of the new commit is still live, so it goes too.
+  assert.equal(vercelRecovery({ live: git, candidate, prior: git, target: last, promotionMayBePending: false }), 'dpl_last')
+  // A normal release: nothing to undo before promotion, the prior release after it.
+  const prior = { id: 'dpl_prior' }
+  assert.equal(vercelRecovery({ live: prior, candidate, prior, target: prior, promotionMayBePending: false }), null)
+  assert.equal(vercelRecovery({ live: candidate, candidate, prior, target: prior, promotionMayBePending: false }), 'dpl_prior')
+  assert.throws(() => vercelRecovery({ live: { id: 'dpl_other' }, candidate, prior: git, target: last, promotionMayBePending: false }),
+    { message: 'Unknown frontend revision is live; stop automatic recovery' })
+  assert.throws(() => vercelRecovery({ live: git, candidate, prior: git, target: last, promotionMayBePending: true }),
+    { message: 'Vercel promotion may still be pending; verify dashboard status before rolling back Render' })
 })
