@@ -1,11 +1,18 @@
 import { Router, json, type Request, type RequestHandler, type Response } from 'express'
 import { z } from 'zod'
 import { catalogSlug } from '../../shared/catalogSlug.js'
-import { productFields } from '../catalogDatabase.js'
+import { productFields, productImage } from '../catalogDatabase.js'
 import { type Prisma, type PrismaClient } from '../generated/prisma/client.js'
 import { adminMedia } from './adminMedia.js'
+import { categoryImage } from './postgresCatalog.js'
 
 const categoryInput = z.strictObject({ name: z.string().trim().min(1).max(80).regex(/^[^\x00-\x1f\x7f]+$/) })
+const pictureInput = z.strictObject({ imageData: z.string() })
+const validSlug = (slug: string) => slug.length <= 120 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)
+const categoryView = { name: true, slug: true, imageObjectKey: true } satisfies Prisma.CategorySelect
+// image is the picture the shop shows; customImage says whether an admin picture is set.
+const categoryRow = ({ name, slug, imageObjectKey }: Prisma.CategoryGetPayload<{ select: typeof categoryView }>) =>
+  ({ name, slug, image: categoryImage(slug, imageObjectKey), customImage: imageObjectKey !== null })
 const stages = [['250g', 250], ['500g', 500], ['1kg', 1000]] as const
 const shape = {
   category: { select: { name: true, slug: true } },
@@ -70,9 +77,9 @@ export function adminCatalog(db: PrismaClient, media: ReturnType<typeof adminMed
   })
 
   router.get('/categories', async (_req, res) => {
-    res.json({ data: await db.category.findMany({
-      where: { active: true }, orderBy: { id: 'asc' }, select: { name: true, slug: true },
-    }) })
+    res.json({ data: (await db.category.findMany({
+      where: { active: true }, orderBy: { id: 'asc' }, select: categoryView,
+    })).map(categoryRow) })
   })
 
   router.post('/categories', json({ limit: '1kb', inflate: false }), async (req, res) => {
@@ -82,9 +89,11 @@ export function adminCatalog(db: PrismaClient, media: ReturnType<typeof adminMed
     const { name } = body.data
     const data = await db.$transaction(async tx => {
       await tx.$executeRaw`LOCK TABLE "Category" IN SHARE ROW EXCLUSIVE MODE`
-      if (await tx.category.findFirst({ where: { OR: [{ slug }, { name: { equals: name, mode: 'insensitive' } }] } })) return
-      await tx.category.create({ data: { name, slug } })
-      await recordAction(tx, res, 'Category created', slug)
+      if (await tx.category.findFirst({ where: { active: true, OR: [{ slug }, { name: { equals: name, mode: 'insensitive' } }] } })) return
+      // A deleted category with this web address comes back under the typed name, keeping its picture (rule 4).
+      const restored = await tx.category.updateMany({ where: { slug, active: false }, data: { name, active: true } })
+      if (!restored.count) await tx.category.create({ data: { name, slug } })
+      await recordAction(tx, res, restored.count ? 'Category restored' : 'Category created', slug)
       return { name, slug }
     })
     if (!data) return adminFailure(res, 409, 'CATEGORY_EXISTS', 'Choose a different category name.')
@@ -93,13 +102,11 @@ export function adminCatalog(db: PrismaClient, media: ReturnType<typeof adminMed
 
   router.patch('/categories/:slug', json({ limit: '1kb', inflate: false }), async (req, res) => {
     const body = categoryInput.safeParse(req.body)
-    if (!body.success || !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(req.params.slug) || req.params.slug.length > 120) {
-      return adminFailure(res, 400, 'INVALID_INPUT', 'Use a valid category and name.')
-    }
+    if (!body.success || !validSlug(req.params.slug)) return adminFailure(res, 400, 'INVALID_INPUT', 'Use a valid category and name.')
     const slug = req.params.slug
     const result = await db.$transaction(async tx => {
       await tx.$executeRaw`LOCK TABLE "Category" IN SHARE ROW EXCLUSIVE MODE`
-      if (await tx.category.findFirst({ where: { slug: { not: slug }, name: { equals: body.data.name, mode: 'insensitive' } } })) {
+      if (await tx.category.findFirst({ where: { active: true, slug: { not: slug }, name: { equals: body.data.name, mode: 'insensitive' } } })) {
         return 'duplicate'
       }
       const updated = await tx.category.updateMany({ where: { slug, active: true }, data: body.data })
@@ -110,6 +117,60 @@ export function adminCatalog(db: PrismaClient, media: ReturnType<typeof adminMed
     if (result === 'duplicate') return adminFailure(res, 409, 'CATEGORY_EXISTS', 'Choose a different category name.')
     if (result === 'missing') return adminFailure(res, 404, 'NOT_FOUND', 'Category unavailable.')
     res.json({ data: { slug, name: body.data.name } })
+  })
+
+  // Soft delete: the row stays for order history and archived products.
+  router.delete('/categories/:slug', async (req, res) => {
+    const slug = req.params.slug
+    if (!validSlug(slug)) return adminFailure(res, 400, 'INVALID_INPUT', 'Use a valid category.')
+    // shortcut: a product saved into this category at the moment it is deleted stays hidden (public queries require an
+    // active category) until an admin moves it; accepted at this shop's load. Lock categories in product saves if it bites.
+    const result = await db.$transaction(async tx => {
+      await tx.$executeRaw`LOCK TABLE "Category" IN SHARE ROW EXCLUSIVE MODE`
+      const category = await tx.category.findFirst({ where: { slug, active: true }, select: { id: true } })
+      if (!category) return 'missing'
+      if (await tx.product.count({ where: { categoryId: category.id, active: true } })) return 'in-use'
+      await tx.category.update({ where: { id: category.id }, data: { active: false } })
+      await recordAction(tx, res, 'Category deleted', slug.slice(0, 80))
+      return 'deleted'
+    })
+    if (result === 'missing') return adminFailure(res, 404, 'NOT_FOUND', 'Category unavailable.')
+    if (result === 'in-use') return adminFailure(res, 409, 'CATEGORY_IN_USE', "Move or archive this category's products first.")
+    res.sendStatus(204)
+  })
+
+  // The slug is checked before the body is read; the picture is checked, then the category, before anything uploads.
+  router.put('/categories/:slug/image', (req, res, next) => validSlug(req.params.slug) ? next()
+    : adminFailure(res, 400, 'INVALID_INPUT', 'Use a valid category.'), json({ limit: '3mb', inflate: false }), async (req, res) => {
+    const slug = req.params.slug
+    const body = pictureInput.safeParse(req.body)
+    if (!body.success) return adminFailure(res, 400, 'INVALID_INPUT', 'Send the picture as imageData.')
+    const image = await productImage(body.data.imageData)
+    if (!image) return adminFailure(res, 400, 'INVALID_IMAGE', 'Use a JPEG, PNG or WebP picture up to 2 MB.')
+    if (!await db.category.count({ where: { slug, active: true } })) return adminFailure(res, 404, 'NOT_FOUND', 'Category unavailable.')
+    const imageObjectKey = await media.save(image)
+    if (!await recheckAdmin(authorize, req, res)) return
+    const row = await db.$transaction(async tx => {
+      const updated = await tx.category.updateMany({ where: { slug, active: true }, data: { imageObjectKey } })
+      if (!updated.count) return
+      await recordAction(tx, res, 'Category picture changed', slug.slice(0, 80))
+      return tx.category.findUniqueOrThrow({ where: { slug }, select: categoryView })
+    })
+    if (!row) return adminFailure(res, 404, 'NOT_FOUND', 'Category unavailable.')
+    res.json({ data: categoryRow(row) })
+  })
+
+  // Back to the built-in or default picture. Repeating it changes nothing and writes no second audit row.
+  router.delete('/categories/:slug/image', async (req, res) => {
+    const slug = req.params.slug
+    if (!validSlug(slug)) return adminFailure(res, 400, 'INVALID_INPUT', 'Use a valid category.')
+    const row = await db.$transaction(async tx => {
+      const removed = await tx.category.updateMany({ where: { slug, active: true, imageObjectKey: { not: null } }, data: { imageObjectKey: null } })
+      if (removed.count) await recordAction(tx, res, 'Category picture removed', slug.slice(0, 80))
+      return tx.category.findFirst({ where: { slug, active: true }, select: categoryView })
+    })
+    if (!row) return adminFailure(res, 404, 'NOT_FOUND', 'Category unavailable.')
+    res.json({ data: categoryRow(row) })
   })
 
   async function save(req: Request, res: Response) {

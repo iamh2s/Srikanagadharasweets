@@ -469,3 +469,16 @@ test('an admin-added Seasonal Fruits category gets its own picture; other new ca
   const categories = await postgresCatalog({ category: { findMany: async () => rows } }).categories()
   assert.deepEqual(categories.map(item => item.image), ['/brand/seasonal-fruits.webp', '/brand/indian-sweets-hero.webp', '/brand/sweetbox.webp', '/brand/indian-sweets-hero.webp'], 'a slug that names an Object member still gets the default picture')
 })
+
+test('an admin picture beats the built-in and default pictures, and the public list keeps its shape', async () => {
+  const { postgresCatalog } = await import('./dist/server/infrastructure/postgresCatalog.js')
+  const custom = 'https://res.cloudinary.com/fixture/image/upload/category-1.webp'
+  const rows = [
+    { name: 'Gift Boxes', slug: 'gift-boxes', imageObjectKey: custom },
+    { name: 'Seasonal Fruits', slug: 'seasonal-fruits', imageObjectKey: null },
+    { name: 'Constructor', slug: 'constructor', imageObjectKey: custom },
+  ]
+  const categories = await postgresCatalog({ category: { findMany: async () => rows } }).categories()
+  assert.deepEqual(categories.map(item => item.image), [custom, '/brand/seasonal-fruits.webp', custom])
+  assert.deepEqual(categories.map(Object.keys), [['name', 'slug', 'image', 'route'], ['name', 'slug', 'image', 'route'], ['name', 'slug', 'image', 'route']])
+})
