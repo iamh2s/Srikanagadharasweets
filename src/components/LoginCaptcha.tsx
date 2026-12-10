@@ -105,7 +105,8 @@ export default function LoginCaptcha({ siteKey, onToken, onFailed, onTick, actio
         callback: token => { if (active) { setFailed(false); onTick(false); onToken(token) } },
         'expired-callback': () => { if (active) onToken('') },
         'error-callback': () => { if (active) { onToken(''); setFailed(true) } },
-        'before-interactive-callback': () => { if (active) onTick(true) },
+        // The box is drawn and waits for a tick, so an earlier error (Cloudflare retries on its own) no longer stands.
+        'before-interactive-callback': () => { if (active) { setFailed(false); onTick(true) } },
         'after-interactive-callback': () => { if (active) onTick(false) },
       })
       window.clearTimeout(slow)

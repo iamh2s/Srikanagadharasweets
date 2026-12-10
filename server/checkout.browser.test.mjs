@@ -607,7 +607,7 @@ test('the cookie policy opens uncovered, offers the cookie settings, and is link
 })
 
 // Cloudflare's widget, faked: it counts each draw and hands its callbacks to the test.
-const fakeTurnstile = "window.turnstile = { render(element, options) { window.drawn = (window.drawn ?? 0) + 1; window.pass = options.callback; window.tick = options['before-interactive-callback']; window.ticked = options['after-interactive-callback']; return 'w' }, remove() {} }"
+const fakeTurnstile = "window.turnstile = { render(element, options) { window.drawn = (window.drawn ?? 0) + 1; window.pass = options.callback; window.tick = options['before-interactive-callback']; window.fail = options['error-callback']; window.ticked = options['after-interactive-callback']; return 'w' }, remove() {} }"
 
 test('the enquiry security check retries in place, and once drawn never says it did not load', { timeout: 60_000 }, async t => {
   assert.ok(process.env.SKS_TEST_CHROME)
@@ -658,6 +658,13 @@ test('the enquiry security check retries in place, and once drawn never says it 
   await delay(1500) // past the shortened load limit
   assert.equal(await run(`${status}.textContent`), 'Waiting for the security check…', 'once drawn, it never says it did not load')
   // Cloudflare wants a tick: the line says so, and goes back to waiting once the box is ticked.
+  await run('window.tick()')
+  await wait(`${status}.textContent === 'Tick the box above to continue.'`)
+  await run('window.ticked()')
+  await wait(`${status}.textContent === 'Waiting for the security check…'`)
+  // LV-1: Cloudflare reports an error, then its own retry draws a box to tick. The box is there, so "didn't load" goes.
+  await run('window.fail()')
+  await wait(`${status}.textContent.startsWith('The security check didn’t load.')`)
   await run('window.tick()')
   await wait(`${status}.textContent === 'Tick the box above to continue.'`)
   await run('window.ticked()')
