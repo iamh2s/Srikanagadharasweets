@@ -1,7 +1,7 @@
 // The scrolling bar above the storefront nav: the messages shown until an admin saves a list, and the limits the
 // server enforces (docs/announcement-bar-spec.md). The first message is shown in bold.
 export const defaultAnnouncements: readonly string[] = [
-  'Free Shipping on Orders Above ₹999',
+  'Delivery All Over India',
   'Freshly Made in Small Batches',
   'Authentic Traditional Recipes',
   'Sweets, Savouries & Gift Boxes',

@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 import { internationalPhone } from '../../shared/storeLocation'
-export { storeAddress, storePhone } from '../../shared/storeLocation'
+export { storeAddress, storeEmail, storePhone } from '../../shared/storeLocation'
 
 const configuredEmail = import.meta.env.VITE_STORE_CONTACT_EMAIL?.trim() ?? ''
 export const storePhoneHref = `tel:${internationalPhone}`
@@ -20,7 +20,7 @@ export const contactLinks = [
   { label: 'Frequently asked questions', route: 'faq' },
   { label: 'Track an order', route: 'track-order' },
   { label: 'Shipping and delivery', route: 'shipping' },
-  { label: 'Returns and refunds', route: 'returns' },
+  { label: 'Cancellation and refunds', route: 'returns' },
   { label: 'Privacy', route: 'privacy' },
   { label: 'Cookie policy', route: 'cookies' },
   { label: 'Terms of purchase', route: 'terms' },

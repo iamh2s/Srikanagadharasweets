@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
 import type { RefObject } from 'react'
 import { BrandMark } from './Navbar'
-import { contactLinks, storeAddress, storeContactEmail, storeEmailLink, storePhone, storePhoneHref } from '../data/storeContact'
+import { contactLinks, storeAddress, storeContactEmail, storeEmail, storeEmailLink, storePhone, storePhoneHref } from '../data/storeContact'
 
 type SiteFooterProps = {
   footerRef: RefObject<HTMLElement>
@@ -40,7 +40,8 @@ export function SiteFooter({ footerRef, onNavigate }: SiteFooterProps) {
           <Link to="/stores">{storeAddress}</Link>
           <a href={storePhoneHref}>Call {storePhone}</a>
           <a href="/contact" onClick={(event) => navigate(event, 'contact')}>Open the contact page</a>
-          {storeContactEmail && <a href={storeEmailLink('Store inquiry')}>{storeContactEmail}</a>}
+          <a href={`mailto:${storeEmail}`}>{storeEmail}</a>
+          {storeContactEmail !== storeEmail && <a href={storeEmailLink('Store inquiry')}>{storeContactEmail}</a>}
         </div>
       </div>
       <div className="footer-bottom">
