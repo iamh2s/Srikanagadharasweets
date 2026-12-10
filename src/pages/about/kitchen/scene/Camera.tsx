@@ -7,10 +7,8 @@ type Point = [number, number, number]
 const { x: X, z: Z } = BOX
 // Each shot: story time, camera position, the point it looks at.
 const shots: [number, Point, Point][] = [
-  [0, [0.3, 2.9, 6.6], [0, 0.55, 0]],
-  [0.85, [0.9, 2.2, 3.9], [0.15, 0.7, 0]],
-  [1.45, [-0.6, 3.2, 3.9], [0, 0.4, 0]],
-  [2.05, [0.2, 3.6, 3], [0, 0.3, 0]],
+  // The 3D first shows at the board, as the cashew paste video ends (see storyTimeline.ts); it holds here before that.
+  [1.85, [B - 0.4, 3.3, 3.8], [B, 0.2, 0]],
   [2.4, [B, 3.6, 3.4], [B, 0.15, 0]],
   [2.95, [B - 0.2, 3.1, 3], [B, 0.12, 0.05]],
   [3.5, [B + 0.4, 3.4, 2.6], [B, 0.12, 0]],
@@ -34,24 +32,21 @@ export function shot(t: number, position: Vector3, target: Vector3) {
   aim.getPoint(u, target)
 }
 
-/** Layer for things that should not cast contact shadows, such as steam. */
-export const NO_SHADOW_LAYER = 1
-
 export function CameraRig({ story }: { story: Story }) {
   const camera = useThree(state => state.camera) as PerspectiveCamera
   const size = useThree(state => state.size)
   // Tall screens pull the camera back so the scene still fits across.
   const reach = Math.min(2.2, Math.max(1, (0.85 * size.height) / size.width))
+  const wide = size.width >= 768
   useLayoutEffect(() => {
-    camera.layers.enable(NO_SHADOW_LAYER)
     camera.fov = size.width < size.height ? 40 : 35
-    // From 768 px the words sit on the left (see KitchenStory.css), so the scene moves right and a little down;
-    // narrower screens keep the bottom free for them.
-    if (size.width >= 768) camera.setViewOffset(size.width, size.height, -0.13 * size.width, -0.04 * size.height, size.width, size.height)
-    else camera.setViewOffset(size.width, size.height, 0, 0.1 * size.height, size.width, size.height)
-  }, [camera, size])
+    // Narrow screens keep the bottom free for the words.
+    if (!wide) camera.setViewOffset(size.width, size.height, 0, 0.1 * size.height, size.width, size.height)
+  }, [camera, size, wide])
   const [position, target] = useMemo(() => [new Vector3(), new Vector3()], [])
   useFrame(() => {
+    // From 768 px the words swap sides each chapter (see KitchenStory.css), so the scene moves the other way, and a little down.
+    if (wide) camera.setViewOffset(size.width, size.height, 0.13 * size.width * (2 * story.right - 1), -0.04 * size.height, size.width, size.height)
     shot(story.t, position, target)
     camera.position.copy(position.sub(target).multiplyScalar(reach).add(target))
     camera.lookAt(target)

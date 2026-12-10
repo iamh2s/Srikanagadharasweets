@@ -36,17 +36,6 @@ export function woodTexture(base: string, grain: string, seed: number) {
   })
 }
 
-export function puffTexture() {
-  return paint(64, 64, g => {
-    const fill = g.createRadialGradient(32, 32, 0, 32, 32, 32)
-    fill.addColorStop(0, 'rgba(255,255,255,0.6)')
-    fill.addColorStop(0.5, 'rgba(255,255,255,0.2)')
-    fill.addColorStop(1, 'rgba(255,255,255,0)')
-    g.fillStyle = fill
-    g.fillRect(0, 0, 64, 64)
-  })
-}
-
 /** Small creases for silver leaf, used as a bump map. */
 export function foilTexture() {
   const texture = paint(256, 256, g => {

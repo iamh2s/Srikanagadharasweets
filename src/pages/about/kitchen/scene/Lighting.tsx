@@ -11,7 +11,7 @@ export function Lights({ story }: { story: Story }) {
   const gl = useThree(state => state.gl)
   const scene = useThree(state => state.scene)
   useEffect(() => {
-    // A built-in studio room gives the brass and silver something to reflect, with no download.
+    // A built-in studio room gives the steel and silver something to reflect, with no download.
     const pmrem = new PMREMGenerator(gl)
     const room = new RoomEnvironment()
     const environment = pmrem.fromScene(room, 0.04).texture

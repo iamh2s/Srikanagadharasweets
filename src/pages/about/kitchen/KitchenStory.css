@@ -1,6 +1,7 @@
 /* About page: the scroll-driven kitchen story. The stage stays under the sticky header while the track scrolls past. */
 .ks-kitchen { background: #f8eedb; }
-.ks-kitchen__track { position: relative; height: 640svh; }
+/* About 0.9 screen of scrolling a chapter, and almost twice that for chapter 2 (see storyTimeline.ts). */
+.ks-kitchen__track { position: relative; height: 720svh; }
 .ks-kitchen__stage {
   position: sticky;
   top: var(--ks-header-space, 0px);
@@ -12,14 +13,24 @@
   overflow: hidden;
   background: radial-gradient(110% 85% at 64% 46%, #fffaf0 0%, #f8eedb 70%);
 }
-/* The 3D fades out under the words, so they stay easy to read over it.
+/* The 3D and the footage fade out under the words, so they stay easy to read. The scroll timeline sets --right:
+   1 while the words sit on the right, 0 on the left, and the fade moves with them.
    At most twice as wide as the stage is tall, so very wide screens frame each scene like ordinary ones. */
-.ks-kitchen__canvas { position: absolute; inset: 0; width: min(100%, calc(200svh - 2 * var(--ks-header-space, 0px))); margin-inline: auto; -webkit-mask-image: linear-gradient(90deg, transparent, #000 42%); mask-image: linear-gradient(90deg, transparent, #000 42%); }
+.ks-kitchen__canvas {
+  --right: 1;
+  --fade: linear-gradient(90deg, transparent, #000 calc(42% * (1 - var(--right))), #000 calc(100% - 42% * var(--right)), transparent);
+  position: absolute;
+  inset: 0;
+  width: min(100%, calc(200svh - 2 * var(--ks-header-space, 0px)));
+  margin-inline: auto;
+  -webkit-mask-image: var(--fade);
+  mask-image: var(--fade);
+}
 .ks-kitchen__head, .ks-kitchen__chapters, .ks-kitchen__progress { position: relative; z-index: 1; }
 .ks-kitchen__head { grid-area: head; }
 .ks-kitchen__head h2 { margin: 0.25rem 0 0; }
 /* All chapters share one grid cell; the scroll timeline shows one at a time. */
-.ks-kitchen__chapters { grid-area: copy; align-self: center; display: grid; width: min(26rem, 40vw); margin: 0; padding: 0; list-style: none; }
+.ks-kitchen__chapters { grid-area: copy; align-self: center; display: grid; margin: 0; padding: 0; list-style: none; }
 .ks-kitchen__chapter { grid-area: 1 / 1; }
 .ks-kitchen__chapter h3 { margin: 0.4rem 0 0.75rem; line-height: 1.1; color: #174a39; }
 .ks-kitchen__chapter p:last-child { max-width: 24rem; margin: 0; font-size: 1.05rem; line-height: 1.6; color: #5b5144; }
@@ -28,9 +39,32 @@
 .site-shell .ks-about .ks-kitchen__chapter h3 { font-size: clamp(2rem, 3.4vw, 2.9rem) !important; }
 .ks-kitchen__progress { grid-area: progress; width: min(26rem, 40vw); height: 2px; background: rgba(138, 93, 20, 0.18); }
 .ks-kitchen__progress span { display: block; height: 100%; background: #c9963a; transform: scaleX(0); transform-origin: left; }
-.ks-kitchen__loading { position: absolute; top: 50%; left: 62%; margin: 0; translate: -50% -50%; font-size: 0.82rem; letter-spacing: 0.14em; text-transform: uppercase; color: #8a5d14; }
-/* Until the 3D starts, only the first chapter shows. */
+.ks-kitchen__loading { position: absolute; top: 50%; left: calc(50% + 12% * (1 - 2 * var(--right))); margin: 0; translate: -50% -50%; font-size: 0.82rem; letter-spacing: 0.14em; text-transform: uppercase; color: #8a5d14; }
+/* Until the scroll timeline starts, only the first chapter shows. */
 .ks-kitchen--live .ks-kitchen__chapter + .ks-kitchen__chapter { opacity: 0; }
+/* The 3D tells chapters 3 and 4; the scroll timeline fades it in and out. */
+.ks-kitchen__three { position: absolute; inset: 0; opacity: 0; }
+/* Real footage and photos sit on the side away from the words, moving across when the words do,
+   and melt into the page on every side, so no hard edge shows where a wide screen leaves room beside the canvas. */
+.ks-kitchen__media {
+  position: absolute;
+  top: 0;
+  left: calc(28% * (1 - var(--right)));
+  width: 72%;
+  height: 100%;
+  object-fit: cover;
+  -webkit-mask-image: radial-gradient(farthest-side at 50% 58%, #000 60%, transparent);
+  mask-image: radial-gradient(farthest-side at 50% 58%, #000 60%, transparent);
+}
+.ks-kitchen__media--milk { object-position: 60% 50%; }
+/* Only the milk shows at first; the scroll timeline fades the rest in, one after another. */
+.ks-kitchen__media ~ .ks-kitchen__media { opacity: 0; }
+
+@media (min-width: 768px) {
+  /* The words swap sides each chapter, odd ones on the right; the scene or footage takes the other side. */
+  .ks-kitchen--live .ks-kitchen__chapter { width: min(26rem, 40vw); }
+  .ks-kitchen--live .ks-kitchen__chapter:nth-child(odd) { justify-self: end; }
+}
 
 /* Plain version for reduced motion, no WebGL, or a failed load: all chapters as a list. */
 .ks-kitchen--plain .ks-kitchen__track { height: auto; }
@@ -41,10 +75,12 @@
 
 @media (max-width: 767px) {
   .ks-kitchen__canvas { -webkit-mask-image: linear-gradient(180deg, transparent, #000 18%, #000 64%, transparent 90%); mask-image: linear-gradient(180deg, transparent, #000 18%, #000 64%, transparent 90%); }
-  .ks-kitchen__chapters { width: 100%; align-self: end; }
+  .ks-kitchen__chapters { align-self: end; }
   .site-shell .ks-about .ks-kitchen__chapter h3 { font-size: 1.75rem !important; }
   /* Kept clear of the round contact button in the bottom-right corner. */
   .ks-kitchen__chapter p:last-child { font-size: 0.98rem; padding-right: 4rem; }
   .ks-kitchen__progress { width: calc(100% - 4.5rem); }
   .ks-kitchen__loading { top: 38%; left: 50%; }
+  /* Footage fills the screen above the words, under the same top and bottom fade as the 3D. */
+  .ks-kitchen__media { inset: 0; width: 100%; -webkit-mask-image: none; mask-image: none; }
 }

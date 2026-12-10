@@ -1,14 +1,12 @@
 // Shared places and timing for the kitchen story. Story time t runs from 0 to 6, one unit per chapter.
-export type Story = { t: number }
+// From 768 px the words swap sides each chapter: right is 1 while they sit on the right, 0 on the left. The scroll timeline moves both.
+export type Story = { t: number; right: number }
 
 export const SCENES = 6
 // Far enough apart that each table has left the frame, even on very wide screens, before the story hides it.
 export const BOARD_X = 4.8
 export const BOX = { x: 9.6, z: -0.1 }
 export const BOARD_TOP = 0.12
-export const MILK_TOP = 0.4
-/** When the cashews are stirred into the milk. */
-export const STIR = [1.72, 2.12] as const
 /** Half sizes of the rolled sheet. */
 export const SHEET = { w: 0.95, d: 0.7, h: 0.035 }
 /** Half diagonals of one Kaju Katli diamond. */

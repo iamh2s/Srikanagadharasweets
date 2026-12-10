@@ -1,12 +1,20 @@
 import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
+import { cloudinaryMedia, heroImageSources, optimizedCloudinaryImage } from '../../../../shared/cloudinaryMedia'
 import { usePrefersReducedMotion } from '../../../components/usePrefersReducedMotion'
+import cashewsPoster from './cashews-fall.jpg'
+import cashewsVideo from './cashews-fall.mp4'
+import type { Story } from './layout'
+import milkPoster from './milk-pour.jpg'
+import milkVideo from './milk-pour.mp4'
+import stirPoster from './paste-stir.jpg'
+import stirVideo from './paste-stir.mp4'
 import './KitchenStory.css'
 
 const KitchenExperience = lazy(() => import('./KitchenExperience'))
 
 const chapters = [
-  { step: 'Fresh milk', title: 'It begins with', accent: 'fresh milk.', text: 'Milk is poured into a warm brass kadai and stirred with care.' },
-  { step: 'Cashews', title: 'Then come the', accent: 'cashews.', text: 'Cashews go in and are mixed until the blend turns smooth.' },
+  { step: 'Fresh milk', title: 'It begins with', accent: 'fresh milk.', text: 'Milk is poured into a copper kadai and slowly warmed.' },
+  { step: 'Cashews', title: 'Then come the', accent: 'cashews.', text: 'Cashews drop into the warm milk and are stirred into a smooth paste.' },
   { step: 'Rolling', title: 'Rolled out', accent: 'thin and even.', text: 'The soft dough is spread on a board and rolled flat.' },
   { step: 'Cutting', title: 'Cut into', accent: 'diamonds.', text: 'Each piece takes the shape Kaju Katli is known for.' },
   { step: 'Silver leaf', title: 'Finished with', accent: 'silver.', text: 'A thin silver leaf gives every piece its shine.' },
@@ -40,16 +48,28 @@ class Fallback extends Component<{ onFail: () => void; children: ReactNode }, { 
 
 type Mode = 'wait' | 'load' | 'ready' | 'static'
 
-/** The making of Kaju Katli in six scroll-driven 3D chapters, with a plain-text version for reduced motion or no WebGL. */
+/**
+ * The making of Kaju Katli in six scroll-driven chapters: real footage of the milk, the cashews, the finished sweets and the gift box,
+ * with a 3D kitchen for the rolling and cutting. Plain text for reduced motion or no WebGL.
+ */
 export function KitchenStory() {
   const reducedMotion = usePrefersReducedMotion()
   const [mode, setMode] = useState<Mode>('wait')
+  const [story] = useState<Story>(() => ({ t: 0, right: 1 }))
   const track = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLOListElement>(null)
   const bar = useRef<HTMLSpanElement>(null)
+  const canvas = useRef<HTMLDivElement>(null)
+  const three = useRef<HTMLDivElement>(null)
+  const milk = useRef<HTMLVideoElement>(null)
+  const cashews = useRef<HTMLVideoElement>(null)
+  const stir = useRef<HTMLVideoElement>(null)
+  const katli = useRef<HTMLVideoElement>(null)
+  const box = useRef<HTMLImageElement>(null)
   const plain = reducedMotion || mode === 'static'
+  const near = !plain && mode !== 'wait'
 
-  // Start loading the 3D after the page has finished loading, once the story is close to the screen.
+  // Start loading the 3D and the footage after the page has finished loading, once the story is close to the screen.
   useEffect(() => {
     if (plain || mode !== 'wait') return
     if (!hasWebGL2()) {
@@ -70,19 +90,51 @@ export function KitchenStory() {
     }
   }, [plain, mode])
 
+  // The scroll timeline is small and loads ahead of three.js, so the words and footage move straight away.
+  useEffect(() => {
+    if (!near) return
+    let active = true, stop: (() => void) | undefined
+    import('./storyTimeline').then(({ playStory }) => {
+      if (!active) return
+      stop = playStory({
+        story, track: track.current!, chapters: list.current!, bar: bar.current!, canvas: canvas.current!,
+        three: three.current!, milk: milk.current!, cashews: cashews.current!, stir: stir.current!, katli: katli.current!, box: box.current!,
+      })
+    }, () => setMode('static'))
+    return () => {
+      active = false
+      stop?.()
+    }
+  }, [near, story])
+
   return (
     <section className={`ks-kitchen ${plain ? 'ks-kitchen--plain' : 'ks-kitchen--live'}`} aria-labelledby="kitchen-title">
       <div className="ks-kitchen__track" ref={track}>
         <div className="ks-kitchen__stage">
           {!plain && (
-            <div className="ks-kitchen__canvas" aria-hidden="true">
+            <div className="ks-kitchen__canvas" aria-hidden="true" ref={canvas}>
               {mode !== 'ready' && <p className="ks-kitchen__loading">Preparing the kitchen…</p>}
-              {mode !== 'wait' && (
-                <Fallback onFail={() => setMode('static')}>
-                  <Suspense fallback={null}>
-                    <KitchenExperience track={track} chapters={list} bar={bar} onReady={() => setMode('ready')} />
-                  </Suspense>
-                </Fallback>
+              <div className="ks-kitchen__three" ref={three}>
+                {near && (
+                  <Fallback onFail={() => setMode('static')}>
+                    <Suspense fallback={null}>
+                      <KitchenExperience story={story} track={track} onReady={() => setMode('ready')} />
+                    </Suspense>
+                  </Fallback>
+                )}
+              </div>
+              {near && (
+                <>
+                  <video ref={milk} className="ks-kitchen__media ks-kitchen__media--milk" src={milkVideo} poster={milkPoster}
+                    muted playsInline preload="auto" disablePictureInPicture />
+                  <video ref={cashews} className="ks-kitchen__media" src={cashewsVideo} poster={cashewsPoster}
+                    muted playsInline preload="none" disablePictureInPicture />
+                  <video ref={stir} className="ks-kitchen__media" src={stirVideo} poster={stirPoster}
+                    muted playsInline preload="none" disablePictureInPicture />
+                  <video ref={katli} className="ks-kitchen__media" src={cloudinaryMedia('/Video/kajukatli.mp4')}
+                    poster={optimizedCloudinaryImage('/products/kaju-katli.webp', 960)} muted loop playsInline preload="none" disablePictureInPicture />
+                  <img ref={box} className="ks-kitchen__media" {...heroImageSources('/brand/sweetbox.webp')} alt="" decoding="async" />
+                </>
               )}
             </div>
           )}

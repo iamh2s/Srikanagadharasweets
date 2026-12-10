@@ -1,47 +1,9 @@
-import { BufferAttribute, CylinderGeometry, ExtrudeGeometry, LatheGeometry, PlaneGeometry, Shape, SphereGeometry, Vector2 } from 'three'
+import { BufferAttribute, ExtrudeGeometry, LatheGeometry, PlaneGeometry, Shape, SphereGeometry, Vector2 } from 'three'
 import { PIECE, SHEET } from '../layout'
 import { seeded } from './textures'
 
 // Stand-in models made in code. See ../README.md to swap in Blender models later.
 const lathe = (profile: number[][], segments: number) => new LatheGeometry(profile.map(([r, y]) => new Vector2(r, y)), segments)
-
-// Inside wall of the kadai, from the rim down to the middle: [radius, height].
-const kadaiInside = [[0.93, 0.585], [0.905, 0.5], [0.84, 0.36], [0.72, 0.22], [0.54, 0.115], [0.3, 0.06], [0, 0.048]]
-
-/** A brass kadai: outer wall, rolled rim, then the inner wall back down. */
-export const kadaiGeometry = () => lathe([[0, 0], [0.3, 0.012], [0.55, 0.07], [0.74, 0.18], [0.87, 0.33], [0.94, 0.48], [0.97, 0.56], [0.985, 0.585], [0.97, 0.6], ...kadaiInside], 72)
-
-/** Radius inside the kadai at height y, so the milk meets the wall. */
-export function kadaiRadiusAt(y: number) {
-  for (let i = kadaiInside.length - 1; i > 0; i--) {
-    const [r0, y0] = kadaiInside[i], [r1, y1] = kadaiInside[i - 1]
-    if (y <= y1) return Math.max(0, r0 + ((r1 - r0) * (y - y0)) / (y1 - y0))
-  }
-  return kadaiInside[0][0]
-}
-
-/** A steel milk jug, open at the lip (radius 0.21, height 0.74). */
-export const jugGeometry = () => lathe([[0, 0], [0.2, 0], [0.26, 0.03], [0.3, 0.12], [0.31, 0.28], [0.29, 0.42], [0.22, 0.54], [0.16, 0.6], [0.15, 0.66], [0.18, 0.72], [0.21, 0.74]], 48)
-
-/** The milk stream: a tapering tube hanging down one unit from y = 0. */
-export function streamGeometry() {
-  const geometry = new CylinderGeometry(0.034, 0.022, 1, 16, 8, true)
-  geometry.translate(0, -0.5, 0)
-  return geometry
-}
-
-/** A cashew: a squashed sphere bent into a kidney shape. */
-export function cashewGeometry() {
-  const geometry = new SphereGeometry(1, 18, 12)
-  geometry.scale(0.5, 0.25, 0.22)
-  const position = geometry.attributes.position, bend = 0.42
-  for (let i = 0; i < position.count; i++) {
-    const angle = position.getX(i) / bend, radius = bend + position.getY(i)
-    position.setXY(i, Math.sin(angle) * radius, Math.cos(angle) * radius - bend)
-  }
-  geometry.computeVertexNormals()
-  return geometry.scale(0.19, 0.19, 0.19)
-}
 
 /** A dough ball whose morph target 0 is the rolled sheet: a flat, soft-edged, rounded rectangle. */
 export function doughGeometry(radius: number) {

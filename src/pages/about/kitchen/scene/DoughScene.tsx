@@ -29,7 +29,7 @@ export function DoughScene({ story }: { story: Story }) {
 
   useFrame(() => {
     const t = story.t
-    board.current.visible = t > 1.9 && t < 5.4
+    board.current.visible = t < 5.4
     if (!board.current.visible) return
     // The dough and the pin come down from above the picture, so neither appears in view.
     // Press once, then roll forward, back and to the middle. Each pass flattens the dough a little more.
@@ -38,7 +38,7 @@ export function DoughScene({ story }: { story: Story }) {
     const half = lerp(BALL, SHEET.h, flat)
     dough.current.visible = t > 2.28 && t < 4
     dough.current.morphTargetInfluences![0] = flat
-    dough.current.position.set(BOARD_X, BOARD_TOP + half + 2.8 * (1 - span(t, 2.28, 2.45)), 0)
+    dough.current.position.set(BOARD_X, BOARD_TOP + half + 3.2 * (1 - span(t, 2.28, 2.45)), 0)
     // The cut pieces take over from the sheet at the end of chapter 4.
     kit.doughSkin.opacity = 1 - span(t, 3.9, 3.98)
     // The pin comes down onto the dough, rolls without slipping, then lifts away.
