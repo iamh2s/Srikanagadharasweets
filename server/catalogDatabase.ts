@@ -46,7 +46,7 @@ function productVideo(value: unknown): ProductVideo | null | undefined {
   return validSignature ? { mime, bytes } : undefined
 }
 
-async function productImage(value: unknown): Promise<ProductImage | undefined> {
+export async function productImage(value: unknown): Promise<ProductImage | undefined> {
   if (typeof value !== 'string' || value.length > 2_796_240) return
   const parsed = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(value)
   if (!parsed) return

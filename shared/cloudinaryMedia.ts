@@ -3,8 +3,11 @@ import media from './cloudinary-media.json'
 export const firstHomeSlide = '/brand/hero-slide-1.webp'
 const originalImage = /^(https:\/\/res\.cloudinary\.com\/[^/]+\/image\/upload\/)(v\d+\/)/
 
+// A Map, so manifest lookups never reach Object.prototype (a key such as "constructor").
+const manifest = new Map(Object.entries(media as Record<string, string>))
+
 export function cloudinaryMedia(path: string) {
-  return (media as Record<string, string>)[path] ?? path
+  return manifest.get(path) ?? path
 }
 
 export function optimizedCloudinaryImage(path: string, width: number) {

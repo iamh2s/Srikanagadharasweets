@@ -104,3 +104,14 @@
 .ks-admin-announcements ol { display: grid; gap: 16px; margin: 0; padding: 0; list-style: none; }
 .ks-admin-announcements li { display: grid; gap: 8px; }
 @media (min-width: 900px) { .ks-admin-announcements li { grid-template-columns: minmax(0, 1fr) auto; align-items: end; } }
+/* Categories: the round picture the shop shows, the name, then Edit and Delete (below the name on narrow screens). */
+.ks-admin-category-row { flex-wrap: wrap; justify-content: flex-start; }
+.ks-admin-category-row > div:first-of-type { flex: 1 1 10rem; min-width: 0; }
+.ks-admin-row-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+.ks-admin-category-photo { flex: none; width: 48px; height: 48px; border-radius: 50%; object-fit: cover; background: #f3ead7; }
+.ks-admin-picture { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.ks-admin-picture legend { margin-bottom: 4px; font: 600 12px/1.4 'DM Sans',sans-serif; }
+.ks-admin-picture .ks-admin-category-photo { width: 96px; height: 96px; }
+.ks-admin-picture input[type=file] { width: 100%; min-height: 44px; }
+.ks-admin-dialog .ks-admin-picture .ks-admin-checkbox { min-height: 44px; gap: 8px; }
+.ks-admin-dialog-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 22px; }

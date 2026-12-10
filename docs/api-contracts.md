@@ -67,6 +67,21 @@ The admin Products page loads and writes through the same catalog API used by th
 
 Authenticated product management uses `POST /api/v1/admin/products` to add products, `PATCH /api/v1/admin/products/:id` to edit, and `DELETE /api/v1/admin/products/:id` to archive. Create requires a description and image. Set `bestSeller` to control placement on the homepage. Archiving removes the product from public reads while retaining its ID, URL allocation and history.
 
+### Admin categories
+
+Add, rename, delete and restore categories, and set or remove their pictures (docs/category-management-spec.md). Every route is admin only and `no-store`, with the same session, origin and CSRF guards as other admin writes: 401 and 403 as for those, and 429 from the admin rate limit. `:slug` must be lowercase words joined by single hyphens, at most 120 characters, or the route answers 400 `INVALID_INPUT` before reading the body. Slugs never change, also on rename. Every change writes one audit event in the same transaction, with the slug as its reference.
+
+| Route | Statuses and codes |
+| --- | --- |
+| `GET /api/v1/admin/categories` | 200 `{"data":[{"name","slug","image","customImage"}]}` for active categories in creation order. `image` is the picture the shop shows: the admin picture, else the built-in one for the five shop categories, else the default for that slug, else `/brand/indian-sweets-hero.webp`. `customImage` is true when an admin picture is set. |
+| `POST /api/v1/admin/categories` with `{"name"}` (JSON, at most 1 KB) | 201 `{"data":{"name","slug"}}`. The name is 1 to 80 characters after trimming, without control characters; the slug is made from it. 400 `INVALID_INPUT` otherwise. 409 `CATEGORY_EXISTS` when an active category has that slug or the same name in any letter case. When a deleted category has that slug, it comes back with the typed name and its old picture, and the audit event is "Category restored" instead of "Category created". |
+| `PATCH /api/v1/admin/categories/:slug` with `{"name"}` (JSON, at most 1 KB) | 200 `{"data":{"slug","name"}}`. Same name rules as POST. 409 `CATEGORY_EXISTS` when another active category has the name; a deleted category's name is free. 404 `NOT_FOUND` for an unknown or deleted category. |
+| `DELETE /api/v1/admin/categories/:slug` | 204. A soft delete: the category leaves the admin and public lists, and the row stays for order history and archived products. 409 `CATEGORY_IN_USE` "Move or archive this category's products first." while any active product uses it. 404 `NOT_FOUND` for an unknown or already deleted category. |
+| `PUT /api/v1/admin/categories/:slug/image` with `{"imageData":"data:image/(jpeg\|png\|webp);base64,..."}` (JSON, at most 3 MB) | 200 `{"data":{"slug","name","image","customImage":true}}`. The picture must decode to at most 2 MB, match its stated type and have one frame; it is resized and stored as WebP in Cloudinary. 400 `INVALID_INPUT` for any other body shape, 400 `INVALID_IMAGE` "Use a JPEG, PNG or WebP picture up to 2 MB." for a picture that fails those checks, 404 `NOT_FOUND` for an unknown or deleted category (checked before any upload), 413 `INVALID_BODY` for a body over 3 MB, 415 `INVALID_BODY` for a compressed body, 502 `MEDIA_UNAVAILABLE` when the upload fails. The admin is checked again after the upload. |
+| `DELETE /api/v1/admin/categories/:slug/image` | 200 `{"data":{"slug","name","image","customImage":false}}` with the built-in or default picture. Safe to repeat: a repeat changes nothing and writes no audit event. 404 `NOT_FOUND` for an unknown or deleted category. |
+
+The public `GET /api/v1/categories` keeps its shape and shows the same `image`, so a picture change reaches shoppers within the list cache time described below.
+
 ### Announcement bar
 
 The scrolling bar above the storefront nav (docs/announcement-bar-spec.md). `shared/announcements.ts` holds `defaultAnnouncements` and `ANNOUNCEMENT_LIMITS` (8 messages, 90 characters each).
@@ -153,7 +168,7 @@ The table below records the wider BRD proposal. The three catalog reads above ar
 | POST /orders, GET /orders, GET /orders/:id | Create from quote ID and delivery details with Idempotency-Key. Return pending order ID and state. Reads are paginated or by ID. | Verified account or approved verified guest. Server derives owner, rechecks quote and availability and atomically applies stock policy. Same key + same request returns original result. Different request or stale quote returns 409. |
 | POST /orders/:id/payment-attempts, POST /payments/verify | Proposed test provider order and public checkout parameters. Verify returned payment ID, order ID and signature. Return backend-confirmed status, including pending. | Owner-bound order only. Server controls amount and currency and checks provider binding, verification and payment state. |
 | POST /payments/webhooks/razorpay | Raw provider event with authenticated signature. Process once, acknowledge durably, reconcile out-of-order delivery. | Server-only secret, no browser session. Persist event and guarded order transition before acknowledging success. |
-| POST /admin/products and writes to /admin/categories | Proposed creation and category management. | Server-enforced admin role and audit trail. Existing product edits use the PATCH endpoint above. |
+| POST /admin/products and writes to /admin/categories | Product creation and category management; see Admin categories above. | Server-enforced admin role and audit trail. Existing product edits use the PATCH endpoint above. |
 
 Success envelope proposed as `{"data":...}`; list responses may include `nextCursor`. Error example: `{"error":{"code":"QUOTE_EXPIRED","message":"Refresh your order total."},"requestId":"..."}`. Use 201 for creation, 204 for empty success, 400 for malformed input, 401 for missing identity, 403 for denied operations, 404 for unavailable resources, 409 for state conflicts and 429 for rate limits. Do not reveal private object existence to unrelated customers.
 
