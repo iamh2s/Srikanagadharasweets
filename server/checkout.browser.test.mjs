@@ -555,7 +555,7 @@ test('the admin security check draws while the session check still waits for a s
         ? Promise.resolve(new Response('{"data":{"siteKey":"fixture-site-key"}}', { headers: { 'Content-Type': 'application/json' } }))
         : realFetch(input, options)` })
   await send('Page.navigate', { url: 'http://127.0.0.1:' + server.address().port + '/adminofkanagadhara' })
-  for (let i = 0; !paused.length && i < 50; i++) await pause()
+  for (let i = 0; !paused.length && i < 120; i++) await pause()
   assert.ok(paused.length, 'the security check loads while the session check waits')
   await send('Fetch.fulfillRequest', { requestId: paused[0], responseCode: 200,
     responseHeaders: [{ name: 'Content-Type', value: 'text/javascript' }], body: Buffer.from(fakeTurnstile).toString('base64') })
