@@ -280,6 +280,9 @@ test('while the security check has not passed, a polite line under it says why "
   assert.doesNotMatch(failed, /refresh/i)
   const passed = renderToString(createElement(CaptchaStatus, { ready: true, failed: false, onRetry }))
   assert.match(passed, /role="status" class="ks-captcha-status ks-field-hint"><\/p>/, 'the region stays, empty, so the next change is announced')
+  // A box Cloudflare wants ticked says so; "Waiting" there kept people waiting for minutes.
+  const tick = renderToString(createElement(CaptchaStatus, { ready: false, failed: false, tick: true, onRetry }))
+  assert.match(tick, /role="status" class="ks-captcha-status ks-field-hint">Tick the box above to continue\.<\/p>/)
 })
 
 // A stand-in for the browser's localStorage and fetch while one announcement test runs.

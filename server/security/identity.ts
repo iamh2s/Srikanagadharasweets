@@ -140,7 +140,9 @@ export function identityRoutes(
     if (req.method === 'POST' && !sameOrigin(req)) return fail(res, 403, 'ORIGIN_DENIED', 'Request unavailable.')
     next()
   })
-  router.get('/captcha', (_req, res) => res.json({ data: { siteKey: config.captcha?.siteKey ?? null } }))
+  // Only the public site key, the same for everyone: Vercel's CDN may keep it, so the sign-in box draws while Render wakes.
+  router.get('/captcha', (_req, res) => res.set('CDN-Cache-Control', 'public, max-age=60, stale-while-revalidate=86400, stale-if-error=86400')
+    .json({ data: { siteKey: config.captcha?.siteKey ?? null } }))
   function markSessionStage(res: Response, stage: AuthSessionStage) {
     res.locals.authSessionStage = stage
   }

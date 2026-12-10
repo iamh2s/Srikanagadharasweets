@@ -21,6 +21,7 @@ export function useInquiryCaptcha() {
   }, [settingsAttempt])
 
   const [widgetFailed, setWidgetFailed] = useState(false)
+  const [tick, setTick] = useState(false)
   const ready = !inquiryInboxEnabled || siteKey === null || Boolean(token)
   const reset = () => { setToken(''); setAttempt(value => value + 1) }
   // Try again fetches the settings again if they failed, otherwise draws a new widget.
@@ -31,8 +32,8 @@ export function useInquiryCaptcha() {
     reset,
     // The status line under the widget says why the send button waits, and what to do if the check fails.
     widget: <>
-      {siteKey && <LoginCaptcha key={attempt} action="inquiry" siteKey={siteKey} onToken={setToken} onFailed={setWidgetFailed} />}
-      <CaptchaStatus ready={ready} failed={failed || (Boolean(siteKey) && widgetFailed)} onRetry={retry} />
+      {siteKey && <LoginCaptcha key={attempt} action="inquiry" siteKey={siteKey} onToken={setToken} onFailed={setWidgetFailed} onTick={setTick} />}
+      <CaptchaStatus ready={ready} failed={failed || (Boolean(siteKey) && widgetFailed)} tick={tick} onRetry={retry} />
     </>,
   }
 }

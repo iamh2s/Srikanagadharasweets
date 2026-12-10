@@ -97,6 +97,10 @@ test('verified Google administrators can sign in with CAPTCHA alone while custom
   await once(server, 'listening')
   const base = 'http://127.0.0.1:' + server.address().port + '/api/v1/auth'
   const settings = await fetch(base + '/captcha')
+  // Only the public site key: Vercel's CDN may keep it, so the sign-in box draws while Render wakes. Browsers never keep it.
+  const cdn = 'public, max-age=60, stale-while-revalidate=86400, stale-if-error=86400'
+  assert.deepEqual([settings.headers.get('cache-control'), settings.headers.get('cdn-cache-control'), settings.headers.get('set-cookie')],
+    ['no-store', cdn, null])
   assert.deepEqual(await settings.json(), { data: { siteKey: 'fixture-site' } })
   const login = (intent, captchaToken, idToken = 'fixture-admin-identity') => fetch(base + '/session', {
     method: 'POST', headers: { Origin: origin, 'X-SKS-Auth': '1', 'Content-Type': 'application/json' },
@@ -118,6 +122,11 @@ test('verified Google administrators can sign in with CAPTCHA alone while custom
   const response = await login('admin', 'valid')
   assert.equal(response.status, 200)
   assert.equal((await response.json()).data.role, 'superAdmin')
+  // A cached copy must never carry a cookie: even for a signed-in admin, the settings leave the session alone.
+  const cookie = response.headers.getSetCookie().map(value => value.split(';')[0]).join('; ')
+  assert.ok(cookie)
+  const signedIn = await fetch(base + '/captcha', { headers: { Cookie: cookie } })
+  assert.deepEqual([signedIn.status, signedIn.headers.get('cdn-cache-control'), signedIn.headers.get('set-cookie')], [200, cdn, null])
 })
 
 test('foundation readiness fails closed and the preview admin and payments stay unmounted', async t => {

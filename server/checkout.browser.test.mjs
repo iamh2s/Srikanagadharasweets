@@ -464,6 +464,9 @@ test('the cookie policy opens uncovered, offers the cookie settings, and is link
   await wait("document.querySelector('.store-welcome h2')?.textContent === 'Cookie preferences'")
 })
 
+// Cloudflare's widget, faked: it counts each draw and hands its callbacks to the test.
+const fakeTurnstile = "window.turnstile = { render(element, options) { window.drawn = (window.drawn ?? 0) + 1; window.pass = options.callback; window.tick = options['before-interactive-callback']; window.ticked = options['after-interactive-callback']; return 'w' }, remove() {} }"
+
 test('the enquiry security check retries in place, and once drawn never says it did not load', { timeout: 60_000 }, async t => {
   assert.ok(process.env.SKS_TEST_CHROME)
   const dist = resolve('server/data/checkout-browser-dist')
@@ -507,13 +510,58 @@ test('the enquiry security check retries in place, and once drawn never says it 
   assert.equal(await run(`${status}.textContent`), 'Waiting for the security check…')
   // The script arrives; the widget draws, and its box may now wait for the customer for any length of time.
   for (let i = 0; !paused.length && i < 50; i++) await pause()
-  const script = "window.turnstile = { render(element, options) { window.drawn = (window.drawn ?? 0) + 1; window.pass = options.callback; return 'w' }, remove() {} }"
   await send('Fetch.fulfillRequest', { requestId: paused[0], responseCode: 200,
-    responseHeaders: [{ name: 'Content-Type', value: 'text/javascript' }], body: Buffer.from(script).toString('base64') })
+    responseHeaders: [{ name: 'Content-Type', value: 'text/javascript' }], body: Buffer.from(fakeTurnstile).toString('base64') })
   await wait('window.drawn === 1')
   await delay(1500) // past the shortened load limit
   assert.equal(await run(`${status}.textContent`), 'Waiting for the security check…', 'once drawn, it never says it did not load')
+  // Cloudflare wants a tick: the line says so, and goes back to waiting once the box is ticked.
+  await run('window.tick()')
+  await wait(`${status}.textContent === 'Tick the box above to continue.'`)
+  await run('window.ticked()')
+  await wait(`${status}.textContent === 'Waiting for the security check…'`)
   await run("window.pass('fixture-token')")
   await wait(`${status}.textContent === ''`)
   assert.equal(await run("document.querySelector('main form input:not([type=hidden])').value"), 'Meena')
+})
+
+test('the admin security check draws while the session check still waits for a sleeping server', { timeout: 60_000 }, async t => {
+  assert.ok(process.env.SKS_TEST_CHROME)
+  const dist = resolve('server/data/checkout-browser-dist')
+  const web = express()
+  web.use(express.static(dist))
+  web.get(/.*/, (_req, res) => res.sendFile(join(dist, 'index.html')))
+  const server = web.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => new Promise(resolve => {
+    server.close(resolve)
+    server.closeAllConnections()
+  }))
+  const { ws, send, run, wait } = await openChrome(t)
+  const paused = []
+  ws.addEventListener('message', ({ data }) => {
+    const message = JSON.parse(data)
+    if (message.method === 'Fetch.requestPaused') paused.push(message.params.requestId)
+  })
+  await send('Fetch.enable', { patterns: [{ urlPattern: '*challenges.cloudflare.com*' }] })
+  await send('Page.enable')
+  // Render asleep: the session check never answers, while Vercel's CDN already has the public site key.
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: `
+    localStorage.setItem('kanagadhara.cookie-choice.v1', 'essential')
+    sessionStorage.setItem('sks-welcomed', '1')
+    const realFetch = window.fetch
+    window.fetch = (input, options) => String(input).startsWith('/api/v1/auth/me') ? new Promise(() => {})
+      : String(input).startsWith('/api/v1/auth/captcha')
+        ? Promise.resolve(new Response('{"data":{"siteKey":"fixture-site-key"}}', { headers: { 'Content-Type': 'application/json' } }))
+        : realFetch(input, options)` })
+  await send('Page.navigate', { url: 'http://127.0.0.1:' + server.address().port + '/adminofkanagadhara' })
+  for (let i = 0; !paused.length && i < 50; i++) await pause()
+  assert.ok(paused.length, 'the security check loads while the session check waits')
+  await send('Fetch.fulfillRequest', { requestId: paused[0], responseCode: 200,
+    responseHeaders: [{ name: 'Content-Type', value: 'text/javascript' }], body: Buffer.from(fakeTurnstile).toString('base64') })
+  await wait('window.drawn === 1')
+  const login = "document.querySelector('.ks-admin-login')"
+  assert.equal(await run(`${login}.querySelector('.tl__message')?.textContent`), 'Checking your session', 'drawn before the server answers')
+  await run('window.tick()')
+  await wait(`${login}.querySelector('.ks-captcha-status').textContent === 'Tick the box above to continue.'`)
 })
