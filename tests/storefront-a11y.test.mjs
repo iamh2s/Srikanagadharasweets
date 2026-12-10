@@ -577,3 +577,13 @@ test('the payment success page says the confirmation goes to WhatsApp only for a
   assert.match(success(true), /<p>We’ll send your confirmation on WhatsApp.<\/p>/)
   assert.doesNotMatch(success(false), /WhatsApp/)
 }))
+
+test('the Seasonal Fruits picture comes from the storefront bundle; other category pictures still map to Cloudinary', async () => {
+  const catalog = await vite.ssrLoadModule('/src/data/catalogClient.ts')
+  const data = [{ name: 'Seasonal Fruits', slug: 'seasonal-fruits', image: '/brand/seasonal-fruits.webp' }, { name: 'Gift Boxes', slug: 'gift-boxes', image: '/brand/sweetbox.webp' }]
+  await withBrowser({ respond: () => json(200, { data }) }, async () => {
+    const [fruits, boxes] = await catalog.fetchCatalogCategories(new AbortController().signal)
+    assert.match(fruits.image, /assets\/seasonal-fruits.*\.webp$/)
+    assert.match(boxes.image, /^https:\/\/res\.cloudinary\.com\//)
+  })
+})
