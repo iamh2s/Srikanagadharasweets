@@ -154,6 +154,9 @@ test('About opens its own page, and the contact and help page no longer carries 
   assert.equal(info.match(/class="ks-field-error"/g).length, info.match(/<(input|select|textarea) /g).length, 'every control has its error line')
   const grievance = renderToString(createElement(MemoryRouter, null, createElement(InfoPage, { page: 'grievance' })))
   assert.match(grievance, /<textarea[^>]* name="details"[^>]* data-missing="Describe what happened"/, 'not "Enter your what happened"')
+  // The privacy intro names the Cookie policy, so its section links there.
+  const privacy = info.match(/<details id="info-privacy">[\s\S]*?<\/details>/)[0]
+  assert.match(privacy, /<a href="\/cookies">Read the cookie policy<\/a>/)
 })
 
 test('a field links its label, required star, hint and error line to its control', async () => {
