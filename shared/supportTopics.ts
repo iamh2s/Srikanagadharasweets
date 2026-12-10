@@ -1,4 +1,4 @@
-import { storeAddress, storePhone } from './storeLocation'
+import { storeAddress, storeEmail, storePhone } from './storeLocation'
 
 export type Topic = {
   title: string
@@ -32,11 +32,11 @@ export const topics: Record<string, Topic> = {
     title: 'Cancellation and refunds',
     intro: 'Our sweets are freshly made and perishable. This page explains when you can cancel and how refunds work.',
     entries: [
-      ['Cancel an order', 'You can cancel free of charge within 1 hour of placing your order. After 1 hour, a cancellation fee of 10% of the order value applies, and we refund the rest to your original payment method. Once we dispatch your order, it can no longer be cancelled.'],
+      ['Cancel an order', `To cancel, call us on ${storePhone}. Cancelling is free within 1 hour of placing your order, if we have not dispatched it yet. After 1 hour, we keep a cancellation fee of 10% of the amount you paid and refund the rest to your original payment method. Once we dispatch your order, it can no longer be cancelled.`],
       ['Returns', 'Sweets are perishable, so we do not accept returns or exchanges.'],
-      ['Damaged, wrong or missing items', 'Tell us within 24 hours of delivery. Send your order number and photos of the items and packaging. We will replace the affected items or refund them in full.'],
-      ['When refunds arrive', 'After we approve a refund, it reaches your bank account in 5 to 10 working days.'],
-      ['Failed payments', 'If money was debited but your order was not placed, it is refunded automatically, usually within 5 to 10 working days.'],
+      ['Damaged, wrong or missing items', `Tell us within 24 hours of delivery. Email your order reference and photos of the items and packaging to ${storeEmail}, or call us on ${storePhone}. We will replace the affected items or refund them in full.`],
+      ['When refunds arrive', 'After we approve a refund, it reaches your original payment method in 5 to 10 working days.'],
+      ['Failed payments', `If money was debited but your order was not placed, we refund it in full to your original payment method within 5 to 10 working days. If it has not arrived by then, call us on ${storePhone}.`],
     ],
   },
   privacy: {
@@ -57,7 +57,7 @@ export const topics: Record<string, Topic> = {
     title: 'Terms of purchase',
     intro: 'These terms apply when you buy from this shop online.',
     entries: [
-      ['Who we are', `Sri Kanagadhara Sweets, ${storeAddress}. Phone ${storePhone}.`],
+      ['Who we are', `Sri Kanagadhara Sweets, ${storeAddress}. Phone ${storePhone}. Email ${storeEmail}.`],
       ['Prices', 'Prices are in Indian rupees and include GST. You see the full amount, including delivery, before you pay.'],
       ['Payment', 'Payment is online only, through Razorpay. You can pay by UPI, card, net banking or wallet. Your order is confirmed only after your payment is confirmed.'],
       ['Cancellation and refunds', 'Our Cancellation and refunds page explains cancellations, damaged items and refund times.'],
@@ -69,7 +69,7 @@ export const topics: Record<string, Topic> = {
     title: 'Raise a concern',
     intro: 'Tell us about a problem with a product, a delivery or your shopping experience.',
     entries: [
-      ['Who handles concerns', `The shop owner handles every concern. Call ${storePhone} or use the form below.`],
+      ['Who handles concerns', `The shop owner handles every concern. Call ${storePhone}, email ${storeEmail}, or use the form on this page.`],
       ['What happens next', 'We acknowledge your concern within 48 hours and resolve it within one month.'],
     ],
     request: 'grievance',
