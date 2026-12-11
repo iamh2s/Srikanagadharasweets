@@ -778,7 +778,9 @@ test('admins open, change and close delivery zones with a version check and one 
   assert.deepEqual(racing.map(r => r.status).sort(), [200, 409])
   const [, closed] = await read(await patch('south', { chargePaise: null, minDays: 3, maxDays: 6, version: 2 }))
   assert.deepEqual(bare(closed), ['south', 'South India', null, 3, 6, false, 3])
-  assert.equal((await db.adminAuditEvent.findFirstOrThrow({ where: { action: 'Delivery zone changed', actor: owner }, orderBy: { id: 'desc' } })).detail, 'closed')
+  // Audit ids are random UUIDs, so compare south's rows as a set: opened, the race winner, closed.
+  const southAudit = await db.adminAuditEvent.findMany({ where: { action: 'Delivery zone changed', actor: owner, reference: 'south' } })
+  assert.deepEqual(southAudit.map(row => row.detail).sort(), ['12000 paise, 2-4 days', 'closed', racing[0].status === 200 ? '9000 paise, 3-6 days' : '9500 paise, 3-6 days'].sort())
   assert.equal(await changes(), 5)
 })
 
@@ -807,7 +809,7 @@ test('the delivery zones migration seeds five closed zones and leaves earlier or
         VALUES (gen_random_uuid(), 'fixture-before-zones', CURRENT_TIMESTAMP) RETURNING "id"`)
       await client.query(`INSERT INTO "CommerceOrder" ("id", "customerId", "idempotencyKey", "intentHash", "dispatchDate", "deliverySlot",
         "deliveryAddress", "subtotalPaise", "deliveryPaise", "totalPaise", "heldUntil", "expiresAt")
-        VALUES ($1, $2, gen_random_uuid(), repeat('a', 64), '2026-12-01', 'morning', '{}', 18000, 5000, 23000, now(), now())`, [orderId, customer.id])
+        VALUES ($1, $2, gen_random_uuid(), repeat('a', 64), '2026-12-01', 'morning', '{}', 18000, 5000, 23000, now() + interval '15 minutes', now() + interval '30 minutes')`, [orderId, customer.id])
     }
     await client.query(await sql(change))
     assert.deepEqual((await client.query('SELECT "id", "chargePaise", "minDays", "maxDays", "version" FROM "DeliveryZone" ORDER BY "id"')).rows,
