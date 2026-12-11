@@ -251,6 +251,7 @@ export function Navbar({
     const measure = () => {
       const box = bar.getBoundingClientRect()
       const logo = bar.querySelector('.ks-brand')?.getBoundingClientRect().bottom ?? 0
+      root.style.setProperty('--ks-header-height', bar.offsetHeight + 'px')
       root.style.setProperty('--ks-header-space', Math.ceil((parseFloat(getComputedStyle(bar).top) || 0) + Math.max(box.bottom, logo) - box.top) + 8 + 'px')
     }
     measure()
@@ -261,6 +262,7 @@ export function Navbar({
       observer.disconnect()
       window.removeEventListener('resize', measure)
       root.style.removeProperty('--ks-header-space')
+      root.style.removeProperty('--ks-header-height')
     }
   }, [])
 

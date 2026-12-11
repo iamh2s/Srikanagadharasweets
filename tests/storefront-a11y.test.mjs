@@ -119,8 +119,10 @@ test('About opens its own page, and the contact and help page no longer carries 
   globalThis.window = { location: { hostname: 'shop.test' } }
   const { InfoPage } = await vite.ssrLoadModule('/src/pages/InfoPage.tsx').finally(() => { delete globalThis.window })
   const about = renderToString(createElement(MemoryRouter, null, createElement(AboutPage)))
-  assert.match(about, /<h1>Some recipes carry <em>memories.<\/em><\/h1>/)
-  assert.deepEqual(about.match(/<h[1-6]/g).map(tag => Number(tag[2])), [1, 2, 3, 3, 3, 3, 3, 3, 2, 3, 3, 3, 3, 2, 2], 'one h1, no skipped levels')
+  // The Kaju Katli making story opens the page; the family note follows it.
+  assert.match(about, /<h1 id="kitchen-title">How Kaju Katli <em>comes together.<\/em><\/h1>/)
+  assert.match(about, /<h2>Some recipes carry <em>memories.<\/em><\/h2>/)
+  assert.deepEqual(about.match(/<h[1-6]/g).map(tag => Number(tag[2])), [1, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 2, 2], 'one h1, no skipped levels')
   // The kitchen story reads as six chapters on its own; the footage only loads in the browser, hidden from screen readers.
   const kitchen = about.match(/<ol class="ks-kitchen__chapters">(.*?)<\/ol>/)[1]
   assert.equal(kitchen.match(/<li class="ks-kitchen__chapter">/g).length, 6)

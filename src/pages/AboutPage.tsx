@@ -51,6 +51,8 @@ export function AboutPage() {
   const plates = aboutPhotos.plates
   return (
     <article className="ks-about" id="module-content">
+      <KitchenStory />
+
       <header className="ks-about-hero">
         <Swirls />
         <div className="ks-about-inner ks-about-hero-grid">
@@ -59,7 +61,7 @@ export function AboutPage() {
           </div>
           <div className="ks-about-hero-copy">
             <p className="ks-about-kicker">A note from our family</p>
-            <h1>Some recipes carry <em>memories.</em></h1>
+            <h2>Some recipes carry <em>memories.</em></h2>
             <p>At Kanagadhara, sweetness has never been just about taste. It is the first box opened at a family gathering,
               the treat tucked into a visit, and the last piece someone saves for you.</p>
             <p className="ks-about-signature">Made with warmth, <b>Kanagadhara</b></p>
@@ -69,8 +71,6 @@ export function AboutPage() {
           </div>
         </div>
       </header>
-
-      <KitchenStory />
 
       <section className="ks-about-inner ks-about-story" aria-labelledby="about-story-title">
         <header className="ks-about-story-head">

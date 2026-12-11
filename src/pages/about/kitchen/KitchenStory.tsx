@@ -77,7 +77,8 @@ export function KitchenStory() {
   return (
     <section className={`ks-kitchen ${plain ? 'ks-kitchen--plain' : 'ks-kitchen--live'}`} aria-labelledby="kitchen-title">
       <div className="ks-kitchen__track" ref={track}>
-        <div className="ks-kitchen__stage">
+        {/* The milk still shows at once, before the footage loads after the page. */}
+        <div className="ks-kitchen__stage" style={plain ? undefined : { backgroundImage: `url(${milkPoster})` }}>
           {!plain && (
             <div className="ks-kitchen__canvas" aria-hidden="true">
               {live && footage.map(([video, poster], i) => (
@@ -89,13 +90,13 @@ export function KitchenStory() {
           )}
           <header className="ks-kitchen__head">
             <p className="ks-about-kicker">From our kitchen</p>
-            <h2 id="kitchen-title">How Kaju Katli <em>comes together.</em></h2>
+            <h1 id="kitchen-title">How Kaju Katli <em>comes together.</em></h1>
           </header>
           <ol className="ks-kitchen__chapters" ref={list}>
             {chapters.map((chapter, i) => (
               <li className="ks-kitchen__chapter" key={chapter.step}>
                 <p className="ks-about-kicker"><span aria-hidden="true">{`0${i + 1} · `}</span>{chapter.step}</p>
-                <h3>{chapter.title} <em>{chapter.accent}</em></h3>
+                <h2>{chapter.title} <em>{chapter.accent}</em></h2>
                 <p>{chapter.text}</p>
               </li>
             ))}

@@ -15,13 +15,15 @@
 .site-shell .ks-about h3 { font-size: clamp(1.25rem, 2vw, 1.55rem) !important; }
 
 /* Hero: the plates sit in their own rows (phones) or side columns (from 960 px), so they never cover the text. */
-.ks-about-hero { position: relative; overflow: hidden; background: #fbf3e2; }
+.ks-about-hero { position: relative; overflow: hidden; background: transparent; }
 .ks-about-swirl { position: absolute; color: #d9b35c; opacity: 0.6; pointer-events: none; }
 .ks-about-swirl--start { top: 0; left: 0; width: 600px; height: 600px; transform: translate(-33%, -33%); }
 .ks-about-swirl--end { right: 0; bottom: 0; width: 700px; height: 700px; transform: translate(25%, 25%); }
 .ks-about-hero-grid { position: relative; z-index: 1; display: grid; gap: 28px; justify-items: center; padding: clamp(32px, 6vw, 88px) 0; }
 .ks-about-hero-copy { max-width: 38rem; text-align: center; }
-.ks-about-hero-copy h1 { margin: 0 0 20px; }
+.ks-about-hero-copy h2 { margin: 0 0 20px; }
+/* The note follows the kitchen story now, but keeps its large title. */
+.site-shell .ks-about .ks-about-hero-copy h2 { font-size: clamp(2.4rem, 5.6vw, 4.2rem) !important; }
 .ks-about-hero-copy p { margin: 0 0 14px; font-size: clamp(1.02rem, 1.6vw, 1.18rem); }
 .ks-about-signature { font-style: italic; }
 .ks-about-signature b { color: #174a39; }
@@ -51,7 +53,7 @@
   filter: drop-shadow(0 18px 22px rgb(84 54 20 / 0.18));
 }
 
-.ks-about-giving { padding: clamp(48px, 7vw, 96px) 0; background: #f8efdb; border-block: 1px solid #e6d3aa; }
+.ks-about-giving { padding: clamp(48px, 7vw, 96px) 0; background: transparent; border-block: 1px solid #e6d3aa; }
 .ks-about-giving .button { margin-top: 8px; gap: 10px; }
 /* The jalebi cut-out is cut flat along its bottom edge (wok and plate); fade it out instead of a hard line. */
 .ks-about-giving .ks-about-cutout { -webkit-mask-image: linear-gradient(to bottom, #000 82%, transparent); mask-image: linear-gradient(to bottom, #000 82%, transparent); }
