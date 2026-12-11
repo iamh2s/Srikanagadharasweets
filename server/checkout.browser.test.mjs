@@ -260,7 +260,8 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   await run("document.querySelector('.customer-commerce form').requestSubmit()")
   await wait("document.querySelector('.customer-commerce [role=alert]')?.textContent.startsWith('Delivery to this PIN code isn’t open yet.')")
   assert.match(await run("document.querySelector('.customer-commerce [role=alert] a').getAttribute('href')"), /^tel:\+91\d{10}$/)
-  assert.equal(await run("document.activeElement === document.querySelector('.customer-commerce [role=alert]')"), true, 'the message takes focus')
+  // The message takes focus a frame after it shows, so it is read.
+  await wait("document.activeElement === document.querySelector('.customer-commerce [role=alert]')")
   assert.equal(await db.commerceOrder.count(), 0)
   // Once an admin opens Tamil Nadu, the same PIN shows its charge, the dispatch date and when the order should arrive.
   await db.deliveryZone.update({ where: { id: 'tamil-nadu' }, data: { chargePaise: 9000, minDays: 2, maxDays: 4 } })
