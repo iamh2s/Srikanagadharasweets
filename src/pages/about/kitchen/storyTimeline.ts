@@ -27,21 +27,28 @@ const CUTS = [0, STARTS[1] - 0.18, STARTS[1] + 0.8, STARTS[2] - 0.18, STARTS[3] 
  */
 export function playStory({ track, chapters, bar, canvas, videos }: StoryParts) {
   // Each video runs from its first to its last frame while it shows, fades included.
-  const footage = videos.map((video, i) => ({ video, from: CUTS[i], to: i < videos.length - 1 ? CUTS[i + 1] + FADE : END }))
+  // `asked` is the last time each video was sent to. The browser reports the nearest frame's time instead
+  // (0.0417 for 0 when the first frame starts late), so comparing with that would seek again and again.
+  const footage = videos.map((video, i) => ({ video, from: CUTS[i], to: i < videos.length - 1 ? CUTS[i + 1] + FADE : END, asked: -1 }))
   const clock = { now: 0 }, side = { right: 1 }
   let right = ''
   // One seek at a time per video: a slow phone skips frames instead of falling behind the scroll.
   const follow = () => {
-    for (const { video, from, to } of footage) {
+    for (const part of footage) {
+      const { video, from, to } = part
       if (!video.duration || video.seeking) continue
       const time = gsap.utils.clamp(0, 1, (clock.now - from) / (to - from)) * (video.duration - 0.05)
-      if (Math.abs(video.currentTime - time) > 1 / 48) video.currentTime = time
+      if (Math.abs(part.asked - time) > 1 / 48) video.currentTime = part.asked = time
     }
   }
   // Loads a video, and plays it for a moment: iOS draws a video's frames only once it has played.
-  const wake = (video: HTMLVideoElement) => {
-    video.preload = 'auto'
-    video.play().then(() => { video.pause(); follow() }, () => {})
+  const wake = (part: (typeof footage)[number]) => {
+    part.video.preload = 'auto'
+    part.video.play().then(() => {
+      part.video.pause()
+      part.asked = -1
+      follow()
+    }, () => {})
   }
   const context = gsap.context(() => {
     const headerSpace = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ks-header-space')) || 0
@@ -52,7 +59,7 @@ export function playStory({ track, chapters, bar, canvas, videos }: StoryParts) 
         const at = side.right.toFixed(3)
         if (at !== right) canvas.style.setProperty('--right', right = at)
         // Each video loads as the story nears it, so a visitor who stops early never downloads the rest.
-        for (const { video, from } of footage) if (video.preload === 'none' && clock.now > from - 0.6) wake(video)
+        for (const part of footage) if (part.video.preload === 'none' && clock.now > part.from - 0.6) wake(part)
         follow()
       },
     })
@@ -75,7 +82,7 @@ export function playStory({ track, chapters, bar, canvas, videos }: StoryParts) 
     })
   }, track)
   for (const { video } of footage) { video.addEventListener('loadedmetadata', follow); video.addEventListener('seeked', follow) }
-  wake(videos[0])
+  wake(footage[0])
   return () => {
     context.revert()
     for (const { video } of footage) { video.removeEventListener('loadedmetadata', follow); video.removeEventListener('seeked', follow) }
