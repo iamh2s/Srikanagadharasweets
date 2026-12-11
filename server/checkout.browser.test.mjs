@@ -626,11 +626,16 @@ async function serveSite(t) {
 test('Cookie settings asked for during the account check leave focus where the shopper has moved', { timeout: 60_000 }, async t => {
   const origin = await serveSite(t)
   const { ws, send, run, wait } = await openChrome(t)
-  // The account check waits until the test answers it, so the panel is held back meanwhile.
+  // Account checks (the page makes more than one) wait until the test answers them, so the panel is held back meanwhile.
   const paused = []
+  let answering = false
+  const answer = requestId => send('Fetch.fulfillRequest', { requestId, responseCode: 200,
+    responseHeaders: [{ name: 'Content-Type', value: 'application/json' }], body: Buffer.from('{"data":null}').toString('base64') })
   ws.addEventListener('message', ({ data }) => {
     const message = JSON.parse(data)
-    if (message.method === 'Fetch.requestPaused') paused.push(message.params.requestId)
+    if (message.method !== 'Fetch.requestPaused') return
+    if (answering) void answer(message.params.requestId)
+    else paused.push(message.params.requestId)
   })
   await send('Fetch.enable', { patterns: [{ urlPattern: '*/api/v1/auth/me*' }] })
   await send('Page.navigate', { url: origin + '/cookies' })
@@ -643,8 +648,8 @@ test('Cookie settings asked for during the account check leave focus where the s
   assert.equal(await run("document.querySelector('.store-welcome') === null"), true, 'held back while the account check runs')
   // The shopper moves on before the check answers.
   await run("document.querySelector('footer a[href=\"/privacy\"]').focus()")
-  await send('Fetch.fulfillRequest', { requestId: paused[0], responseCode: 200,
-    responseHeaders: [{ name: 'Content-Type', value: 'application/json' }], body: Buffer.from('{"data":null}').toString('base64') })
+  answering = true
+  for (const requestId of paused) await answer(requestId)
   await wait("document.querySelector('.store-welcome #welcome-cookies') !== null")
   await delay(300)
   assert.equal(await run("document.activeElement?.getAttribute('href')"), '/privacy', 'the late panel does not take focus')
