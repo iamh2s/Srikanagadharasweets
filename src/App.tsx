@@ -97,6 +97,7 @@ const serviceRoutes = [
 const aliases = new Map([
   ['about', 'our-story'],
   ['bulk-orders', 'bulk-enquiry'],
+  ['savouries', 'sweets'], // the shop sells only sweets
   ['search', 'shop-all'],
   ['account/wishlist', 'shop-all'],
   ['policies/shipping', 'shipping'],
@@ -115,7 +116,6 @@ const knownRoutes = [
   'shop-all',
   'special-offers',
   'sweets',
-  'savouries',
   'gift-boxes',
   'our-story',
   'contact',
@@ -255,7 +255,7 @@ function App() {
   }
 
   const needsCatalog = currentRoute.startsWith('products/') || currentRoute.startsWith('sweets/') ||
-    ['shop-all', 'sweets', 'savouries', 'cart', 'checkout', 'account/wishlist'].includes(page)
+    ['shop-all', 'sweets', 'cart', 'checkout', 'account/wishlist'].includes(page)
   const params = new URLSearchParams(location.search)
 
   const catalogSearch =

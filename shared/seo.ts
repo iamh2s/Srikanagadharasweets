@@ -24,7 +24,6 @@ const informationPages = [
   page('/', 'Traditional Indian Sweets in Ambur', 'Explore Sri Kanagadhara Sweets in Ambur, Tamil Nadu. Browse traditional sweets, compare pack sizes and discover gifts for family and festive occasions.'),
   page('/shop-all', 'Shop the Sweets Collection', 'Browse the full Sri Kanagadhara collection by category. Compare Mysore Pak, Kaju Katli, laddus and other favourites, with weights and prices for each pack.'),
   page('/sweets', 'Indian Sweets', 'Choose traditional, milk, cashew and ghee sweets from our Ambur shop. Explore the collection and find a sweet for your next family visit or celebration.'),
-  page('/savouries', 'Indian Savouries', 'Explore the savouries section at Sri Kanagadhara Sweets and contact our Ambur shop for the current selection.'),
   page('/gift-boxes', 'Sweet Gift Boxes', 'Explore gift ideas for festivals, weddings and office gatherings. See the signature sweets selection and contact our Ambur shop to pre-book.'),
   page('/special-offers', 'Combo and Special Offers', 'Explore the signature sweets offer and ask Sri Kanagadhara Sweets about a custom selection for celebrations, gatherings and gifting.'),
   page('/our-story', 'Our Story', 'Meet Sri Kanagadhara Sweets and discover the textures, flavours and gifting traditions behind a shared box of Indian sweets.', '/brand/laddu-maker.webp'),
@@ -62,6 +61,7 @@ const byPath = new Map(publicPages.map(item => [item.path, item]))
 export const seoAliases: Record<string, string> = {
   '/about': '/our-story',
   '/bulk-orders': '/bulk-enquiry',
+  '/savouries': '/sweets', // the shop sells only sweets (owner, 11 Dec 2026)
   '/policies/shipping': '/shipping',
   '/policies/returns': '/returns',
   '/policies/privacy': '/privacy',

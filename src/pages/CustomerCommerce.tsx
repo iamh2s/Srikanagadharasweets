@@ -470,7 +470,7 @@ const accountTools = [
   { to: '/account/orders', label: 'Order history', description: 'View your demo orders and item details.', icon: Package },
   { to: '/track-order', label: 'Track an order', description: 'Look up a demo order by its reference number.', icon: Search },
   { to: '/account/addresses', label: 'Saved addresses', description: 'Add or remove sample delivery addresses.', icon: MapPin },
-  { to: '/account/wishlist', label: 'Wishlist', description: 'Browse the sweets and snacks you saved.', icon: Heart },
+  { to: '/account/wishlist', label: 'Wishlist', description: 'Browse the sweets you saved.', icon: Heart },
 ]
 
 const titles: Record<string, string> = { 'payment/status': 'Payment status', checkout: 'Checkout', account: 'Your account', 'account/orders': 'Order history', 'account/addresses': 'Address book', 'order-status': 'Order status', 'track-order': 'Track your order' }

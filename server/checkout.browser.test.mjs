@@ -737,6 +737,27 @@ test('Cookie settings asked for during the account check leave focus where the s
   assert.match(focused, /^<a href="\/privacy"/, 'the late panel does not take focus; focus is on ' + focused)
 })
 
+// The owner, 11 Dec 2026: the shop sells only sweets.
+test('an old savouries link shows the sweets page, and nothing links to savouries', { timeout: 60_000 }, async t => {
+  const origin = await serveSite(t)
+  const { send, run, wait } = await openChrome(t, { limit: 15_000 })
+  // The static test server has no API: an empty catalog lets the sweets page draw.
+  await send('Page.enable')
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: `
+    localStorage.setItem('kanagadhara.cookie-choice.v1', 'essential')
+    sessionStorage.setItem('sks-welcomed', '1')
+    const realFetch = window.fetch
+    const empty = body => Promise.resolve(new Response(body, { headers: { 'Content-Type': 'application/json' } }))
+    window.fetch = (input, options) => String(input).startsWith('/api/v1/products') ? empty('{"data":[],"nextCursor":null}')
+      : String(input).startsWith('/api/v1/categories') ? empty('{"data":[]}') : realFetch(input, options)` })
+  await send('Page.navigate', { url: origin + '/savouries' })
+  await wait("Boolean(document.querySelector('.module-hero') && document.querySelector('footer a[href=\"/sweets\"]'))")
+  assert.equal(await run("document.querySelector('.module-hero').className"), 'module-hero module-hero-sweets')
+  assert.match(await run('location.pathname'), /^\/savouries\/?$/, 'the old link still opens, without a 404')
+  assert.equal(await run("document.querySelectorAll('a[href*=\"savour\" i]').length"), 0, 'no link to savouries')
+  assert.doesNotMatch(await run('document.body.innerText'), /savour|snack|murukku|mixture|namkeen/i)
+})
+
 test('with reduced motion the About story stays plain text and fetches no footage or story code', { timeout: 60_000 }, async t => {
   const chunk = readdirSync(resolve('server/data/checkout-browser-dist/assets')).find(name => /^storyTimeline-.*\.js$/.test(name))
   assert.ok(chunk, 'the build has the story chunk this test watches for')

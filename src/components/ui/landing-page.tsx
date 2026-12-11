@@ -54,7 +54,7 @@ export default function LandingPage() {
         </h1>
 
         <p className="portal-landing-description">
-          Discover handcrafted Indian sweets and savouries,
+          Discover handcrafted Indian sweets,
           made with care for every celebration and every
           moment worth sharing.
         </p>

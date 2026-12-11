@@ -46,7 +46,7 @@ export function ProductSearch({ products, enquiries, initialQuery, label, header
       aria-expanded={open} aria-controls={listId}
       aria-activedescendant={open && matches[active] ? `${listId}-${active}` : undefined}
       autoComplete="off" autoFocus={header} maxLength={100} value={value}
-      placeholder={header ? 'Search Mysore Pak, Laddu, Murukku...' : label}
+      placeholder={header ? 'Search Mysore Pak, Laddu, Kaju Katli...' : label}
       onFocus={() => setOpen(true)} onClick={() => setOpen(true)} onBlur={close}
       onChange={event => { setValue(event.target.value); setActive(-1); setOpen(true) }}
       onKeyDown={event => {
