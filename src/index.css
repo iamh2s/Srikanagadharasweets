@@ -2134,12 +2134,14 @@ body {
   .bestsellers-section .premium-weight select { font-size: 16px; }
 }
 
-/* Shared background: one layer for all storefront routes. */
+/* Shared background: one layer for all storefront routes, on the whole shell so it also shows behind the
+   see-through nav bar; main stays clear so the pattern runs on unbroken. */
+.site-shell { background: #fff7e8 url("/brand/pattern.webp?w=1560") repeat center top / 780px auto scroll !important; }
 .site-shell > main,
 .site-shell:has(.ks-support) > main,
 .site-shell:has(.customer-commerce) > main {
   min-height: 100vh;
-  background: #fff7e8 url("/brand/pattern.webp?w=1560") repeat center top / 780px auto scroll !important;
+  background: transparent !important;
 }
 .site-shell:not(.page-home) .module-page {
   min-height: 100vh;
