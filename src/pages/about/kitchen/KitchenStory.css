@@ -13,9 +13,9 @@
   overflow: hidden;
   background: radial-gradient(110% 85% at 64% 46%, #fffaf0 0%, #f8eedb 70%);
 }
-/* The 3D and the footage fade out under the words, so they stay easy to read. The scroll timeline sets --right:
+/* The footage fades out under the words, so they stay easy to read. The scroll timeline sets --right:
    1 while the words sit on the right, 0 on the left, and the fade moves with them.
-   At most twice as wide as the stage is tall, so very wide screens frame each scene like ordinary ones. */
+   At most twice as wide as the stage is tall, so very wide screens frame each video like ordinary ones. */
 .ks-kitchen__canvas {
   --right: 1;
   --fade: linear-gradient(90deg, transparent, #000 calc(42% * (1 - var(--right))), #000 calc(100% - 42% * var(--right)), transparent);
@@ -39,12 +39,9 @@
 .site-shell .ks-about .ks-kitchen__chapter h3 { font-size: clamp(2rem, 3.4vw, 2.9rem) !important; }
 .ks-kitchen__progress { grid-area: progress; width: min(26rem, 40vw); height: 2px; background: rgba(138, 93, 20, 0.18); }
 .ks-kitchen__progress span { display: block; height: 100%; background: #c9963a; transform: scaleX(0); transform-origin: left; }
-.ks-kitchen__loading { position: absolute; top: 50%; left: calc(50% + 12% * (1 - 2 * var(--right))); margin: 0; translate: -50% -50%; font-size: 0.82rem; letter-spacing: 0.14em; text-transform: uppercase; color: #8a5d14; }
 /* Until the scroll timeline starts, only the first chapter shows. */
 .ks-kitchen--live .ks-kitchen__chapter + .ks-kitchen__chapter { opacity: 0; }
-/* The 3D tells chapters 3 and 4; the scroll timeline fades it in and out. */
-.ks-kitchen__three { position: absolute; inset: 0; opacity: 0; }
-/* Real footage and photos sit on the side away from the words, moving across when the words do,
+/* The footage sits on the side away from the words, moving across when the words do,
    and melt into the page on every side, so no hard edge shows where a wide screen leaves room beside the canvas. */
 .ks-kitchen__media {
   position: absolute;
@@ -61,12 +58,12 @@
 .ks-kitchen__media ~ .ks-kitchen__media { opacity: 0; }
 
 @media (min-width: 768px) {
-  /* The words swap sides each chapter, odd ones on the right; the scene or footage takes the other side. */
+  /* The words swap sides each chapter, odd ones on the right; the footage takes the other side. */
   .ks-kitchen--live .ks-kitchen__chapter { width: min(26rem, 40vw); }
   .ks-kitchen--live .ks-kitchen__chapter:nth-child(odd) { justify-self: end; }
 }
 
-/* Plain version for reduced motion, no WebGL, or a failed load: all chapters as a list. */
+/* Plain version for reduced motion or a failed load: all chapters as a list. */
 .ks-kitchen--plain .ks-kitchen__track { height: auto; }
 .ks-kitchen--plain .ks-kitchen__stage { position: static; display: block; height: auto; padding: clamp(3rem, 8vw, 6rem) clamp(1.25rem, 5vw, 4.5rem); }
 .ks-kitchen--plain .ks-kitchen__chapters { grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr)); gap: 2rem 2.5rem; width: auto; max-width: 72rem; margin-top: 2.5rem; }
@@ -80,7 +77,6 @@
   /* Kept clear of the round contact button in the bottom-right corner. */
   .ks-kitchen__chapter p:last-child { font-size: 0.98rem; padding-right: 4rem; }
   .ks-kitchen__progress { width: calc(100% - 4.5rem); }
-  .ks-kitchen__loading { top: 38%; left: 50%; }
-  /* Footage fills the screen above the words, under the same top and bottom fade as the 3D. */
+  /* Footage fills the screen above the words, under the canvas's top and bottom fade. */
   .ks-kitchen__media { inset: 0; width: 100%; -webkit-mask-image: none; mask-image: none; }
 }

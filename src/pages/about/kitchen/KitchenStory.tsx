@@ -1,16 +1,20 @@
-import { Component, lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
-import { cloudinaryMedia, heroImageSources, optimizedCloudinaryImage } from '../../../../shared/cloudinaryMedia'
+import { useEffect, useRef, useState } from 'react'
 import { usePrefersReducedMotion } from '../../../components/usePrefersReducedMotion'
+import boxPoster from './box-fill.jpg'
+import boxVideo from './box-fill.mp4'
 import cashewsPoster from './cashews-fall.jpg'
 import cashewsVideo from './cashews-fall.mp4'
-import type { Story } from './layout'
+import cutPoster from './dough-cut.jpg'
+import cutVideo from './dough-cut.mp4'
+import rollPoster from './dough-roll.jpg'
+import rollVideo from './dough-roll.mp4'
+import decoratePoster from './katli-decorate.jpg'
+import decorateVideo from './katli-decorate.mp4'
 import milkPoster from './milk-pour.jpg'
 import milkVideo from './milk-pour.mp4'
 import stirPoster from './paste-stir.jpg'
 import stirVideo from './paste-stir.mp4'
 import './KitchenStory.css'
-
-const KitchenExperience = lazy(() => import('./KitchenExperience'))
 
 const chapters = [
   { step: 'Fresh milk', title: 'It begins with', accent: 'fresh milk.', text: 'Milk is poured into a copper kadai and slowly warmed.' },
@@ -21,66 +25,33 @@ const chapters = [
   { step: 'Sri Kanagadhara Sweets', title: 'Made to be', accent: 'shared.', text: 'Packed into a gift box, ready for the people you love.' },
 ]
 
-// three.js needs WebGL 2. Checked once, before the 3D code is downloaded.
-function hasWebGL2() {
-  try {
-    const gl = document.createElement('canvas').getContext('webgl2')
-    gl?.getExtension('WEBGL_lose_context')?.loseContext()
-    return gl !== null
-  } catch {
-    return false
-  }
-}
+// The footage in story order: one video a chapter, two for chapter 2. Each poster is its video's first frame.
+const footage = [
+  [milkVideo, milkPoster], [cashewsVideo, cashewsPoster], [stirVideo, stirPoster], [rollVideo, rollPoster],
+  [cutVideo, cutPoster], [decorateVideo, decoratePoster], [boxVideo, boxPoster],
+]
 
-/** If the 3D code or WebGL fails, the chapters stay as plain text. */
-class Fallback extends Component<{ onFail: () => void; children: ReactNode }, { failed: boolean }> {
-  state = { failed: false }
-  static getDerivedStateFromError() {
-    return { failed: true }
-  }
-  componentDidCatch() {
-    this.props.onFail()
-  }
-  render() {
-    return this.state.failed ? null : this.props.children
-  }
-}
+type Mode = 'wait' | 'live' | 'static'
 
-type Mode = 'wait' | 'load' | 'ready' | 'static'
-
-/**
- * The making of Kaju Katli in six scroll-driven chapters: real footage of the milk, the cashews, the finished sweets and the gift box,
- * with a 3D kitchen for the rolling and cutting. Plain text for reduced motion or no WebGL.
- */
+/** The making of Kaju Katli in six chapters of real footage that follows the scroll. Plain text for reduced motion or a failed load. */
 export function KitchenStory() {
   const reducedMotion = usePrefersReducedMotion()
   const [mode, setMode] = useState<Mode>('wait')
-  const [story] = useState<Story>(() => ({ t: 0, right: 1 }))
-  const [drawing, setDrawing] = useState(false)
   const track = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLOListElement>(null)
   const bar = useRef<HTMLSpanElement>(null)
   const canvas = useRef<HTMLDivElement>(null)
-  const three = useRef<HTMLDivElement>(null)
-  const milk = useRef<HTMLVideoElement>(null)
-  const cashews = useRef<HTMLVideoElement>(null)
-  const stir = useRef<HTMLVideoElement>(null)
-  const katli = useRef<HTMLVideoElement>(null)
-  const box = useRef<HTMLImageElement>(null)
+  const videos = useRef<HTMLVideoElement[]>([])
   const plain = reducedMotion || mode === 'static'
-  const near = !plain && mode !== 'wait'
+  const live = !plain && mode === 'live'
 
-  // Start loading the 3D and the footage after the page has finished loading, once the story is close to the screen.
+  // Start loading the footage after the page has finished loading, once the story is close to the screen.
   useEffect(() => {
     if (plain || mode !== 'wait') return
-    if (!hasWebGL2()) {
-      setMode('static')
-      return
-    }
     const observer = new IntersectionObserver(entries => {
       if (!entries.some(entry => entry.isIntersecting)) return
       observer.disconnect()
-      setMode('load')
+      setMode('live')
     }, { rootMargin: '100% 0px' })
     const start = () => observer.observe(track.current!)
     if (document.readyState === 'complete') start()
@@ -91,23 +62,18 @@ export function KitchenStory() {
     }
   }, [plain, mode])
 
-  // The scroll timeline is small and loads ahead of three.js, so the words and footage move straight away.
   useEffect(() => {
-    if (!near) return
+    if (!live) return
     let active = true, stop: (() => void) | undefined
     import('./storyTimeline').then(({ playStory }) => {
       if (!active) return
-      stop = playStory({
-        story, track: track.current!, chapters: list.current!, bar: bar.current!, canvas: canvas.current!,
-        three: three.current!, milk: milk.current!, cashews: cashews.current!, stir: stir.current!, katli: katli.current!, box: box.current!,
-        onThree: setDrawing,
-      })
+      stop = playStory({ track: track.current!, chapters: list.current!, bar: bar.current!, canvas: canvas.current!, videos: videos.current })
     }, () => setMode('static'))
     return () => {
       active = false
       stop?.()
     }
-  }, [near, story])
+  }, [live])
 
   return (
     <section className={`ks-kitchen ${plain ? 'ks-kitchen--plain' : 'ks-kitchen--live'}`} aria-labelledby="kitchen-title">
@@ -115,29 +81,11 @@ export function KitchenStory() {
         <div className="ks-kitchen__stage">
           {!plain && (
             <div className="ks-kitchen__canvas" aria-hidden="true" ref={canvas}>
-              {mode !== 'ready' && <p className="ks-kitchen__loading">Preparing the kitchen…</p>}
-              <div className="ks-kitchen__three" ref={three}>
-                {near && (
-                  <Fallback onFail={() => setMode('static')}>
-                    <Suspense fallback={null}>
-                      <KitchenExperience story={story} drawing={drawing} onReady={() => setMode('ready')} />
-                    </Suspense>
-                  </Fallback>
-                )}
-              </div>
-              {near && (
-                <>
-                  <video ref={milk} className="ks-kitchen__media ks-kitchen__media--milk" src={milkVideo} poster={milkPoster}
-                    muted playsInline preload="auto" disablePictureInPicture />
-                  <video ref={cashews} className="ks-kitchen__media" src={cashewsVideo} poster={cashewsPoster}
-                    muted playsInline preload="none" disablePictureInPicture />
-                  <video ref={stir} className="ks-kitchen__media" src={stirVideo} poster={stirPoster}
-                    muted playsInline preload="none" disablePictureInPicture />
-                  <video ref={katli} className="ks-kitchen__media" src={cloudinaryMedia('/Video/kajukatli.mp4')}
-                    poster={optimizedCloudinaryImage('/products/kaju-katli.webp', 960)} muted loop playsInline preload="none" disablePictureInPicture />
-                  <img ref={box} className="ks-kitchen__media" {...heroImageSources('/brand/sweetbox.webp')} alt="" decoding="async" />
-                </>
-              )}
+              {live && footage.map(([video, poster], i) => (
+                <video key={video} ref={element => { if (element) videos.current[i] = element }}
+                  className={i === 0 ? 'ks-kitchen__media ks-kitchen__media--milk' : 'ks-kitchen__media'} src={video} poster={poster}
+                  muted playsInline preload={i === 0 ? 'auto' : 'none'} disablePictureInPicture />
+              ))}
             </div>
           )}
           <header className="ks-kitchen__head">
