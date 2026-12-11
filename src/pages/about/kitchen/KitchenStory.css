@@ -68,19 +68,24 @@
 .ks-kitchen--plain .ks-kitchen__chapter { grid-area: auto; }
 .site-shell .ks-about .ks-kitchen--plain .ks-kitchen__chapter h3 { font-size: 1.6rem !important; }
 
-/* Tall screens (phones, upright tablets): the footage is half the screen tall, so it is not cut to a tall strip. */
+/* Tall screens (phones, upright tablets): the footage fills the whole screen. A dark shade at the top and
+   bottom keeps the light words readable over every frame; the words still swap sides each chapter. */
 @media (orientation: portrait) {
-  .ks-kitchen__media { top: 25%; height: 50%; }
+  .ks-kitchen__canvas { width: 100%; -webkit-mask-image: none; mask-image: none; }
+  .ks-kitchen__canvas::after { content: ''; position: absolute; inset: 0; background: linear-gradient(180deg, rgba(24, 16, 8, 0.7) 0%, rgba(24, 16, 8, 0) 26%, rgba(24, 16, 8, 0) 42%, rgba(24, 16, 8, 0.85) 100%); }
+  .ks-kitchen__media { inset: 0; width: 100%; height: 100%; -webkit-mask-image: none; mask-image: none; }
+  .ks-kitchen--live .ks-kitchen__chapters { align-self: end; }
+  .ks-kitchen--live .ks-kitchen__chapter { width: min(30rem, 62%); }
+  .ks-kitchen--live .ks-about-kicker, .ks-kitchen--live .ks-kitchen__head h2 em { color: #f1cf7a; }
+  .ks-kitchen--live .ks-kitchen__head h2, .ks-kitchen--live .ks-kitchen__chapter h3 { color: #fff8e8; }
+  .ks-kitchen--live .ks-kitchen__chapter p:last-child { color: #f3e9d6; }
+  .ks-kitchen--live .ks-kitchen__head, .ks-kitchen--live .ks-kitchen__chapter { text-shadow: 0 1px 8px rgba(0, 0, 0, 0.55); }
+  .ks-kitchen--live .ks-kitchen__progress { background: rgba(255, 248, 232, 0.25); }
 }
 
 @media (max-width: 767px) {
-  /* Phones zig-zag instead: the video gets its own row between the heading and the words, on one side,
-     and the words sit below it on the other, swapping each chapter. A 30% side column is too narrow to read here. */
-  .ks-kitchen--live .ks-kitchen__stage { grid-template: "head" auto "video" minmax(0, 1fr) "copy" auto "progress" auto / minmax(0, 1fr); }
-  .ks-kitchen__canvas { position: relative; inset: auto; grid-area: video; width: auto; margin: 0; -webkit-mask-image: none; mask-image: none; }
-  .ks-kitchen__media { top: 0; left: calc(20% * (1 - var(--right))); width: 80%; height: 100%; }
-  .ks-kitchen--live .ks-kitchen__chapter { width: 86%; }
-  /* Shorter labels and heading leave more of the screen for the video (the site forces 16px on every p). */
+  .ks-kitchen--live .ks-kitchen__chapter { width: 88%; }
+  /* Smaller labels and heading for the narrow screen (the site forces 16px on every p). */
   .site-shell .ks-about .ks-kitchen .ks-about-kicker { font-size: 0.75rem !important; letter-spacing: 0.1em; }
   .site-shell .ks-about .ks-kitchen__head h2 { font-size: 1.2rem !important; }
   .site-shell .ks-about .ks-kitchen__chapter h3 { font-size: 1.5rem !important; }
