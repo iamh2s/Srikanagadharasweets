@@ -26,4 +26,4 @@ ffmpeg -i clip.mp4 -map_metadata -1 -an -c:v libx264 -profile:v high -pix_fmt yu
 ffmpeg -i cashews-fall.mp4 -map_metadata -1 -frames:v 1 -vf scale=960:-2 -q:v 4 cashews-fall.jpg
 ```
 
-The poster is 960 px wide, or the clip's own width when that is smaller. Keep each video under about 2 MB. The current clips were re-encoded in Chrome with WebCodecs (H.264 High, 24 fps, keyframe every 8 frames, about 1.4 to 3.1 Mbps for 720p), and the posters were drawn from each clip's first frame as JPEG at quality 0.8, because ffmpeg was not installed on the machine that made them.
+The poster is 960 px wide, or the clip's own width when that is smaller: for dough-roll (640 px), drop the poster's `scale` filter so it is not upscaled. Keep each video under about 2 MB. The current clips were re-encoded in Chrome with WebCodecs (H.264 High, 24 fps, keyframe every 8 frames, about 1.4 to 3.1 Mbps for 720p), and the posters were drawn from each clip's first frame as JPEG at quality 0.8, because ffmpeg was not installed on the machine that made them.
