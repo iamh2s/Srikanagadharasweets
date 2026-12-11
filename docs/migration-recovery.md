@@ -1,12 +1,13 @@
 # Recovering from a failed database migration on Render
 
-Status: written for R15-5 (auditor, 11 Dec 2026) before Release 15. It applies to every release whose Render start command runs `npm run db:migrate` first.
+Status: written for R15-5 (auditor, 11 Dec 2026) before Release 15. It applies to every release whose Render start command runs `npm run db:migrate` first. The auditor reviewed it on 11 Dec. Steps 2 and 4 carry that review's two changes: Prisma's lock in the line, and a specific-commit deploy instead of Render's rollback.
 
-Dry-run (11 Dec, a throwaway Postgres 17 holding live R14's migrations):
+Dry-runs (11 Dec, throwaway Postgres 17 databases holding live R14's migrations; the first three results were rehearsed again with the locked line below, with the same results):
 - A forced failure at the ALTER gave P3018, then P3009.
 - The repair line plus `npm run db:migrate` applied R15 again (run with bash).
 - Run again after that success, it changed nothing and kept a saved charge (run with sh).
-- On the rollback path, it let the R14 code start, with the R15 leftovers gone.
+- With the line kept and the R14 code deployed (step 4), R14 started, with the R15 leftovers gone.
+- The auditor's race test: a line without the lock, run while a migrate step was still running, dropped the new table right after that step finished. The next start found nothing to apply, so R15 would have started without its table. With the lock, the line waited for the migrate step and then changed nothing.
 
 ## How it fails
 
@@ -26,23 +27,29 @@ Dry-run (11 Dec, a throwaway Postgres 17 holding live R14's migrations):
 2. Replace it with the line below, then ` && `, then the copied command:
 
    ```
-   echo 'DO $$ BEGIN IF EXISTS (SELECT 1 FROM _prisma_migrations WHERE migration_name = $m$20261211000100_delivery_zones$m$ AND finished_at IS NULL AND rolled_back_at IS NULL) THEN ALTER TABLE "CommerceOrder" DROP COLUMN IF EXISTS "deliveryZone", DROP COLUMN IF EXISTS "deliveryMinDays", DROP COLUMN IF EXISTS "deliveryMaxDays"; DROP TABLE IF EXISTS "DeliveryZone"; UPDATE _prisma_migrations SET rolled_back_at = now() WHERE migration_name = $m$20261211000100_delivery_zones$m$ AND finished_at IS NULL AND rolled_back_at IS NULL; END IF; END $$;' | npx prisma db execute --stdin
+   echo 'DO $$ BEGIN PERFORM pg_advisory_xact_lock(72707369); IF EXISTS (SELECT 1 FROM _prisma_migrations WHERE migration_name = $m$20261211000100_delivery_zones$m$ AND finished_at IS NULL AND rolled_back_at IS NULL) THEN ALTER TABLE "CommerceOrder" DROP COLUMN IF EXISTS "deliveryZone", DROP COLUMN IF EXISTS "deliveryMinDays", DROP COLUMN IF EXISTS "deliveryMaxDays"; DROP TABLE IF EXISTS "DeliveryZone"; UPDATE _prisma_migrations SET rolled_back_at = now() WHERE migration_name = $m$20261211000100_delivery_zones$m$ AND finished_at IS NULL AND rolled_back_at IS NULL; END IF; END $$;' | npx prisma db execute --stdin
    ```
 
+   - It first takes Prisma's migration lock (72707369, the key `prisma migrate deploy` holds for its whole run). If a migrate step is still running, the line waits for it, then acts on the record that step left.
    - It changes something only while this migration is recorded as failed. Then it drops what the failed attempt left behind and marks the attempt rolled back, which is what `prisma migrate resolve --rolled-back` records.
    - Dropping the three new order columns loses nothing: they hold only nulls, because R15 never started.
    - In any other state it does nothing, so a restart with the line still in place is safe.
-3. Save, then use Manual Deploy → "Deploy latest commit". The migrate step then applies the migration again.
-4. If it fails again with the same P3018, the cause is not a passing glitch:
+3. Save, then use Manual Deploy → "Deploy latest commit". In the deploy log, `Script executed successfully.` comes before the migrate output, and the migrate step then applies the migration again.
+4. If it fails again with the same P3018, the cause is not a passing glitch. Go back to the last good version:
    - Keep the line in place.
-   - Roll Render back to the last good deploy (Deploys → that deploy → Rollback). On that start, the line clears the failed attempt, and the older version's migrate step finds nothing to do.
+   - Use Manual Deploy → "Deploy a specific commit" with the last good commit. For R15 that is `69a8588206e7d2adc45f506582806bb16cd7d831` (Release 14). This deploy uses the current Start Command, so the line clears the failed attempt, and the older version's migrate step finds nothing to do.
+   - Check the deploy log for `Script executed successfully.` before the migrate output.
+   - Don't use the Rollback button on an old deploy. A rollback reuses that deploy's own Start Command, which has no line, so its start stops at P3009 and never goes live.
    - Send the P3018 text to Backend.
-5. When the API is live again, put the copied Start Command back and save.
+5. When the API is live again, put the copied Start Command back and save. The release job refuses to release while the Start Command differs from the documented one, so a forgotten step 5 stops the next release before it deploys.
+   - After saving, open the service's Events page. If a deploy started on its own, cancel it while it is still building, before its start command runs. After a step 4 return, the latest commit is still the failing release: a deploy of it without the line fails again, and the next restart of the older version then stops at P3009.
 6. Master checks the live site, then records the event and its cause.
 
 ## Before the next release with a migration
 
 - A repair line names one migration's own tables and columns, so each new migration needs its own line, checked on a disposable copy before the push.
+- In every repair line, the DO block starts with `PERFORM pg_advisory_xact_lock(72707369);`.
+- A line may mark an attempt rolled back only when the migration's objects are gone. If its SQL committed but the attempt was never recorded finished, marking it rolled back makes the next start apply it again and stop at P3018 (42P07, already exists), then P3009. That state needs the finished mark instead, which is what `prisma migrate resolve --applied` records.
 - Follow-up for Backend and DevOps:
   - Make new migrations repairable in one step by wrapping their SQL in `BEGIN;` … `COMMIT;`, so a failure leaves only the failed row behind.
   - Replace this hand-typed line with a reviewed `npm run` repair script.
