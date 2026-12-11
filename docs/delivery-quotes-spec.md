@@ -63,7 +63,7 @@ Success means four things:
 
   The window CHECK `createdAt < heldUntil < expiresAt` holds in every state.
 - **Releasing the hold:** expiry releases stock by time, as today. A cancel or an expiry sets `heldUntil = LEAST(heldUntil, now)`, so the units free up at once and the window CHECK holds even for a late event (§5). `expireBy` follows the send choice (§3).
-- **Open-order limit:** at most 2 open quote orders (AWAITING_QUOTE, or QUOTED and unpaid) per customer. A third is 409 QUOTE_LIMIT. This stops one account from holding stock for 48 hours by repeated orders. The count runs inside the order transaction after R15's customer lock, so two concurrent orders can't both pass.
+- **Open-order limit:** at most 2 open quote orders (AWAITING_QUOTE, or QUOTED and unpaid, with or without an active link) per customer. A third is 409 QUOTE_LIMIT. This stops one account from holding stock for 48 hours by repeated orders. The count runs inside the order transaction after R15's customer lock, so two concurrent orders can't both pass.
 - **Pay attempts:** `POST /payments/attempts` on any order with a `quoteState` is 409 QUOTE_ORDER. A quote order is paid only through its link.
 
 - **Signed in only:** QUOTE checkout needs a signed-in customer, the same as the existing checkout.
@@ -94,7 +94,7 @@ Checkout copy (contract for Frontend, see §9). The "how" part follows the buyer
 | --- | --- |
 | `SOON_SEND_DELAY` | 30 min |
 | `SOON_LINK_TTL` | 1 h |
-| `DATE_SEND_HOUR_IST` | 09:00 |
+| `DATE_SEND_HOUR_IST` | 14:00 (the start of the afternoon slot in `server/delivery.ts` `deliverySlots`: the shop's afternoon dispatch, before its 15:00 cutoff) |
 | `DATE_SEND_LEAD` | 2 h |
 | `DATE_LINK_TTL_MAX` | 24 h |
 | `LINK_TTL_MIN` | 15 min (Razorpay's minimum for `expire_by`) |
@@ -102,7 +102,8 @@ Checkout copy (contract for Frontend, see §9). The "how" part follows the buyer
 | `ORDER_TAIL` | 30 min (`expiresAt = expireBy + ORDER_TAIL`) |
 
 - `SOON` ("In 30 minutes"): `sendAt = now + SOON_SEND_DELAY`; `expireBy = now + SOON_LINK_TTL`.
-- `DATE` ("Tomorrow", "In 2 days", "Pick a date"; from tomorrow up to 30 days ahead in IST): `sendAt` = that date at `DATE_SEND_HOUR_IST`; `expireBy = max(now + LINK_TTL_MIN, min(now + DATE_LINK_TTL_MAX, sendAt − DATE_SEND_LEAD))`.
+- `DATE` ("Tomorrow", "In 2 days", "Pick a date"; from tomorrow up to 30 days ahead in IST): `sendAt` = that date at `DATE_SEND_HOUR_IST`; `expireBy = max(now + LINK_TTL_MIN, min(now + DATE_LINK_TTL_MAX, sendAt − DATE_SEND_LEAD))`. So a "Tomorrow" link expires by 12:00 noon tomorrow at the latest, and an evening quote still gives the buyer the night and the morning to pay.
+- An admin-picked date may be any day the admin chooses: no Sunday rule here (decided, master 11 Dec).
 - `expireBy` is rounded down to whole seconds, because Razorpay takes Unix seconds.
 
 The server runs these steps. The lock order is always the order row, then its `DeliveryQuote` rows, then `InventoryDay` rows.
@@ -215,7 +216,7 @@ The server runs these steps. The lock order is always the order row, then its `D
 8. An amount or currency mismatch: PAYMENT_REVIEW `AMOUNT_OR_CURRENCY`, with the capture recorded.
 9. Store the event id (`CommercePaymentEvent`, deduplicated by `X-Razorpay-Event-Id` and the payload hash; the same id with a different payload is 409 EVENT_CONFLICT).
 
-**Refunding extra captures.** Every `CommerceCapture` whose reason isn't `APPLIED` is refunded through the existing admin refund flow, extended to name the payment (§10, §12):
+**Refunding extra captures.** Every `CommerceCapture` whose reason isn't `APPLIED` is refunded by an admin, never automatically: it shows in the admin Payment review under "To refund" (§9), and one press refunds it through the existing admin refund flow, extended to name the payment (§10, §12):
 - the same Razorpay refund call to that payment id, with the refund row's id as the idempotent receipt;
 - at most that capture's amount, minus its refunds that haven't failed.
 
@@ -320,7 +321,7 @@ When the admin leaves them blank, {{3}} is "the shop's delivery" and {{4}} is "n
   - The WhatsApp box uses the `wa-v2` label: "Send me the delivery charge, payment link and order updates on WhatsApp."
   - After a 201 the cart clears and the page shows the heading "Order NNN placed. Waiting for the shop's delivery charge (by <quoteDeadline>)", with focus on that heading.
 - **Account order page** (`GET /orders/:id`):
-  - AWAITING_QUOTE: "Waiting for the shop's delivery charge" and `quoteDeadline`.
+  - AWAITING_QUOTE, or QUOTED with no active link (`quote: null`): "Waiting for the shop's delivery charge, by <quoteDeadline>". Never a dead Pay link.
   - QUOTED and unpaid: the breakup, "We will send it <sendText>", a "Pay ₹total" link to `payUrl` (same tab), "Valid until …", and Cancel.
   - EXPIRED or CANCELLED: the line for `quoteEndReason` (§5).
   - Once sent: "On its way", with the courier and tracking number.
@@ -337,7 +338,8 @@ When the admin leaves them blank, {{3}} is "the shop's delivery" and {{4}} is "n
   2. **"Paid, ready to send"**: every PAID order with no `dispatchedAt` (FIXED, QUOTE and local alike). Each card has optional courier and tracking fields and the button "Mark as sent and tell the customer", whose accessible name includes the order number. No confirm.
 - **409 handling per code:** VERSION_CONFLICT or QUOTE_CHANGED reloads the card and keeps the typed values; a card that is gone (paid, expired, cancelled) moves focus to a panel status line; STOCK_UNAVAILABLE keeps the form open. Every error shows the server's message text (§10).
 - **Links:** the UI renders `payUrl` only when it starts with `https://`.
-- **Payment review page:** it lists extra captures (`DUPLICATE_CAPTURE`, `QUOTE_SUPERSEDED`, `MULTIPLE_CAPTURES`) with their order, amount and a Refund button that refunds that payment.
+- **Payment review page, "To refund" (decided, master 11 Dec):** refunds stay admin-initiated. Every capture whose reason isn't `APPLIED` or `UNVERIFIED` and isn't fully refunded is listed under "To refund", oldest first. Each shows the reason in plain words ("Paid twice", "Paid an old link", "Several payments on one link"), the amount, the Razorpay payment id and the order number, with one "Refund ₹X" button. One press refunds the remaining amount through the existing refund flow; the client makes one Idempotency-Key per press and reuses it on a retry.
+- **Hard to miss:** the admin nav's "Payment review" entry shows `counts.toRefund`. When it is above 0, the Delivery quotes panel also shows a line at the top, "N payments to refund", linking to Payment review.
 - **Zone page:** a three-option mode radio, "Fixed charge" / "Shop confirms" / "Closed"; the charge field shows only for Fixed. This R15 form change and the R16 server ship together.
 - **Everywhere:** keyboard reachable, labelled fields, 44 px targets, reduced motion respected. At 320 px everything is one column and the long link wraps.
 
@@ -348,12 +350,13 @@ When the admin leaves them blank, {{3}} is "the shop's delivery" and {{4}} is "n
 | `GET /api/v1/pincodes/:pincode` | Adds `mode` `FIXED`\|`QUOTE`\|`CLOSED`. QUOTE: `serviceable:true`, `chargePaise:null`, `slots:"quote"`. |
 | `GET /api/v1/delivery/slots` | QUOTE zone: `[{id:"quote",date}]`. |
 | `POST /api/v1/orders` | `slotId` adds `quote`. 201 with `quoteState:"AWAITING_QUOTE"`, `deliveryPaise:0`, `quoteDeadline`. Signed in only. 409 `SLOT_UNAVAILABLE`, `DELIVERY_UNAVAILABLE`, `QUOTE_LIMIT`. |
-| `GET /api/v1/orders/:id`, `GET /api/v1/orders` | Add `quoteState`, `quoteDeadline` (while AWAITING_QUOTE, else null), `quote` (`{deliveryPaise,totalPaise,payUrl,expireBy,send,sendAt,sendText}` while QUOTED and unpaid, else null), `quoteEndReason` (EXPIRED or CANCELLED, else null) and `dispatch` (`{at,courier,tracking}` or null). Status adds `AWAITING_QUOTE` and `CANCELLED`. |
+| `GET /api/v1/orders/:id`, `GET /api/v1/orders` | Add `quoteState`, `quoteDeadline` (`heldUntil` while the order is open with no ACTIVE link: AWAITING_QUOTE, or QUOTED with none; else null), `quote` (`{deliveryPaise,totalPaise,payUrl,expireBy,send,sendAt,sendText}` from the ACTIVE row only while the order is unpaid, else null), `quoteEndReason` (EXPIRED or CANCELLED, else null) and `dispatch` (`{at,courier,tracking}` or null). Status adds `AWAITING_QUOTE` (also shown for a QUOTED order with no ACTIVE link) and `CANCELLED`. |
 | `POST /api/v1/orders/:id/cancel` | Buyer only, CSRF. 200, or 409 `QUOTE_NOT_ALLOWED` / `ALREADY_PAID`, 404. |
 | `POST /api/v1/payments/attempts` | 409 `QUOTE_ORDER` for a quote order. |
 | `POST /api/v1/webhooks/razorpay` | Adds the `payment_link.*` events (§4). 400 `INVALID_SIGNATURE`/`INVALID_INPUT`, 409 `EVENT_CONFLICT`, 503 only inside 30 min of the payment's `created_at` and only for a payment that is ours, 204 otherwise. |
-| `POST /api/v1/admin/refunds` (R15) | Adds optional `providerPaymentId`: refunds that extra capture (reason not `APPLIED`), at most its amount minus refunds that haven't failed. 404 `PAYMENT_UNAVAILABLE` for an unknown or `APPLIED` capture. The payment review list adds the extra captures. |
-| `GET /api/v1/admin/delivery-quotes` | Admin, `no-store`. `{counts:{waiting,readyToSend}, waiting:[…], readyToSend:[…]}`, each list oldest first, at most 100 (the counts are the full totals). `waiting` item: `{orderId, quoteVersion, quoteState, createdAt, deadline (heldUntil), buyerFirstName, city, pincode, zoneName, items:[{name,weight,quantity}], subtotalPaise, quote}`, where `quote` is the active quote `{deliveryPaise,totalPaise,payUrl,expireBy,send,sendAt,sendText}` or null. `readyToSend` item: `{orderId, paidAt, buyerFirstName, city, pincode, zoneName, items, totalPaise, dispatchDate}`: every PAID order with `dispatchedAt` null. |
+| `POST /api/v1/admin/refunds` (R15) | Adds optional `providerPaymentId`: refunds that extra capture (reason not `APPLIED`), at most its amount minus refunds that haven't failed. 409 `PAYMENT_UNAVAILABLE` (R15's status) for an unknown, `APPLIED` or `UNVERIFIED` capture. |
+| `GET /api/v1/admin/payment-review` (R15) | Adds `toRefund` (captures to refund, oldest first, at most 100: `{providerPaymentId, orderId, reason, amountPaise, refundablePaise, recordedAt}`) and `counts.toRefund` (the full total). |
+| `GET /api/v1/admin/delivery-quotes` | Admin, `no-store`. `{counts:{waiting,readyToSend,toRefund}, waiting:[…], readyToSend:[…]}`, each list oldest first, at most 100 (the counts are the full totals). `waiting` item: `{orderId, quoteVersion, quoteState, createdAt, deadline (heldUntil), buyerFirstName, city, pincode, zoneName, items:[{name,weight,quantity}], subtotalPaise, quote}`, where `quote` is the active quote `{deliveryPaise,totalPaise,payUrl,expireBy,send,sendAt,sendText}` or null. `readyToSend` item: `{orderId, paidAt, buyerFirstName, city, pincode, zoneName, items, totalPaise, dispatchDate}`: every PAID order with `dispatchedAt` null. |
 | `GET /api/v1/admin/orders` | Adds `quoteState` and `dispatch` (`{at,courier,tracking}` or null) to each order. |
 | `POST /api/v1/admin/delivery-quotes/:orderId` | Admin guards plus `Idempotency-Key`. 200 quote with `notified:{sms,email}`. 400 `INVALID_INPUT`, 404, 409 `VERSION_CONFLICT`/`QUOTE_NOT_ALLOWED`/`ORDER_EXPIRED`/`QUOTE_CHANGED`/`QUOTE_IN_PROGRESS`/`QUOTE_CAP`/`ALREADY_PAID`/`STOCK_UNAVAILABLE`, 502 `PAYMENT_LINK_UNAVAILABLE`. |
 | `POST /api/v1/admin/delivery-quotes/:orderId/notify` | Admin guards, audit, `{"version"}`. 200 `{sms,email}`. 409 `VERSION_CONFLICT`/`NOTIFY_LIMIT`, 502 `PAYMENT_LINK_UNAVAILABLE`. |
@@ -397,7 +400,7 @@ Error messages (the UI shows this text as it is):
 | AWAITING_QUOTE or QUOTED, UNPAID | CANCELLED | Cancel | Admin (with reason), buyer |
 | PAID (any order) | sent (`dispatchedAt` set) | "Mark as sent" | Admin |
 
-No route moves an order out of PAID, EXPIRED or CANCELLED. A refund keeps using the existing admin refund flow. A payment on a superseded link, or a second capture, never changes the order: it is recorded in `CommerceCapture` and refunded (§4). A QUOTED order can be left with no ACTIVE link (a stock 409 in B, or a cancel that succeeded before a failed create); it then waits for a new quote or ends at `heldUntil`.
+No route moves an order out of PAID, EXPIRED or CANCELLED. A refund keeps using the existing admin refund flow. A payment on a superseded link, or a second capture, never changes the order: it is recorded in `CommerceCapture` and refunded (§4). A QUOTED order can be left with no ACTIVE link (a stock 409 in B, or a cancel that succeeded before a failed create); it then waits for a new quote or ends at `heldUntil`. Meanwhile the buyer sees the waiting state with its deadline, never a dead Pay link, and the order keeps counting toward QUOTE_LIMIT.
 
 ### 12. Data (one additive migration, `…_delivery_quotes`)
 
@@ -433,7 +436,7 @@ No route moves an order out of PAID, EXPIRED or CANCELLED. A refund keeps using 
 **New `CommerceCapture`:** one row for every captured payment id we learn of, append-only (H1).
 - `providerPaymentId` `VARCHAR(80)` primary key, `orderId` FK, `amountPaise`, `currency`, `providerCreatedAt`, `recordedAt`.
 - `reason` `VARCHAR(20)` with CHECK in (`APPLIED`, `DUPLICATE_CAPTURE`, `QUOTE_SUPERSEDED`, `MULTIPLE_CAPTURES`, `UNVERIFIED`).
-- The app only inserts. The one allowed update moves an `UNVERIFIED` row to its final reason once, guarded by `WHERE reason = 'UNVERIFIED'`.
+- The app only inserts. The one allowed update moves an `UNVERIFIED` row to its final reason once, guarded by `WHERE reason = 'UNVERIFIED'` and audited: an `AdminAuditEvent` "Payment capture verified" with the payment id and the final reason. The actor is the admin for `/check`, or the fixed system actor `payment-sweep` for the sweep, as `provisionAdmin.ts` does for its owner repair.
 - **Why a separate table instead of one-to-many `CommercePayment` rows:** `CommercePayment`'s key is `orderId`, and R15's payment attempts, reconcile lease, review and refunds all look it up by order. Making it one-to-many would reopen that tested path. The new table leaves R15's model and tests as they are.
 
 **`CommerceRefund`:** add `providerPaymentId` `VARCHAR(80)` null, FK to `CommerceCapture`.
@@ -488,7 +491,7 @@ Every row below is RED first, or is caught by the named mutant. The fake provide
 | Late expiry keeps the CHECK | An expired event after `expiresAt`: the order expires, `heldUntil ≤` the old value, no CHECK error; the next sweep batch still runs. | `heldUntil = now` |
 | Superseded link events | A late `expired` or `cancelled` event for a v1 link while v2 is ACTIVE: only the v1 row changes; the order stays QUOTED. | Expiry by any row of the order |
 | Expired but paid | An `expired` event whose re-fetch shows `paid`: the payment is applied. | Expired event trusted without the re-fetch |
-| Link lifetime | SOON: `expire_by = now + 1 h`. DATE tomorrow: `expire_by ≤ sendAt − 2 h` and `≤ now + 24 h`. A DATE choice close to now: never under 15 min. | A fixed 24 h |
+| Link lifetime | SOON: `expire_by = now + 1 h`. DATE tomorrow: `sendAt` = tomorrow 14:00 IST, `expire_by ≤` 12:00 IST tomorrow and `≤ now + 24 h`. A Sunday date is accepted. A DATE choice close to now: never under 15 min. | A fixed 24 h |
 | Quote after the hold | `now ≥ heldUntil` (before `expiresAt`): 409 `ORDER_EXPIRED`, no provider call. | Only `expiresAt` checked |
 | Quote on a paid, expired or cancelled order | 409 `QUOTE_NOT_ALLOWED` / `ORDER_EXPIRED`, with no provider call. | The state check removed |
 | Cancel during CREATING | A buyer cancel lands between A and B: the CREATING row FAILED, B answers 409, the link cancelled, the order CANCELLED. | B skips the order re-check |
