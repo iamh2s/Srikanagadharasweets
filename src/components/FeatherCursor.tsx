@@ -31,17 +31,13 @@ export function FeatherCursor() {
       setEffects((current) => [...current, ...nextEffects].slice(-28))
     }
 
-    // Creating the audio context is a long task, so it is made while the page is idle rather than on the first click.
-    const audioContext = () => {
-      const AudioContextConstructor = window.AudioContext
-      if (!AudioContextConstructor) return null
-      if (!audioContextRef.current) audioContextRef.current = new AudioContextConstructor()
-      return audioContextRef.current
-    }
-
     const playClickChime = () => {
-      const context = audioContext()
-      if (!context) return
+      const AudioContextConstructor = window.AudioContext
+      if (!AudioContextConstructor) return
+
+      const context =
+        audioContextRef.current ?? new AudioContextConstructor()
+      audioContextRef.current = context
 
       const playNotes = () => {
         const startAt = context.currentTime
@@ -106,7 +102,8 @@ export function FeatherCursor() {
     const onPointerDown = (event: PointerEvent) => {
       if (event.pointerType === 'touch' || event.button !== 0) return
 
-      playClickChime()
+      // The first chime builds the audio context, a long task: start it once the splash has painted.
+      requestAnimationFrame(() => window.setTimeout(playClickChime))
       if (reducedMotion.matches) return
 
       const effects: CursorEffect[] = [{
@@ -136,17 +133,11 @@ export function FeatherCursor() {
 
     window.addEventListener('pointermove', onPointerMove, { passive: true })
     window.addEventListener('pointerdown', onPointerDown)
-    const idle = 'requestIdleCallback' in window
-    const warmUp = idle
-      ? window.requestIdleCallback(() => audioContext(), { timeout: 2000 })
-      : window.setTimeout(() => audioContext(), 1500)
 
     return () => {
       document.body.classList.remove('feather-cursor-enabled')
       window.removeEventListener('pointermove', onPointerMove)
       window.removeEventListener('pointerdown', onPointerDown)
-      if (idle) window.cancelIdleCallback(warmUp)
-      else window.clearTimeout(warmUp)
     }
   }, [])
 

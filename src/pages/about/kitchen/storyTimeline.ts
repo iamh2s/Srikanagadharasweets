@@ -1,5 +1,6 @@
 import { gsap } from 'gsap'
 import { ScrollTrigger } from 'gsap/ScrollTrigger'
+import { frameTime } from './frameTime'
 
 gsap.registerPlugin(ScrollTrigger)
 
@@ -15,8 +16,6 @@ export type StoryParts = {
 // Chapter 2 shows two videos, so it gets almost twice the scroll.
 const STARTS = [0, 1, 2.8, 3.8, 4.8, 5.8, 6.8]
 const END = STARTS[STARTS.length - 1]
-// The footage is encoded at 24 frames a second, and seeks land only on those frames.
-const FPS = 24
 const FADE = 0.12
 // When each video starts to fade in: just before its chapter, and halfway through chapter 2 for that chapter's second video.
 const CUTS = [0, STARTS[1] - 0.18, STARTS[1] + 0.8, STARTS[2] - 0.18, STARTS[3] - 0.18, STARTS[4] - 0.18, STARTS[5] - 0.18]
@@ -36,8 +35,7 @@ export function playStory({ track, chapters, bar, videos }: StoryParts) {
     for (const part of footage) {
       const { video, from, to } = part
       if (!video.duration || video.seeking) continue
-      const frame = gsap.utils.clamp(0, 1, (clock.now - from) / (to - from)) * (video.duration - 0.05) * FPS
-      const time = Math.round(frame) / FPS
+      const time = frameTime((clock.now - from) / (to - from), video.duration)
       if (time !== part.asked) video.currentTime = part.asked = time
     }
   }
