@@ -72,7 +72,7 @@
    beside the words, so it is not cut to a tall strip that runs under them. */
 @media (orientation: portrait) {
   .ks-kitchen--live .ks-kitchen__chapter { width: 42%; }
-  .ks-kitchen__media { top: 24%; left: calc(42% * (1 - var(--right))); width: 58%; height: 52%; }
+  .ks-kitchen__media { top: 18%; left: calc(32% * (1 - var(--right))); width: 68%; height: 64%; }
 }
 
 @media (max-width: 767px) {
