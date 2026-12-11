@@ -57,11 +57,9 @@
 /* Only the milk shows at first; the scroll timeline fades the rest in, one after another. */
 .ks-kitchen__media ~ .ks-kitchen__media { opacity: 0; }
 
-@media (min-width: 768px) {
-  /* The words swap sides each chapter, odd ones on the right; the footage takes the other side. */
-  .ks-kitchen--live .ks-kitchen__chapter { width: min(26rem, 40vw); }
-  .ks-kitchen--live .ks-kitchen__chapter:nth-child(odd) { justify-self: end; }
-}
+/* The words swap sides each chapter, odd ones on the right; the footage takes the other side. */
+.ks-kitchen--live .ks-kitchen__chapter { width: min(26rem, 40vw); }
+.ks-kitchen--live .ks-kitchen__chapter:nth-child(odd) { justify-self: end; }
 
 /* Plain version for reduced motion or a failed load: all chapters as a list. */
 .ks-kitchen--plain .ks-kitchen__track { height: auto; }
@@ -70,16 +68,16 @@
 .ks-kitchen--plain .ks-kitchen__chapter { grid-area: auto; }
 .site-shell .ks-about .ks-kitchen--plain .ks-kitchen__chapter h3 { font-size: 1.6rem !important; }
 
+/* Tall screens (phones, upright tablets) keep the side-by-side story: the footage gets a shorter box
+   beside the words, so it is not cut to a tall strip that runs under them. */
+@media (orientation: portrait) {
+  .ks-kitchen--live .ks-kitchen__chapter { width: 42%; }
+  .ks-kitchen__media { top: 24%; left: calc(42% * (1 - var(--right))); width: 58%; height: 52%; }
+}
+
 @media (max-width: 767px) {
-  .ks-kitchen__canvas { -webkit-mask-image: linear-gradient(180deg, transparent, #000 18%, #000 64%, transparent 90%); mask-image: linear-gradient(180deg, transparent, #000 18%, #000 64%, transparent 90%); }
-  .ks-kitchen__chapters { align-self: end; }
-  /* The footage runs under the words here, so a soft cream card keeps them readable over light and dark frames. */
-  .ks-kitchen--live .ks-kitchen__head, .ks-kitchen--live .ks-kitchen__chapter { padding: 0.75rem 1rem; border-radius: 12px; background: rgba(255, 250, 240, 0.88); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
-  .ks-kitchen--live .ks-kitchen__head { justify-self: start; }
-  .site-shell .ks-about .ks-kitchen__chapter h3 { font-size: 1.75rem !important; }
-  /* Kept clear of the round contact button in the bottom-right corner. */
-  .ks-kitchen__chapter p:last-child { font-size: 0.98rem; padding-right: 4rem; }
+  /* Smaller words for the narrow phone column. */
+  .site-shell .ks-about .ks-kitchen__chapter h3 { font-size: 1.4rem !important; }
+  .ks-kitchen__chapter p:last-child { font-size: 0.9rem; line-height: 1.5; }
   .ks-kitchen__progress { width: calc(100% - 4.5rem); }
-  /* Footage fills the screen above the words, under the canvas's top and bottom fade. */
-  .ks-kitchen__media { inset: 0; width: 100%; -webkit-mask-image: none; mask-image: none; }
 }
