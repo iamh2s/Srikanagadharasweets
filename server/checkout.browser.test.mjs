@@ -641,6 +641,8 @@ test('Cookie settings asked for during the account check leave focus where the s
   await send('Page.navigate', { url: origin + '/cookies' })
   const change = "[...document.querySelectorAll('#info-cookies button')].find(button => button.textContent === 'Change cookie settings')"
   await wait(`Boolean(${change})`)
+  // The page first moves focus to its section's heading, two frames after it draws: let it, before the shopper acts.
+  await wait("document.activeElement?.matches('#info-cookies > summary')")
   for (let i = 0; !paused.length && i < 50; i++) await pause()
   assert.ok(paused.length, 'the account check is waiting')
   await run(`(button => { button.focus(); button.click() })(${change})`)
@@ -652,7 +654,8 @@ test('Cookie settings asked for during the account check leave focus where the s
   for (const requestId of paused) await answer(requestId)
   await wait("document.querySelector('.store-welcome #welcome-cookies') !== null")
   await delay(300)
-  assert.equal(await run("document.activeElement?.getAttribute('href')"), '/privacy', 'the late panel does not take focus')
+  const focused = await run("document.activeElement?.outerHTML.slice(0, 80) ?? 'nothing'")
+  assert.match(focused, /^<a href="\/privacy"/, 'the late panel does not take focus; focus is on ' + focused)
 })
 
 test('with reduced motion the About story stays plain text and fetches no footage or story code', { timeout: 60_000 }, async t => {
