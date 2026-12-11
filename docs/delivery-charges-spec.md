@@ -188,6 +188,8 @@ written.
 - Deleting the legacy SQLite Razorpay test checkout (`razorpayTest.ts` with `paymentStore`) and its test zones: a later
   cleanup.
 - A per-zone preparation time.
+- The expected delivery window in the customer's account order details. V1 shows the dispatch date there; shoppers see
+  the window at checkout and in the WhatsApp confirmation.
 
 ## Decisions (11 Dec 2026)
 
