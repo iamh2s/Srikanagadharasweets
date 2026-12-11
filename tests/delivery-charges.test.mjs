@@ -1,0 +1,136 @@
+import assert from 'node:assert/strict'
+import { after, before, test } from 'node:test'
+import { createElement } from 'react'
+import { renderToString } from 'react-dom/server'
+import { MemoryRouter } from 'react-router-dom'
+import { createServer } from 'vite'
+
+let vite
+let zones
+let checkout
+let payment
+let admin
+let text
+
+before(async () => {
+  vite = await createServer({
+    configFile: false,
+    optimizeDeps: { noDiscovery: true, include: [] },
+    ssr: { resolve: { externalConditions: ['node', 'module-sync'] } },
+    server: { middlewareMode: true, hmr: false, watch: null },
+    appType: 'custom',
+  })
+  zones = await vite.ssrLoadModule('/src/pages/AdminDeliveryZones.tsx')
+  // CustomerCommerce reads the page's host name when it loads.
+  globalThis.window ??= { location: { hostname: 'shop.example.test' } }
+  checkout = await vite.ssrLoadModule('/src/pages/CustomerCommerce.tsx')
+  payment = await vite.ssrLoadModule('/src/pages/PostgresCheckoutPayment.tsx')
+  admin = await vite.ssrLoadModule('/src/pages/AdminPage.tsx')
+  text = await vite.ssrLoadModule('/src/data/deliveryText.ts')
+})
+
+after(async () => { await vite?.close() })
+
+// React's server render separates adjacent text with comments; the shopper sees one sentence.
+const plain = html => html.replaceAll('<!-- -->', '')
+const zone = (id, fields = {}) => ({ id, name: 'Zone ' + id, chargePaise: null, minDays: null, maxDays: null, open: false, version: 3, updatedAt: null, ...fields })
+
+test('a charge typed in rupees is sent in paise; an empty box closes the zone', () => {
+  assert.equal(zones.rupeesToPaise('60'), 6000)
+  assert.equal(zones.rupeesToPaise(' 60.5 '), 6050)
+  assert.equal(zones.rupeesToPaise('60.05'), 6005)
+  assert.equal(zones.rupeesToPaise('0'), 0, 'free delivery is the admin’s choice')
+  assert.equal(zones.rupeesToPaise('5000'), 500000)
+  assert.equal(zones.rupeesToPaise(''), null)
+  for (const bad of ['5000.01', '-1', '1e3', '60.555', '₹60', '60,00', '.5']) assert.equal(zones.rupeesToPaise(bad), undefined, bad)
+})
+
+test('the form sends only what the server accepts: days for every zone but local, both or neither, and days before opening', () => {
+  assert.deepEqual(zones.zoneInput('local', { charge: '40', minDays: '3', maxDays: '5' }), { input: { chargePaise: 4000, minDays: null, maxDays: null } })
+  assert.deepEqual(zones.zoneInput('south', { charge: '120', minDays: '3', maxDays: '5' }), { input: { chargePaise: 12000, minDays: 3, maxDays: 5 } })
+  assert.deepEqual(zones.zoneInput('south', { charge: '', minDays: '', maxDays: '' }), { input: { chargePaise: null, minDays: null, maxDays: null } })
+  assert.equal(zones.zoneInput('south', { charge: '120', minDays: '', maxDays: '' }).field, 'minDays', 'a non-local zone needs its days to open')
+  assert.equal(zones.zoneInput('south', { charge: '', minDays: '3', maxDays: '' }).field, 'maxDays')
+  assert.equal(zones.zoneInput('south', { charge: '120', minDays: '6', maxDays: '5' }).field, 'maxDays')
+  assert.equal(zones.zoneInput('south', { charge: '120', minDays: '3', maxDays: '31' }).field, 'maxDays')
+  assert.equal(zones.zoneInput('south', { charge: '12.345', minDays: '3', maxDays: '5' }).field, 'charge')
+})
+
+async function withFetch(reply, run) {
+  const real = globalThis.fetch
+  const calls = []
+  globalThis.fetch = async (url, init) => { calls.push({ url, init }); return new Response(JSON.stringify(reply.body), { status: reply.status }) }
+  try { return { result: await run(), calls } } catch (error) { return { error, calls } } finally { globalThis.fetch = real }
+}
+
+test('saving a zone sends paise and the loaded version with the CSRF token; a stale version is a conflict, not an error', async () => {
+  const saved = zone('south', { chargePaise: 12000, minDays: 3, maxDays: 5, open: true, version: 4 })
+  const ok = await withFetch({ status: 200, body: { data: saved } },
+    () => zones.saveDeliveryZone('south', { chargePaise: 12000, minDays: 3, maxDays: 5 }, 3, 'csrf-fixture'))
+  assert.deepEqual(ok.result, saved)
+  assert.equal(ok.calls[0].url, '/api/v1/admin/delivery-zones/south')
+  assert.equal(ok.calls[0].init.method, 'PATCH')
+  assert.equal(ok.calls[0].init.headers['X-CSRF-Token'], 'csrf-fixture')
+  assert.deepEqual(JSON.parse(ok.calls[0].init.body), { chargePaise: 12000, minDays: 3, maxDays: 5, version: 3 })
+
+  const stale = await withFetch({ status: 409, body: { error: { code: 'VERSION_CONFLICT', message: 'Someone else changed this zone.' } } },
+    () => zones.saveDeliveryZone('south', { chargePaise: 12000, minDays: 3, maxDays: 5 }, 3, 'csrf-fixture'))
+  assert.equal(stale.result, 'changed')
+
+  const incomplete = await withFetch({ status: 409, body: { error: { code: 'ZONE_INCOMPLETE', message: 'Set the delivery days before opening this zone.' } } },
+    () => zones.saveDeliveryZone('south', { chargePaise: 12000, minDays: null, maxDays: null }, 3, 'csrf-fixture'))
+  assert.equal(incomplete.error?.message, 'Set the delivery days before opening this zone.', 'the server’s reason is shown')
+})
+
+test('each zone row shows its name, state and values; local has no day fields; a conflict says why over the newest values', () => {
+  const row = (z, conflict = false) => plain(renderToString(createElement(zones.ZoneForm, { zone: z, csrfToken: 't', conflict, changed: () => {} })))
+  const local = row(zone('local', { chargePaise: 4050, open: true }))
+  assert.match(local, /<h3 id="zone-local-title">Zone local<\/h3>/)
+  assert.match(local, />Open</)
+  assert.match(local, /name="zone-local-charge"[^>]*value="40.50"/)
+  assert.doesNotMatch(local, /zone-local-minDays|zone-local-maxDays/, 'local is delivered on the chosen day')
+  const south = row(zone('south', { chargePaise: 12000, minDays: 3, maxDays: 5, open: true }))
+  assert.match(south, /name="zone-south-charge"[^>]*value="120"/)
+  assert.match(south, /name="zone-south-minDays"[^>]*value="3"/)
+  assert.match(south, /name="zone-south-maxDays"[^>]*value="5"/)
+  assert.match(south, /Save<span class="sr-only">: Zone south<\/span>/, 'each Save names its zone')
+  const closed = row(zone('far'))
+  assert.match(closed, />Closed</)
+  assert.match(closed, /name="zone-far-charge"[^>]*value=""/)
+  assert.doesNotMatch(closed, /role="alert"/)
+  assert.match(row(zone('far'), true), /role="alert" tabindex="-1">Someone else changed this zone after you opened it, so nothing was saved\. These are the newest values\./)
+})
+
+const choice = delivery => plain(renderToString(createElement(checkout.DeliveryChoice, { delivery, slotId: delivery.slots[0].id, reserved: false, choose: () => {} })))
+
+test('checkout shows the server’s charge, and for a courier zone the dispatch date and when it arrives', () => {
+  const html = choice({ date: '2026-12-12', chargePaise: 9000, slots: [{ id: 'dispatch', date: '2026-12-12', expectedFrom: '2026-12-15', expectedTo: '2026-12-18' }] })
+  assert.match(html, /<h3>Delivery charge<\/h3><p>₹90<\/p>/)
+  assert.match(html, /Dispatched on 12 December 2026\. Arrives between 15 December 2026 and 18 December 2026\./)
+  assert.doesNotMatch(html, /<select/, 'a courier zone has no time slot to choose')
+  const sameDay = choice({ date: '2026-12-12', chargePaise: 0, slots: [{ id: 'dispatch', expectedFrom: '2026-12-14', expectedTo: '2026-12-14' }] })
+  assert.match(sameDay, /<p>₹0<\/p>/, 'a free zone still says so')
+  assert.match(sameDay, /Arrives on 14 December 2026\./)
+})
+
+test('local delivery keeps its date and the morning or afternoon slot', () => {
+  const html = choice({ date: '2026-12-12', chargePaise: 4050, slots: [
+    { id: 'morning', startsAt: '2026-12-12T09:00:00+05:30', endsAt: '2026-12-12T12:00:00+05:30' },
+    { id: 'afternoon', startsAt: '2026-12-12T14:00:00+05:30', endsAt: '2026-12-12T18:00:00+05:30' }] })
+  assert.match(html, /<p>₹40\.50<\/p>/)
+  assert.match(html, /Delivery slot on 12 December 2026/)
+  assert.match(html, /<option value="morning"[^>]*>09:00–12:00 IST<\/option><option value="afternoon"[^>]*>14:00–18:00 IST<\/option>/)
+  assert.doesNotMatch(html, /Arrives/)
+})
+
+test('a PIN code the shop does not deliver to yet asks the shopper to call the shop', () => {
+  const html = renderToString(createElement(MemoryRouter, null, createElement(payment.DeliveryClosed)))
+  assert.match(html, /Delivery to this PIN code isn’t open yet\. Please call the shop on <a href="tel:\+91\d{10}">[^<]+<\/a> to order\./)
+})
+
+test('admin orders show a courier order’s dispatch date without hours, and its expected window', () => {
+  assert.equal(admin.deliverySlotText({ startsAt: '2026-12-12', endsAt: '2026-12-12' }), '2026-12-12')
+  assert.equal(admin.deliverySlotText({ startsAt: '2026-12-12T09:00', endsAt: '2026-12-12T12:00' }), '2026-12-12 · 09:00–12:00 IST')
+  assert.equal(text.arrivalWindow('2026-12-15', '2026-12-18'), 'between 15 December 2026 and 18 December 2026')
+  assert.equal(text.arrivalWindow('2026-12-15', '2026-12-15'), 'on 15 December 2026')
+})

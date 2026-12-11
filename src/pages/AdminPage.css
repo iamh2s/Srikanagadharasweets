@@ -115,3 +115,15 @@
 .ks-admin-picture input[type=file] { width: 100%; min-height: 44px; }
 .ks-admin-dialog .ks-admin-picture .ks-admin-checkbox { min-height: 44px; gap: 8px; }
 .ks-admin-dialog-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 22px; }
+/* Delivery charges: one small form a zone; the fields stack on phones and sit in one row on wider screens. */
+.ks-admin-zones { display: grid; gap: 16px; padding: 17px clamp(14px, 3vw, 26px); }
+.ks-admin-zones ol { display: grid; gap: 16px; margin: 0; padding: 0; list-style: none; }
+.ks-admin-zone { padding: 14px; border: 1px solid var(--admin-line); border-radius: 8px; gap: 12px; }
+.ks-admin-zone-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.ks-admin-zone-head h3 { margin: 0; font-size: 1rem; }
+.ks-admin-zone-fields { display: grid; gap: 12px; min-width: 0; }
+.ks-admin-zone-fields button { min-height: 44px; }
+@media (min-width: 700px) {
+  .ks-admin-zone-fields { grid-template-columns: repeat(3, minmax(0, 1fr)) auto; align-items: end; }
+  .ks-admin-zone-fields > p { grid-column: span 2; align-self: center; }
+}

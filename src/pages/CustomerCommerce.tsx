@@ -6,7 +6,8 @@ import { formatPrice } from '../data/storefront'
 import { formatOfferPrice } from '../data/specialOfferClient'
 import TestPayment, { readCheckout } from './TestPayment'
 import { firebaseSignInEnabled } from '../data/firebaseConfig'
-import { PostgresCheckoutPayment, postgresCheckoutEnabled, authWrite, type OrderInput } from './PostgresCheckoutPayment'
+import { DeliveryClosed, PostgresCheckoutPayment, postgresCheckoutEnabled, authWrite, type OrderInput } from './PostgresCheckoutPayment'
+import { arrivalWindow, deliveryDate } from '../data/deliveryText'
 import { LocationFields } from '../components/LocationFields'
 import { PhoneField } from '../components/PhoneField'
 import { Field, RequiredNote } from '../components/Field'
@@ -16,6 +17,9 @@ import './CustomerCommerce.css'
 
 const FirebaseAccount = lazy(() => import('./FirebaseAccount'))
 type Props = { page: string; cart: CartLine[]; cartTotal: number }
+// Local delivery has timed slots (startsAt, endsAt); every other zone has one dispatch slot with its expected window.
+type DeliverySlot = { id: string; startsAt?: string; endsAt?: string; expectedFrom?: string; expectedTo?: string }
+export type DeliveryOptions = { date: string; chargePaise: number | null; slots: DeliverySlot[] }
 type Address = { name: string; street: string; city: string; state: string; pin: string }
 type OrderItem = { name: string; weight: string; quantity: number; total: number }
 type Order = { ref: string; date: string; items: OrderItem[]; subtotal: number; gift: boolean }
@@ -176,7 +180,8 @@ export function CustomerCheckout({ cart, cartTotal, profile }: Bag & { profile: 
   const [whatsApp, setWhatsApp] = useState(false)
   const [gift, setGift] = useState(false)
   const [message, setMessage] = useState('')
-  const [delivery, setDelivery] = useState<{ date: string; slots: { id: string; startsAt: string; endsAt: string }[] } | null>(null)
+  const [delivery, setDelivery] = useState<DeliveryOptions | null>(null)
+  const [closed, setClosed] = useState(false)
   const [slotId, setSlotId] = useState('')
   const [reserved, setReserved] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -196,12 +201,16 @@ export function CustomerCheckout({ cart, cartTotal, profile }: Bag & { profile: 
     if (!validFormEmail(email.trim())) return reportFieldError(event.currentTarget, 'email', 'Enter an email address like name@example.com')
     setBusy(true)
     setError('')
+    setClosed(false)
     setDetailsSaved(false)
     try {
-      const result = await readCheckout<{ serviceable: boolean; earliestDate?: string }>('/pincodes/' + encodeURIComponent(address.pin))
-      if (!result.serviceable || !result.earliestDate) throw new Error('Delivery is unavailable for this PIN code.')
+      const result = await readCheckout<{ serviceable: boolean; earliestDate?: string | null; chargePaise?: number | null }>('/pincodes/' + encodeURIComponent(address.pin))
+      if (!result.serviceable || !result.earliestDate) {
+        setClosed(true)
+        throw new Error('Delivery to this PIN code isn’t open yet.')
+      }
       const params = new URLSearchParams({ pincode: address.pin, date: result.earliestDate })
-      const options = await readCheckout<NonNullable<typeof delivery>>('/delivery/slots?' + params)
+      const options = await readCheckout<Omit<DeliveryOptions, 'chargePaise'>>('/delivery/slots?' + params)
       if (!options.slots.length) throw new Error('No delivery slots are available. Please try again later.')
       if (remember) {
         const { name, street, city, state, pin } = address
@@ -211,7 +220,7 @@ export function CustomerCheckout({ cart, cartTotal, profile }: Bag & { profile: 
         if (!response.ok) throw new Error(response.status === 401 ? 'Sign in again to continue.' : 'Your details could not be saved. Retry or continue without saving.')
         setDetailsSaved(true)
       }
-      setDelivery(options)
+      setDelivery({ ...options, chargePaise: result.chargePaise ?? null })
       setSlotId(options.slots[0].id)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Delivery could not be checked.')
@@ -230,11 +239,7 @@ export function CustomerCheckout({ cart, cartTotal, profile }: Bag & { profile: 
       {customer.email && <><h3>Email</h3><p>{customer.email}</p></>}
       {gift && <><h3>Gift message</h3><p>{message.trim() || 'Gift packaging requested'}</p></>}
       {!reserved && <button type="button" className="cc-link" onClick={() => setDelivery(null)}>Edit details</button>}
-      <Field label={'Delivery slot on ' + new Date(delivery.date + 'T00:00:00Z').toLocaleDateString('en-IN', { dateStyle: 'long', timeZone: 'UTC' })}>
-        <select name="delivery-slot" value={slotId} disabled={reserved} onChange={event => setSlotId(event.target.value)}>{delivery.slots.map(slot =>
-          <option key={slot.id} value={slot.id}>{slot.startsAt.slice(11, 16)}–{slot.endsAt.slice(11, 16)} IST</option>
-        )}</select>
-      </Field>
+      <DeliveryChoice delivery={delivery} slotId={slotId} reserved={reserved} choose={setSlotId} />
       {postgresCheckoutEnabled ? <PostgresCheckoutPayment key={slotId} csrfToken={profile.csrfToken} reserve={setReserved}
         input={orderInput(customer, address.pin, { date: delivery.date, slotId }, cart, offerWhatsApp && whatsApp)} /> : <TestPayment key={slotId} csrfToken={profile.csrfToken} pincode={address.pin} cart={cart} date={delivery.date} slotId={slotId} customer={customer} />}
     </Panel> : <form className="ks-form" onSubmit={review}><Panel title="Contact and delivery">
@@ -262,9 +267,24 @@ export function CustomerCheckout({ cart, cartTotal, profile }: Bag & { profile: 
       {gift && <Field label="Gift message"><textarea name="gift-message" maxLength={240} value={message} onChange={e => setMessage(e.target.value)} /></Field>}
       <button className="button button-primary" type="submit" aria-busy={busy}>{busy ? 'Checking delivery…' : 'Review and pay'} <ArrowRight size={16} aria-hidden="true" /></button>
       </fieldset>
-      {error && <p role="alert" ref={errorLine} tabIndex={-1}>{error}</p>}
+      {error && <p role="alert" ref={errorLine} tabIndex={-1}>{closed ? <DeliveryClosed /> : error}</p>}
     </Panel></form>}
   </div><Panel title="Your bag"><Items items={items} subtotal={cartTotal} /></Panel></div>
+}
+/** The server's delivery charge, then local's date and time slot, or the dispatch date and when the order should arrive. */
+export function DeliveryChoice({ delivery, slotId, reserved, choose }: { delivery: DeliveryOptions; slotId: string; reserved: boolean; choose: (id: string) => void }) {
+  const dispatch = delivery.slots.find(slot => slot.id === 'dispatch')
+  return <>
+    {delivery.chargePaise !== null && <><h3>Delivery charge</h3><p>{formatOfferPrice(delivery.chargePaise)}</p></>}
+    {dispatch?.expectedFrom && dispatch.expectedTo ? <>
+      <h3>Delivery</h3>
+      <p>Dispatched on {deliveryDate(delivery.date)}. Arrives {arrivalWindow(dispatch.expectedFrom, dispatch.expectedTo)}.</p>
+    </> : <Field label={'Delivery slot on ' + deliveryDate(delivery.date)}>
+      <select name="delivery-slot" value={slotId} disabled={reserved} onChange={event => choose(event.target.value)}>{delivery.slots.map(slot =>
+        <option key={slot.id} value={slot.id}>{slot.startsAt?.slice(11, 16)}–{slot.endsAt?.slice(11, 16)} IST</option>
+      )}</select>
+    </Field>}
+  </>
 }
 function AddressBook() {
   const [entries, setEntries] = useState(() => saved(addressesKey, isAddress))
