@@ -66,17 +66,23 @@ Success means four things:
 - **Open-order limit:** at most 2 open quote orders (AWAITING_QUOTE, or QUOTED and unpaid) per customer. A third is 409 QUOTE_LIMIT. This stops one account from holding stock for 48 hours by repeated orders.
 - **Pay attempts:** `POST /payments/attempts` on any order with a `quoteState` is 409 QUOTE_ORDER. A quote order is paid only through its link.
 
-Checkout copy (contract for Frontend, see §9):
+- **Signed in only:** QUOTE checkout needs a signed-in customer, the same as the existing checkout.
+- **The 24-hour rule:** if the shop doesn't confirm the delivery charge within 24 hours of the order, the order is cancelled and nothing is charged (§5).
+- **`POST /orders` 201** for a QUOTE order adds `quoteDeadline` (= `heldUntil`).
 
-> "The shop will send you the delivery charge and the total on WhatsApp. You pay once, by a Razorpay link. Nothing is charged now."
+Checkout copy (contract for Frontend, see §9). The "how" part follows the buyer's contacts: SMS always; email only when the buyer's profile has one; WhatsApp only when the opt-in box is shown and ticked:
 
-When the WhatsApp box is off, the end of that copy reads "by SMS and email" instead of "on WhatsApp".
+> "The shop will send you the delivery charge and the total by SMS[, by email][ and on WhatsApp]. You pay once, by a Razorpay link. Nothing is charged now. You can also pay from My orders."
 
 ### 3. Admin quote
 
 `POST /api/v1/admin/delivery-quotes/:orderId`:
 - **Body:** `{"deliveryPaise", "send": {"kind":"SOON"} | {"kind":"DATE","date":"YYYY-MM-DD"}, "version"}`, JSON at most 1 KB.
-- **Headers:** an `Idempotency-Key` (UUID) is required.
+- **Headers:** an `Idempotency-Key` (UUID) is required. The rules:
+  - one UUID per intent (version + charge + send);
+  - the client reuses the same key after a network error or a 502;
+  - the client makes a new key when any field changes; the old key with a changed body is 409 QUOTE_CHANGED;
+  - a retry while the first attempt still holds its 30 s lease is 409 QUOTE_IN_PROGRESS, "Please try again in 30 seconds."
 - **Guards:** adminOnly, same origin, X-SKS-Auth, CSRF, then recheckAdmin, as for offer writes.
 - **Send choices:** the admin UI's "In 30 minutes" sends `SOON` (send at now + 30 min, IST today). "Tomorrow", "In 2 days" and "Pick a date" send `DATE`, from tomorrow up to 30 days ahead in IST.
 - **Validation:** `deliveryPaise` is an integer from 0 to 500000. Any `totalPaise` or `subtotalPaise` field in the body is 400.
@@ -105,7 +111,7 @@ The server:
      - `expire_by = now + 24 h`, in Unix seconds (Razorpay needs at least 15 minutes ahead and at most six months)
      - `reminder_enable = false`: the shop sends its own messages
      - `description` naming the order
-   - Notify: `customer` and `notify {sms, email}` use the **buyer's checkout profile** phone and email, never the delivery address contact (a gift's contact is the receiver). The contact is sent as `+91` plus 10 digits; Razorpay accepts 8 to 14 characters including the country code. If the buyer opted in and WhatsApp is enabled, the link goes on WhatsApp and Razorpay's own notify is off (`notify` false: "You handle the notification").
+   - Notify: `customer` and `notify {sms, email}` use the **buyer's checkout profile** phone and email, never the delivery address contact (a gift's contact is the receiver). The contact is sent as `+91` plus 10 digits; Razorpay accepts 8 to 14 characters including the country code. `notify.sms` is always true; `notify.email` is true only when the buyer's profile has an email. If the buyer opted in and WhatsApp is enabled, the WhatsApp message (§7) goes as well.
    - A provider error is 502 PAYMENT_LINK_UNAVAILABLE.
 4. **Transaction B.**
    1. Lock the order again.
@@ -115,7 +121,7 @@ The server:
    5. Update the order: `deliveryPaise`, `totalPaise`, `quoteState = QUOTED`, `quoteVersion + 1`, `heldUntil` and `expiresAt` (§2).
    6. Write one audit row "Delivery quote sent" with the order id and the detail "N paise, send SOON|date".
    7. Enqueue the quote message (§7).
-5. **Response:** 200 with the quote: `{orderId, version, deliveryPaise, totalPaise, payUrl, expireBy, send}`.
+5. **Response:** 200 with the quote: `{orderId, version, deliveryPaise, totalPaise, payUrl, expireBy, send, sendAt, sendText}`. `sendText` is the server-made phrase the customer reads ({{7}} in §7, e.g. "today, within 30 minutes"); the admin card shows the same text.
 
 **Recovery:** a retry with the same Idempotency-Key after a crash finds the CREATING row. Once its lease has ended, the server fetches Razorpay's links with the `reference_id` query parameter of `GET /v1/payment_links`:
 - a link exists: adopt it (transaction B);
@@ -174,21 +180,30 @@ For `payment_link.paid`:
 | Customer cancels: `POST /orders/:id/cancel` | The signed-in buyer, own order, CSRF | Allowed while AWAITING_QUOTE, or QUOTED and unpaid. Same steps as the shop cancel, without a message. |
 | `payment_link.cancelled` | Razorpay | 204. Our own cancels already recorded it. An unexpected cancel of an ACTIVE link is treated like an expiry. |
 
+Each end sets `quoteEndReason`, which the buyer's order page shows:
+
+| `quoteEndReason` | Set by | Buyer sees |
+| --- | --- | --- |
+| `LINK_EXPIRED` | Link expiry | "The payment link expired. Nothing was charged." |
+| `NOT_CONFIRMED` | No quote within 24 h | "The shop couldn't confirm the delivery charge in time. Nothing was charged." |
+| `NOT_DELIVERABLE` | Admin cancel | "The shop can't deliver to this address. Nothing was charged." |
+| `CUSTOMER_CANCELLED` | Buyer cancel, or admin cancel with `CUSTOMER_ASKED` | "You cancelled this order. Nothing was charged." |
+
 ### 6. Sent
 
 `POST /api/v1/admin/orders/:id/dispatch`:
 - **Body:** `{"courier"?, "tracking"?}`, each at most 60 printable characters.
 - **Guards:** admin guards and audit "Order sent".
-- **Which orders:** any PAID order, FIXED or QUOTE.
+- **Which orders:** every PAID order: FIXED, QUOTE and local-slot alike. One admin action and one "on the way" message for all.
 - **Effect:** sets `dispatchedAt`, `courierName` and `trackingNumber`, and enqueues the dispatch message.
-- **Errors:** 409 NOT_PAID; 409 ALREADY_SENT on a second press. Corrections are deferred.
+- **Errors:** 409 NOT_PAID; 409 ALREADY_SENT on a second press. "Sent" can't be undone in V1 (corrections are an R17 candidate).
 
 ### 7. Messages
 
 The existing `CommerceNotification` sender sends these. Each message goes out only while `WHATSAPP_ORDER_MESSAGES` is on and the order has an opt-in. For a QUOTE order the opt-in label becomes `wa-v2`, whose text covers the charge, the link and dispatch updates.
 - The channel names are `WA_QUOTE_<version>` (one row per quote version), `WA_DISPATCH` and `WA_CLOSED`.
 - Each template name gets its own environment variable, next to `WHATSAPP_TEMPLATE_NAME`.
-- **Fallback until the owner's Meta setup is done:** Razorpay's notify carries the link by SMS and email (§3), the admin page shows the link with a Copy button, and the buyer's account order page shows "Pay ₹total".
+- **Fallback until the owner's Meta setup is done:** Razorpay's notify carries the link by SMS, and by email when the buyer has one (§3), the admin page shows the link with a Copy button, and the buyer's account order page shows "Pay ₹total".
 
 Template text for the owner to submit to Meta later (Utility category, English; every variable comes from the order on the server):
 
@@ -205,38 +220,47 @@ When the admin leaves them blank, {{3}} is "the shop's delivery" and {{4}} is "n
 **`order_not_completed`**
 > Hello {{1}}, your Kanagadhara Sweets order {{2}} was not completed and nothing was charged. Reason: {{3}}. Please call the shop if you would like to order again.
 
-{{3}} is one of "the payment link expired", "the shop could not confirm delivery in time" or "the shop cannot deliver to this address". A customer's own cancel sends no message.
+{{3}} is one of "the payment link expired", "the shop could not confirm delivery in time", "the shop cannot deliver to this address" or "you asked us to cancel it" (an admin cancel with `CUSTOMER_ASKED`). A customer's own cancel sends no message.
+
+#### Shop alert for new quote orders
+
+- **V1: a count on the admin nav.** The "Delivery quotes" nav entry shows `counts.waiting` from `GET /admin/delivery-quotes` (§10).
+- **Email can't go from the live server today.** Render Free blocks outbound traffic on ports 25, 465 and 587 since 26 Sep 2025 (https://render.com/docs/free, "Other limitations"; changelog entry of 16 Sep 2025). The nodemailer + `GMAIL_SMTP_USER`/`GMAIL_APP_PASSWORD` pattern of `referenceNotifications.ts` would fail there. Email waits for the Hostinger move (check that plan's outbound SMTP then), or a paid Render instance.
+- **Proposed channel: WhatsApp to the shop's number, once the owner's Meta setup is done.** It uses HTTPS, so it works on Render Free, and it reuses the existing sender and outbox with one more template. Off unless `SHOP_ALERT_WHATSAPP_TO` (the shop's number, set in the hosting panel) and the template name are set. One row per order (channel `WA_SHOP_NEW`), enqueued in the order transaction. Draft template `shop_new_quote_order` (Utility): "New order {{1}} needs a delivery charge: sweets ₹{{2}}, PIN {{3}}. Please set it by {{4}} on the admin page." No customer name or phone in it.
+- So V1 ships with the count only; the shop alert switches on with the other templates.
 
 ### 8. Policy wording (draft; not published until master says so)
 
 **Shipping policy, "Delivery charges":**
-> For most PIN codes the delivery charge is shown at checkout and included in the total you pay. For some places the shop confirms the delivery charge before you pay. You place the order without paying. Within 24 hours the shop sends you the delivery charge, the full total and a secure Razorpay payment link on WhatsApp, or by SMS and email. You pay once, the full total. Nothing is charged until you pay that link. If the link expires (after 24 hours) or the shop cannot deliver, the order is cancelled and nothing is charged.
+> For most PIN codes the delivery charge is shown at checkout and included in the total you pay. For some places the shop confirms the delivery charge before you pay. You place the order without paying. Within 24 hours the shop sends you the delivery charge, the full total and a secure Razorpay payment link on WhatsApp, or by SMS and email. You pay once, the full total, from that link or from My orders. Nothing is charged until you pay. If the shop doesn't confirm the delivery charge within 24 hours, the link expires (after 24 hours) or the shop cannot deliver, the order is cancelled and nothing is charged.
 
 **Terms, "Orders that need a delivery quote":**
 > For these orders the price is confirmed only when the shop sends the total with its delivery charge. Your order is accepted when you pay that total. Until then you may cancel from your account, and the shop may decline an order it cannot deliver. The shop never charges a delivery charge separately after you pay.
 
 ### 9. UI contract (Frontend implements after R15)
 
-- **Checkout:**
-  - For `mode: "QUOTE"`, show "Delivery: confirmed by the shop" instead of a charge, the copy in §2, and the button "Place order — pay later". There is no Razorpay checkout.
+- **Checkout** (signed in only):
+  - For `mode: "QUOTE"` there is no "Total" before the quote. The review shows "Sweets ₹X" and "Delivery: confirmed by the shop", then the copy in §2. The button reads "Place order (no payment now)". There is no Razorpay checkout.
   - The WhatsApp box uses the `wa-v2` label: "Send me the delivery charge, payment link and order updates on WhatsApp."
-  - After placing, show "Waiting for the shop's delivery charge".
+  - After a 201 the cart clears and the page shows the heading "Order NNN placed. Waiting for the shop's delivery charge (by <quoteDeadline>)", with focus on that heading.
 - **Account order page** (`GET /orders/:id`):
-  - AWAITING_QUOTE: show "Waiting for the shop's delivery charge" and the deadline.
-  - QUOTED and unpaid: show the breakup, a "Pay ₹total" button linking to `payUrl`, "valid until …", and Cancel.
-  - Once sent: show "On its way", with the courier and tracking number.
-- **Admin "Orders waiting for a delivery charge"** (new panel at `/adminofkanagadhara/delivery-quotes`). One card per open quote order, oldest first, showing:
-  - customer first name, city and PIN, zone
-  - items, subtotal, waiting time and the deadline
-  - a form:
-    - **Delivery charge (₹)**, 0 to 5,000
-    - **Send:** In 30 minutes / Tomorrow / In 2 days / Pick a date
-    - a preview line "Total ₹…" (display only; the server computes the real total)
-    - the button "Send total to customer"
-  - after sending: the link with Copy, "Valid until", the status, "Check payment", "Change charge" (re-quote), and "Cancel order" (pick a reason)
-- **Paid orders:** "Mark as sent", with an optional courier and tracking number.
-- **Zone page:** each zone gets a choice: "Fixed charge" / "Shop confirms" / "Closed". The charge field shows only for Fixed.
-- **Every UI element:** keyboard reachable, labelled fields, 44 px targets, reduced motion respected. Errors use the server's message text.
+  - AWAITING_QUOTE: "Waiting for the shop's delivery charge" and `quoteDeadline`.
+  - QUOTED and unpaid: the breakup, "We will send it <sendText>", a "Pay ₹total" link to `payUrl` (same tab), "Valid until …", and Cancel.
+  - EXPIRED or CANCELLED: the line for `quoteEndReason` (§5).
+  - Once sent: "On its way", with the courier and tracking number.
+- **Admin panel** at `/adminofkanagadhara/delivery-quotes`, nav entry "Delivery quotes" with the `counts.waiting` badge. Two groups, oldest first:
+  1. **"Waiting for the delivery charge"** (AWAITING_QUOTE, and QUOTED unpaid). Each card shows the buyer's first name, city, PIN, zone, items, subtotal, and the urgency as text ("Quote by 3:40 pm", plus "Soon" under 2 h). The form:
+     - **Delivery charge (₹)**: `inputmode="decimal"`, converted with R15's `rupeesToPaise`, 0 to 5,000.
+     - **Send**: a radio group, "In 30 minutes" / "Tomorrow" / "In 2 days" / "Pick a date", with Tomorrow preselected; the date input's min and max are in IST.
+     - A preview line "Total ₹…" in an `aria-live` region (display only; the server computes the real total).
+     - The button "Send total to customer".
+     - After sending, focus moves to a status line (the effect-after-commit pattern). The card then shows a read-only link input with Copy (with a fallback when the clipboard API is missing), "Valid until", `sendText`, and "Check payment". "Change charge" and "Cancel order" are secondary buttons; Cancel opens an inline reason choice and one confirm.
+     - "Check payment" outcomes are plain lines (paid / expired / still waiting / sent to payment review).
+  2. **"Paid, ready to send"**: every PAID order with no `dispatchedAt` (FIXED, QUOTE and local alike). Each card has optional courier and tracking fields and the button "Mark as sent and tell the customer", whose accessible name includes the order number. No confirm.
+- **409 handling per code:** VERSION_CONFLICT or QUOTE_CHANGED reloads the card and keeps the typed values; a card that is gone (paid, expired, cancelled) moves focus to a panel status line; STOCK_UNAVAILABLE keeps the form open. Every error shows the server's message text (§10).
+- **Links:** the UI renders `payUrl` only when it starts with `https://`.
+- **Zone page:** a three-option mode radio, "Fixed charge" / "Shop confirms" / "Closed"; the charge field shows only for Fixed. This R15 form change and the R16 server ship together.
+- **Everywhere:** keyboard reachable, labelled fields, 44 px targets, reduced motion respected. At 320 px everything is one column and the long link wraps.
 
 ### 10. Contract rows (for docs/api-contracts.md when implemented)
 
@@ -244,17 +268,36 @@ When the admin leaves them blank, {{3}} is "the shop's delivery" and {{4}} is "n
 | --- | --- |
 | `GET /api/v1/pincodes/:pincode` | Adds `mode` `FIXED`\|`QUOTE`\|`CLOSED`. QUOTE: `serviceable:true`, `chargePaise:null`, `slots:"quote"`. |
 | `GET /api/v1/delivery/slots` | QUOTE zone: `[{id:"quote",date}]`. |
-| `POST /api/v1/orders` | `slotId` adds `quote`. 201 with `quoteState:"AWAITING_QUOTE"`, `deliveryPaise:0`. 409 `SLOT_UNAVAILABLE`, `DELIVERY_UNAVAILABLE`, `QUOTE_LIMIT`. |
-| `GET /api/v1/orders/:id`, `GET /api/v1/orders` | Add `quoteState`, `quote` (`{deliveryPaise,totalPaise,payUrl,expireBy,send}` while QUOTED and unpaid, else null) and `dispatch` (`{at,courier,tracking}` or null). Status adds `AWAITING_QUOTE` and `CANCELLED`. |
+| `POST /api/v1/orders` | `slotId` adds `quote`. 201 with `quoteState:"AWAITING_QUOTE"`, `deliveryPaise:0`, `quoteDeadline`. Signed in only. 409 `SLOT_UNAVAILABLE`, `DELIVERY_UNAVAILABLE`, `QUOTE_LIMIT`. |
+| `GET /api/v1/orders/:id`, `GET /api/v1/orders` | Add `quoteState`, `quoteDeadline` (while AWAITING_QUOTE, else null), `quote` (`{deliveryPaise,totalPaise,payUrl,expireBy,send,sendAt,sendText}` while QUOTED and unpaid, else null), `quoteEndReason` (EXPIRED or CANCELLED, else null) and `dispatch` (`{at,courier,tracking}` or null). Status adds `AWAITING_QUOTE` and `CANCELLED`. |
 | `POST /api/v1/orders/:id/cancel` | Buyer only, CSRF. 200, or 409 `QUOTE_NOT_ALLOWED` / `ALREADY_PAID`, 404. |
 | `POST /api/v1/payments/attempts` | 409 `QUOTE_ORDER` for a quote order. |
 | `POST /api/v1/webhooks/razorpay` | Adds the `payment_link.*` events (§4). 400 `INVALID_SIGNATURE`/`INVALID_INPUT`, 409 `EVENT_CONFLICT`, 503 retry, 204 otherwise. |
-| `GET /api/v1/admin/delivery-quotes` | Admin, `no-store`. Open quote orders (AWAITING_QUOTE, or QUOTED and unpaid), oldest first, at most 100. |
+| `GET /api/v1/admin/delivery-quotes` | Admin, `no-store`. `{counts:{waiting,readyToSend}, waiting:[…], readyToSend:[…]}`, each list oldest first, at most 100 (the counts are the full totals). `waiting` item: `{orderId, quoteVersion, quoteState, createdAt, deadline (heldUntil), buyerFirstName, city, pincode, zoneName, items:[{name,weight,quantity}], subtotalPaise, quote}`, where `quote` is the active quote `{deliveryPaise,totalPaise,payUrl,expireBy,send,sendAt,sendText}` or null. `readyToSend` item: `{orderId, paidAt, buyerFirstName, city, pincode, zoneName, items, totalPaise, dispatchDate}`: every PAID order with `dispatchedAt` null. |
+| `GET /api/v1/admin/orders` | Adds `quoteState` and `dispatch` (`{at,courier,tracking}` or null) to each order. |
 | `POST /api/v1/admin/delivery-quotes/:orderId` | Admin guards plus `Idempotency-Key`. 200 quote. 400 `INVALID_INPUT`, 404, 409 `VERSION_CONFLICT`/`QUOTE_NOT_ALLOWED`/`ORDER_EXPIRED`/`QUOTE_CHANGED`/`QUOTE_IN_PROGRESS`/`ALREADY_PAID`/`STOCK_UNAVAILABLE`, 502 `PAYMENT_LINK_UNAVAILABLE`. |
 | `POST /api/v1/admin/delivery-quotes/:orderId/check` | Admin. 200 `{outcome:"paid"\|"expired"\|"waiting"\|"review"}`. 502 `PAYMENT_UNCONFIRMED`. |
 | `POST /api/v1/admin/delivery-quotes/:orderId/cancel` | Admin, audit. 200, or 409 `QUOTE_NOT_ALLOWED`/`ALREADY_PAID`/`VERSION_CONFLICT`, 502. |
 | `POST /api/v1/admin/orders/:id/dispatch` | Admin, audit. 200, or 409 `NOT_PAID`/`ALREADY_SENT`, 400. |
 | `PATCH /api/v1/admin/delivery-zones/:id` | Adds the required `mode`. A charge is allowed only for FIXED (400). |
+
+Error messages (the UI shows this text as it is):
+
+| Code | Message |
+| --- | --- |
+| `VERSION_CONFLICT` | "This order changed since you opened it. Check the card and send again." |
+| `QUOTE_NOT_ALLOWED` | "This order can't be changed now. It may already be paid, cancelled or expired." |
+| `ORDER_EXPIRED` | "This order has expired. Nothing was charged." |
+| `QUOTE_CHANGED` | "This request was already sent with different details. Check the card and send again." |
+| `QUOTE_IN_PROGRESS` | "Please try again in 30 seconds." |
+| `ALREADY_PAID` | "The customer has already paid for this order. Nothing was changed." |
+| `STOCK_UNAVAILABLE` | "Not enough stock for that day. Pick a later day." |
+| `PAYMENT_LINK_UNAVAILABLE` | "Razorpay couldn't make the payment link just now. Nothing was sent to the customer. Try again in a minute." |
+| `PAYMENT_UNCONFIRMED` | "Razorpay couldn't be reached to check the payment. Try again in a minute." |
+| `NOT_PAID` | "This order isn't paid yet, so it can't be marked as sent." |
+| `ALREADY_SENT` | "This order is already marked as sent." |
+| `QUOTE_LIMIT` | "You already have 2 orders waiting for the shop's delivery charge. Pay or cancel one first." |
+| `QUOTE_ORDER` | "This order is paid with the link the shop sends. Open it from My orders." |
 
 ### 11. State transitions
 
@@ -282,6 +325,7 @@ No route moves an order out of PAID, EXPIRED or CANCELLED. A refund keeps using 
   - `dispatchedAt`
   - `courierName` `VARCHAR(60)`
   - `trackingNumber` `VARCHAR(60)`
+  - `quoteEndReason` `VARCHAR(24)`, with a CHECK on the four values of §5
 
   Plus the CHECKs `quoteState <> 'AWAITING_QUOTE' OR deliveryPaise = 0` and `(dispatchedAt IS NULL) OR paymentState = 'PAID'`.
 - **New `DeliveryQuote` table:**
@@ -328,6 +372,9 @@ Every row below is RED first, or is caught by the named mutant.
 | Capture not confirmed | The re-fetched payment is `authorized`, or the link has no captured item: the order stays unpaid and the check reports `waiting`. | Status check removed |
 | Crash recovery | The provider created the link but transaction B didn't run: a retry adopts the link found by `reference_id`. | A second create on retry |
 | Hoarding | A third open quote order: 409 `QUOTE_LIMIT`. | The limit removed |
+| Admin list | A PAID FIXED order with no `dispatchedAt` is in `readyToSend`; a sent one and an unpaid one are not. The counts match the full totals past 100. | `readyToSend` limited to QUOTE orders |
+| End reasons | Each of the four ends sets its `quoteEndReason`, and the buyer's order shows it. | A reason left null |
+| Idempotency lease | The same key and body again during the 30 s lease: 409 `QUOTE_IN_PROGRESS`, one provider call. | The lease check removed |
 | Ownership | Another buyer's `GET /orders/:id` and cancel: 404. The admin routes without an admin, from a foreign origin or with a bad CSRF token: 403. | — |
 | Migration | Fresh database, and a database at R15 with zones and orders: the backfill gives the right modes, earlier orders are unchanged, and the CHECKs refuse charge-without-FIXED and AWAITING_QUOTE with delivery > 0. | Backfill to FIXED for null charges |
 | WhatsApp text | Unit tests for the three templates' parameters (≤ 60 characters each where the sender limits them; the URL is unchanged). | — |
@@ -372,7 +419,9 @@ Same name, on the Hostinger line after review:
 - Refunding a difference, or partial refunds tied to a re-quote. Refunds stay with the existing admin flow.
 - Cash on delivery; split parcels.
 - The expected delivery window in account order details (still deferred from R15).
-- Correcting a "Sent" record; arrival windows for QUOTE orders.
+- Correcting a "Sent" record (R17 candidate; "Sent" can't be undone in V1); arrival windows for QUOTE orders.
+- Remaining stock per send day on the quote card. V1 relies on the Tomorrow default and the STOCK_UNAVAILABLE text.
+- The shop alert by email (waits for the Hostinger move, §7).
 - Live Razorpay keys (the payments go-live).
 
 ## Decided (master, 11 Dec)
