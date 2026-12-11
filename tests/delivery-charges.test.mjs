@@ -128,6 +128,15 @@ test('a PIN code the shop does not deliver to yet asks the shopper to call the s
   assert.match(html, /Delivery to this PIN code isn’t open yet\. Please call the shop on <a href="tel:\+91\d{10}">[^<]+<\/a> to order\./)
 })
 
+test('a shopper’s courier order shows its dispatch date in words, never the slot id', () => {
+  const details = slot => plain(renderToString(createElement(checkout.AccountOrderDetails, { order: {
+    id: 'O1', status: 'PAID', totalPaise: 9000, createdAt: '2026-12-11T10:00:00Z', dispatchDate: '2026-12-12', deliverySlot: slot, items: [] } })))
+  const courier = details('dispatch')
+  assert.match(courier, /<p>Dispatch date 12 December 2026<\/p>/)
+  assert.doesNotMatch(courier, /dispatch</, 'no raw slot id')
+  assert.match(details('morning'), /<p>Delivery slot morning<\/p>/, 'local orders keep their slot line')
+})
+
 test('admin orders show a courier order’s dispatch date without hours, and its expected window', () => {
   assert.equal(admin.deliverySlotText({ startsAt: '2026-12-12', endsAt: '2026-12-12' }), '2026-12-12')
   assert.equal(admin.deliverySlotText({ startsAt: '2026-12-12T09:00', endsAt: '2026-12-12T12:00' }), '2026-12-12 · 09:00–12:00 IST')

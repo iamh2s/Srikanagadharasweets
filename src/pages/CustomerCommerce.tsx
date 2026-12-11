@@ -341,7 +341,7 @@ type AccountOrder = {
 }
 const orderDate = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeZone: 'Asia/Kolkata' })
 
-function AccountOrderDetails({ order }: { order: AccountOrder }) {
+export function AccountOrderDetails({ order }: { order: AccountOrder }) {
   const address = order.deliveryAddress
   return <>
     <ul>{order.items.map(item => <li key={item.sku}>
@@ -349,8 +349,9 @@ function AccountOrderDetails({ order }: { order: AccountOrder }) {
     </li>)}</ul>
     {order.subtotalPaise !== undefined && <p>Items subtotal {formatPrice(order.subtotalPaise / 100)}</p>}
     {order.deliveryPaise !== undefined && <p>Delivery charge {formatPrice(order.deliveryPaise / 100)}</p>}
-    {order.dispatchDate && <p>Dispatch date {orderDate.format(new Date(order.dispatchDate))}</p>}
-    {order.deliverySlot && <p>Delivery slot {order.deliverySlot}</p>}
+    {/* A courier order has no time slot: its dispatch date only, never the slot id "dispatch". */}
+    {order.dispatchDate && <p>Dispatch date {order.deliverySlot === 'dispatch' ? deliveryDate(order.dispatchDate.slice(0, 10)) : orderDate.format(new Date(order.dispatchDate))}</p>}
+    {order.deliverySlot && order.deliverySlot !== 'dispatch' && <p>Delivery slot {order.deliverySlot}</p>}
     {address && <section>
       <h3>Delivery details</h3>
       <p>{[address.recipient, address.street, address.city, address.state, address.pincode].filter(Boolean).join(', ')}</p>
