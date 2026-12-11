@@ -625,7 +625,7 @@ async function serveSite(t) {
 
 test('Cookie settings asked for during the account check leave focus where the shopper has moved', { timeout: 60_000 }, async t => {
   const origin = await serveSite(t)
-  const { ws, send, run, wait } = await openChrome(t)
+  const { ws, send, run, wait } = await openChrome(t, { limit: 15_000 })
   // Account checks (the page makes more than one) wait until the test answers them, so the panel is held back meanwhile.
   const paused = []
   let answering = false
@@ -659,7 +659,7 @@ test('with reduced motion the About story stays plain text and fetches no footag
   const chunk = readdirSync(resolve('server/data/checkout-browser-dist/assets')).find(name => /^storyTimeline-.*\.js$/.test(name))
   assert.ok(chunk, 'the build has the story chunk this test watches for')
   const origin = await serveSite(t)
-  const { ws, send, run, wait } = await openChrome(t)
+  const { ws, send, run, wait } = await openChrome(t, { limit: 15_000 })
   const requested = []
   ws.addEventListener('message', ({ data }) => {
     const message = JSON.parse(data)
@@ -683,7 +683,7 @@ test('with reduced motion the About story stays plain text and fetches no footag
 
 test('over the About footage the glass nav keeps its links readable (WCAG AA)', { timeout: 60_000 }, async t => {
   const origin = await serveSite(t)
-  const { send, run, wait } = await openChrome(t)
+  const { send, run, wait } = await openChrome(t, { limit: 15_000 })
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] })
   // Each visible nav control's colour against the glass laid over black, the darkest the footage can be: text needs
   // 4.5:1, icons 3:1. Returns the ones that fall short.
@@ -777,6 +777,7 @@ test('the enquiry security check retries in place, and once drawn never says it 
   await wait(`${status}.textContent.startsWith('The security check didn’t load.')`)
   await run('window.tick()')
   await wait(`${status}.textContent === 'Tick the box above to continue.'`)
+  assert.equal(await run("document.querySelector('main form [type=submit]').disabled"), true, 'no token yet, so the enquiry cannot be sent')
   await run('window.ticked()')
   await wait(`${status}.textContent === 'Waiting for the security check…'`)
   await run("window.pass('fixture-token')")
