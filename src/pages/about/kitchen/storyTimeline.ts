@@ -7,8 +7,8 @@ export type StoryParts = {
   track: HTMLElement
   chapters: HTMLElement
   bar: HTMLElement
-  /** The footage in story order: one video a chapter, two for chapter 2. */
-  videos: HTMLVideoElement[]
+  /** The footage in story order: one video a chapter, two for chapter 2. Stills (posters) in place of videos under Save-Data. */
+  videos: (HTMLVideoElement | HTMLImageElement)[]
 }
 
 // Where each chapter starts on the timeline, in steps of about 0.9 screen of scrolling (see .ks-kitchen__track).
@@ -28,6 +28,7 @@ export function playStory({ track, chapters, bar, videos }: StoryParts) {
   // `asked` is the last time each video was sent to. The browser reports the nearest frame's time instead
   // (0.0417 for 0 when the first frame starts late), so comparing with that would seek again and again.
   const footage = videos.map((video, i) => ({ video, from: CUTS[i], to: i < videos.length - 1 ? CUTS[i + 1] + FADE : END, asked: -1 }))
+    .filter((part): part is typeof part & { video: HTMLVideoElement } => part.video instanceof HTMLVideoElement)
   const clock = { now: 0 }
   // One seek at a time per video: a slow phone skips frames instead of falling behind the scroll.
   const follow = () => {
@@ -74,7 +75,7 @@ export function playStory({ track, chapters, bar, videos }: StoryParts) {
     })
   }, track)
   for (const { video } of footage) { video.addEventListener('loadedmetadata', follow); video.addEventListener('seeked', follow) }
-  wake(footage[0])
+  if (footage[0]) wake(footage[0])
   return () => {
     context.revert()
     for (const { video } of footage) { video.removeEventListener('loadedmetadata', follow); video.removeEventListener('seeked', follow) }
