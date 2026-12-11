@@ -645,7 +645,6 @@ function App() {
             <HomePage
               categories={categories}
               offerFeed={offerFeed}
-              collections={collections}
               products={products}
               wishlist={wishlist}
               toggleWishlist={toggleWishlist}

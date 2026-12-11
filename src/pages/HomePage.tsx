@@ -20,7 +20,7 @@ import {
 import Component from '@/components/ui/landing-page'
 import CardCarousel from '@/components/ui/card-carousel'
 import { formatPrice } from '../data/storefront'
-import type { Collection, Product, Weight } from './ModulePages'
+import type { Product, Weight } from './ModulePages'
 import { optimizedCloudinaryImage } from '../../shared/cloudinaryMedia'
 import PolaroidLineCarousel from "@/components/ui/PolaroidLineCarousel";
 
@@ -29,7 +29,6 @@ type CartAdd = (product: Product, weight: Weight) => void
 type HomePageProps = {
   categories: CatalogCategory[]
   offerFeed: StorefrontOffers
-  collections: Collection[]
   products: Product[]
   wishlist: number[]
   toggleWishlist: (productId: number) => void
@@ -52,7 +51,6 @@ const bestSellerOrder = ['mysore pak', 'laddu', 'kaju katli', 'badusha']
 export function HomePage({
   categories,
   offerFeed,
-  collections,
   products,
   wishlist,
   toggleWishlist,
@@ -482,41 +480,23 @@ export function HomePage({
         Celebrate every <em>occasion.</em>
       </h2>
     </div>
-
-    <a
-      className="text-link"
-      href="/gift-boxes"
-      onClick={(event) => {
-        event.preventDefault();
-        navigate('gift-boxes');
-      }}
-    >
-      Explore gift boxes <ArrowRight size={15} />
-    </a>
   </div>
 
-  <div className="collection-grid">
-    {collections.slice(0, 3).map((collection, index) => {
-      const route = collection.link === 'Gift Boxes'
-        ? 'gift-boxes'
-        : collection.link === 'shop-all' ? 'sweets' : 'shop-all'
-      return (
+  <div className="collection-grid collection-grid--single">
       <a
-        className={`collection-card ${collection.className}`}
+        className="collection-card"
         data-aos="fade-up"
-        data-aos-delay={index * 90}
-        href={`/${route}`}
-        key={collection.title}
+        href="/bulk-enquiry"
         onClick={(event) => {
           event.preventDefault();
 
-          navigate(route);
+          navigate('bulk-enquiry');
         }}
       >
 
         <img
-          src={optimizedCloudinaryImage(`/brand/homecelebration${index + 1}.webp`, 960)}
-          alt={collection.title}
+          src={optimizedCloudinaryImage('/brand/homecelebration2.webp', 960)}
+          alt=""
           loading="lazy"
           decoding="async"
           className="celebration-image"
@@ -543,14 +523,14 @@ export function HomePage({
             <span className="celebration-line" />
           </span>
 
-          <strong>{collection.title}</strong>
+          <strong>Bulk booking</strong>
 
           <span className="celebration-description">
-            {collection.subtitle}
+            Planning a celebration? Book your sweets in bulk.
           </span>
 
           <span className="collection-link">
-            Explore collection
+            Book bulk order
             <ArrowRight size={15} />
           </span>
         </span>
@@ -562,8 +542,6 @@ export function HomePage({
           <ArrowRight size={18} />
         </span>
       </a>
-      )
-    })}
   </div>
 </section>
 

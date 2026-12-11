@@ -737,6 +737,44 @@ test('Cookie settings asked for during the account check leave focus where the s
   assert.match(focused, /^<a href="\/privacy"/, 'the late panel does not take focus; focus is on ' + focused)
 })
 
+// Release 15.1: the home page's three collection cards became one bulk booking card.
+test('the home page offers bulk booking as one card that opens by keyboard, at 320 and 1440 px', { timeout: 90_000 }, async t => {
+  const origin = await serveSite(t)
+  const { send, run, wait } = await openChrome(t, { limit: 15_000 })
+  // The static test server has no API: an empty catalog lets the home page draw.
+  await send('Page.enable')
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: `
+    localStorage.setItem('kanagadhara.cookie-choice.v1', 'essential')
+    sessionStorage.setItem('sks-welcomed', '1')
+    const realFetch = window.fetch
+    const empty = body => Promise.resolve(new Response(body, { headers: { 'Content-Type': 'application/json' } }))
+    window.fetch = (input, options) => String(input).startsWith('/api/v1/products') ? empty('{"data":[],"nextCursor":null}')
+      : String(input).startsWith('/api/v1/categories') ? empty('{"data":[]}') : realFetch(input, options)` })
+  const card = "document.querySelector('#collections .collection-card')"
+  for (const [width, height, mobile] of [[320, 640, true], [1440, 900, false]]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile })
+    await send('Page.navigate', { url: origin + '/' })
+    await wait(`Boolean(${card})`)
+    await run(`${card}.scrollIntoView({ block: 'center' })`)
+    assert.deepEqual(await run("[...document.querySelectorAll('#collections a')].map(link => link.getAttribute('href'))"), ['/bulk-enquiry'], 'one card, to bulk booking')
+    assert.equal(await run(`${card}.querySelector('strong').textContent`), 'Bulk booking')
+    assert.match(await run(`${card}.textContent`), /Planning a celebration\? Book your sweets in bulk\.\s*Book bulk order/)
+    assert.equal(await run(`${card}.querySelector('img').getAttribute('alt')`), '', 'the link text names the card')
+    assert.equal(await run(`(box => box.left >= 0 && box.right <= innerWidth)(${card}.getBoundingClientRect())`), true, width + ' px')
+    assert.equal(await run('document.documentElement.scrollWidth <= innerWidth'), true, width + ' px')
+  }
+  // Keyboard: Tab from the control before it reaches the card, with the gold focus ring, and Enter opens bulk booking.
+  await run(`(card => { const order = [...document.querySelectorAll('a[href], button, input, select, textarea, [tabindex]')]
+    .filter(control => control.tabIndex >= 0 && !control.disabled && control.getClientRects().length); order[order.indexOf(card) - 1].focus() })(${card})`)
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 })
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Tab', code: 'Tab', windowsVirtualKeyCode: 9 })
+  assert.equal(await run(`document.activeElement === ${card}`), true, 'Tab reaches the card')
+  assert.equal(await run(`(style => style.outlineStyle + ' ' + style.outlineWidth)(getComputedStyle(${card}))`), 'solid 3px')
+  await send('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, text: '\r' })
+  await send('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 })
+  await wait("location.pathname === '/bulk-enquiry'")
+})
+
 // The owner, 11 Dec 2026: the shop sells only sweets.
 test('an old savouries link shows the sweets page, and nothing links to savouries', { timeout: 60_000 }, async t => {
   const origin = await serveSite(t)
