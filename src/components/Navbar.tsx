@@ -371,7 +371,7 @@ export function Navbar({
   )
 
   return (
-    <header ref={header} className={`ks-header${isScrolled ? ' is-scrolled' : ''}`}>
+    <header ref={header} className={`ks-header${isScrolled ? ' is-scrolled' : ''}${page === 'our-story' ? ' ks-header--over-footage' : ''}`}>
      
 
       <div className="ks-nav-outer">

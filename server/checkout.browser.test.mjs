@@ -676,6 +676,41 @@ test('with reduced motion the About story stays plain text and fetches no footag
   })`), true, 'all six chapters show as text')
 })
 
+test('over the About footage the glass nav keeps its links readable (WCAG AA)', { timeout: 60_000 }, async t => {
+  const origin = await serveSite(t)
+  const { send, run, wait } = await openChrome(t)
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] })
+  // Each visible nav control's colour against the glass laid over black, the darkest the footage can be: text needs
+  // 4.5:1, icons 3:1. Returns the ones that fall short.
+  const shortfalls = `(() => {
+    const rgb = value => value.match(/[\\d.]+/g).map(Number)
+    const luminance = ([r, g, b]) => [r, g, b].map(c => (c /= 255) <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+      .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0)
+    const frame = document.querySelector('.ks-header .ks-nav-frame')
+    const [r, g, b, a = 1] = rgb(getComputedStyle(frame).backgroundColor)
+    const glass = luminance([r * a, g * a, b * a])
+    return [...frame.querySelectorAll('a, button')].filter(control => control.getClientRects().length
+      && getComputedStyle(control).visibility === 'visible' && !control.closest('[hidden], .ks-shop-options'))
+      .map(control => {
+        const text = control.innerText.trim(), ink = luminance(rgb(getComputedStyle(control).color))
+        const ratio = (Math.max(glass, ink) + 0.05) / (Math.min(glass, ink) + 0.05)
+        return { name: text || control.getAttribute('aria-label'), ratio: Math.round(ratio * 100) / 100, need: text ? 4.5 : 3 }
+      }).filter(({ ratio, need }) => ratio < need)
+  })()`
+  for (const [width, height, mobile] of [[1280, 800, false], [375, 812, true]]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile })
+    await send('Page.navigate', { url: origin + '/our-story' })
+    await wait("document.readyState === 'complete' && Boolean(document.querySelector('.ks-kitchen--live'))")
+    for (const [where, top] of [['top of page', '0'], ['mid-story', "(track => track.getBoundingClientRect().top + scrollY + track.offsetHeight / 2)(document.querySelector('.ks-kitchen__track'))"]]) {
+      await run(`scrollTo({ top: ${top}, behavior: 'instant' })`)
+      await wait("!document.querySelector('.ks-header .ks-nav-frame').getAnimations().length")
+      // The footage really is under the bar here, or this check would prove nothing.
+      assert.equal(await run("(bar => document.elementsFromPoint(innerWidth / 2, bar.bottom - 4).some(element => element.closest('.ks-kitchen__stage')))(document.querySelector('.ks-header .ks-nav-frame').getBoundingClientRect())"), true, `${width} px, ${where}: the story is under the bar`)
+      assert.deepEqual(await run(shortfalls), [], `${width} px, ${where}`)
+    }
+  }
+})
+
 // Cloudflare's widget, faked: it counts each draw and hands its callbacks to the test.
 const fakeTurnstile = "window.turnstile = { render(element, options) { window.drawn = (window.drawn ?? 0) + 1; window.pass = options.callback; window.tick = options['before-interactive-callback']; window.fail = options['error-callback']; window.ticked = options['after-interactive-callback']; return 'w' }, remove() {} }"
 
