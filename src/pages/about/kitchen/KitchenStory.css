@@ -18,7 +18,7 @@
    At most twice as wide as the stage is tall, so very wide screens frame each video like ordinary ones. */
 .ks-kitchen__canvas {
   --right: 1;
-  --fade: linear-gradient(90deg, transparent, #000 calc(42% * (1 - var(--right))), #000 calc(100% - 42% * var(--right)), transparent);
+  --fade: linear-gradient(90deg, transparent, #000 calc(30% * (1 - var(--right))), #000 calc(100% - 30% * var(--right)), transparent);
   position: absolute;
   inset: 0;
   width: min(100%, calc(200svh - 2 * var(--ks-header-space, 0px)));
@@ -46,8 +46,8 @@
 .ks-kitchen__media {
   position: absolute;
   top: 0;
-  left: calc(28% * (1 - var(--right)));
-  width: 72%;
+  left: calc(30% * (1 - var(--right)));
+  width: 70%;
   height: 100%;
   object-fit: cover;
   -webkit-mask-image: radial-gradient(farthest-side at 50% 58%, #000 60%, transparent);
@@ -57,8 +57,8 @@
 /* Only the milk shows at first; the scroll timeline fades the rest in, one after another. */
 .ks-kitchen__media ~ .ks-kitchen__media { opacity: 0; }
 
-/* The words swap sides each chapter, odd ones on the right; the footage takes the other side. */
-.ks-kitchen--live .ks-kitchen__chapter { width: min(26rem, 40vw); }
+/* The words swap sides each chapter, odd ones on the right; the footage takes the other 70%. */
+.ks-kitchen--live .ks-kitchen__chapter { width: 30%; }
 .ks-kitchen--live .ks-kitchen__chapter:nth-child(odd) { justify-self: end; }
 
 /* Plain version for reduced motion or a failed load: all chapters as a list. */
@@ -68,16 +68,15 @@
 .ks-kitchen--plain .ks-kitchen__chapter { grid-area: auto; }
 .site-shell .ks-about .ks-kitchen--plain .ks-kitchen__chapter h3 { font-size: 1.6rem !important; }
 
-/* Tall screens (phones, upright tablets) keep the side-by-side story: the footage gets a shorter box
-   beside the words, so it is not cut to a tall strip that runs under them. */
+/* Tall screens (phones, upright tablets): the footage is half the screen tall, so it is not cut to a tall strip. */
 @media (orientation: portrait) {
-  .ks-kitchen--live .ks-kitchen__chapter { width: 42%; }
-  .ks-kitchen__media { top: 18%; left: calc(32% * (1 - var(--right))); width: 68%; height: 64%; }
+  .ks-kitchen__media { top: 25%; height: 50%; }
 }
 
 @media (max-width: 767px) {
-  /* Smaller words for the narrow phone column. */
-  .site-shell .ks-about .ks-kitchen__chapter h3 { font-size: 1.4rem !important; }
+  /* Smaller words for the narrow 30% phone column. */
+  .site-shell .ks-about .ks-kitchen--live .ks-kitchen__chapter .ks-about-kicker { font-size: 0.66rem !important; letter-spacing: 0.08em; }
+  .site-shell .ks-about .ks-kitchen__chapter h3 { font-size: 1.2rem !important; }
   .ks-kitchen__chapter p:last-child { font-size: 0.9rem; line-height: 1.5; }
   .ks-kitchen__progress { width: calc(100% - 4.5rem); }
 }
