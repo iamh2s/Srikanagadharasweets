@@ -57,10 +57,22 @@ export function CaptchaStatus({ ready, failed, tick = false, onRetry, help = <>,
   help?: ReactNode
 }) {
   const line = useRef<HTMLParagraphElement>(null)
+  // When Try again goes while it has focus (Cloudflare's own retry drew the box), focus moves to this line, as a click does.
+  const retry = useRef<HTMLButtonElement | null>(null)
+  const retryLostFocus = useRef(false)
+  const retryRef = (button: HTMLButtonElement | null) => {
+    if (!button && retry.current && document.activeElement === retry.current) retryLostFocus.current = true
+    retry.current = button
+  }
+  useLayoutEffect(() => {
+    if (!retryLostFocus.current) return
+    retryLostFocus.current = false
+    line.current?.focus()
+  })
   return <p ref={line} tabIndex={-1} role="status" className={'ks-captcha-status ' + (!ready && failed ? 'ks-field-error' : 'ks-field-hint')}>
     {ready ? null : failed ? <span>The security check didn’t load.{' '}
       {/* Retries in place, so nothing typed is lost; focus stays on this line as the button goes. */}
-      <button type="button" onClick={() => { line.current?.focus(); onRetry() }}>Try again</button>{help}.
+      <button ref={retryRef} type="button" onClick={() => { line.current?.focus(); onRetry() }}>Try again</button>{help}.
     </span> : tick ? 'Tick the box above to continue.' : 'Waiting for the security check…'}
   </p>
 }
