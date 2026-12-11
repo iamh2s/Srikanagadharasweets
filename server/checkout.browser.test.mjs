@@ -650,9 +650,9 @@ test('Cookie settings asked for during the account check leave focus where the s
   assert.equal(await run("document.activeElement?.getAttribute('href')"), '/privacy', 'the late panel does not take focus')
 })
 
-test('the About story stays plain text and never fetches the 3D code with reduced motion or without WebGL 2', { timeout: 60_000 }, async t => {
-  const chunk = readdirSync(resolve('server/data/checkout-browser-dist/assets')).find(name => /^KitchenExperience-.*\.js$/.test(name))
-  assert.ok(chunk, 'the build has the 3D chunk this test watches for')
+test('with reduced motion the About story stays plain text and fetches no footage or story code', { timeout: 60_000 }, async t => {
+  const chunk = readdirSync(resolve('server/data/checkout-browser-dist/assets')).find(name => /^storyTimeline-.*\.js$/.test(name))
+  assert.ok(chunk, 'the build has the story chunk this test watches for')
   const origin = await serveSite(t)
   const { ws, send, run, wait } = await openChrome(t)
   const requested = []
@@ -661,29 +661,19 @@ test('the About story stays plain text and never fetches the 3D code with reduce
     if (message.method === 'Network.requestWillBeSent') requested.push(message.params.request.url)
   })
   await send('Network.enable')
-  await send('Page.enable')
-  // WebGL 2 is faked present (?webgl2=1) or absent (?webgl2=0), so with it present only reduced motion keeps the 3D away.
-  await send('Page.addScriptToEvaluateOnNewDocument', { source: `{
-    const present = new URLSearchParams(location.search).get('webgl2') === '1', real = HTMLCanvasElement.prototype.getContext
-    HTMLCanvasElement.prototype.getContext = function (type, ...rest) {
-      return type === 'webgl2' ? (present ? { getExtension: () => null } : null) : real.call(this, type, ...rest)
-    } }` })
-  for (const [label, motion, webgl2] of [['reduced motion', 'reduce', 1], ['no WebGL 2', 'no-preference', 0]]) {
-    requested.length = 0
-    await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: motion }] })
-    await send('Page.navigate', { url: origin + '/our-story?webgl2=' + webgl2 })
-    await wait("document.readyState === 'complete' && document.querySelectorAll('.ks-kitchen__chapter').length === 6")
-    // Near the screen after load is when the 3D would start loading.
-    await run("document.querySelector('.ks-kitchen').scrollIntoView()")
-    await run('new Promise(resolve => { let frames = 0; const frame = () => ++frames < 20 ? requestAnimationFrame(frame) : resolve() ; requestAnimationFrame(frame) })')
-    await delay(500)
-    assert.equal(requested.some(url => url.includes('/assets/KitchenExperience-')), false, label + ': the 3D code was fetched')
-    assert.equal(await run("document.querySelector('.ks-kitchen').classList.contains('ks-kitchen--plain') && !document.querySelector('.ks-kitchen__canvas')"), true, label + ': the story is plain')
-    assert.equal(await run(`[...document.querySelectorAll('.ks-kitchen__chapter')].every(chapter => {
-      const style = getComputedStyle(chapter)
-      return chapter.innerText.trim().length > 20 && chapter.offsetHeight > 0 && style.visibility === 'visible' && style.opacity !== '0'
-    })`), true, label + ': all six chapters show as text')
-  }
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
+  await send('Page.navigate', { url: origin + '/our-story' })
+  await wait("document.readyState === 'complete' && document.querySelectorAll('.ks-kitchen__chapter').length === 6")
+  // Near the screen after load is when the footage would start loading.
+  await run("document.querySelector('.ks-kitchen').scrollIntoView()")
+  await run('new Promise(resolve => { let frames = 0; const frame = () => ++frames < 20 ? requestAnimationFrame(frame) : resolve(); requestAnimationFrame(frame) })')
+  await delay(500)
+  assert.deepEqual(requested.filter(url => url.includes('/assets/storyTimeline-') || /\.mp4($|\?)/.test(url)), [], 'no story code or footage was fetched')
+  assert.equal(await run("document.querySelector('.ks-kitchen').classList.contains('ks-kitchen--plain') && !document.querySelector('.ks-kitchen video')"), true, 'the story is plain, with no video')
+  assert.equal(await run(`[...document.querySelectorAll('.ks-kitchen__chapter')].every(chapter => {
+    const style = getComputedStyle(chapter)
+    return chapter.innerText.trim().length > 20 && chapter.offsetHeight > 0 && style.visibility === 'visible' && style.opacity !== '0'
+  })`), true, 'all six chapters show as text')
 })
 
 // Cloudflare's widget, faked: it counts each draw and hands its callbacks to the test.
