@@ -1259,6 +1259,17 @@ test('delivery zones price orders on the server, refuse closed zones and snapsho
   assert.deepEqual([repriced.deliveryPaise, repriced.totalPaise, repriced.expectedTo], [15000, 25000, addDays(date, 9)])
   const kept = await db.commerceOrder.findUniqueOrThrow({ where: { id: south.id } })
   assert.deepEqual([kept.deliveryPaise, kept.deliveryZone, kept.deliveryMinDays, kept.deliveryMaxDays], [12000, 'south', 2, 4])
+  // An admin save still in its transaction holds the row: the order waits for it (FOR SHARE) and prices with the saved charge.
+  const admin = new pg.Client({ connectionString })
+  await admin.connect()
+  t.after(() => admin.end())
+  await admin.query('BEGIN')
+  await admin.query(`UPDATE "DeliveryZone" SET "chargePaise" = 17000 WHERE "id" = 'south'`)
+  const waiting = order('560001', 'dispatch')
+  await new Promise(resolve => setTimeout(resolve, 500))
+  await admin.query('COMMIT')
+  const { data: waited } = await (await waiting).json()
+  assert.deepEqual([waited.deliveryPaise, waited.totalPaise], [17000, 27000])
 
   // Local delivery keeps the timed slots; a charge of 0 is the admin's choice.
   await db.deliveryZone.update({ where: { id: 'local' }, data: { chargePaise: 0 } })
