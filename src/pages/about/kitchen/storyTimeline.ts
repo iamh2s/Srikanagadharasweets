@@ -7,8 +7,6 @@ export type StoryParts = {
   track: HTMLElement
   chapters: HTMLElement
   bar: HTMLElement
-  /** Holds the footage; --right moves its fade to the words' side. */
-  canvas: HTMLElement
   /** The footage in story order: one video a chapter, two for chapter 2. */
   videos: HTMLVideoElement[]
 }
@@ -25,13 +23,12 @@ const CUTS = [0, STARTS[1] - 0.18, STARTS[1] + 0.8, STARTS[2] - 0.18, STARTS[3] 
  * One scrubbed timeline: scrolling moves the words, the footage and the progress line, both ways.
  * Returns a function that undoes it.
  */
-export function playStory({ track, chapters, bar, canvas, videos }: StoryParts) {
+export function playStory({ track, chapters, bar, videos }: StoryParts) {
   // Each video runs from its first to its last frame while it shows, fades included.
   // `asked` is the last time each video was sent to. The browser reports the nearest frame's time instead
   // (0.0417 for 0 when the first frame starts late), so comparing with that would seek again and again.
   const footage = videos.map((video, i) => ({ video, from: CUTS[i], to: i < videos.length - 1 ? CUTS[i + 1] + FADE : END, asked: -1 }))
-  const clock = { now: 0 }, side = { right: 1 }
-  let right = ''
+  const clock = { now: 0 }
   // One seek at a time per video: a slow phone skips frames instead of falling behind the scroll.
   const follow = () => {
     for (const part of footage) {
@@ -51,13 +48,10 @@ export function playStory({ track, chapters, bar, canvas, videos }: StoryParts) 
     }, () => {})
   }
   const context = gsap.context(() => {
-    const headerSpace = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ks-header-space')) || 0
     const timeline = gsap.timeline({
       defaults: { ease: 'none' },
-      scrollTrigger: { trigger: track, start: () => `top ${headerSpace()}px`, end: 'bottom bottom', scrub: 1, invalidateOnRefresh: true },
+      scrollTrigger: { trigger: track, start: 'top top', end: 'bottom bottom', scrub: 1, invalidateOnRefresh: true },
       onUpdate: () => {
-        const at = side.right.toFixed(3)
-        if (at !== right) canvas.style.setProperty('--right', right = at)
         // Each video loads as the story nears it, so a visitor who stops early never downloads the rest.
         for (const part of footage) if (part.video.preload === 'none' && clock.now > part.from - 0.6) wake(part)
         follow()
@@ -69,8 +63,6 @@ export function playStory({ track, chapters, bar, canvas, videos }: StoryParts) 
     items.forEach((item, i) => {
       if (i > 0) {
         timeline.fromTo(item, { opacity: 0, y: 24 }, { opacity: 1, y: 0, duration: 0.14, ease: 'power2.out' }, STARTS[i] - 0.04)
-        // Odd chapters sit on the right (see KitchenStory.css).
-        timeline.to(side, { right: i % 2 === 0 ? 1 : 0, duration: 0.3, ease: 'power1.inOut' }, STARTS[i] - 0.2)
       }
       if (i < items.length - 1) timeline.to(item, { opacity: 0, y: -24, duration: 0.14, ease: 'power2.in' }, STARTS[i + 1] - 0.18)
     })

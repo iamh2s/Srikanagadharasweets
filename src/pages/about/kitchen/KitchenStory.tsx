@@ -40,7 +40,6 @@ export function KitchenStory() {
   const track = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLOListElement>(null)
   const bar = useRef<HTMLSpanElement>(null)
-  const canvas = useRef<HTMLDivElement>(null)
   const videos = useRef<HTMLVideoElement[]>([])
   const plain = reducedMotion || mode === 'static'
   const live = !plain && mode === 'live'
@@ -67,7 +66,7 @@ export function KitchenStory() {
     let active = true, stop: (() => void) | undefined
     import('./storyTimeline').then(({ playStory }) => {
       if (!active) return
-      stop = playStory({ track: track.current!, chapters: list.current!, bar: bar.current!, canvas: canvas.current!, videos: videos.current })
+      stop = playStory({ track: track.current!, chapters: list.current!, bar: bar.current!, videos: videos.current })
     }, () => setMode('static'))
     return () => {
       active = false
@@ -80,7 +79,7 @@ export function KitchenStory() {
       <div className="ks-kitchen__track" ref={track}>
         <div className="ks-kitchen__stage">
           {!plain && (
-            <div className="ks-kitchen__canvas" aria-hidden="true" ref={canvas}>
+            <div className="ks-kitchen__canvas" aria-hidden="true">
               {live && footage.map(([video, poster], i) => (
                 <video key={video} ref={element => { if (element) videos.current[i] = element }}
                   className={i === 0 ? 'ks-kitchen__media ks-kitchen__media--milk' : 'ks-kitchen__media'} src={video} poster={poster}
