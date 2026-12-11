@@ -74,9 +74,17 @@
 }
 
 @media (max-width: 767px) {
-  /* Smaller words for the narrow 30% phone column. */
-  .site-shell .ks-about .ks-kitchen--live .ks-kitchen__chapter .ks-about-kicker { font-size: 0.66rem !important; letter-spacing: 0.08em; }
-  .site-shell .ks-about .ks-kitchen__chapter h3 { font-size: 1.2rem !important; }
-  .ks-kitchen__chapter p:last-child { font-size: 0.9rem; line-height: 1.5; }
+  /* Phones zig-zag instead: the video gets its own row between the heading and the words, on one side,
+     and the words sit below it on the other, swapping each chapter. A 30% side column is too narrow to read here. */
+  .ks-kitchen--live .ks-kitchen__stage { grid-template: "head" auto "video" minmax(0, 1fr) "copy" auto "progress" auto / minmax(0, 1fr); }
+  .ks-kitchen__canvas { position: relative; inset: auto; grid-area: video; width: auto; margin: 0; -webkit-mask-image: none; mask-image: none; }
+  .ks-kitchen__media { top: 0; left: calc(20% * (1 - var(--right))); width: 80%; height: 100%; }
+  .ks-kitchen--live .ks-kitchen__chapter { width: 86%; }
+  /* Shorter labels and heading leave more of the screen for the video (the site forces 16px on every p). */
+  .site-shell .ks-about .ks-kitchen .ks-about-kicker { font-size: 0.75rem !important; letter-spacing: 0.1em; }
+  .site-shell .ks-about .ks-kitchen__head h2 { font-size: 1.2rem !important; }
+  .site-shell .ks-about .ks-kitchen__chapter h3 { font-size: 1.5rem !important; }
+  /* Kept clear of the round contact button in the bottom-right corner. */
+  .ks-kitchen__chapter p:last-child { padding-right: 3.5rem; }
   .ks-kitchen__progress { width: calc(100% - 4.5rem); }
 }
