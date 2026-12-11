@@ -2,6 +2,12 @@
 
 Status: written for R15-5 (auditor, 11 Dec 2026) before Release 15. It applies to every release whose Render start command runs `npm run db:migrate` first.
 
+Dry-run (11 Dec, a throwaway Postgres 17 holding live R14's migrations):
+- A forced failure at the ALTER gave P3018, then P3009.
+- The repair line plus `npm run db:migrate` applied R15 again (run with bash).
+- Run again after that success, it changed nothing and kept a saved charge (run with sh).
+- On the rollback path, it let the R14 code start, with the R15 leftovers gone.
+
 ## How it fails
 
 - The migrations in `server/prisma/migrations` do not run in a transaction. A failure can leave part of the change behind, plus a failed row in `_prisma_migrations`.
