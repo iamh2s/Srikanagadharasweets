@@ -19,6 +19,7 @@ import { postgresCatalog } from './dist/server/infrastructure/postgresCatalog.js
 import { postgresEnquiries } from './dist/server/infrastructure/postgresEnquiries.js'
 import { foundationSpecialOfferStore } from './dist/server/infrastructure/foundationSpecialOffers.js'
 import { customerOrderRoutes } from './dist/server/infrastructure/customerOrders.js'
+import { deliveryZoneStore } from './dist/server/infrastructure/deliveryZoneStore.js'
 import { firebaseIdentity } from './dist/server/infrastructure/firebaseIdentity.js'
 import { identityRoutes } from './dist/server/security/identity.js'
 
@@ -122,7 +123,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   const users = { 'browser-customer-fixture-token': 'fixture-buyer', 'browser-superadmin-fixture-token': 'fixture-admin' }
   const profileService = firebaseIdentity(db, null, 'fixture-pilot')
   const savedDetails = { name: 'Fixture Buyer', email: 'buyer@example.invalid', contact: '9000000000',
-    street: '42 Example Road', city: 'Chennai', state: 'Tamil Nadu', pin: '600001' }
+    street: '42 Example Road', city: 'Ambur', state: 'Tamil Nadu', pin: '635802' }
   const identity = identityRoutes({
     verify: async token => users[token] ? { uid: users[token], provider: 'google.com', emailVerified: true,
       authTime: Math.floor(Date.now() / 1000), mfa: false } : null,
@@ -165,10 +166,12 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   const admin = postgresAdminRoutes(db, foundationSpecialOfferStore(db), identity.adminOnly, media,
     { byEmail: async () => null, byUid: async () => null }, { catalogSource: 'bundled', checkoutMode: 'razorpay_test' })
   api = createApp(undefined, catalog, false, undefined, async () => true, identity.router, postgresCatalog(db), orders, payments,
-    undefined, false, undefined, undefined, true, undefined, { admin, enquiries: postgresEnquiries(db), origin })
+    undefined, false, undefined, undefined, true, undefined, { admin, enquiries: postgresEnquiries(db), origin }, undefined, deliveryZoneStore(db).find)
   assert.equal(await db.commerceOrder.count(), 0)
   await db.customer.create({ data: { firebaseUid: 'fixture-buyer', checkoutDetails: savedDetails } })
-  const { data: delivery } = await (await fetch(origin + '/api/v1/pincodes/600001')).json()
+  // Every delivery zone starts closed; the buyer is local, at a fixture charge.
+  await db.deliveryZone.update({ where: { id: 'local' }, data: { chargePaise: 5000 } })
+  const { data: delivery } = await (await fetch(origin + '/api/v1/pincodes/635802')).json()
   const fixtureProduct = await db.product.create({ data: {
     name: 'Fixture Mysore Pak', slug: 'fixture-mysore-pak', description: 'Browser fixture',
     category: { create: { name: 'Fixture', slug: 'fixture' } },

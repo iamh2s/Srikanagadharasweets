@@ -63,6 +63,18 @@ test('template parameters follow the spec: buyer name, order id, rupees, the che
   assert.equal(orderParameters({ ...order, buyerName: null })[0], 'there')
   for (const parameter of orderParameters({ ...order, deliverySlot: 'x\n\n\n\n\n\ny' })) assert.doesNotMatch(parameter, /[\n\t]| {5}/)
 })
+// docs/delivery-charges-spec.md: a dispatched order says when it should arrive and when it left, in the approved wording.
+test('a dispatched order names its arrival window and dispatch date; local and older orders read as before', () => {
+  const order = { id: '3f0d6d1e-5a4b-4c3d-8e2f-0a1b2c3d4e5f', totalPaise: 124950, dispatchDate: new Date('2026-12-12T00:00:00Z'),
+    deliverySlot: 'dispatch', buyerName: 'Priya Devi', deliveryMinDays: 3, deliveryMaxDays: 6 }
+  assert.deepEqual(orderParameters(order).slice(3), ['15–18 December 2026', 'after dispatch on 12 December 2026'])
+  assert.deepEqual(orderParameters({ ...order, deliveryMinDays: 2, deliveryMaxDays: 2 }).slice(3), ['14 December 2026', 'after dispatch on 12 December 2026'])
+  assert.equal(orderParameters({ ...order, deliveryMinDays: 17, deliveryMaxDays: 22 })[3], '29 December 2026 – 3 January 2027')
+  assert.equal(orderParameters({ ...order, dispatchDate: new Date('2026-11-28T00:00:00Z'), deliveryMinDays: 2, deliveryMaxDays: 5 })[3], '30 November – 3 December 2026')
+  for (const parameter of orderParameters({ ...order, deliveryMinDays: 30, deliveryMaxDays: 30 })) assert.ok(parameter.length <= 60)
+  assert.deepEqual(orderParameters({ ...order, deliverySlot: 'morning', deliveryMinDays: null, deliveryMaxDays: null }).slice(3),
+    ['12 December 2026', '09:00–12:00 IST'])
+})
 
 test('Graph API answers map to sent, retry, auth or failed, with codes from the fixed list only', () => {
   const codes = new Set(['NOT_WHATSAPP_USER', 'INVALID_NUMBER', 'TEMPLATE_ERROR', 'RATE_LIMITED', 'PROVIDER_ERROR', 'AUTH_ERROR', 'TIMEOUT', 'NOT_ELIGIBLE', 'GAVE_UP'])

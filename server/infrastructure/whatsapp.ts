@@ -39,13 +39,29 @@ export function buyerFirstName(name: string | null | undefined) {
   return parts.find(part => /^(?=.*\p{L})[\p{L}\p{M}'-]{2,30}$/u.test(part) && !titles.has(part.toLowerCase())) ?? 'there'
 }
 
-type MessageOrder = { id: string, totalPaise: number, dispatchDate: Date, deliverySlot: string, buyerName: string | null }
+type MessageOrder = { id: string, totalPaise: number, dispatchDate: Date, deliverySlot: string, buyerName: string | null,
+  deliveryMinDays?: number | null, deliveryMaxDays?: number | null }
+const longDate = (date: Date) => date.toLocaleDateString('en-IN', { dateStyle: 'long', timeZone: 'UTC' })
+
+// A dispatched order's expected arrival: 15–18 December 2026, 30 December 2026 – 2 January 2027, or one date.
+function arrivalWindow(dispatch: Date, minDays: number, maxDays: number) {
+  const from = new Date(dispatch.getTime() + minDays * 86_400_000), to = new Date(dispatch.getTime() + maxDays * 86_400_000)
+  if (minDays === maxDays) return longDate(to)
+  const sameYear = from.getUTCFullYear() === to.getUTCFullYear()
+  if (sameYear && from.getUTCMonth() === to.getUTCMonth()) return from.getUTCDate() + '–' + longDate(to)
+  return (sameYear ? from.toLocaleDateString('en-IN', { day: 'numeric', month: 'long', timeZone: 'UTC' }) : longDate(from)) + ' – ' + longDate(to)
+}
 
 // The template's {{1}}..{{5}}: buyer's first name, order id, amount in rupees, delivery date and slot as the checkout shows them.
 export function orderParameters(order: MessageOrder) {
   const rupees = (order.totalPaise / 100).toLocaleString('en-IN', { minimumFractionDigits: order.totalPaise % 100 ? 2 : 0, maximumFractionDigits: 2 })
   // dispatchDate is a DATE column, so format it in UTC to avoid a day shift, as the checkout's "Delivery slot on" label does.
-  const date = order.dispatchDate.toLocaleDateString('en-IN', { dateStyle: 'long', timeZone: 'UTC' })
+  const date = longDate(order.dispatchDate)
+  // "We will deliver it on {{4}}, {{5}}.": a dispatched order names its window and dispatch date; the wording stays approved.
+  if (order.deliverySlot === 'dispatch' && order.deliveryMinDays != null && order.deliveryMaxDays != null) {
+    return [buyerFirstName(order.buyerName), order.id, rupees, arrivalWindow(order.dispatchDate, order.deliveryMinDays, order.deliveryMaxDays),
+      'after dispatch on ' + date].map(text => sanitize(text, 60))
+  }
   const slot = deliverySlotLabel(order.deliverySlot) ?? order.deliverySlot
   return [buyerFirstName(order.buyerName), order.id, rupees, date, slot].map(text => sanitize(text, 60))
 }
@@ -86,6 +102,7 @@ export function unqueuedWhatsApp(order: { paymentState: string, paidAt: Date | n
 const maxRowsPerRun = 10
 type Claimed = { id: string, orderId: string, attempts: number, claimToken: string }
 type Recheck = { id: string, totalPaise: number, dispatchDate: Date, deliverySlot: string, deliveryAddress: unknown,
+  deliveryMinDays: number | null, deliveryMaxDays: number | null,
   buyerName: string | null, eligible: boolean, inWindow: boolean }
 
 export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request: typeof fetch = fetch) {
@@ -136,6 +153,7 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
   async function attempt(row: Claimed): Promise<Outcome> {
     const [order] = await db.$queryRaw<Recheck[]>`
       SELECT o."id", o."totalPaise", o."dispatchDate", o."deliverySlot", o."deliveryAddress", c."name" AS "buyerName",
+        o."deliveryMinDays", o."deliveryMaxDays",
         (o."paymentState" = 'PAID' AND o."whatsappOptInAt" IS NOT NULL) AS "eligible", (o."paidAt" > now() - ${SEND_WINDOW_HOURS}::int * interval '1 hour') AS "inWindow"
       FROM "CommerceOrder" o JOIN "Customer" c ON c."id" = o."customerId" WHERE o."id" = ${row.orderId}::uuid`
     if (!order?.eligible) return { kind: 'fail', code: 'NOT_ELIGIBLE' }

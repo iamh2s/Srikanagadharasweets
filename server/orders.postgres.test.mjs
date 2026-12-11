@@ -17,6 +17,7 @@ import { PrismaClient } from './dist/server/generated/prisma/client.js'
 import { createApp } from './dist/server/app.js'
 import { catalogDatabase } from './dist/server/catalogDatabase.js'
 import { customerOrderRoutes } from './dist/server/infrastructure/customerOrders.js'
+import { deliveryZoneStore } from './dist/server/infrastructure/deliveryZoneStore.js'
 import { commercePaymentRoutes, createCommercePaymentService } from './dist/server/infrastructure/commercePayments.js'
 
 test('PostgreSQL serializes stock holds and applies verified Razorpay captures once', async t => {
@@ -25,8 +26,10 @@ test('PostgreSQL serializes stock holds and applies verified Razorpay captures o
   assert.equal(url.hostname, '127.0.0.1')
   assert.match(url.pathname, /^\/sks_order_test_[a-z0-9]+$/)
   const db = new PrismaClient({ adapter: new PrismaPg({ connectionString }) })
-  t.after(() => db.$disconnect())
   assert.equal(await db.commerceOrder.count(), 0, 'Provide a fresh disposable database.')
+  // Every zone starts closed; this test delivers locally at a fixture charge of 5000 paise, and closes it again.
+  await db.deliveryZone.update({ where: { id: 'local' }, data: { chargePaise: 5000 } })
+  t.after(async () => { await db.deliveryZone.update({ where: { id: 'local' }, data: { chargePaise: null } }); await db.$disconnect() })
   await db.customer.createMany({ data: [{ firebaseUid: 'fixture-a' }, { firebaseUid: 'fixture-b' }] })
   const day = new Date('2026-11-26T00:00:00Z')
   await db.product.create({ data: {
@@ -86,7 +89,7 @@ test('PostgreSQL serializes stock holds and applies verified Razorpay captures o
   const endpoint = 'http://127.0.0.1:' + server.address().port + '/api/v1/orders'
   const order = {
     address: { recipient: 'Test Guest', contact: '+919000000000', street: 'Example Street',
-      city: 'Chennai', state: 'Tamil Nadu', pincode: '600001' },
+      city: 'Ambur', state: 'Tamil Nadu', pincode: '635802' },
     date: '2026-11-26', slotId: 'morning', items: [{ sku: 'KS-1-250g', quantity: 1 }],
   }
   const post = (uid, key, input = order) => fetch(endpoint, {
@@ -107,7 +110,7 @@ test('PostgreSQL serializes stock holds and applies verified Razorpay captures o
   assert.equal((await fetch(endpoint + '/' + data.id, { headers: { 'X-Order-Test-Actor': other.uid } })).status, 404)
   assert.equal((await post(owner.uid, owner.key)).status, 200)
   assert.equal((await post(owner.uid, owner.key, { ...order, slotId: 'afternoon' })).status, 409)
-  assert.equal((await post(owner.uid, randomUUID(), { ...order, totalPaise: 1 })).status, 400)
+  for (const extra of [{ totalPaise: 1 }, { deliveryPaise: 0 }]) assert.equal((await post(owner.uid, randomUUID(), { ...order, ...extra })).status, 400)
   now += 16 * 60_000
   assert.equal((await (await post(owner.uid, owner.key)).json()).data.status, 'HOLD_EXPIRED')
   assert.equal((await post(other.uid, other.key, { ...order, items: [...order.items, { sku: 'KS-1-500g', quantity: 1 }] })).status, 409)
@@ -1183,4 +1186,84 @@ test('administrator invitations require verified Google sign-in and revocation i
   assert.equal((await transition(freed, 'restore')).status, 409)
   await redis.quit()
   assert.equal((await get(adminPath, actor)).status, 503)
+})
+
+// docs/delivery-charges-spec.md: the charge comes only from the zone row; closed zones take no order and hold no stock.
+test('delivery zones price orders on the server, refuse closed zones and snapshot the window', async t => {
+  const connectionString = process.env.SKS_ORDER_TEST_DATABASE_URL ?? ''
+  assert.match(new URL(connectionString).pathname, /^\/sks_order_test_[a-z0-9]+$/)
+  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString }) })
+  const closeAll = () => db.deliveryZone.updateMany({ data: { chargePaise: null, minDays: null, maxDays: null } })
+  t.after(async () => { await closeAll(); await db.$disconnect() })
+  assert.deepEqual((await db.deliveryZone.findMany({ orderBy: { id: 'asc' } })).map(zone => [zone.id, zone.chargePaise, zone.minDays]),
+    [['far', null, null], ['india', null, null], ['local', null, null], ['south', null, null], ['tamil-nadu', null, null]], 'seeded closed')
+  await db.customer.create({ data: { firebaseUid: 'fixture-zones' } })
+  await db.product.create({ data: { name: 'Zone fixture sweet', slug: 'zone-fixture-sweet', description: 'Delivery zones',
+    category: { create: { name: 'Zone fixture', slug: 'zone-fixture' } },
+    variants: { create: [{ sku: 'KS-77-250g', weightGrams: 250, pricePaise: 10000 }] } } })
+  // The lookups use the real clock, so dates come from the earliest date they return.
+  const addDays = (date, days) => new Date(Date.parse(date) + days * 86_400_000).toISOString().slice(0, 10)
+  const actor = (req, res, next) => { res.locals.customerUid = 'fixture-zones'; next() }
+  const catalog = catalogDatabase(':memory:')
+  const server = createApp(undefined, catalog, false, undefined, async () => true, undefined, undefined,
+    customerOrderRoutes(db, actor), undefined, undefined, false, undefined, undefined, true, undefined, undefined, undefined,
+    deliveryZoneStore(db).find).listen(0, '127.0.0.1')
+  t.after(() => { catalog.close(); return new Promise(resolve => server.close(resolve)) })
+  await once(server, 'listening')
+  const api = 'http://127.0.0.1:' + server.address().port + '/api/v1'
+  const lookup = async path => (await (await fetch(api + path)).json()).data
+  let date = '2026-12-31'
+  const order = (pincode, slotId, extra = {}) => fetch(api + '/orders', { method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': randomUUID() },
+    body: JSON.stringify({ address: { recipient: 'Zone Guest', contact: '+919000000077', street: 'Example Street', city: 'Example',
+      state: 'Example', pincode }, date, slotId, items: [{ sku: 'KS-77-250g', quantity: 1 }], ...extra }) })
+  const ordersBefore = await db.commerceOrder.count()
+
+  // Closed and unknown: nothing to pay for, no order and no hold.
+  assert.deepEqual(await lookup('/pincodes/635802'), { pincode: '635802', serviceable: false, zone: 'local', zoneName: 'Ambur and nearby',
+    chargePaise: null, minDays: null, maxDays: null, slots: 'timed', earliestDate: null, reason: 'ZONE_CLOSED' })
+  assert.equal((await lookup('/pincodes/999999')).reason, 'NO_ZONE')
+  assert.deepEqual((await lookup('/delivery/slots?pincode=635802&date=' + addDays(new Date().toISOString(), 2))).slots, [])
+  for (const [pincode, slot] of [['635802', 'morning'], ['999999', 'morning'], ['560001', 'dispatch']]) {
+    const refused = await order(pincode, slot)
+    assert.deepEqual([refused.status, (await refused.json()).error.code], [409, 'DELIVERY_UNAVAILABLE'], pincode)
+  }
+  // South with a charge but no days stays closed.
+  await db.deliveryZone.update({ where: { id: 'south' }, data: { chargePaise: 12000 } })
+  assert.equal((await order('560001', 'dispatch')).status, 409)
+  assert.equal(await db.commerceOrder.count(), ordersBefore)
+
+  // Open: the lookups show the zone's charge and window, and the order's total includes the server's charge.
+  await db.deliveryZone.update({ where: { id: 'south' }, data: { minDays: 2, maxDays: 4 } })
+  const open = await lookup('/pincodes/560001')
+  date = open.earliestDate
+  assert.match(date, /^\d{4}-\d{2}-\d{2}$/)
+  assert.deepEqual(open, { pincode: '560001', serviceable: true, zone: 'south', zoneName: 'South India',
+    chargePaise: 12000, minDays: 2, maxDays: 4, slots: 'dispatch', earliestDate: date })
+  assert.deepEqual((await lookup('/delivery/slots?pincode=560001&date=' + date)).slots,
+    [{ id: 'dispatch', date, expectedFrom: addDays(date, 2), expectedTo: addDays(date, 4) }])
+  const variant = await db.productVariant.findUniqueOrThrow({ where: { sku: 'KS-77-250g' } })
+  await db.inventoryDay.create({ data: { variantId: variant.id, dispatchDate: new Date(date + 'T00:00:00Z'), stock: 20 } })
+  const placed = await order('560001', 'dispatch')
+  assert.equal(placed.status, 201)
+  const { data: south } = await placed.json()
+  assert.deepEqual([south.deliveryPaise, south.subtotalPaise, south.totalPaise, south.deliveryZone, south.expectedFrom, south.expectedTo],
+    [12000, 10000, 22000, 'south', addDays(date, 2), addDays(date, 4)])
+  const timedSouth = await order('560001', 'morning')
+  assert.deepEqual([timedSouth.status, (await timedSouth.json()).error.code], [409, 'SLOT_UNAVAILABLE'])
+  assert.equal((await order('560001', 'dispatch', { deliveryPaise: 0 })).status, 400)
+
+  // An admin change after the lookup prices the next order; the placed order keeps its snapshot.
+  await db.deliveryZone.update({ where: { id: 'south' }, data: { chargePaise: 15000, minDays: 5, maxDays: 9 } })
+  const { data: repriced } = await (await order('560001', 'dispatch')).json()
+  assert.deepEqual([repriced.deliveryPaise, repriced.totalPaise, repriced.expectedTo], [15000, 25000, addDays(date, 9)])
+  const kept = await db.commerceOrder.findUniqueOrThrow({ where: { id: south.id } })
+  assert.deepEqual([kept.deliveryPaise, kept.deliveryZone, kept.deliveryMinDays, kept.deliveryMaxDays], [12000, 'south', 2, 4])
+
+  // Local delivery keeps the timed slots; a charge of 0 is the admin's choice.
+  await db.deliveryZone.update({ where: { id: 'local' }, data: { chargePaise: 0 } })
+  assert.deepEqual((await lookup('/delivery/slots?pincode=635802&date=' + date)).slots.map(slot => slot.id), ['morning', 'afternoon'])
+  assert.equal((await order('635802', 'dispatch')).status, 409)
+  const { data: local } = await (await order('635802', 'afternoon')).json()
+  assert.deepEqual([local.deliveryPaise, local.totalPaise, local.deliveryZone, local.expectedFrom, local.expectedTo], [0, 10000, 'local', null, null])
 })

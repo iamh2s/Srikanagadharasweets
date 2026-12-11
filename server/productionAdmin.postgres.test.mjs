@@ -673,3 +673,158 @@ test('the owner price list migration sets the 12 listed products and keeps every
     'milk-cake': milk, kalakand: milk, 'khoya-samosa': sweet, 'dry-fruit-halwa': sweet, 'kaju-katli': cashew, 'kaju-roll': cashew,
   })
 })
+
+// docs/delivery-charges-spec.md: any active admin sets each zone's charge and days, with the announcement bar's guards.
+test('admins open, change and close delivery zones with a version check and one audit row per change', async t => {
+  const connectionString = new URL(process.env.SKS_ORDER_TEST_DATABASE_URL)
+  assert.equal(connectionString.hostname, '127.0.0.1')
+  assert.match(connectionString.pathname, /^\/sks_order_test_[a-z0-9]+$/)
+  const redisUrl = new URL(process.env.SKS_RATE_LIMIT_TEST_REDIS_URL)
+  assert.equal(redisUrl.hostname, '127.0.0.1')
+  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: connectionString.href }) })
+  const redis = createClient({ url: redisUrl.href })
+  const owner = 'admin-fixture-' + randomUUID()
+  const shopper = 'customer-fixture-' + randomUUID()
+  const store = foundationSpecialOfferStore(db)
+  const catalog = catalogDatabase(':memory:', store)
+  const reset = () => db.deliveryZone.updateMany({ data: { chargePaise: null, minDays: null, maxDays: null, version: 0, updatedAt: null, updatedBy: null } })
+  t.after(async () => { if (redis.isOpen) redis.destroy(); await reset(); await db.$disconnect(); catalog.close() })
+  await redis.connect()
+  await db.administrator.create({ data: { firebaseUid: owner } })
+  await reset() // the disposable database may hold an earlier run's zones
+  const origin = 'https://store.example.invalid'
+  const session = identityRoutes({ ...firebaseIdentity(db, redis, 'fixture-zones', undefined, true),
+    async allowSignIn() { return true }, // this test covers the zone guards, not the sign-in limit
+    async verify(token) {
+      const uid = token === 'known-admin-token-fixture' ? owner : token === 'known-customer-token-fixture' ? shopper : null
+      return uid && { uid, provider: 'google.com', authTime: Math.floor(Date.now() / 1000), emailVerified: true, mfa: false }
+    },
+    async account() { return { disabled: false, validAfter: 0 } },
+  }, { authOrigin: origin, secure: true, captcha: { siteKey: 'fixture', async verify(token) { return token === 'fixture' } } })
+  const server = createApp(240, catalog, false, undefined, async () => true, session.router, postgresCatalog(db),
+    undefined, undefined, undefined, false, session.customerOnly, undefined, false, undefined,
+    { admin: postgresAdminRoutes(db, store, session.adminOnly), enquiries: postgresEnquiries(db), origin }).listen(0, '127.0.0.1')
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  await once(server, 'listening')
+  const base = 'http://127.0.0.1:' + server.address().port + '/api/v1'
+  async function signIn(intent) {
+    const r = await fetch(base + '/auth/session', { method: 'POST', headers: { Origin: origin, 'X-SKS-Auth': '1', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ intent, idToken: 'known-' + intent + '-token-fixture', captchaToken: 'fixture' }) })
+    assert.equal(r.status, 200)
+    return { Cookie: r.headers.get('set-cookie').split(';')[0], 'X-CSRF-Token': (await r.json()).data.csrfToken, Origin: origin, 'X-SKS-Auth': '1' }
+  }
+  const staff = await signIn('admin')
+  const customer = await signIn('customer')
+  const patch = (id, body, headers = staff) => fetch(base + '/admin/delivery-zones/' + id, { method: 'PATCH',
+    headers: { ...headers, 'Content-Type': 'application/json' }, body: typeof body === 'string' ? body : JSON.stringify(body) })
+  const read = async response => [response.status, response.status === 200 ? (await response.json()).data : (await response.json()).error.code]
+  const zones = async (headers = staff) => {
+    const r = await fetch(base + '/admin/delivery-zones', { headers })
+    return [r.status, r.headers.get('cache-control'), r.status === 200 ? (await r.json()).data : (await r.json()).error.code]
+  }
+  const changes = () => db.adminAuditEvent.count({ where: { action: 'Delivery zone changed', actor: owner } })
+  const bare = zone => [zone.id, zone.name, zone.chargePaise, zone.minDays, zone.maxDays, zone.open, zone.version]
+
+  // Seeded closed, in band order.
+  const [status, cache, seeded] = await zones()
+  assert.deepEqual([status, cache], [200, 'no-store'])
+  assert.deepEqual(seeded.map(bare), [
+    ['local', 'Ambur and nearby', null, null, null, false, 0], ['tamil-nadu', 'Tamil Nadu and Puducherry', null, null, null, false, 0],
+    ['south', 'South India', null, null, null, false, 0], ['india', 'Rest of India', null, null, null, false, 0],
+    ['far', 'North-East, J&K, Ladakh, Sikkim and islands', null, null, null, false, 0]])
+  assert.ok(seeded.every(zone => zone.updatedAt === null && !('updatedBy' in zone)))
+
+  // Opening a zone: version 1, one audit row naming the zone only.
+  const [openedStatus, south] = await read(await patch('south', { chargePaise: 12000, minDays: 2, maxDays: 4, version: 0 }))
+  assert.deepEqual([openedStatus, bare(south)], [200, ['south', 'South India', 12000, 2, 4, true, 1]])
+  assert.ok(!Number.isNaN(Date.parse(south.updatedAt)))
+  const audit = await db.adminAuditEvent.findFirstOrThrow({ where: { action: 'Delivery zone changed', actor: owner } })
+  assert.deepEqual([audit.reference, audit.detail], ['south', '12000 paise, 2-4 days'])
+  assert.equal((await db.deliveryZone.findUniqueOrThrow({ where: { id: 'south' } })).updatedBy, owner)
+  // Local delivery opens with a charge alone; 0 is allowed.
+  assert.deepEqual(bare((await read(await patch('local', { chargePaise: 0, minDays: null, maxDays: null, version: 0 })))[1]),
+    ['local', 'Ambur and nearby', 0, null, null, true, 1])
+  assert.equal(await changes(), 2)
+
+  // Refused input changes nothing.
+  const valid = { chargePaise: 9000, minDays: 3, maxDays: 6, version: 1 }
+  for (const [id, body] of [['south', { ...valid, chargePaise: 500_001 }], ['south', { ...valid, chargePaise: -1 }],
+    ['south', { ...valid, chargePaise: 90.5 }], ['south', { ...valid, chargePaise: '9000' }], ['south', { ...valid, minDays: 7 }],
+    ['south', { ...valid, maxDays: null }], ['south', { ...valid, maxDays: 31 }], ['south', { ...valid, minDays: -1 }],
+    ['local', { ...valid, minDays: 0, maxDays: 0 }], ['south', { chargePaise: 9000, minDays: 3, maxDays: 6 }],
+    ['south', { ...valid, extra: true }], ['south', { ...valid, version: 2_147_483_647 }], ['tamil_nadu', valid], ['South', valid]]) {
+    assert.deepEqual(await read(await patch(id, body)), [400, 'INVALID_INPUT'], id + ' ' + JSON.stringify(body))
+  }
+  for (const body of ['not json', '[]', 'null']) assert.deepEqual(await read(await patch('south', body)), [400, 'INVALID_INPUT'], body)
+  assert.equal((await patch('south', JSON.stringify({ ...valid, pad: 'x'.repeat(1024) }))).status, 413)
+  assert.deepEqual(await read(await patch('mars', valid)), [404, 'NOT_FOUND'])
+  // A zone outside local cannot open without its days; it may hold days while closed.
+  assert.deepEqual(await read(await patch('india', { chargePaise: 9000, minDays: null, maxDays: null, version: 0 })), [409, 'ZONE_INCOMPLETE'])
+  assert.deepEqual(bare((await read(await patch('india', { chargePaise: null, minDays: 3, maxDays: 6, version: 0 })))[1]),
+    ['india', 'Rest of India', null, 3, 6, false, 1])
+  // A stale version is refused.
+  assert.deepEqual(await read(await patch('south', { ...valid, version: 0 })), [409, 'VERSION_CONFLICT'])
+
+  // Writes and reads are refused without an admin session, from another origin or without the CSRF token.
+  for (const headers of [{}, customer, { ...staff, Origin: 'https://other.example.invalid' }, { ...staff, 'X-CSRF-Token': 'invalid' }]) {
+    assert.equal((await patch('south', valid, headers)).status, 403)
+  }
+  for (const headers of [{}, customer]) assert.equal((await zones(headers))[0], 403)
+  assert.deepEqual(bare((await zones())[2][2]), ['south', 'South India', 12000, 2, 4, true, 1])
+  assert.equal(await changes(), 3)
+
+  // Two racing saves of one version: one wins. Closing keeps the days.
+  const racing = await Promise.all([patch('south', valid), patch('south', { ...valid, chargePaise: 9500 })])
+  assert.deepEqual(racing.map(r => r.status).sort(), [200, 409])
+  const [, closed] = await read(await patch('south', { chargePaise: null, minDays: 3, maxDays: 6, version: 2 }))
+  assert.deepEqual(bare(closed), ['south', 'South India', null, 3, 6, false, 3])
+  assert.equal((await db.adminAuditEvent.findFirstOrThrow({ where: { action: 'Delivery zone changed', actor: owner }, orderBy: { id: 'desc' } })).detail, 'closed')
+  assert.equal(await changes(), 5)
+})
+
+// The delivery zones migration is additive: five closed zones, three nullable order columns, and the rules as CHECKs.
+test('the delivery zones migration seeds five closed zones and leaves earlier orders as they were', async t => {
+  const { default: pg } = await import('pg')
+  const { readdir, readFile } = await import('node:fs/promises')
+  const url = new URL(process.env.SKS_ORDER_TEST_DATABASE_URL)
+  assert.equal(url.hostname, '127.0.0.1')
+  const folder = new URL('./prisma/migrations/', import.meta.url)
+  const change = '20261211000100_delivery_zones'
+  const revisions = (await readdir(folder, { withFileTypes: true }))
+    .filter(entry => entry.isDirectory() && entry.name <= change).map(entry => entry.name).sort()
+  assert.equal(revisions.at(-1), change)
+  const sql = revision => readFile(new URL(revision + '/migration.sql', folder), 'utf8')
+  for (const previous of [false, true]) {
+    const schema = 'delivery_zones_' + randomUUID().replaceAll('-', '')
+    const client = new pg.Client({ connectionString: url.href, options: '-c search_path=' + schema })
+    await client.connect()
+    t.after(async () => { await client.query('DROP SCHEMA "' + schema + '" CASCADE'); await client.end() })
+    await client.query('CREATE SCHEMA "' + schema + '"')
+    for (const revision of revisions.slice(0, -1)) await client.query(await sql(revision))
+    const orderId = randomUUID()
+    if (previous) {
+      const { rows: [customer] } = await client.query(`INSERT INTO "Customer" ("id", "firebaseUid", "updatedAt")
+        VALUES (gen_random_uuid(), 'fixture-before-zones', CURRENT_TIMESTAMP) RETURNING "id"`)
+      await client.query(`INSERT INTO "CommerceOrder" ("id", "customerId", "idempotencyKey", "intentHash", "dispatchDate", "deliverySlot",
+        "deliveryAddress", "subtotalPaise", "deliveryPaise", "totalPaise", "heldUntil", "expiresAt")
+        VALUES ($1, $2, gen_random_uuid(), repeat('a', 64), '2026-12-01', 'morning', '{}', 18000, 5000, 23000, now(), now())`, [orderId, customer.id])
+    }
+    await client.query(await sql(change))
+    assert.deepEqual((await client.query('SELECT "id", "chargePaise", "minDays", "maxDays", "version" FROM "DeliveryZone" ORDER BY "id"')).rows,
+      ['far', 'india', 'local', 'south', 'tamil-nadu'].map(id => ({ id, chargePaise: null, minDays: null, maxDays: null, version: 0 })))
+    if (previous) {
+      assert.deepEqual((await client.query(`SELECT "deliveryPaise", "deliveryZone", "deliveryMinDays", "deliveryMaxDays" FROM "CommerceOrder"
+        WHERE "id" = $1`, [orderId])).rows, [{ deliveryPaise: 5000, deliveryZone: null, deliveryMinDays: null, deliveryMaxDays: null }])
+    }
+    // The database refuses what the admin form refuses, should anything else ever write the table.
+    for (const statement of [`UPDATE "DeliveryZone" SET "chargePaise" = 500001 WHERE "id" = 'south'`,
+      `UPDATE "DeliveryZone" SET "chargePaise" = -1 WHERE "id" = 'south'`,
+      `UPDATE "DeliveryZone" SET "minDays" = 5, "maxDays" = 4 WHERE "id" = 'south'`,
+      `UPDATE "DeliveryZone" SET "minDays" = 2 WHERE "id" = 'south'`,
+      `UPDATE "DeliveryZone" SET "maxDays" = 2 WHERE "id" = 'local'`,
+      `UPDATE "DeliveryZone" SET "minDays" = 0, "maxDays" = 0 WHERE "id" = 'local'`,
+      `INSERT INTO "DeliveryZone" ("id") VALUES ('mars')`]) {
+      await assert.rejects(client.query(statement), /check constraint/, statement)
+    }
+  }
+})

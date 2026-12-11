@@ -1,6 +1,7 @@
 # Spec: Delivery charges by distance — V1
 
-Status: proposed (not implemented). Base: Release 13 `c7cae34`. Branch: `codex/delivery-charges`.
+Status: approved V1 (11 Dec 2026, by master under the owner's standing delegation; the answers are in Decisions).
+Base: Release 13 `c7cae34`. Branch: `codex/delivery-charges`.
 
 ## Objective
 
@@ -28,21 +29,21 @@ with tests. A PIN that matches no prefix is not serviceable. That covers every P
 
 | Zone id | Name shown | PIN prefixes (proposed) | Slots |
 | --- | --- | --- | --- |
-| `local` | Ambur and nearby | `632` (Vellore, Ranipet), `635` (Tirupattur, Vaniyambadi, Ambur, Krishnagiri, Hosur) | Timed: morning or afternoon on the chosen date, delivered by the shop |
-| `tamil-nadu` | Tamil Nadu and Puducherry | `60`–`64` (Tamil Nadu, Puducherry 605, Karaikal 609) | Dispatch date plus expected days |
+| `local` | Ambur and nearby | `6357`, `6358` (Ambur, Pernambut, Vaniyambadi, Alangayam, Jolarpet and the villages around them) | Timed: morning or afternoon on the chosen date, delivered by the shop |
+| `tamil-nadu` | Tamil Nadu and Puducherry | `60`–`64` (Tamil Nadu, including the rest of 632 and 635: Vellore, Gudiyattam, Tirupattur, Krishnagiri, Hosur; Puducherry 605, Karaikal 609) | Dispatch date plus expected days |
 | `south` | South India | `50`–`59` (Telangana, Andhra Pradesh, Karnataka), `67`–`69` (Kerala; also Mahe 673 and Yanam 533) | Dispatch date plus expected days |
 | `india` | Rest of India | `1`, `2`, `3`, `4`, `7`, `8` | Dispatch date plus expected days |
-| `far` | Far regions | `18`, `19` (Jammu and Kashmir, Ladakh), `737` (Sikkim), `744` (Andaman and Nicobar), `78`, `79` (North-East), `68255` (Lakshadweep) | Dispatch date plus expected days |
+| `far` | North-East, J&K, Ladakh, Sikkim and islands | `18`, `19` (Jammu and Kashmir, Ladakh), `737` (Sikkim), `744` (Andaman and Nicobar), `78`, `79` (North-East), `68255` (Lakshadweep) | Dispatch date plus expected days |
 
 Edge PINs the tests pin down:
-- 635802 (the shop) → `local`; 632001 → `local`.
-- 600001, 605001 and 609602 → `tamil-nadu`.
+- 635802 (the shop), 635751 and 635851 → `local`.
+- 632001, 635601, 635109, 600001, 605001 and 609602 → `tamil-nadu`.
 - 560001 and 682001 → `south`; 682551 → `far`.
 - 110001 → `india`; 737101, 744101, 781001, 190001 and 194101 → `far`.
 - 999999 and 900001 → no zone.
 
-The `local` prefixes are a guess at the shop's own delivery reach. 635 includes Hosur, about 120 km away. The owner
-confirms or trims this list (open question 1).
+`local` is kept tight because a timed shop delivery is a promise. The owner can ask to widen it later. The checkout
+shows the charge and the expected window, not the zone name; the name is for the admin form.
 
 ## Charges and days (data, set by admins)
 
@@ -91,7 +92,9 @@ CHECKs. The copy tool learns the new table.
 - `GET /pincodes/:pincode`, `GET /delivery/slots`, checkout preview and `POST /orders` all read the zone from
   `DeliveryZone` through one function, `deliveryQuote(pincode, date, slotId, now)`. It returns
   `{ zone, chargePaise, minDays, maxDays, slot }`, or a reason: `NO_ZONE`, `ZONE_CLOSED` or `SLOT_UNAVAILABLE`.
-  `testZone` and `testDeliverySelection` are deleted.
+  No production path uses the test zones any more. The legacy SQLite Razorpay test checkout (`razorpayTest.ts`, built
+  only when `testDelivery && (!foundationReadiness || localAdmin)`, so never in production) keeps its test zones,
+  private to that path, so its tests stay as they are.
 - `POST /orders` reads the zone row inside its transaction, after the stock lock (`SELECT … FOR SHARE` on Postgres,
   `LOCK IN SHARE MODE` on MySQL). It writes `deliveryPaise` and the snapshot from that read. If an admin changes the
   charge between preview and order, the order uses the new charge, which the order response shows before payment.
@@ -169,7 +172,7 @@ written.
 
 ## Success criteria
 
-- No code path uses `testZone` or a hard-coded charge.
+- No production code path uses `testZone` or a hard-coded charge.
 - With every zone closed, no PIN can place a paid order, and checkout asks the shopper to call the shop.
 - With a zone opened by an admin, its PINs show that charge and window, and the paid total includes it.
 - WhatsApp confirmations read correctly for `local` and `dispatch` orders, and for orders placed before the release.
@@ -182,17 +185,18 @@ written.
 - Admin-edited PIN prefixes: V1 keeps them in reviewed code.
 - Per-PIN overrides or exact kilometre distances.
 - Cash on delivery.
-- The legacy SQLite Razorpay test checkout (`razorpayTest.ts` with `paymentStore`): see open question 5.
+- Deleting the legacy SQLite Razorpay test checkout (`razorpayTest.ts` with `paymentStore`) and its test zones: a later
+  cleanup.
+- A per-zone preparation time.
 
-## Open questions
+## Decisions (11 Dec 2026)
 
-1. **Local reach.** Is 632 + 635 right for the shop's own timed delivery? 635 includes Hosur and Krishnagiri. Would
-   the owner rather list towns (for example only 635802, 635751 Vaniyambadi, 635601 Tirupattur, 632xxx Vellore), or
-   add 631 (Ranipet, Arakkonam)?
-2. **Bands.** Are five bands right, and should Kerala sit with Tamil Nadu (Ambur is closer to Bengaluru than to most of
-   Kerala)?
-3. **Preparation time.** Keep one day before dispatch for every zone, or let admins set it per zone?
-4. **Charge ceiling.** Is ₹5,000 a sensible upper bound for the admin form?
-5. **Legacy test checkout.** Is the legacy SQLite Razorpay test path (`paymentStore`) still mounted anywhere? If not,
-   V1 deletes its `deliveryRoutes` use. If it is, it reads the same zones or answers unavailable.
-6. **Who can edit.** Any active admin, as with product prices, or only the owner, as with Super Admin access?
+1. **Local reach:** `6357` and `6358` only. The rest of 632 and 635 is `tamil-nadu`, delivered by courier.
+2. **Bands:** five. Kerala stays in `south`. `far` is shown as "North-East, J&K, Ladakh, Sikkim and islands", and the
+   checkout shows the charge and the window rather than a zone label.
+3. **Preparation time:** today's fixed rule for every zone.
+4. **Charge ceiling:** ₹5,000.
+5. **Legacy test checkout:** never runs in production, so V1 leaves it alone with its own private test zones.
+6. **Who edits:** any active admin, as with product prices, with one audit row per change.
+7. **Contract:** approved. The storefront reads only `serviceable` and `earliestDate`, so dropping `leadDays` breaks
+   nothing. Frontend builds the checkout text and the admin form after the API lands.

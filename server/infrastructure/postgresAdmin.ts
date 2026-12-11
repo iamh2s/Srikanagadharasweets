@@ -10,6 +10,8 @@ import { adminCatalog, adminFailure, identifier, managementJson, noStore, rechec
 import { superAdminRoutes, type GoogleDirectory } from './superAdminManagement.js'
 import { AdminMediaError, adminMedia } from './adminMedia.js'
 import { announcementAdminRoutes, announcementStore } from './announcements.js'
+import { deliveryZoneAdminRoutes, deliveryZoneStore } from './deliveryZoneStore.js'
+import { deliveryZoneNames, type DeliveryZoneId } from '../deliveryZones.js'
 import { unqueuedWhatsApp } from './whatsapp.js'
 
 const day = z.iso.date()
@@ -28,6 +30,8 @@ const addressInput = z.object({
   pincode: z.string().optional(), country: z.string().optional(), giftMessage: z.string().optional(),
 })
 
+const addDays = (date: Date, days: number) => new Date(date.getTime() + days * 86_400_000).toISOString().slice(0, 10)
+
 function asOrder(row: Prisma.CommerceOrderGetPayload<{ include: typeof orderData }>) {
   const date = row.dispatchDate.toISOString().slice(0, 10)
   const [start, end] = row.deliverySlot === 'morning' ? ['09:00', '12:00']
@@ -45,6 +49,10 @@ function asOrder(row: Prisma.CommerceOrderGetPayload<{ include: typeof orderData
       : row.expiresAt.getTime() <= Date.now() ? 'Expired' : 'Awaiting payment',
     quote: { pincode: address.pincode ?? '', slot: { startsAt: start ? date + 'T' + start : date, endsAt: end ? date + 'T' + end : date },
       subtotalPaise: row.subtotalPaise, deliveryPaise: row.deliveryPaise,
+      // The zone and expected window snapshotted at order time; null before zones existed and, for the window, on local orders.
+      deliveryZone: row.deliveryZone, deliveryZoneName: row.deliveryZone ? deliveryZoneNames[row.deliveryZone as DeliveryZoneId] ?? row.deliveryZone : null,
+      expectedFrom: row.deliveryMinDays === null ? null : addDays(row.dispatchDate, row.deliveryMinDays),
+      expectedTo: row.deliveryMaxDays === null ? null : addDays(row.dispatchDate, row.deliveryMaxDays),
       lines: row.lines.map(line => ({ sku: line.sku, name: line.productName, weight: line.weightGrams === 1000 ? '1kg' : line.weightGrams + 'g',
         quantity: line.quantity, totalPaise: line.lineTotalPaise })),
       customer: { ...address, recipient: address.recipient ?? row.customer.name,
@@ -66,6 +74,7 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
   router.use(adminCatalog(db, media, adminOnly))
   if (directory) router.use(superAdminRoutes(db, directory))
   router.use(announcementAdminRoutes(announcementStore(db), adminOnly))
+  router.use(deliveryZoneAdminRoutes(deliveryZoneStore(db), adminOnly))
 
   router.get('/offers', async (_req, res) => res.json({ data: await offers.list(true) }))
   router.get('/offer-media/:id', async (req, res) => {

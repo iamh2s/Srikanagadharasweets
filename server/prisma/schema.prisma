@@ -138,6 +138,10 @@ model CommerceOrder {
   deliveryAddress Json
   subtotalPaise  Int
   deliveryPaise  Int
+  // The zone and days at order time (docs/delivery-charges-spec.md); null on orders placed before zones existed.
+  deliveryZone    String?           @db.VarChar(32)
+  deliveryMinDays Int?              @db.SmallInt
+  deliveryMaxDays Int?              @db.SmallInt
   totalPaise     Int
   heldUntil      DateTime            @db.Timestamptz(3)
   expiresAt      DateTime            @db.Timestamptz(3)
@@ -318,6 +322,17 @@ model AdminAuditEvent {
 
 // The storefront announcement bar: at most one row (id 1, enforced by a CHECK). No row means the shared defaults.
 // version is the edit check; updatedBy is the admin uid and is never returned publicly.
+// One row per delivery zone (server/deliveryZones.ts). A null charge means closed for paid orders.
+model DeliveryZone {
+  id          String    @id @db.VarChar(32)
+  chargePaise Int?
+  minDays     Int?      @db.SmallInt
+  maxDays     Int?      @db.SmallInt
+  version     Int       @default(0)
+  updatedAt   DateTime? @db.Timestamptz(3)
+  updatedBy   String?   @db.VarChar(128)
+}
+
 model AnnouncementBar {
   id        Int      @id @default(1)
   messages  Json
