@@ -1,6 +1,6 @@
 /* =====================================================
    SRI KANAGADHARA SWEETS
-   PRODUCT CATALOG — DEMO PRICING
+   PRODUCT CATALOG — owner's prices of 10 Dec 2026, GST included (Halwa, Sonpapdi, Special Laddoo and Ghee Mysore Pak are still demo)
    ===================================================== */
 
 /* =====================================================
@@ -14,7 +14,7 @@ export const catalogProducts = [
     description: 'A traditional South Indian sweet with a rich, melt-in-your-mouth texture.',
     category: 'Traditional Sweets',
     image: '/products/mysore-pak.webp',
-    prices: { '250g': 180, '500g': 350, '1kg': 680 },
+    prices: { '250g': 160, '500g': 300, '1kg': 600 },
   },
 
   {
@@ -23,7 +23,7 @@ export const catalogProducts = [
     description: 'Smooth and delicate cashew sweets, perfect for every celebration.',
     category: 'Dry Fruit Sweets',
     image: '/products/kaju-katli.webp',
-    prices: { '250g': 260, '500g': 510, '1kg': 990 },
+    prices: { '250g': 310, '500g': 600, '1kg': 1200 },
   },
 
   {
@@ -32,7 +32,7 @@ export const catalogProducts = [
     description: 'Traditional golden laddus made for sweet celebrations.',
     category: 'Traditional Sweets',
     image: '/products/laddu.webp',
-    prices: { '250g': 160, '500g': 310, '1kg': 600 },
+    prices: { '250g': 160, '500g': 300, '1kg': 600 },
   },
 
   {
@@ -41,7 +41,7 @@ export const catalogProducts = [
     description: 'A classic Indian sweet with delicate flaky layers and a delicious sugar glaze.',
     category: 'Traditional Sweets',
     image: '/products/badusha.webp',
-    prices: { '250g': 150, '500g': 290, '1kg': 560 },
+    prices: { '250g': 160, '500g': 300, '1kg': 600 },
   },
 
   {
@@ -50,7 +50,7 @@ export const catalogProducts = [
     description: 'A traditional festive sweet with a rich and delicious filling.',
     category: 'Traditional Sweets',
     image: '/products/chandrakala.webp',
-    prices: { '250g': 180, '500g': 350, '1kg': 680 },
+    prices: { '250g': 160, '500g': 300, '1kg': 600 },
   },
 
   {
@@ -59,7 +59,7 @@ export const catalogProducts = [
     description: 'A beautifully crafted traditional sweet for special occasions.',
     category: 'Traditional Sweets',
     image: '/products/suryakala.webp',
-    prices: { '250g': 180, '500g': 350, '1kg': 680 },
+    prices: { '250g': 160, '500g': 300, '1kg': 600 },
   },
 
   {
@@ -68,7 +68,7 @@ export const catalogProducts = [
     description: 'A traditional sweet pastry with a delicious khoya filling.',
     category: 'Milk Sweets',
     image: '/products/khoya-samosa.webp',
-    prices: { '250g': 200, '500g': 390, '1kg': 760 },
+    prices: { '250g': 160, '500g': 300, '1kg': 600 },
   },
 
   {
@@ -77,7 +77,7 @@ export const catalogProducts = [
     description: 'A rich and delicious traditional milk-based sweet.',
     category: 'Milk Sweets',
     image: '/products/milk-cake.webp',
-    prices: { '250g': 190, '500g': 370, '1kg': 720 },
+    prices: { '250g': 200, '500g': 400, '1kg': 750 },
   },
 
   {
@@ -86,7 +86,7 @@ export const catalogProducts = [
     description: 'A soft, delicately textured milk sweet for every occasion.',
     category: 'Milk Sweets',
     image: '/products/kalakand.webp',
-    prices: { '250g': 210, '500g': 410, '1kg': 800 },
+    prices: { '250g': 200, '500g': 400, '1kg': 750 },
   },
 
   {
@@ -104,7 +104,7 @@ export const catalogProducts = [
     description: 'An elegant cashew-based sweet with a deliciously smooth texture.',
     category: 'Dry Fruit Sweets',
     image: '/products/kaju-roll.webp',
-    prices: { '250g': 280, '500g': 550, '1kg': 1080 },
+    prices: { '250g': 310, '500g': 600, '1kg': 1200 },
   },
 
   {
@@ -113,7 +113,7 @@ export const catalogProducts = [
     description: 'A delightful traditional sweet with a rich, flaky texture.',
     category: 'Traditional Sweets',
     image: '/products/makhan-bada.webp',
-    prices: { '250g': 170, '500g': 330, '1kg': 640 },
+    prices: { '250g': 160, '500g': 300, '1kg': 600 },
   },
 
   {
@@ -140,7 +140,7 @@ export const catalogProducts = [
     description: 'A premium halwa enriched with delicious dry fruits.',
     category: 'Dry Fruit Sweets',
     image: '/products/dry-fruit-halwa.webp',
-    prices: { '250g': 290, '500g': 570, '1kg': 1120 },
+    prices: { '250g': 160, '500g': 300, '1kg': 600 },
   },
 
   {
