@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { formatPrice } from '../data/storefront'
+import { storePhone, storePhoneHref } from '../data/storeContact'
 import { loadCheckout, readCheckout } from './TestPayment'
 
 export const postgresCheckoutEnabled = import.meta.env.VITE_POSTGRES_CHECKOUT === '1'
@@ -10,6 +11,9 @@ export type OrderInput = {
 }
 type Order = { id: string; status: string; subtotalPaise: number; deliveryPaise: number; totalPaise: number; heldUntil: string }
 type Attempt = { orderId: string; providerOrderId: string | null; keyId: string; currency: string; amountPaise: number; status: string }
+// A PIN code with no zone, or a zone the shop hasn't opened: no paid order, a phone call instead.
+export const DeliveryClosed = () => <>Delivery to this PIN code isn’t open yet. Please call the shop on <a href={storePhoneHref}>{storePhone}</a> to order.</>
+
 export const authWrite = (csrfToken: string, extra?: Record<string, string>) => ({
   'Content-Type': 'application/json', 'X-SKS-Auth': '1', 'X-CSRF-Token': csrfToken, ...extra,
 })
@@ -20,6 +24,7 @@ export function PostgresCheckoutPayment({ input, reserve, csrfToken }: { csrfTok
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
+  const [closed, setClosed] = useState(false)
   const key = useRef<string | null>(null)
   const orderStatus = order ? '/payment/status?order=' + encodeURIComponent(order.id) : ''
 
@@ -36,6 +41,7 @@ export function PostgresCheckoutPayment({ input, reserve, csrfToken }: { csrfTok
       setOrder(saved)
     } catch (err) {
       reserve(false)
+      setClosed((err as { code?: string }).code === 'DELIVERY_UNAVAILABLE')
       setError(err instanceof Error ? err.message : 'Could not reserve this order.')
     }
     finally { setBusy(false) }
@@ -90,6 +96,6 @@ export function PostgresCheckoutPayment({ input, reserve, csrfToken }: { csrfTok
         <Link className="cc-link" to={orderStatus}>Check order status</Link>
       </>}
     {message && <p role="status">{message}</p>}
-    {error && <p role="alert">{error}</p>}
+    {error && <p role="alert">{closed ? <DeliveryClosed /> : error}</p>}
   </div>
 }

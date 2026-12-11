@@ -19,7 +19,8 @@ export async function readCheckout<T>(url: string, init?: RequestInit): Promise<
   const response = await fetch('/api/v1' + url, init)
   const body = await response.json().catch(() => null)
   if (response.status === 401 || body?.error?.code === 'CSRF_DENIED') window.dispatchEvent(new Event('sks-refresh-checkout'))
-  if (!response.ok) throw new Error(body?.error?.message ?? 'Test checkout is unavailable.')
+  // The error keeps the server's code, such as DELIVERY_UNAVAILABLE, for callers that answer it differently.
+  if (!response.ok) throw Object.assign(new Error(body?.error?.message ?? 'Test checkout is unavailable.'), { code: body?.error?.code as string | undefined })
   if (!body || !Object.prototype.hasOwnProperty.call(body, 'data')) throw new Error('Checkout could not connect to the payment server.')
   return body.data
 }

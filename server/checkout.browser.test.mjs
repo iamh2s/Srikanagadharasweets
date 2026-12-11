@@ -20,6 +20,7 @@ import { postgresCatalog } from './dist/server/infrastructure/postgresCatalog.js
 import { postgresEnquiries } from './dist/server/infrastructure/postgresEnquiries.js'
 import { foundationSpecialOfferStore } from './dist/server/infrastructure/foundationSpecialOffers.js'
 import { customerOrderRoutes } from './dist/server/infrastructure/customerOrders.js'
+import { deliveryZoneStore } from './dist/server/infrastructure/deliveryZoneStore.js'
 import { firebaseIdentity } from './dist/server/infrastructure/firebaseIdentity.js'
 import { identityRoutes } from './dist/server/security/identity.js'
 
@@ -124,7 +125,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   const users = { 'browser-customer-fixture-token': 'fixture-buyer', 'browser-superadmin-fixture-token': 'fixture-admin' }
   const profileService = firebaseIdentity(db, null, 'fixture-pilot')
   const savedDetails = { name: 'Fixture Buyer', email: 'buyer@example.invalid', contact: '9000000000',
-    street: '42 Example Road', city: 'Chennai', state: 'Tamil Nadu', pin: '600001' }
+    street: '42 Example Road', city: 'Ambur', state: 'Tamil Nadu', pin: '635802' }
   const identity = identityRoutes({
     verify: async token => users[token] ? { uid: users[token], provider: 'google.com', emailVerified: true,
       authTime: Math.floor(Date.now() / 1000), mfa: false } : null,
@@ -167,10 +168,12 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   const admin = postgresAdminRoutes(db, foundationSpecialOfferStore(db), identity.adminOnly, media,
     { byEmail: async () => null, byUid: async () => null }, { catalogSource: 'bundled', checkoutMode: 'razorpay_test' })
   api = createApp(undefined, catalog, false, undefined, async () => true, identity.router, postgresCatalog(db), orders, payments,
-    undefined, false, undefined, undefined, true, undefined, { admin, enquiries: postgresEnquiries(db), origin })
+    undefined, false, undefined, undefined, true, undefined, { admin, enquiries: postgresEnquiries(db), origin }, undefined, deliveryZoneStore(db).find)
   assert.equal(await db.commerceOrder.count(), 0)
   await db.customer.create({ data: { firebaseUid: 'fixture-buyer', checkoutDetails: savedDetails } })
-  const { data: delivery } = await (await fetch(origin + '/api/v1/pincodes/600001')).json()
+  // Every delivery zone starts closed; the buyer is local, at a fixture charge.
+  await db.deliveryZone.update({ where: { id: 'local' }, data: { chargePaise: 5000 } })
+  const { data: delivery } = await (await fetch(origin + '/api/v1/pincodes/635802')).json()
   const fixtureProduct = await db.product.create({ data: {
     name: 'Fixture Mysore Pak', slug: 'fixture-mysore-pak', description: 'Browser fixture',
     category: { create: { name: 'Fixture', slug: 'fixture' } },
@@ -243,7 +246,32 @@ test('configured checkout and the admin review queue work in Chrome using dispos
     await click('Reserve stock and calculate total')
     await wait("document.body?.innerText.includes('Pay with Razorpay')")
   }
+  const reviewText = heading => `[...document.querySelectorAll('.customer-commerce h3')].find(h => h.textContent === '${heading}')?.nextElementSibling.textContent`
+  // The saved local PIN: the server's charge, and the morning or afternoon slot.
+  await run("document.querySelector('.customer-commerce form').requestSubmit()")
+  await wait("document.body?.innerText.includes('Reserve stock and calculate total')")
+  assert.equal(await run(reviewText('Delivery charge')), '₹50')
+  assert.deepEqual(await run("[...document.querySelectorAll('select[name=delivery-slot] option')].map(option => option.textContent)"), ['09:00–12:00 IST', '14:00–18:00 IST'])
+  await click('Edit details')
+  // Every other zone is still closed: the sample PIN 600001 (Tamil Nadu) asks the shopper to call the shop.
+  await wait("document.body?.innerText.includes('Fill sample details')")
+  await click('Fill sample details')
+  await wait("document.querySelector('input[name=pincode]')?.value === '600001'")
+  await run("document.querySelector('.customer-commerce form').requestSubmit()")
+  await wait("document.querySelector('.customer-commerce [role=alert]')?.textContent.startsWith('Delivery to this PIN code isn’t open yet.')")
+  assert.match(await run("document.querySelector('.customer-commerce [role=alert] a').getAttribute('href')"), /^tel:\+91\d{10}$/)
+  // The message takes focus a frame after it shows, so it is read.
+  await wait("document.activeElement === document.querySelector('.customer-commerce [role=alert]')")
+  assert.equal(await db.commerceOrder.count(), 0)
+  // Once an admin opens Tamil Nadu, the same PIN shows its charge, the dispatch date and when the order should arrive.
+  await db.deliveryZone.update({ where: { id: 'tamil-nadu' }, data: { chargePaise: 9000, minDays: 2, maxDays: 4 } })
   await reserve()
+  const words = date => new Intl.DateTimeFormat('en-IN', { dateStyle: 'long', timeZone: 'UTC' }).format(new Date(date + 'T00:00:00Z'))
+  const plusDays = days => new Date(Date.parse(delivery.earliestDate) + days * 86_400_000).toISOString().slice(0, 10)
+  assert.equal(await run(reviewText('Delivery charge')), '₹90')
+  assert.equal(await run(reviewText('Delivery')), `Dispatched on ${words(delivery.earliestDate)}. Arrives between ${words(plusDays(2))} and ${words(plusDays(4))}.`)
+  assert.equal(await run("Boolean(document.querySelector('select[name=delivery-slot]'))"), false, 'a courier zone has no time slot')
+  assert.equal(await run("[...document.querySelectorAll('.cc-total')].find(row => row.textContent.startsWith('Delivery'))?.querySelector('strong').textContent"), '₹90', 'the reserved order’s charge comes from the server')
   assert.equal((await db.customer.findUniqueOrThrow({ where: { firebaseUid: 'fixture-buyer' } })).checkoutDetails.email, 'fixture@example.invalid')
   await click('Pay with Razorpay')
   await wait("location.pathname==='/payment/status' && document.body?.innerText.includes('Payment successful')")
@@ -288,7 +316,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   await wait("document.body?.textContent.toLowerCase().includes('updated fixture category') && document.querySelector('.module-product-name')?.textContent.includes('Fixture Mysore Pak')")
   for (const [route, content] of [
     ['products', 'Add product'], ['offers', 'Create offer'], ['orders', 'Search orders'],
-    ['administrators', 'Add Super Admin'], ['inventory', 'Dispatch inventory'], ['inquiries', 'Customer enquiries'], ['analytics', 'Store activity'], ['audit', 'Audit log'],
+    ['administrators', 'Add Super Admin'], ['inventory', 'Dispatch inventory'], ['delivery', 'Delivery charges'], ['inquiries', 'Customer enquiries'], ['analytics', 'Store activity'], ['audit', 'Audit log'],
   ]) {
     await send('Page.navigate', { url: origin + '/adminofkanagadhara/' + route })
     await wait(`document.body?.innerText.includes(${JSON.stringify(content)})`)
@@ -438,6 +466,57 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   await run("document.querySelector('dialog[open] button[aria-label=\"Close editor\"]').click()")
   await send('Emulation.clearDeviceMetricsOverride')
   await send('Fetch.disable')
+
+  // Orders show the zone and when a courier order should arrive.
+  await send('Page.navigate', { url: origin + '/adminofkanagadhara/orders' })
+  await wait("document.body?.innerText.includes('Tamil Nadu and Puducherry')")
+  const orderDetail = term => `[...document.querySelectorAll('.ks-admin-order-details dt')].find(dt => dt.textContent === '${term}')?.nextElementSibling.textContent`
+  assert.equal(await run(orderDetail('Dispatch date')), delivery.earliestDate)
+  assert.equal(await run(orderDetail('Expected delivery')), `between ${words(plusDays(2))} and ${words(plusDays(4))}`)
+
+  // Delivery charges: five zones in band order; nothing scrolls sideways and every control is 44 px or more, at 320 and 1280 px.
+  const zoneNames = ['Ambur and nearby', 'Tamil Nadu and Puducherry', 'South India', 'Rest of India', 'North-East, J&K, Ladakh, Sikkim and islands']
+  for (const [width, height, mobile] of [[320, 640, true], [1280, 800, false]]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile })
+    await send('Page.navigate', { url: origin + '/adminofkanagadhara/delivery' })
+    await wait("document.querySelectorAll('form.ks-admin-zone').length === 5")
+    assert.deepEqual(await run("[...document.querySelectorAll('form.ks-admin-zone h3')].map(heading => heading.textContent)"), zoneNames)
+    assert.deepEqual(await run(`[...document.querySelectorAll('form.ks-admin-zone input, form.ks-admin-zone button')]
+      .filter(control => { const box = control.getBoundingClientRect(); return box.height < 44 || box.width < 44 || box.right > innerWidth })
+      .map(control => control.name || control.textContent)`), [], width + ' px')
+    assert.equal(await run('document.documentElement.scrollWidth <= innerWidth'), true, width + ' px')
+  }
+  // Open South by keyboard alone: the charge in rupees, Tab to the days, Enter saves; the server stores paise.
+  await run("document.querySelector('input[name=zone-south-charge]').focus()")
+  await send('Input.insertText', { text: '120' })
+  await press('Tab')
+  await send('Input.insertText', { text: '3' })
+  await press('Tab')
+  await send('Input.insertText', { text: '5' })
+  await press('Enter')
+  const southStatus = "document.querySelector('form[aria-labelledby=zone-south-title] [role=status]').textContent"
+  await wait(`${southStatus} === 'Saved. Open at ₹120.'`)
+  const south = await db.deliveryZone.findUniqueOrThrow({ where: { id: 'south' } })
+  assert.deepEqual([south.chargePaise, south.minDays, south.maxDays], [12000, 3, 5])
+  assert.equal(await run("document.querySelector('form[aria-labelledby=zone-south-title] .ks-admin-pill').textContent"), 'Open')
+  // Opening a zone without its days is stopped in the browser, with the reason on the field.
+  await run("document.querySelector('input[name=zone-far-charge]').focus()")
+  await send('Input.insertText', { text: '300' })
+  await press('Enter')
+  await wait("document.querySelector('input[name=zone-far-minDays]').validationMessage === 'Set the delivery days before opening this zone.'")
+  assert.equal((await db.deliveryZone.findUniqueOrThrow({ where: { id: 'far' } })).chargePaise, null)
+  // Another admin saves South meanwhile: this save is refused, South shows their values and why, and other rows keep their edits.
+  await db.deliveryZone.update({ where: { id: 'south' }, data: { chargePaise: 15000, version: { increment: 1 } } })
+  await run("document.querySelector('input[name=zone-india-charge]').focus()")
+  await send('Input.insertText', { text: '200' })
+  await run("(field => { field.focus(); field.select() })(document.querySelector('input[name=zone-south-charge]'))")
+  await send('Input.insertText', { text: '130' })
+  await press('Enter')
+  await wait("document.activeElement?.matches('form[aria-labelledby=zone-south-title] [role=alert]') && document.querySelector('input[name=zone-south-charge]').value === '150'")
+  assert.equal(await run('document.activeElement.textContent'), 'Someone else changed this zone after you opened it, so nothing was saved. These are the newest values.')
+  assert.equal((await db.deliveryZone.findUniqueOrThrow({ where: { id: 'south' } })).chargePaise, 15000, 'nothing was saved')
+  assert.equal(await run("document.querySelector('input[name=zone-india-charge]').value"), '200', 'an unsaved edit in another row stays')
+  await send('Emulation.clearDeviceMetricsOverride')
   await run(`(() => {
     const realFetch = window.fetch.bind(window)
     let holdNextSession = true
@@ -684,6 +763,28 @@ test('with reduced motion the About story stays plain text and fetches no footag
   })`), true, 'all six chapters show as text')
 })
 
+test('under Save-Data the About story follows the scroll with posters and fetches no footage', { timeout: 60_000 }, async t => {
+  const origin = await serveSite(t)
+  const { ws, send, run, wait } = await openChrome(t, { limit: 15_000 })
+  const requested = []
+  ws.addEventListener('message', ({ data }) => {
+    const message = JSON.parse(data)
+    if (message.method === 'Network.requestWillBeSent') requested.push(message.params.request.url)
+  })
+  await send('Network.enable')
+  await send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 800, deviceScaleFactor: 1, mobile: false })
+  await send('Emulation.setDataSaverOverride', { dataSaverEnabled: true }) // navigator.connection.saveData is true
+  await send('Page.navigate', { url: origin + '/our-story' })
+  const stills = "[...document.querySelectorAll('.ks-kitchen__canvas img')]"
+  await wait(`document.querySelector('.ks-kitchen--live') && ${stills}.length === 7 && ${stills}.every(still => still.complete && still.naturalWidth > 0)`)
+  // Halfway through the story, a later poster has faded in, as the footage would.
+  await run("(track => scrollTo(0, track.getBoundingClientRect().top + scrollY + track.offsetHeight / 2))(document.querySelector('.ks-kitchen__track'))")
+  await wait(`${stills}.slice(1).some(still => Number(getComputedStyle(still).opacity) > 0.5)`)
+  await delay(500)
+  assert.equal(await run("document.querySelectorAll('.ks-kitchen video').length"), 0, 'no video element')
+  assert.deepEqual(requested.filter(url => /\.mp4($|\?)/.test(url)), [], 'no footage was fetched')
+})
+
 test('over the About footage the glass nav keeps its links readable (WCAG AA)', { timeout: 60_000 }, async t => {
   const origin = await serveSite(t)
   const { send, run, wait } = await openChrome(t, { limit: 15_000 })
@@ -778,8 +879,11 @@ test('the enquiry security check retries in place, and once drawn never says it 
   // LV-1: Cloudflare reports an error, then its own retry draws a box to tick. The box is there, so "didn't load" goes.
   await run('window.fail()')
   await wait(`${status}.textContent.startsWith('The security check didn’t load.')`)
+  // R14-2: a keyboard user is on Try again when that retry draws the box; the button goes, and focus moves to the line.
+  await run(`${status}.querySelector('button').focus()`)
   await run('window.tick()')
   await wait(`${status}.textContent === 'Tick the box above to continue.'`)
+  assert.equal(await run(`document.activeElement === ${status}`), true, 'focus moves to the status line, not the page')
   assert.equal(await run("document.querySelector('main form [type=submit]').disabled"), true, 'no token yet, so the enquiry cannot be sent')
   await run('window.ticked()')
   await wait(`${status}.textContent === 'Waiting for the security check…'`)

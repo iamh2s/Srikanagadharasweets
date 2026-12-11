@@ -303,6 +303,8 @@ test('two senders in parallel never send the same row', async t => {
 test('order create stores the opt-in only while the feature is on and never for a gift; the status route reports it', async t => {
   await setup()
   const fixtureCustomer = (req, res, next) => { res.locals.customerUid = 'fixture-whatsapp'; next() }
+  // Every delivery zone starts closed; this test delivers locally at a fixture charge.
+  await db.deliveryZone.update({ where: { id: 'local' }, data: { chargePaise: 5000 } })
   const catalog = catalogDatabase(':memory:')
   const at = Date.parse('2026-11-25T05:00:00Z')
   const payments = commercePaymentRoutes(db, fixtureCustomer, credentials, async () => { throw new Error('no Razorpay calls') }, () => at)
@@ -315,10 +317,11 @@ test('order create stores the opt-in only while the feature is on and never for 
   t.after(async () => {
     for (const server of servers) await new Promise(resolve => server.close(resolve))
     catalog.close()
+    await db.deliveryZone.update({ where: { id: 'local' }, data: { chargePaise: null } })
   })
   const [on, off] = servers.map(server => 'http://127.0.0.1:' + server.address().port + '/api/v1')
   const input = {
-    address: { recipient: 'Test Guest', contact: '+919000099999', street: 'Example Street', city: 'Chennai', state: 'Tamil Nadu', pincode: '600001' },
+    address: { recipient: 'Test Guest', contact: '+919000099999', street: 'Example Street', city: 'Ambur', state: 'Tamil Nadu', pincode: '635802' },
     date: '2026-11-26', slotId: 'morning', items: [{ sku: 'KS-9001-250g', quantity: 1 }],
   }
   const post = (base, key, body) => fetch(base + '/orders', { method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': key },

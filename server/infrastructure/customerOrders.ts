@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto'
 import { json, Router, type ErrorRequestHandler, type RequestHandler, type Response } from 'express'
 import { z } from 'zod'
 import { Prisma, type PrismaClient } from '../generated/prisma/client.js'
-import { testDeliverySelection } from '../delivery.js'
+import { deliveryQuote } from '../delivery.js'
+import { zoneFor, type DeliveryZoneRow } from '../deliveryZones.js'
 import type { testPaymentStore } from '../razorpayTest.js'
 import { WHATSAPP_OPT_IN_LABEL } from './whatsapp.js'
 
@@ -15,7 +16,7 @@ const orderInput = z.strictObject({
     pincode: z.string().regex(/^[1-9]\d{5}$/), giftMessage: z.string().trim().max(240).optional(),
   }),
   date: z.iso.date(),
-  slotId: z.enum(['morning', 'afternoon']),
+  slotId: z.enum(['morning', 'afternoon', 'dispatch']),
   items: z.array(z.strictObject({
     sku: z.string().regex(/^KS-[1-9]\d{0,15}-(?:250g|500g|1kg)$/), quantity: z.number().int().min(1).max(100),
   })).min(1).max(30).refine(items => new Set(items.map(item => item.sku)).size === items.length),
@@ -27,13 +28,18 @@ type Order = Prisma.CommerceOrderGetPayload<{ include: typeof orderLines }>
 const hold = 15 * 60_000
 const unpaidWindow = 30 * 60_000
 
+const addDays = (date: Date, days: number) => new Date(date.getTime() + days * 86_400_000).toISOString().slice(0, 10)
+
 function publicOrder(order: Order, now: number) {
   const status = order.paymentState !== 'UNPAID' ? order.paymentState : order.expiresAt.getTime() <= now ? 'EXPIRED'
     : order.heldUntil.getTime() <= now ? 'HOLD_EXPIRED' : 'AWAITING_PAYMENT'
   return {
     id: order.id, status, mode: 'test', currency: 'INR', createdAt: order.createdAt, paidAt: order.paidAt,
     heldUntil: order.heldUntil, expiresAt: order.expiresAt, dispatchDate: order.dispatchDate.toISOString().slice(0, 10),
-    deliverySlot: order.deliverySlot, deliveryAddress: order.deliveryAddress,
+    deliverySlot: order.deliverySlot, deliveryAddress: order.deliveryAddress, deliveryZone: order.deliveryZone,
+    // The expected arrival window for a dispatched order; null for local delivery and orders placed before zones existed.
+    expectedFrom: order.deliveryMinDays === null ? null : addDays(order.dispatchDate, order.deliveryMinDays),
+    expectedTo: order.deliveryMaxDays === null ? null : addDays(order.dispatchDate, order.deliveryMaxDays),
     subtotalPaise: order.subtotalPaise, deliveryPaise: order.deliveryPaise, totalPaise: order.totalPaise,
     items: order.lines.map(({ sku, productName, weightGrams, quantity, unitPricePaise, lineTotalPaise }) =>
       ({ sku, productName, weightGrams, quantity, unitPricePaise, lineTotalPaise })),
@@ -81,8 +87,12 @@ export function customerOrderRoutes(
         WHERE "dispatchDate" = ${dispatchDate}::date AND "variantId" IN (${Prisma.join(variantIds)})
         ORDER BY "variantId" FOR UPDATE`
       const instant = now()
-      const slot = testDeliverySelection(address.pincode, date, slotId, instant)
-      if (!slot) return { error: 'SLOT_UNAVAILABLE' } as const
+      // The charge comes only from the zone row read here; FOR SHARE holds an admin edit until this order commits.
+      const zoneId = zoneFor(address.pincode)
+      const [zone] = zoneId ? await tx.$queryRaw<DeliveryZoneRow[]>`
+        SELECT "id", "chargePaise", "minDays", "maxDays" FROM "DeliveryZone" WHERE "id" = ${zoneId} FOR SHARE` : []
+      const delivery = deliveryQuote(zone, date, slotId, instant)
+      if ('error' in delivery) return { error: delivery.error } as const
       if (stock.length !== items.length) return { error: 'STOCK_UNAVAILABLE' } as const
       const held = await tx.commerceOrderLine.groupBy({
         by: ['variantId'], where: { variantId: { in: variantIds }, order: {
@@ -102,11 +112,12 @@ export function customerOrderRoutes(
         return { error: 'STOCK_UNAVAILABLE' } as const
       }
       const subtotalPaise = lines.reduce((sum, line) => sum + line.lineTotalPaise, 0)
-      const totalPaise = subtotalPaise + slot.chargePaise
+      const totalPaise = subtotalPaise + delivery.chargePaise
       if (totalPaise > 2_147_483_647) return { error: 'ORDER_LIMIT' } as const
       const order = await tx.commerceOrder.create({
         data: { customerId: owner.id, idempotencyKey: key.data, intentHash: hash, dispatchDate,
-          deliverySlot: slotId, deliveryAddress: address, subtotalPaise, deliveryPaise: slot.chargePaise, totalPaise,
+          deliverySlot: slotId, deliveryAddress: address, subtotalPaise, deliveryPaise: delivery.chargePaise, totalPaise,
+          deliveryZone: delivery.zone, deliveryMinDays: delivery.minDays, deliveryMaxDays: delivery.maxDays,
           heldUntil: new Date(instant + hold), expiresAt: new Date(instant + unpaidWindow),
           createdAt: new Date(instant), lines: { create: lines },
           // The WhatsApp opt-in counts only while the feature is on, and never for a gift (the contact may be the receiver).
@@ -120,6 +131,7 @@ export function customerOrderRoutes(
         ACCOUNT_UNAVAILABLE: 'Customer access is unavailable.', ORDER_CHANGED: 'This request key belongs to another order.',
         STOCK_UNAVAILABLE: 'One or more items are unavailable in the requested quantity.',
         SLOT_UNAVAILABLE: 'Choose an available delivery date and slot.', ORDER_LIMIT: 'Order total exceeds the allowed limit.',
+        DELIVERY_UNAVAILABLE: 'Delivery to this PIN code is not open yet. Please call the shop to order.',
       } as const
       return fail(res, result.error === 'ACCOUNT_UNAVAILABLE' ? 403 : 409, result.error, descriptions[result.error])
     }

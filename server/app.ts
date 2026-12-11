@@ -17,7 +17,7 @@ import { randomUUID } from 'node:crypto'
 import { adminSessions } from './adminSession.js'
 import { categories } from '../shared/catalog.js'
 import { catalogDatabase, imageIdPattern } from './catalogDatabase.js'
-import { deliveryRoutes } from './delivery.js'
+import { deliveryLookupRoutes, deliveryRoutes, type ZoneSource } from './delivery.js'
 import { guestCartRoutes } from './guestCart.js'
 import { razorpayTestPayments } from './razorpayTest.js'
 import type { postgresAdminRoutes } from './infrastructure/postgresAdmin.js'
@@ -121,6 +121,8 @@ export function createApp(
   inquiryProtection?: { captcha?: Parameters<typeof inquiryRoutes>[2]; store?: Store },
   persistentManagement?: { admin: ReturnType<typeof postgresAdminRoutes>; enquiries: ReturnType<typeof postgresEnquiries>; origin: string },
   announcements?: AnnouncementSource,
+  // The real checkout's delivery zones (index.ts passes them whenever it has a database, as orders need one too).
+  deliveryZones?: ZoneSource,
 ) {
   const app = express()
 
@@ -332,11 +334,11 @@ export function createApp(
   // LOCAL DELIVERY LOOKUP — PINCODE 404 FIX
   // ====================================================
 
-  if (orderRouter && orderCheckoutEnabled) {
+  if (orderRouter && orderCheckoutEnabled && deliveryZones) {
     app.use(
       '/api/v1',
-      deliveryRoutes(
-        catalog,
+      deliveryLookupRoutes(
+        deliveryZones,
         respondError,
         validQuery,
       ),

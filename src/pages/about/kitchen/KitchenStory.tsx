@@ -32,15 +32,18 @@ const footage = [
 ]
 
 type Mode = 'wait' | 'live' | 'static'
+// The visitor asked their browser to save data: the story shows each video's poster, and no footage is fetched.
+const saveData = () => (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData === true
 
 /** The making of Kaju Katli in six chapters of real footage that follows the scroll. Plain text for reduced motion or a failed load. */
 export function KitchenStory() {
   const reducedMotion = usePrefersReducedMotion()
   const [mode, setMode] = useState<Mode>('wait')
+  const [stills] = useState(saveData)
   const track = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLOListElement>(null)
   const bar = useRef<HTMLSpanElement>(null)
-  const videos = useRef<HTMLVideoElement[]>([])
+  const videos = useRef<(HTMLVideoElement | HTMLImageElement)[]>([])
   const plain = reducedMotion || mode === 'static'
   const live = !plain && mode === 'live'
 
@@ -81,11 +84,13 @@ export function KitchenStory() {
         <div className="ks-kitchen__stage" style={plain ? undefined : { backgroundImage: `url(${milkPoster})` }}>
           {!plain && (
             <div className="ks-kitchen__canvas" aria-hidden="true">
-              {live && footage.map(([video, poster], i) => (
-                <video key={video} ref={element => { if (element) videos.current[i] = element }}
+              {live && footage.map(([video, poster], i) => stills
+                ? <img key={poster} ref={element => { if (element) videos.current[i] = element }}
+                  className={i === 0 ? 'ks-kitchen__media ks-kitchen__media--milk' : 'ks-kitchen__media'} src={poster} alt="" decoding="async" />
+                : <video key={video} ref={element => { if (element) videos.current[i] = element }}
                   className={i === 0 ? 'ks-kitchen__media ks-kitchen__media--milk' : 'ks-kitchen__media'} src={video} poster={poster}
                   muted playsInline preload={i === 0 ? 'auto' : 'none'} disablePictureInPicture />
-              ))}
+              )}
             </div>
           )}
           <header className="ks-kitchen__head">

@@ -1,7 +1,7 @@
 import { adminPath } from '../data/adminRoute'
 import { lazy, Suspense, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { ArrowRight, Boxes, ChartNoAxesColumnIncreasing, ClipboardList, History, LayoutDashboard, Mail, Package, Percent, Pencil, Search, Trash2, UserRoundCog, X } from 'lucide-react'
+import { ArrowRight, Boxes, ChartNoAxesColumnIncreasing, ClipboardList, History, LayoutDashboard, Mail, Package, Percent, Pencil, Search, Trash2, Truck, UserRoundCog, X } from 'lucide-react'
 import { categories, formatPrice } from '../data/storefront'
 import { reportFieldError } from '../data/formValidation'
 import StoreLoading from '../components/StoreLoading'
@@ -20,6 +20,8 @@ import { postgresCheckoutEnabled } from './PostgresCheckoutPayment'
 import { SuperAdminManagement } from './SuperAdminManagement'
 import { AdminInventory } from './AdminInventory'
 import { AnnouncementsAdmin } from './AdminAnnouncements'
+import { DeliveryZonesAdmin } from './AdminDeliveryZones'
+import { arrivalWindow } from '../data/deliveryText'
 import { AdminAnalytics, AdminAudit } from './AdminReporting'
 import GlassyDashboard, { GlassySurface } from '../components/ui/glassy-dashboard'
 
@@ -33,12 +35,18 @@ const navigation = [
   { name: 'Order history', path: adminPath + '/orders', icon: ClipboardList },
   { name: 'Super Admin Management', path: adminPath + '/administrators', icon: UserRoundCog },
   { name: 'Inventory', path: adminPath + '/inventory', icon: Boxes },
+  { name: 'Delivery charges', path: adminPath + '/delivery', icon: Truck },
   { name: 'Enquiries', path: adminPath + '/inquiries', icon: Mail },
 ]
 const ordersSection = 'Order history'
 const enquiriesSection = 'Enquiries'
 const weights = ['250g', '500g', '1kg'] as const
 const inquiryStages = ['New', 'In review', 'Resolved'] as const
+// A timed slot shows its date and hours; a dispatch (courier) slot has a date only.
+export function deliverySlotText(slot: { startsAt: string; endsAt: string }) {
+  const date = slot.startsAt.slice(0, 10)
+  return slot.startsAt.length > 10 ? `${date} · ${slot.startsAt.slice(11, 16)}–${slot.endsAt.slice(11, 16)} IST` : date
+}
 // The order's WhatsApp confirmation; null means the customer did not opt in.
 export function whatsAppLabel(whatsapp: OrderWhatsApp) {
   if (!whatsapp) return 'Not chosen'
@@ -55,6 +63,8 @@ type StoreOrder = {
     slot: { startsAt: string; endsAt: string }
     subtotalPaise: number
     deliveryPaise: number
+    // The zone and expected window snapshotted when the order was placed; null on older orders, and the window on local ones.
+    deliveryZoneName?: string | null; expectedFrom?: string | null; expectedTo?: string | null
     lines: { sku: string; name: string; weight: string; quantity: number; totalPaise: number }[]
     customer?: { recipient: string; email?: string; contact: string; street: string; country?: string; state: string; city: string; giftMessage?: string }
   } | null
@@ -781,7 +791,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
   persistent: boolean; administratorManagement: boolean; operating: OperatingStatus
 }) {
   const path = useLocation().pathname.replace(/\/+$/, '')
-  const routes = navigation.filter(item => (persistent || item.name !== 'Inventory') &&
+  const routes = navigation.filter(item => (persistent || (item.name !== 'Inventory' && item.name !== 'Delivery charges')) &&
     (administratorManagement || item.name !== 'Super Admin Management'))
   const section = routes.find((item) => item.path === path)?.name
   const bundledCatalog = operating.catalogSource === 'bundled'
@@ -1017,7 +1027,9 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
           <dt>Delivery address</dt><dd>{order.quote.customer
             ? [order.quote.customer.street, order.quote.customer.city, order.quote.customer.state, order.quote.pincode, order.quote.customer.country ?? 'India'].join(', ')
             : 'PIN ' + order.quote.pincode}</dd>
-          <dt>Delivery slot</dt><dd>{order.quote.slot.startsAt.slice(0, 10)} · {order.quote.slot.startsAt.slice(11, 16)}–{order.quote.slot.endsAt.slice(11, 16)} IST</dd>
+          {order.quote.deliveryZoneName && <><dt>Delivery zone</dt><dd>{order.quote.deliveryZoneName}</dd></>}
+          <dt>{order.quote.expectedFrom ? 'Dispatch date' : 'Delivery slot'}</dt><dd>{deliverySlotText(order.quote.slot)}</dd>
+          {order.quote.expectedFrom && order.quote.expectedTo && <><dt>Expected delivery</dt><dd>{arrivalWindow(order.quote.expectedFrom, order.quote.expectedTo)}</dd></>}
           <dt>Items subtotal</dt><dd>{formatPrice(order.quote.subtotalPaise / 100)}</dd>
           <dt>Delivery fee</dt><dd>{formatPrice(order.quote.deliveryPaise / 100)}</dd>
           {order.quote.customer?.giftMessage !== undefined && <><dt>Gift message</dt><dd>{order.quote.customer.giftMessage || 'Gift packaging requested'}</dd></>}
@@ -1085,6 +1097,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
       {section === 'Analytics' && <AdminAnalytics persistent={persistent} />}
       {section === 'Super Admin Management' && <SuperAdminManagement csrfToken={csrfToken} signOut={signOut} />}
       {section === 'Inventory' && persistent && <AdminInventory csrfToken={csrfToken} />}
+      {section === 'Delivery charges' && persistent && <DeliveryZonesAdmin csrfToken={csrfToken} />}
       {section === 'Audit log' && <AdminAudit />}
       {section === 'Offers' && <><SpecialOffersAdmin csrfToken={csrfToken} /><AnnouncementsAdmin csrfToken={csrfToken} /></>}
       {section === 'Products' && <section className="ks-admin-panel">

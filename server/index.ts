@@ -15,6 +15,7 @@ import { turnstile } from './security/turnstile.js'
 import { postgresAdminRoutes } from './infrastructure/postgresAdmin.js'
 import { postgresEnquiries } from './infrastructure/postgresEnquiries.js'
 import { announcementStore } from './infrastructure/announcements.js'
+import { deliveryZoneStore } from './infrastructure/deliveryZoneStore.js'
 import { postgresCatalog } from './infrastructure/postgresCatalog.js'
 import { customerOrderRoutes } from './infrastructure/customerOrders.js'
 import { commercePaymentRoutes } from './infrastructure/commercePayments.js'
@@ -249,6 +250,7 @@ const app = createApp(
   { captcha, store: rateLimitStore('sks:rate:inquiries:') },
   persistentManagement,
   foundation ? announcementStore(foundation.prisma) : undefined,
+  foundation ? deliveryZoneStore(foundation.prisma).find : undefined,
 )
 
 // ======================================================

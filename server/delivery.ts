@@ -1,8 +1,10 @@
 import { json, Router, type ErrorRequestHandler, type Request, type Response } from 'express'
 import type { catalogDatabase } from './catalogDatabase.js'
+import { deliveryZoneNames, zoneFor, zoneOpen, type DeliveryZoneId, type DeliveryZoneRow } from './deliveryZones.js'
 import { orderContactInput } from './locations.js'
 
 const pincodePattern = /^[1-9]\d{5}$/
+// Legacy SQLite test checkout only (razorpayTest.ts, never built in production): its private fixture zones.
 function testZone(pincode: string) {
   return pincode === '600001'
     ? { zone: 'test-local', chargePaise: 5000, leadDays: 1 }
@@ -45,13 +47,79 @@ function slotOptions(date: string, leadDays: number, instant: number) {
   return { date, earliestDate, latestDate, slots }
 }
 
-export function testDeliverySelection(pincode: string, date: string, slotId: string, instant: number) {
+// Every zone has the same preparation rule: tomorrow in IST, one more day after the cutoff, never a Sunday.
+const preparationDays = 1
+const addDays = (date: string, days: number) => dateString(Date.parse(date) + days * day)
+
+// Local delivery keeps the timed slots; every other zone dispatches on the chosen date and arrives within its window.
+export function zoneSlots(zone: DeliveryZoneRow, date: string, instant: number) {
+  const options = slotOptions(date, preparationDays, instant)
+  if (zone.id === 'local' || !options.slots.length) return options
+  return { ...options, slots: [{ id: 'dispatch', date, expectedFrom: addDays(date, zone.minDays!), expectedTo: addDays(date, zone.maxDays!) }] }
+}
+
+export type DeliveryQuote = { zone: string, chargePaise: number, minDays: number | null, maxDays: number | null, slotId: string }
+
+// The one place a delivery charge comes from: the zone row the caller read. Closed or missing zones never quote.
+export function deliveryQuote(zone: DeliveryZoneRow | undefined, date: string, slotId: string, instant: number)
+  : DeliveryQuote | { error: 'DELIVERY_UNAVAILABLE' | 'SLOT_UNAVAILABLE' } {
+  if (!zone || !zoneOpen(zone)) return { error: 'DELIVERY_UNAVAILABLE' }
+  if (!zoneSlots(zone, date, instant).slots.some(slot => slot.id === slotId)) return { error: 'SLOT_UNAVAILABLE' }
+  return { zone: zone.id, chargePaise: zone.chargePaise!, minDays: zone.minDays, maxDays: zone.maxDays, slotId }
+}
+
+export type ZoneSource = (id: DeliveryZoneId) => Promise<DeliveryZoneRow | null | undefined>
+
+// The public delivery lookups for the real checkout. A missing zone row reads as closed.
+export function deliveryLookupRoutes(
+  zones: ZoneSource,
+  error: (res: Response, status: number, code: string, message: string) => void,
+  validQuery: (req: Request, allowed: string[]) => boolean,
+  now = Date.now,
+) {
+  const router = Router()
+  const openZone = async (pincode: string) => {
+    const id = zoneFor(pincode)
+    const row = id ? await zones(id) : undefined
+    return { id, row: row && zoneOpen(row) ? row : undefined }
+  }
+  router.get('/pincodes/:pincode', async (req, res) => {
+    res.set('Cache-Control', 'no-store')
+    const { pincode } = req.params
+    if (!validQuery(req, []) || !pincodePattern.test(pincode)) {
+      return error(res, 400, 'INVALID_PINCODE', 'Use a six-digit pincode.')
+    }
+    const { id, row } = await openZone(pincode)
+    res.json({ data: { pincode, serviceable: Boolean(row), zone: id ?? null, zoneName: id ? deliveryZoneNames[id] : null,
+      chargePaise: row?.chargePaise ?? null, minDays: row?.minDays ?? null, maxDays: row?.maxDays ?? null,
+      slots: id ? (id === 'local' ? 'timed' : 'dispatch') : null,
+      earliestDate: row ? nextDeliveryDate(now(), preparationDays) : null, ...(!row && { reason: id ? 'ZONE_CLOSED' : 'NO_ZONE' }) } })
+  })
+  router.get('/delivery/slots', async (req, res) => {
+    res.set('Cache-Control', 'no-store')
+    const { pincode, date } = req.query
+    if (!validQuery(req, ['pincode', 'date']) || typeof pincode !== 'string' || !pincodePattern.test(pincode)) {
+      return error(res, 400, 'INVALID_PINCODE', 'Use a six-digit pincode.')
+    }
+    if (typeof date !== 'string' || calendarDate(date) === undefined) {
+      return error(res, 400, 'INVALID_DATE', 'Use a valid delivery date in YYYY-MM-DD format.')
+    }
+    const { row } = await openZone(pincode)
+    const instant = now()
+    res.json({ data: row ? zoneSlots(row, date, instant) : { ...slotOptions(date, preparationDays, instant), slots: [] } })
+  })
+  return router
+}
+
+// Legacy SQLite test checkout only, with its fixture zones.
+function testDeliverySelection(pincode: string, date: string, slotId: string, instant: number) {
   if (!pincodePattern.test(pincode)) return
   const zone = testZone(pincode)
   const slot = slotOptions(date, zone.leadDays, instant).slots.find(candidate => candidate.id === slotId)
   if (slot) return { chargePaise: zone.chargePaise, slot }
 }
 
+// Legacy SQLite test checkout only (razorpayTest.ts); the real checkout uses deliveryLookupRoutes and POST /orders.
 export function deliveryRoutes(
   catalog: ReturnType<typeof catalogDatabase>,
   error: (res: Response, status: number, code: string, message: string) => void,
