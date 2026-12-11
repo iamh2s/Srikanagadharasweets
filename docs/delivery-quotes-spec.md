@@ -1,6 +1,6 @@
 # Spec delta: the shop confirms the delivery charge (R16)
 
-Status: proposed (11 Dec 2026). The auditor reviews the money path before any code.
+Status: approved by master (11 Dec 2026, under the owner's standing word), pending the auditor's money-path review of §3–§5 and §12–§14. No code before that review and R15 being live.
 
 Extends R15, docs/delivery-charges-spec.md on `codex/delivery-charges` (13954ad). That spec isn't on main yet. R16 is built on R15's tip once R15 is live.
 
@@ -364,10 +364,10 @@ Same name, on the Hostinger line after review:
 - Correcting a "Sent" record; arrival windows for QUOTE orders.
 - Live Razorpay keys (the payments go-live).
 
-## Open questions (for master and the owner)
+## Decided (master, 11 Dec)
 
-1. Hold lengths: 24 h for the shop to quote, then 24 h to pay (at most ~48 h of held stock per order). Are these right?
-2. An open-quote limit of 2 per customer. Is that enough for real customers?
-3. When the chosen send day differs from the order's day, the stock moves to the send day, and a shortfall is a 409. Is that acceptable, or should "In 30 minutes" ignore the prepared-day stock?
-4. "Mark as sent" for every paid order (FIXED too), or only QUOTE orders?
-5. Should the Payment Link offer every Razorpay method, or UPI only? The default here is every method.
+1. **Hold lengths:** 24 h for the shop to quote, then 24 h to pay.
+2. **Open-quote limit:** 2 per customer.
+3. **Stock on the send day:** the stock moves to the send day, and a shortfall is 409 STOCK_UNAVAILABLE. The admin fixes it by picking another day or adjusting stock. "In 30 minutes" is a same-day send and uses today's stock like any other order, with no bypass.
+4. **"Mark as sent":** for every paid order (FIXED, QUOTE and local-slot alike): one admin action and one "on the way" message for all. §6 already says so.
+5. **Payment methods:** every method enabled on the Razorpay account, the same as the main checkout. The owner can narrow them in the Razorpay dashboard later.
