@@ -224,12 +224,19 @@ When the admin leaves them blank, {{3}} is "the shop's delivery" and {{4}} is "n
 
 {{3}} is one of "the payment link expired", "the shop could not confirm delivery in time", "the shop cannot deliver to this address" or "you asked us to cancel it" (an admin cancel with `CUSTOMER_ASKED`). A customer's own cancel sends no message.
 
+**`shop_new_quote_order`** (to the shop's own number)
+> New order {{1}} needs a delivery charge: sweets ₹{{2}}, PIN {{3}}. Please set it by {{4}} on the admin page.
+
+{{4}} example: "12 December 2026, 3:40 pm IST" (the order's `heldUntil`).
+
 #### Shop alert for new quote orders
 
 - **V1: a count on the admin nav.** The "Delivery quotes" nav entry shows `counts.waiting` from `GET /admin/delivery-quotes` (§10).
 - **Email can't go from the live server today.** Render Free blocks outbound traffic on ports 25, 465 and 587 since 26 Sep 2025 (https://render.com/docs/free, "Other limitations"; changelog entry of 16 Sep 2025). The nodemailer + `GMAIL_SMTP_USER`/`GMAIL_APP_PASSWORD` pattern of `referenceNotifications.ts` would fail there. Email waits for the Hostinger move (check that plan's outbound SMTP then), or a paid Render instance.
-- **Proposed channel: WhatsApp to the shop's number, once the owner's Meta setup is done.** It uses HTTPS, so it works on Render Free, and it reuses the existing sender and outbox with one more template. Off unless `SHOP_ALERT_WHATSAPP_TO` (the shop's number, set in the hosting panel) and the template name are set. One row per order (channel `WA_SHOP_NEW`), enqueued in the order transaction. Draft template `shop_new_quote_order` (Utility): "New order {{1}} needs a delivery charge: sweets ₹{{2}}, PIN {{3}}. Please set it by {{4}} on the admin page." No customer name or phone in it.
-- So V1 ships with the count only; the shop alert switches on with the other templates.
+- **In R16 (decided, master 11 Dec): WhatsApp to the shop's number.** It uses HTTPS, so it works on Render Free, and it reuses the existing sender and outbox with one more template (`shop_new_quote_order`, below). It covers the design's main risk, a missed 24-hour deadline.
+  - One row per new QUOTE order (channel `WA_SHOP_NEW`), enqueued in the order transaction and sent to `SHOP_ALERT_WHATSAPP_TO`, not to the customer.
+  - It stays off unless `SHOP_ALERT_WHATSAPP_TO` (the shop's number, set in the hosting panel) and `WHATSAPP_SHOP_ALERT_TEMPLATE` are both set; both arrive with the owner's Meta setup. While it's off, no row is enqueued, and V1 works with the nav count alone.
+  - The message carries no customer name or phone: only the order number, the sweets amount, the PIN and the deadline.
 
 ### 8. Policy wording (draft; not published until master says so)
 
@@ -357,6 +364,7 @@ No route moves an order out of PAID, EXPIRED or CANCELLED. A refund keeps using 
   - set the zones in admin;
   - run one **supervised test-mode Payment Link end-to-end on a test environment** before any live key: quote → pay → `payment_link.paid` webhook → PAID, plus one expiry. The owner types the test key id, key secret and webhook secret into the panel; no agent handles them. Any body difference found there updates the fixtures and this spec first.
 - The WhatsApp templates stay off until the owner's Meta approval, as today.
+- The shop alert stays off until the owner sets `SHOP_ALERT_WHATSAPP_TO` and `WHATSAPP_SHOP_ALERT_TEMPLATE` in the hosting panel, after Meta approves `shop_new_quote_order`.
 
 ### 14. Test plan (TDD; Postgres suites with a fake Razorpay `fetch`; tests never call Razorpay)
 
@@ -378,6 +386,7 @@ Every row below is RED first, or is caught by the named mutant.
 | Admin list | A PAID FIXED order with no `dispatchedAt` is in `readyToSend`; a sent one and an unpaid one are not. The counts match the full totals past 100. | `readyToSend` limited to QUOTE orders |
 | End reasons | Each of the four ends sets its `quoteEndReason`, and the buyer's order shows it. | A reason left null |
 | Lenient parsing | Razorpay bodies with extra unknown fields still apply; a paid body missing `amount_paid` or `reference_id` gives PAYMENT_REVIEW, not a 500. | The parser made strict on extra fields; a missing field crashes |
+| Shop alert | With both settings: one `WA_SHOP_NEW` row per new QUOTE order, addressed to the shop number, whose parameters hold no customer name or phone. With either unset: no row. A FIXED order: no row. | Alert enqueued while unset; customer name in the parameters |
 | Idempotency lease | The same key and body again during the 30 s lease: 409 `QUOTE_IN_PROGRESS`, one provider call. | The lease check removed |
 | Ownership | Another buyer's `GET /orders/:id` and cancel: 404. The admin routes without an admin, from a foreign origin or with a bad CSRF token: 403. | — |
 | Migration | Fresh database, and a database at R15 with zones and orders: the backfill gives the right modes, earlier orders are unchanged, and the CHECKs refuse charge-without-FIXED and AWAITING_QUOTE with delivery > 0. | Backfill to FIXED for null charges |
