@@ -161,6 +161,8 @@ For `payment_link.paid`:
 
 `payment.captured` for a link's payment: Razorpay's Payment Links pages don't say whether it also fires, so the design works either way. Its `order_id` matches a `CommercePayment` only after step 4. Before that it gets the existing 503, Razorpay retries, and the retry is then a duplicate. Both events reach the one apply path, so whichever arrives first wins.
 
+**Parsing Razorpay bodies (decided, master 11 Dec).** Every Razorpay body (webhook, link fetch, payment fetch, cancel and create answers) is parsed leniently: strict on the fields we rely on (ids, `amount`, `amount_paid`, `currency`, `status`, `reference_id`, `payments[].payment_id` / `plink_id`), and unknown or extra fields ignored. A missing or malformed relied-on field never crashes the handler: for a payment it means PAYMENT_REVIEW, and for a create, cancel or fetch it is treated as a provider error (502), with nothing changed.
+
 **Admin fallback.** `POST /admin/delivery-quotes/:orderId/check` (admin guards) fetches the active link:
 - paid: apply as above;
 - expired or cancelled: expire as in §5;
@@ -352,7 +354,8 @@ No route moves an order out of PAID, EXPIRED or CANCELLED. A refund keeps using 
 - Turning on live payments is the separate payments go-live. Before it, the owner must:
   - enter the live key id, key secret and webhook secret **in the hosting panel only**, never in chat or git;
   - add the `payment_link.paid`, `payment_link.expired` and `payment_link.cancelled` events to the Razorpay webhook;
-  - set the zones in admin.
+  - set the zones in admin;
+  - run one **supervised test-mode Payment Link end-to-end on a test environment** before any live key: quote → pay → `payment_link.paid` webhook → PAID, plus one expiry. The owner types the test key id, key secret and webhook secret into the panel; no agent handles them. Any body difference found there updates the fixtures and this spec first.
 - The WhatsApp templates stay off until the owner's Meta approval, as today.
 
 ### 14. Test plan (TDD; Postgres suites with a fake Razorpay `fetch`; tests never call Razorpay)
@@ -374,6 +377,7 @@ Every row below is RED first, or is caught by the named mutant.
 | Hoarding | A third open quote order: 409 `QUOTE_LIMIT`. | The limit removed |
 | Admin list | A PAID FIXED order with no `dispatchedAt` is in `readyToSend`; a sent one and an unpaid one are not. The counts match the full totals past 100. | `readyToSend` limited to QUOTE orders |
 | End reasons | Each of the four ends sets its `quoteEndReason`, and the buyer's order shows it. | A reason left null |
+| Lenient parsing | Razorpay bodies with extra unknown fields still apply; a paid body missing `amount_paid` or `reference_id` gives PAYMENT_REVIEW, not a 500. | The parser made strict on extra fields; a missing field crashes |
 | Idempotency lease | The same key and body again during the 30 s lease: 409 `QUOTE_IN_PROGRESS`, one provider call. | The lease check removed |
 | Ownership | Another buyer's `GET /orders/:id` and cancel: 404. The admin routes without an admin, from a foreign origin or with a bad CSRF token: 403. | — |
 | Migration | Fresh database, and a database at R15 with zones and orders: the backfill gives the right modes, earlier orders are unchanged, and the CHECKs refuse charge-without-FIXED and AWAITING_QUOTE with delivery > 0. | Backfill to FIXED for null charges |
@@ -410,7 +414,7 @@ Same name, on the Hostinger line after review:
   - whether link payments are always auto-captured (only `captured` counts);
   - whether `payment.captured` also fires for link payments (both paths reach one apply);
   - when a link's `order_id` is populated (not used).
-- **Fixtures:** the fake provider's bodies follow the documented samples on those pages. Recording real test-mode bodies needs test keys, which agents don't handle; master decides whether someone with the keys records them.
+- **Fixtures (decided, master 11 Dec):** the fake provider's bodies follow the documented samples on those pages. No agent records real bodies; the supervised test-mode run in §13 checks them before live keys.
 - R15 is live, and R16 branches from its tip.
 
 ## Out of scope (deferred)
