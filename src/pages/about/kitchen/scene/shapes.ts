@@ -1,6 +1,5 @@
-import { BufferAttribute, ExtrudeGeometry, LatheGeometry, PlaneGeometry, Shape, SphereGeometry, Vector2 } from 'three'
+import { BufferAttribute, ExtrudeGeometry, LatheGeometry, Shape, SphereGeometry, Vector2 } from 'three'
 import { PIECE, SHEET } from '../layout'
-import { seeded } from './textures'
 
 // Stand-in models made in code. See ../README.md to swap in Blender models later.
 const lathe = (profile: number[][], segments: number) => new LatheGeometry(profile.map(([r, y]) => new Vector2(r, y)), segments)
@@ -59,11 +58,3 @@ export function diamondGeometry() {
   return geometry.rotateX(-Math.PI / 2).translate(0, bevel, 0)
 }
 
-/** A crinkled sheet of silver leaf lying flat, a little larger than the spread-out pieces. */
-export function leafGeometry() {
-  const geometry = new PlaneGeometry(2.36 * SHEET.w, 2.36 * SHEET.d, 28, 20)
-  const rand = seeded(11), position = geometry.attributes.position
-  for (let i = 0; i < position.count; i++) position.setZ(i, (rand() - 0.5) * 0.012)
-  geometry.computeVertexNormals()
-  return geometry.rotateX(-Math.PI / 2)
-}

@@ -1,4 +1,4 @@
-import { CanvasTexture, NoColorSpace, RepeatWrapping, SRGBColorSpace } from 'three'
+import { CanvasTexture, SRGBColorSpace } from 'three'
 import { PIECE, SHEET } from '../layout'
 
 /** The same numbers on every visit, so the wood grain never changes. */
@@ -14,9 +14,8 @@ function paint(width: number, height: number, draw: (g: CanvasRenderingContext2D
   const texture = new CanvasTexture(canvas)
   texture.colorSpace = SRGBColorSpace
   texture.anisotropy = 4
-  const g = canvas.getContext('2d')!
-  draw(g)
-  return Object.assign(texture, { redraw: () => { draw(g); texture.needsUpdate = true } })
+  draw(canvas.getContext('2d')!)
+  return texture
 }
 
 export function woodTexture(base: string, grain: string, seed: number) {
@@ -36,27 +35,6 @@ export function woodTexture(base: string, grain: string, seed: number) {
   })
 }
 
-/** Small creases for silver leaf, used as a bump map. */
-export function foilTexture() {
-  const texture = paint(256, 256, g => {
-    const rand = seeded(17)
-    g.fillStyle = '#808080'
-    g.fillRect(0, 0, 256, 256)
-    g.globalAlpha = 0.3
-    for (let i = 0; i < 1400; i++) {
-      const x = rand() * 256, y = rand() * 256, shade = Math.floor(rand() * 255)
-      g.fillStyle = `rgb(${shade},${shade},${shade})`
-      g.beginPath()
-      g.moveTo(x, y)
-      g.lineTo(x + (rand() - 0.5) * 40, y + (rand() - 0.5) * 40)
-      g.lineTo(x + (rand() - 0.5) * 40, y + (rand() - 0.5) * 40)
-      g.fill()
-    }
-  })
-  texture.colorSpace = NoColorSpace
-  texture.wrapS = texture.wrapT = RepeatWrapping
-  return texture
-}
 
 /** Knife lines of one direction over the rolled sheet. The lines meet at the corners of the diamonds. */
 export function cutLinesTexture(direction: 1 | -1) {
@@ -81,29 +59,3 @@ export function cutLinesTexture(direction: 1 | -1) {
   })
 }
 
-/** The brand name for the gift box, in the site's own font. With paper, it is the printed card inside the lid. */
-export function brandTexture(ink: string, accent: string, paper?: string) {
-  const width = 1024, height = paper ? 668 : 512
-  const texture = paint(width, height, g => {
-    g.clearRect(0, 0, width, height)
-    if (paper) {
-      g.fillStyle = paper
-      g.fillRect(0, 0, width, height)
-      g.strokeStyle = accent
-      g.lineWidth = 5
-      g.strokeRect(30, 30, width - 60, height - 60)
-      g.lineWidth = 2
-      g.strokeRect(46, 46, width - 92, height - 92)
-    }
-    g.textAlign = 'center'
-    g.fillStyle = ink
-    g.font = '124px "Emilys Candy", Georgia, serif'
-    g.fillText('Sri Kanagadhara', width / 2, height / 2, width - 160)
-    g.fillStyle = accent
-    g.font = '54px "Emilys Candy", Georgia, serif'
-    g.fillText('S  W  E  E  T  S', width / 2, height / 2 + 100, width - 160)
-  })
-  // Draw again once the font is ready, in case it was still loading.
-  document.fonts?.load('124px "Emilys Candy"').then(texture.redraw, () => {})
-  return texture
-}

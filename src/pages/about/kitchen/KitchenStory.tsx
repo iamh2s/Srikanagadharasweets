@@ -56,6 +56,7 @@ export function KitchenStory() {
   const reducedMotion = usePrefersReducedMotion()
   const [mode, setMode] = useState<Mode>('wait')
   const [story] = useState<Story>(() => ({ t: 0, right: 1 }))
+  const [drawing, setDrawing] = useState(false)
   const track = useRef<HTMLDivElement>(null)
   const list = useRef<HTMLOListElement>(null)
   const bar = useRef<HTMLSpanElement>(null)
@@ -99,6 +100,7 @@ export function KitchenStory() {
       stop = playStory({
         story, track: track.current!, chapters: list.current!, bar: bar.current!, canvas: canvas.current!,
         three: three.current!, milk: milk.current!, cashews: cashews.current!, stir: stir.current!, katli: katli.current!, box: box.current!,
+        onThree: setDrawing,
       })
     }, () => setMode('static'))
     return () => {
@@ -118,7 +120,7 @@ export function KitchenStory() {
                 {near && (
                   <Fallback onFail={() => setMode('static')}>
                     <Suspense fallback={null}>
-                      <KitchenExperience story={story} track={track} onReady={() => setMode('ready')} />
+                      <KitchenExperience story={story} drawing={drawing} onReady={() => setMode('ready')} />
                     </Suspense>
                   </Fallback>
                 )}

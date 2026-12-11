@@ -8,11 +8,11 @@ From 768 px the words swap sides each chapter, and the footage or the 3D takes t
 | --- | --- |
 | `KitchenStory.tsx` | The page section: the chapter list, the footage, the loading line, and the plain version for reduced motion, no WebGL 2 or a failed load. |
 | `storyTimeline.ts` | The one GSAP ScrollTrigger timeline: the words, the footage, the 3D's story time and the progress line. It loads ahead of three.js, so the words and footage work while the 3D is on its way. |
-| `KitchenExperience.tsx` | The 3D canvas. It loads as its own chunk, after the page has loaded and the story is near the screen. |
+| `KitchenExperience.tsx` | The 3D canvas. It loads as its own chunk, after the page has loaded and the story is near the screen, and draws every frame only around chapters 3 and 4. |
 | `layout.ts` | Story time (`t` runs from 0 to 6, one unit per chapter, though chapter 2 gets more scroll), where each table stands, and small helpers. |
 | `milk-pour.mp4`, `cashews-fall.mp4`, `paste-stir.mp4` | Footage for chapters 1 and 2, scrubbed by the scroll, each with its first frame as a `.jpg` poster. Chapters 5 and 6 use the shop's Kaju Katli video and gift box photo from Cloudinary. |
 | `scene/Camera.tsx` | The camera path: one shot per key moment, joined by a smooth curve. |
-| `scene/DoughScene.tsx`, `CutScene.tsx`, `KatliPieces.tsx`, `GiftBox.tsx` | The 3D chapters. Each pose is worked out from `story.t` alone, so scrolling back plays everything in reverse. Only the rolling and cutting show now; the footage covers the rest. |
+| `scene/DoughScene.tsx`, `CutScene.tsx`, `KatliPieces.tsx` | The 3D chapters, rolling and cutting. Each pose is worked out from `story.t` alone, so scrolling back plays everything in reverse. |
 | `scene/shapes.ts` | The stand-in models, made in code. |
 | `scene/textures.ts` | Wood, foil, knife lines and the brand, drawn on canvases. Nothing is downloaded. |
 

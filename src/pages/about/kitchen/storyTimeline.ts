@@ -17,6 +17,8 @@ export type StoryParts = {
   stir: HTMLVideoElement
   katli: HTMLVideoElement
   box: HTMLElement
+  /** Told when the 3D starts or stops drawing. */
+  onThree: (drawing: boolean) => void
 }
 
 // Where each chapter starts on the timeline, in steps of about 0.9 screen of scrolling (see .ks-kitchen__track).
@@ -28,11 +30,11 @@ const END = STARTS[SCENES]
  * One scrubbed timeline: scrolling moves the story, the words, the footage and the progress line, both ways.
  * It loads on its own, ahead of three.js, so the words and footage move while the 3D is still on its way. Returns a function that undoes it.
  */
-export function playStory({ story, track, chapters, bar, canvas, three, milk, cashews, stir, katli, box }: StoryParts) {
+export function playStory({ story, track, chapters, bar, canvas, three, milk, cashews, stir, katli, box, onThree }: StoryParts) {
   // Each video runs from its first to its last frame while the timeline moves from `from` to `to`.
   const footage = [{ video: milk, from: 0, to: 0.95 }, { video: cashews, from: 0.82, to: 1.95 }, { video: stir, from: 1.8, to: 2.75 }]
   const clock = { now: 0 }
-  let right = '', katliShown = false
+  let right = '', katliShown = false, threeDrawing = false
   // One seek at a time per video: a slow phone skips frames instead of falling behind the scroll.
   const follow = () => {
     for (const { video, from, to } of footage) {
@@ -63,6 +65,9 @@ export function playStory({ story, track, chapters, bar, canvas, three, milk, ca
         // The later videos load as the story nears them, so a visitor who stops early never downloads them.
         for (const { video, from } of footage) if (video.preload === 'none' && clock.now > from - 0.6) wake(video)
         follow()
+        // The 3D draws only around chapters 3 and 4, from just before it fades in until it has faded out.
+        const drawing = clock.now > STARTS[2] - 0.3 && clock.now < STARTS[4] + 0.1
+        if (drawing !== threeDrawing) onThree(threeDrawing = drawing)
         // The Kaju Katli video plays only while it shows.
         const show = clock.now > STARTS[4] - 0.15 && clock.now < STARTS[5] + 0.1
         if (show === katliShown) return
