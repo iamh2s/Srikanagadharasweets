@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createHmac, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
+import { readdirSync } from 'node:fs'
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -25,7 +26,8 @@ import { identityRoutes } from './dist/server/security/identity.js'
 
 const pause = () => new Promise(resolve => setTimeout(resolve, 100))
 
-async function openChrome(t) {
+// limit: how long a CDP call may take; a test that drives a slow page under load can raise it.
+async function openChrome(t, { limit = 5000 } = {}) {
   const profile = await mkdtemp(join(tmpdir(), 'sks-browser-pilot-'))
   const chrome = spawn(process.env.SKS_TEST_CHROME, ['--headless=new', '--remote-debugging-port=0',
     '--user-data-dir=' + profile, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true })
@@ -64,7 +66,7 @@ async function openChrome(t) {
     const timeout = setTimeout(() => {
       replies.delete(next)
       reject(new Error('Chrome command timed out: ' + method + ' ' + (params.expression ?? '')))
-    }, method === 'Page.navigate' ? 20_000 : 5000) // navigate answers only once the first document commits, which a cold server can delay
+    }, method === 'Page.navigate' ? 20_000 : limit) // navigate answers only once the first document commits, which a cold server can delay
     replies.set(next, { resolve, reject, timeout })
     ws.send(JSON.stringify({ id: next, method, params }))
   })
@@ -479,7 +481,7 @@ test('the welcome panel lifts a focused control clear of it, then leaves wheel s
     server.close(resolve)
     server.closeAllConnections()
   }))
-  const { send, run, wait } = await openChrome(t)
+  const { send, run, wait } = await openChrome(t, { limit: 15_000 }) // its evaluations and inputs can stall for seconds on a loaded machine
   await send('Emulation.setFocusEmulationEnabled', { enabled: true }) // otherwise the headless page fires no focusin
   // Motion on, as most shoppers have it, whatever this machine's setting: reveal animations and smooth scrolling run.
   await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] })
@@ -496,6 +498,9 @@ test('the welcome panel lifts a focused control clear of it, then leaves wheel s
     if (still < 10) return requestAnimationFrame(frame)
     resolve(${test})
   }; requestAnimationFrame(frame) })`
+  // Until the wheel checks, no transition or animation runs around the link: a reveal ending restarts the watch by design
+  // (AOS mirrors the heading out when the scripted scroll below passes it), and R3-7 is about scrolls alone.
+  await run("document.head.insertAdjacentHTML('beforeend', '<style id=\"still-reveal\">*:has(.bestsellers-view-all), .bestsellers-view-all { transition: none !important; animation: none !important }</style>')")
   // Half of "View all products" under the panel, again until its section's reveal animation has run: on a busy
   // machine the reveal can start after a measurement that found the link in place, and then move it.
   let offset
@@ -515,8 +520,10 @@ test('the welcome panel lifts a focused control clear of it, then leaves wheel s
   // R3-7, the scroll-listener drop: after the first measurement, a scroll from the page's own script (no wheel, key
   // or touch to end the watch) leaves the link under the header, and the watch must not pull it back.
   const scripted = await run(`scrollBy({ top: ${link}.top - 10, behavior: 'instant' }), scrollY`)
-  await delay(600) // well past the 150 ms the lift waits for scrolling to stop
-  const scriptedBack = scripted - await run('scrollY')
+  // A regressed watch would pull back from a timer the scroll event sets 150 ms out. The scroll event fires before the
+  // second frame, and timers run in deadline order however busy the machine, so this 300 ms one always reads after it.
+  const scriptedBack = scripted - await run("new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => resolve(scrollY), 300))))")
+  await run("document.getElementById('still-reveal').remove()") // motion back on for the wheel and slide checks
   async function wheel(notches = 11, after = 500, deltaY = 100) {
     await run('positions = [scrollY]')
     for (let notch = 0; notch < notches; notch++) {
@@ -603,8 +610,120 @@ test('the cookie policy opens uncovered, offers the cookie settings, and is link
   await wait("document.querySelector('.store-welcome') === null && document.activeElement?.closest('footer') && document.activeElement.textContent === 'Cookie settings'")
 })
 
+// The built storefront on a local port, for tests that need no API behind it.
+async function serveSite(t) {
+  assert.ok(process.env.SKS_TEST_CHROME)
+  const dist = resolve('server/data/checkout-browser-dist')
+  const web = express()
+  web.use(express.static(dist))
+  web.get(/.*/, (_req, res) => res.sendFile(join(dist, 'index.html')))
+  const server = web.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => new Promise(resolve => {
+    server.close(resolve)
+    server.closeAllConnections()
+  }))
+  return 'http://127.0.0.1:' + server.address().port
+}
+
+test('Cookie settings asked for during the account check leave focus where the shopper has moved', { timeout: 60_000 }, async t => {
+  const origin = await serveSite(t)
+  const { ws, send, run, wait } = await openChrome(t, { limit: 15_000 })
+  // Account checks (the page makes more than one) wait until the test answers them, so the panel is held back meanwhile.
+  const paused = []
+  let answering = false
+  const answer = requestId => send('Fetch.fulfillRequest', { requestId, responseCode: 200,
+    responseHeaders: [{ name: 'Content-Type', value: 'application/json' }], body: Buffer.from('{"data":null}').toString('base64') })
+  ws.addEventListener('message', ({ data }) => {
+    const message = JSON.parse(data)
+    if (message.method !== 'Fetch.requestPaused') return
+    if (answering) void answer(message.params.requestId)
+    else paused.push(message.params.requestId)
+  })
+  await send('Fetch.enable', { patterns: [{ urlPattern: '*/api/v1/auth/me*' }] })
+  await send('Page.navigate', { url: origin + '/cookies' })
+  const change = "[...document.querySelectorAll('#info-cookies button')].find(button => button.textContent === 'Change cookie settings')"
+  await wait(`Boolean(${change})`)
+  // The page first moves focus to its section's heading, two frames after it draws: let it, before the shopper acts.
+  await wait("document.activeElement?.matches('#info-cookies > summary')")
+  for (let i = 0; !paused.length && i < 50; i++) await pause()
+  assert.ok(paused.length, 'the account check is waiting')
+  await run(`(button => { button.focus(); button.click() })(${change})`)
+  await delay(300)
+  assert.equal(await run("document.querySelector('.store-welcome') === null"), true, 'held back while the account check runs')
+  // The shopper moves on before the check answers.
+  await run("document.querySelector('footer a[href=\"/privacy\"]').focus()")
+  answering = true
+  for (const requestId of paused) await answer(requestId)
+  await wait("document.querySelector('.store-welcome #welcome-cookies') !== null")
+  await delay(300)
+  const focused = await run("document.activeElement?.outerHTML.slice(0, 80) ?? 'nothing'")
+  assert.match(focused, /^<a href="\/privacy"/, 'the late panel does not take focus; focus is on ' + focused)
+})
+
+test('with reduced motion the About story stays plain text and fetches no footage or story code', { timeout: 60_000 }, async t => {
+  const chunk = readdirSync(resolve('server/data/checkout-browser-dist/assets')).find(name => /^storyTimeline-.*\.js$/.test(name))
+  assert.ok(chunk, 'the build has the story chunk this test watches for')
+  const origin = await serveSite(t)
+  const { ws, send, run, wait } = await openChrome(t, { limit: 15_000 })
+  const requested = []
+  ws.addEventListener('message', ({ data }) => {
+    const message = JSON.parse(data)
+    if (message.method === 'Network.requestWillBeSent') requested.push(message.params.request.url)
+  })
+  await send('Network.enable')
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] })
+  await send('Page.navigate', { url: origin + '/our-story' })
+  await wait("document.readyState === 'complete' && document.querySelectorAll('.ks-kitchen__chapter').length === 6")
+  // Near the screen after load is when the footage would start loading.
+  await run("document.querySelector('.ks-kitchen').scrollIntoView()")
+  await run('new Promise(resolve => { let frames = 0; const frame = () => ++frames < 20 ? requestAnimationFrame(frame) : resolve(); requestAnimationFrame(frame) })')
+  await delay(500)
+  assert.deepEqual(requested.filter(url => url.includes('/assets/storyTimeline-') || /\.mp4($|\?)/.test(url)), [], 'no story code or footage was fetched')
+  assert.equal(await run("document.querySelector('.ks-kitchen').classList.contains('ks-kitchen--plain') && !document.querySelector('.ks-kitchen video')"), true, 'the story is plain, with no video')
+  assert.equal(await run(`[...document.querySelectorAll('.ks-kitchen__chapter')].every(chapter => {
+    const style = getComputedStyle(chapter)
+    return chapter.innerText.trim().length > 20 && chapter.offsetHeight > 0 && style.visibility === 'visible' && style.opacity !== '0'
+  })`), true, 'all six chapters show as text')
+})
+
+test('over the About footage the glass nav keeps its links readable (WCAG AA)', { timeout: 60_000 }, async t => {
+  const origin = await serveSite(t)
+  const { send, run, wait } = await openChrome(t, { limit: 15_000 })
+  await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] })
+  // Each visible nav control's colour against the glass laid over black, the darkest the footage can be: text needs
+  // 4.5:1, icons 3:1. Returns the ones that fall short.
+  const shortfalls = `(() => {
+    const rgb = value => value.match(/[\\d.]+/g).map(Number)
+    const luminance = ([r, g, b]) => [r, g, b].map(c => (c /= 255) <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4)
+      .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0)
+    const frame = document.querySelector('.ks-header .ks-nav-frame')
+    const [r, g, b, a = 1] = rgb(getComputedStyle(frame).backgroundColor)
+    const glass = luminance([r * a, g * a, b * a])
+    return [...frame.querySelectorAll('a, button')].filter(control => control.getClientRects().length
+      && getComputedStyle(control).visibility === 'visible' && !control.closest('[hidden], .ks-shop-options'))
+      .map(control => {
+        const text = control.innerText.trim(), ink = luminance(rgb(getComputedStyle(control).color))
+        const ratio = (Math.max(glass, ink) + 0.05) / (Math.min(glass, ink) + 0.05)
+        return { name: text || control.getAttribute('aria-label'), ratio: Math.round(ratio * 100) / 100, need: text ? 4.5 : 3 }
+      }).filter(({ ratio, need }) => ratio < need)
+  })()`
+  for (const [width, height, mobile] of [[1280, 800, false], [375, 812, true]]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile })
+    await send('Page.navigate', { url: origin + '/our-story' })
+    await wait("document.readyState === 'complete' && Boolean(document.querySelector('.ks-kitchen--live'))")
+    for (const [where, top] of [['top of page', '0'], ['mid-story', "(track => track.getBoundingClientRect().top + scrollY + track.offsetHeight / 2)(document.querySelector('.ks-kitchen__track'))"]]) {
+      await run(`scrollTo({ top: ${top}, behavior: 'instant' })`)
+      await wait("!document.querySelector('.ks-header .ks-nav-frame').getAnimations().length")
+      // The footage really is under the bar here, or this check would prove nothing.
+      assert.equal(await run("(bar => document.elementsFromPoint(innerWidth / 2, bar.bottom - 4).some(element => element.closest('.ks-kitchen__stage')))(document.querySelector('.ks-header .ks-nav-frame').getBoundingClientRect())"), true, `${width} px, ${where}: the story is under the bar`)
+      assert.deepEqual(await run(shortfalls), [], `${width} px, ${where}`)
+    }
+  }
+})
+
 // Cloudflare's widget, faked: it counts each draw and hands its callbacks to the test.
-const fakeTurnstile = "window.turnstile = { render(element, options) { window.drawn = (window.drawn ?? 0) + 1; window.pass = options.callback; window.tick = options['before-interactive-callback']; window.ticked = options['after-interactive-callback']; return 'w' }, remove() {} }"
+const fakeTurnstile = "window.turnstile = { render(element, options) { window.drawn = (window.drawn ?? 0) + 1; window.pass = options.callback; window.tick = options['before-interactive-callback']; window.fail = options['error-callback']; window.ticked = options['after-interactive-callback']; return 'w' }, remove() {} }"
 
 test('the enquiry security check retries in place, and once drawn never says it did not load', { timeout: 60_000 }, async t => {
   assert.ok(process.env.SKS_TEST_CHROME)
@@ -657,6 +776,14 @@ test('the enquiry security check retries in place, and once drawn never says it 
   // Cloudflare wants a tick: the line says so, and goes back to waiting once the box is ticked.
   await run('window.tick()')
   await wait(`${status}.textContent === 'Tick the box above to continue.'`)
+  await run('window.ticked()')
+  await wait(`${status}.textContent === 'Waiting for the security check…'`)
+  // LV-1: Cloudflare reports an error, then its own retry draws a box to tick. The box is there, so "didn't load" goes.
+  await run('window.fail()')
+  await wait(`${status}.textContent.startsWith('The security check didn’t load.')`)
+  await run('window.tick()')
+  await wait(`${status}.textContent === 'Tick the box above to continue.'`)
+  assert.equal(await run("document.querySelector('main form [type=submit]').disabled"), true, 'no token yet, so the enquiry cannot be sent')
   await run('window.ticked()')
   await wait(`${status}.textContent === 'Waiting for the security check…'`)
   await run("window.pass('fixture-token')")

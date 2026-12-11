@@ -12,11 +12,11 @@ From 768 px the words swap sides each chapter, and the footage takes the other s
 
 ## Replacing a video
 
-The scroll seeks the videos back and forth, so they need a keyframe every second and no sound, and they must start playing before the whole file arrives. Re-encode a new clip the same way, for example with ffmpeg:
+The scroll seeks the videos back and forth, so they need a keyframe every second and no sound, and they must start playing before the whole file arrives. Re-encode a new clip the same way, for example with ffmpeg. `-map_metadata -1` drops the phone's tags, such as its location:
 
 ```sh
-ffmpeg -i clip.mp4 -an -c:v libx264 -pix_fmt yuv420p -vf scale=1280:-2 -r 24 -g 24 -b:v 3M -movflags +faststart cashews-fall.mp4
-ffmpeg -i cashews-fall.mp4 -frames:v 1 -vf scale=960:-2 -q:v 5 cashews-fall.jpg
+ffmpeg -i clip.mp4 -map_metadata -1 -an -c:v libx264 -pix_fmt yuv420p -vf scale=1280:-2 -r 24 -g 24 -b:v 3M -movflags +faststart cashews-fall.mp4
+ffmpeg -i cashews-fall.mp4 -map_metadata -1 -frames:v 1 -vf scale=960:-2 -q:v 5 cashews-fall.jpg
 ```
 
 Keep each video under about 2 MB.

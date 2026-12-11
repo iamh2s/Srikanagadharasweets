@@ -38,14 +38,16 @@
 .ks-admin :is(p.ks-admin-empty, p.ks-admin-note) { padding: 18px 24px; color: var(--admin-muted); }
 .ks-admin-dialog { width: min(440px, calc(100% - 28px)); max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); overflow: auto; margin: auto; padding: 24px; border: 1px solid var(--admin-line); border-radius: 12px; background: #fffdf7; color: var(--admin-ink); }
 .ks-admin-dialog::backdrop { background: rgba(17,39,30,.56); }
-.ks-admin-dialog form { display: grid; gap: 16px; margin-top: 22px; }
+.ks-admin-dialog form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; margin-top: 22px; }
+/* A file input's natural width (338 px) would push a phone-width dialog sideways. */
+.ks-admin-dialog input[type=file] { width: 100%; min-height: 44px; }
 .ks-admin-product-photo, .ks-admin-product-video { display: block; width: 100%; max-height: 160px; object-fit: contain; object-position: left; background: #f3ead7; }
 .ks-admin-offer-dialog { width: min(620px, calc(100% - 28px)); }
 .ks-admin-offer-image, .ks-admin-offer-video { display: block; width: 100%; max-height: 220px; object-fit: contain; object-position: left; background: #f3ead7; }
 .ks-admin-offer-thumb { width: 72px; height: 60px; flex: 0 0 72px; object-fit: cover; border-radius: 6px; }
 .ks-admin-offer-row > div { flex: 1; }
 .ks-admin-dialog .ks-admin-checkbox { display: flex; align-items: center; }
-.ks-admin-icon-btn { display: grid; place-items: center; padding: 8px; }
+.ks-admin-icon-btn { display: grid; place-items: center; min-width: 44px; min-height: 44px; padding: 8px; }
 .ks-admin-prices { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px; }
 .ks-admin-primary { padding: 12px 16px; border: none; border-radius: 6px; background: var(--admin-green, #123e32); color: ivory; cursor: pointer; }
 .ks-admin :focus-visible { outline: 3px solid #ae792c; outline-offset: 2px; }
@@ -112,7 +114,6 @@
 .ks-admin-picture { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; margin: 0; padding: 0; border: 0; }
 .ks-admin-picture legend { margin-bottom: 4px; font: 600 12px/1.4 'DM Sans',sans-serif; }
 .ks-admin-picture .ks-admin-category-photo { width: 96px; height: 96px; }
-.ks-admin-picture input[type=file] { width: 100%; min-height: 44px; }
 .ks-admin-dialog .ks-admin-picture .ks-admin-checkbox { min-height: 44px; gap: 8px; }
 .ks-admin-dialog-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 22px; }
 /* Delivery charges: one small form a zone; the fields stack on phones and sit in one row on wider screens. */
