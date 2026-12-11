@@ -604,7 +604,8 @@ test('the category picture migration applies to a fresh database and to one at t
   const url = new URL(process.env.SKS_ORDER_TEST_DATABASE_URL)
   assert.equal(url.hostname, '127.0.0.1')
   const folder = new URL('./prisma/migrations/', import.meta.url)
-  const revisions = (await readdir(folder, { withFileTypes: true })).filter(entry => entry.isDirectory()).map(entry => entry.name).sort()
+  const revisions = (await readdir(folder, { withFileTypes: true }))
+    .filter(entry => entry.isDirectory() && entry.name <= '20261210000100_category_image').map(entry => entry.name).sort()
   assert.equal(revisions.at(-1), '20261210000100_category_image')
   const sql = revision => readFile(new URL(revision + '/migration.sql', folder), 'utf8')
   const column = client => client.query(`SELECT data_type, character_maximum_length, is_nullable FROM information_schema.columns
@@ -627,4 +628,48 @@ test('the category picture migration applies to a fresh database and to one at t
         [{ name: 'Fixture before', imageObjectKey: null }])
     }
   }
+})
+
+test('the owner price list migration sets the 12 listed products and keeps every other price', async t => {
+  const { default: pg } = await import('pg')
+  const { readdir, readFile } = await import('node:fs/promises')
+  const url = new URL(process.env.SKS_ORDER_TEST_DATABASE_URL)
+  assert.equal(url.hostname, '127.0.0.1')
+  const folder = new URL('./prisma/migrations/', import.meta.url)
+  const change = '20261210000200_owner_prices'
+  const sql = revision => readFile(new URL(revision + '/migration.sql', folder), 'utf8')
+  const previous = (await readdir(folder, { withFileTypes: true }))
+    .filter(entry => entry.isDirectory() && entry.name < change).map(entry => entry.name).sort()
+  const schema = 'owner_prices_' + randomUUID().replaceAll('-', '')
+  const client = new pg.Client({ connectionString: url.href, options: '-c search_path=' + schema })
+  await client.connect()
+  t.after(async () => { await client.query('DROP SCHEMA "' + schema + '" CASCADE'); await client.end() })
+  await client.query('CREATE SCHEMA "' + schema + '"')
+  for (const revision of previous) await client.query(await sql(revision))
+  // The live catalog before the change: rupees for 250 g, 500 g and 1 kg.
+  const before = {
+    'mysore-pak': [150, 350, 680], 'kaju-katli': [260, 510, 990], laddu: [160, 310, 600], baatusha: [150, 290, 560],
+    chandrakala: [180, 350, 680], suryakala: [180, 350, 680], 'khoya-samosa': [200, 390, 760], 'milk-cake': [190, 370, 720],
+    kalakand: [210, 410, 800], halwa: [160, 310, 600], 'kaju-roll': [280, 550, 1080], 'makhan-bada': [170, 330, 640],
+    sonpapdi: [140, 270, 520], 'special-laddoo': [220, 430, 840], 'dry-fruit-halwa': [290, 570, 1120], 'ghee-mysore-pak': [240, 470, 920],
+  }
+  const { rows: [category] } = await client.query(`INSERT INTO "Category" ("slug", "name") VALUES ('fixture-prices', 'Fixture prices') RETURNING "id"`)
+  for (const [slug, prices] of Object.entries(before)) {
+    const { rows: [product] } = await client.query(`INSERT INTO "Product" ("slug", "categoryId", "name", "description", "updatedAt")
+      VALUES ($1, $2, $1, 'Fixture', CURRENT_TIMESTAMP) RETURNING "id"`, [slug, category.id])
+    for (const [i, grams] of [250, 500, 1000].entries()) {
+      await client.query('INSERT INTO "ProductVariant" ("productId", "sku", "weightGrams", "pricePaise") VALUES ($1, $2, $3, $4)',
+        [product.id, slug + '-' + grams, grams, prices[i] * 100])
+    }
+  }
+  await client.query(await sql(change))
+  const after = {}
+  for (const row of (await client.query(`SELECT p."slug", v."pricePaise" FROM "ProductVariant" v
+    JOIN "Product" p ON p."id" = v."productId" ORDER BY p."slug", v."weightGrams"`)).rows) (after[row.slug] ??= []).push(row.pricePaise / 100)
+  // The owner's list of 10 Dec 2026, GST included. Halwa, Sonpapdi, Special Laddoo and Ghee Mysore Pak were not on it.
+  const sweet = [160, 300, 600], milk = [200, 400, 750], cashew = [310, 600, 1200]
+  assert.deepEqual(after, {
+    ...before, 'makhan-bada': sweet, baatusha: sweet, suryakala: sweet, chandrakala: sweet, 'mysore-pak': sweet, laddu: sweet,
+    'milk-cake': milk, kalakand: milk, 'khoya-samosa': sweet, 'dry-fruit-halwa': sweet, 'kaju-katli': cashew, 'kaju-roll': cashew,
+  })
 })

@@ -32,9 +32,9 @@ test('serves existing categories and stable catalog IDs with canonical SKU price
   assert.deepEqual(product, data[0])
   assert.equal(product.currency, 'INR')
   assert.deepEqual(product.variants, [
-    { sku: 'KS-1-250g', weight: '250g', pricePaise: 18000 },
-    { sku: 'KS-1-500g', weight: '500g', pricePaise: 35000 },
-    { sku: 'KS-1-1kg', weight: '1kg', pricePaise: 68000 },
+    { sku: 'KS-1-250g', weight: '250g', pricePaise: 16000 },
+    { sku: 'KS-1-500g', weight: '500g', pricePaise: 30000 },
+    { sku: 'KS-1-1kg', weight: '1kg', pricePaise: 60000 },
   ])
 })
 
@@ -235,8 +235,8 @@ test('local commerce uses delivery fixtures and server prices without accepting 
     assert.equal(response.status, 200)
     const { data } = await response.json()
     assert.equal(data.mode, 'test')
-    assert.equal(data.subtotalPaise, 36000)
-    assert.equal(data.totalPaise, 41000)
+    assert.equal(data.subtotalPaise, 32000)
+    assert.equal(data.totalPaise, 37000)
     assert.equal((await quote({ ...body, totalPaise: 1 })).status, 400)
     assert.equal((await quote({ ...body, date: '2020-01-01' })).status, 409)
     assert.equal((await quote({ ...body, items: [{ sku: 'KS-1-250g', quantity: 13 }] })).status, 409)
@@ -250,13 +250,13 @@ test('local commerce uses delivery fixtures and server prices without accepting 
     assert.match(cookie, /HttpOnly/i)
     const ownerHeaders = { ...writeHeaders, Cookie: cookie.split(';')[0] }
     const owner = await (await fetch(root + '/cart', { headers: ownerHeaders })).json()
-    assert.equal(owner.data.subtotalPaise, 36000)
+    assert.equal(owner.data.subtotalPaise, 32000)
     const visitor = await (await fetch(root + '/cart')).json()
     assert.deepEqual(visitor.data.items, [])
     const line = root + '/cart/items/KS-1-250g'
     assert.equal((await fetch(line, { method: 'DELETE', headers: { Cookie: ownerHeaders.Cookie } })).status, 403)
     const updated = await fetch(line, { method: 'PATCH', headers: ownerHeaders, body: JSON.stringify({ quantity: 3 }) })
-    assert.equal((await updated.json()).data.subtotalPaise, 54000)
+    assert.equal((await updated.json()).data.subtotalPaise, 48000)
     const product = catalog.list().find(item => item.id === 1)
     const fields = { name: product.name, category: product.category,
       pricePaise: Object.fromEntries(product.variants.map(variant => [variant.weight, variant.pricePaise])) }
@@ -337,7 +337,7 @@ test('Razorpay test checkout prices on the server and verifies only matching cap
     const begun = await post('/payments/attempts', payload)
     assert.equal(begun.status, 201)
     const { data: attempt } = await begun.json()
-    assert.equal(attempt.amount, 27000)
+    assert.equal(attempt.amount, 25000)
     assert.equal(attempt.status, 'pending')
     const notifications = catalog.referenceNotifications()
     const messages = []
@@ -403,9 +403,9 @@ test('Razorpay test checkout prices on the server and verifies only matching cap
     assert.equal((await remove('', bulk).then(r => r.json())).data.archived, 0)
     assert.deepEqual(await adminOrders(), [])
     const sales = await report()
-    assert.equal(sales.revenuePaise, 45_000)
+    assert.equal(sales.revenuePaise, 43_000)
     assert.equal(sales.orderCount, 2)
-    assert.equal(sales.averagePaise, 22_500)
+    assert.equal(sales.averagePaise, 21_500)
     assert.equal(sales.products[0].label, 'Mysore Pak')
     assert.deepEqual(sales.cities, [{ label: 'New Delhi, Delhi', count: 1 }])
     const audit = await fetch(root + '/admin/audit?action=Order+archived', { headers: admin })
