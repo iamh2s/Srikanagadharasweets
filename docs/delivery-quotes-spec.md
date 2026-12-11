@@ -93,15 +93,19 @@ The server:
    6. Insert a `DeliveryQuote` row in state CREATING with `referenceId = <orderId>:<version+1>`, a 30 s lease and `deliveryPaise`. The row's `totalPaise = subtotalPaise + deliveryPaise` is computed by the server only.
    7. Mark the order's current ACTIVE quote, if any, as CANCELLING.
 2. **Cancel the old link.** If there is a previous ACTIVE link, call Razorpay's cancel first.
-   - If Razorpay says the link is already paid: apply that payment (§4), mark the new row FAILED, and answer 409 ALREADY_PAID.
+   - Razorpay cancels only a link in the `created` state. Any other answer is a 400 error. The server does not parse the error text: after any 400 it re-fetches the old link (`GET /v1/payment_links/:id`) and acts on its `status`:
+     - `paid` or `partially_paid`: apply or review that payment (§4), mark the new row FAILED, and answer 409 ALREADY_PAID.
+     - `cancelled` or `expired`: the old link is dead, so carry on.
+     - `created` (for example Razorpay's "an update is already in progress"): 502 PAYMENT_LINK_UNAVAILABLE.
    - Any other provider error: 502 PAYMENT_LINK_UNAVAILABLE. The new row stays CREATING until its lease ends, and nothing about the order changes.
 3. **Create the Payment Link.**
    - Fields:
-     - `amount = totalPaise`, `currency = INR`, `accept_partial = false`
-     - `reference_id = referenceId`, with notes holding the order id and the version
-     - `expire_by = now + 24 h`
+     - `amount = totalPaise`, `currency = INR`, and `accept_partial = false` sent explicitly (it is also the default)
+     - `reference_id = referenceId` (at most 40 characters; `<uuid>:<version>` fits up to version 999), with notes holding the order id and the version
+     - `expire_by = now + 24 h`, in Unix seconds (Razorpay needs at least 15 minutes ahead and at most six months)
+     - `reminder_enable = false`: the shop sends its own messages
      - `description` naming the order
-   - Notify: `customer` and `notify {sms, email}` use the **buyer's checkout profile** phone and email, never the delivery address contact (a gift's contact is the receiver). If the buyer opted in and WhatsApp is enabled, the link goes on WhatsApp and Razorpay's own notify is off.
+   - Notify: `customer` and `notify {sms, email}` use the **buyer's checkout profile** phone and email, never the delivery address contact (a gift's contact is the receiver). The contact is sent as `+91` plus 10 digits; Razorpay accepts 8 to 14 characters including the country code. If the buyer opted in and WhatsApp is enabled, the link goes on WhatsApp and Razorpay's own notify is off (`notify` false: "You handle the notification").
    - A provider error is 502 PAYMENT_LINK_UNAVAILABLE.
 4. **Transaction B.**
    1. Lock the order again.
@@ -113,31 +117,33 @@ The server:
    7. Enqueue the quote message (§7).
 5. **Response:** 200 with the quote: `{orderId, version, deliveryPaise, totalPaise, payUrl, expireBy, send}`.
 
-**Recovery:** a retry with the same Idempotency-Key after a crash finds the CREATING row. Once its lease has ended, the server fetches Razorpay's links by `reference_id`:
+**Recovery:** a retry with the same Idempotency-Key after a crash finds the CREATING row. Once its lease has ended, the server fetches Razorpay's links with the `reference_id` query parameter of `GET /v1/payment_links`:
 - a link exists: adopt it (transaction B);
 - no link: create one.
 
-Razorpay keeps `reference_id` unique, so a second link for the same quote version cannot be created.
+Razorpay requires a unique `reference_id`, and a second create with one already used fails with 400 "payment link creation with reference ID already attempted". So a second link for the same quote version cannot be created; on that error the server runs the same fetch-and-adopt step.
 
 **One active link per order:** a partial unique index on `DeliveryQuote(orderId) WHERE state IN ('CREATING','CANCELLING','ACTIVE')`, with only one CREATING row allowed. A second concurrent quote gets 409 QUOTE_IN_PROGRESS.
 
 ### 4. Payment
 
-`POST /webhooks/razorpay` (the existing route, signature checked against `RAZORPAY_WEBHOOK_SECRET`, the event id required) now also accepts `payment_link.paid`, `payment_link.expired` and `payment_link.cancelled`.
+`POST /webhooks/razorpay` (the existing route, signature checked against `RAZORPAY_WEBHOOK_SECRET`, the event id required) now also accepts `payment_link.paid`, `payment_link.partially_paid`, `payment_link.expired` and `payment_link.cancelled`. Per Razorpay, the paid payloads contain `payment_link`, `order` and `payment` entities; the expired and cancelled ones contain `payment_link` only. `payment_link.partially_paid` cannot happen with `accept_partial = false`; if it ever arrives, the order goes to PAYMENT_REVIEW (`AMOUNT_OR_CURRENCY`) through the same re-fetch.
 
 For `payment_link.paid`:
 1. Find the quote by the payload's `reference_id`. Not found: 204 (not ours). Still CREATING: 503 so Razorpay retries.
-2. Do not trust the payload. **Re-fetch** the link (`GET /payment_links/:id`) and its captured payment (`GET /payments/:id`) from Razorpay.
+2. Do not trust the payload. **Re-fetch** the link (`GET /v1/payment_links/:id`) from Razorpay. Its `payments` list is null until a payment is captured; each item carries `payment_id`, `plink_id`, `amount` and `status`. Then fetch that payment (`GET /v1/payments/:payment_id`), taking the id from the re-fetched link, not from the payload.
 3. Require all of these:
    - the link id equals the stored link id
    - `reference_id` matches the stored one
    - the link status is `paid`
    - `amount` = `amount_paid` = `quote.totalPaise` = `order.totalPaise`
    - currency INR
-   - the payment status is `captured`, the payment amount equals the total, and its `order_id` equals the link's `order_id`
+   - exactly one item in the link's `payments`, with `status` `captured` and `plink_id` equal to the link id
+   - the fetched payment's `status` is `captured`, its `amount` equals the total, and its currency is INR. Razorpay's docs don't state outright that link payments are auto-captured (their samples show `captured`), so a payment that is only `authorized` is not PAID: the check and the sweep look again later.
+   - The link's own `order_id` is not used: it appears in Razorpay's samples but not in the documented field list.
 4. **Apply in one transaction** with the shared core of `applyCapture`:
    - lock the order;
-   - create the order's `CommercePayment` row now (state CAPTURED, `providerOrderId` = the payment's `order_id`, `providerPaymentId`), then store the event id (`CommercePaymentEvent`, deduplicated by `X-Razorpay-Event-Id` and the payload hash);
+   - create the order's `CommercePayment` row now (state CAPTURED, `providerPaymentId`, and `providerOrderId` = the fetched payment's `order_id`, or the link id when the payment has none), then store the event id (`CommercePaymentEvent`, deduplicated by `X-Razorpay-Event-Id` and the payload hash);
    - check the hold and the stock, decrement the stock, and mark the order PAID;
    - mark the quote PAID.
 5. **Review outcomes:**
@@ -147,7 +153,7 @@ For `payment_link.paid`:
    - the same event id with a different payload: 409 EVENT_CONFLICT;
    - a second paid event for an already PAID order: no change.
 
-`payment.captured` for a link's payment: its `order_id` matches a `CommercePayment` only after step 4. Before that it gets the existing 503, Razorpay retries, and the retry is then a duplicate. Both events reach the one apply path, so whichever arrives first wins.
+`payment.captured` for a link's payment: Razorpay's Payment Links pages don't say whether it also fires, so the design works either way. Its `order_id` matches a `CommercePayment` only after step 4. Before that it gets the existing 503, Razorpay retries, and the retry is then a duplicate. Both events reach the one apply path, so whichever arrives first wins.
 
 **Admin fallback.** `POST /admin/delivery-quotes/:orderId/check` (admin guards) fetches the active link:
 - paid: apply as above;
@@ -318,7 +324,8 @@ Every row below is RED first, or is caught by the named mutant.
 | Quote on a paid, expired or cancelled order | 409 `QUOTE_NOT_ALLOWED` / `ORDER_EXPIRED`, with no provider call. | The state check removed |
 | Expiry | An expired event: EXPIRED, and another buyer can take the units at once. A payment after expiry: REVIEW `QUOTE_SUPERSEDED`/`HOLD_EXPIRED`. The sweep expires AWAITING_QUOTE at 24 h. | `heldUntil` not reset; a superseded quote accepted |
 | Pay path bypass | `POST /payments/attempts` on a quote order: 409 `QUOTE_ORDER`. | The guard removed |
-| Old link paid during re-quote | The fake cancel answers "paid": the order is PAID, 409 `ALREADY_PAID`, and no new link. | The paid-on-cancel branch ignored |
+| Old link paid during re-quote | The fake cancel answers 400 and the re-fetched link is `paid`: the order is PAID, 409 `ALREADY_PAID`, and no new link. A 400 with the link still `created`: 502 and nothing changes. | The paid-on-cancel branch ignored; the error text parsed instead of re-fetching |
+| Capture not confirmed | The re-fetched payment is `authorized`, or the link has no captured item: the order stays unpaid and the check reports `waiting`. | Status check removed |
 | Crash recovery | The provider created the link but transaction B didn't run: a retry adopts the link found by `reference_id`. | A second create on retry |
 | Hoarding | A third open quote order: 409 `QUOTE_LIMIT`. | The limit removed |
 | Ownership | Another buyer's `GET /orders/:id` and cancel: 404. The admin routes without an admin, from a foreign origin or with a bad CSRF token: 403. | — |
@@ -345,14 +352,18 @@ Same name, on the Hostinger line after review:
 
 ## Implementation preconditions
 
-- Confirm against Razorpay's Payment Links API docs, and cite them in the code review:
-  - the `reference_id` uniqueness and its 40-character limit
-  - the minimum lead for `expire_by`
-  - the cancel response for a paid link
-  - the fields of the link entity (`order_id`, `amount_paid`, `payments`)
-  - the `payment_link.*` webhook payloads
-
-  If one differs, update this spec first.
+- **Checked against Razorpay's docs on 11 Dec 2026**, and folded into §3 and §4 above. Cite these pages again in the code review:
+  - https://razorpay.com/docs/api/payments/payment-links/create-standard (`reference_id` unique, at most 40 characters; `expire_by` in Unix seconds, at least 15 minutes ahead, at most six months; `accept_partial` defaults to false; `notify`, `customer`, `reminder_enable`)
+  - https://razorpay.com/docs/api/payments/payment-links/cancel-standard (only a `created` link cancels; a paid, partially paid or expired link gets a 400)
+  - https://razorpay.com/docs/api/payments/payment-links/fetch-id-standard (status values `created`, `partially_paid`, `expired`, `cancelled`, `paid`; `amount_paid`; `payments` null until a capture)
+  - https://razorpay.com/docs/api/payments/payment-links/fetch-all-standard (the `reference_id` filter)
+  - https://razorpay.com/docs/webhooks/payment-links/ and https://razorpay.com/docs/payments/payment-links/subscribe-to-webhooks (the four `payment_link.*` events and what each payload contains)
+- **Still not stated in the docs, so the design tolerates both answers:**
+  - whether a `reference_id` frees up after a cancel or an expiry (the versioned id never reuses one);
+  - whether link payments are always auto-captured (only `captured` counts);
+  - whether `payment.captured` also fires for link payments (both paths reach one apply);
+  - when a link's `order_id` is populated (not used).
+- **Fixtures:** the fake provider's bodies follow the documented samples on those pages. Recording real test-mode bodies needs test keys, which agents don't handle; master decides whether someone with the keys records them.
 - R15 is live, and R16 branches from its tip.
 
 ## Out of scope (deferred)
