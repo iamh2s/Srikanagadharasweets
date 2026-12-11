@@ -188,6 +188,9 @@ export function CustomerCheckout({ cart, cartTotal, profile }: Bag & { profile: 
   const [error, setError] = useState('')
   const [detailsSaved, setDetailsSaved] = useState(false)
   const errorLine = useRef<HTMLParagraphElement>(null)
+  // The button was disabled while checking; the message takes focus once it is on the page, so it is read.
+  // review() clears the error first, so the same message again still moves focus.
+  useEffect(() => { if (error) errorLine.current?.focus() }, [error])
   const items = cart.map(({ product, weight, quantity }) => ({ name: product.name, weight: product.id < 0 ? 'Offer' : weight, quantity, total: product.prices[weight] * quantity }))
   const customer = {
     recipient: address.name, contact: '+91' + contact, email: email.trim() || undefined,
@@ -224,8 +227,6 @@ export function CustomerCheckout({ cart, cartTotal, profile }: Bag & { profile: 
       setSlotId(options.slots[0].id)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Delivery could not be checked.')
-      // The button was disabled while checking; the message takes focus so it is read.
-      requestAnimationFrame(() => errorLine.current?.focus())
     } finally {
       setBusy(false)
     }
