@@ -500,7 +500,7 @@ export function Navbar({
 
       {searchOpen && (
         <div className="ks-search-panel" id="ks-search-panel">
-          <ProductSearch header products={products} enquiries={enquirySweets} initialQuery={searchQuery} label="Search sweets and savouries"
+          <ProductSearch header products={products} enquiries={enquirySweets} initialQuery={searchQuery} label="Search sweets"
             onSearch={onSearchSubmit} onNavigate={onNavigate} />
         </div>
       )}

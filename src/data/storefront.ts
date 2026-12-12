@@ -23,27 +23,14 @@ export const enquirySweets = [
   { name: 'Ghee Mysore Pak', category: 'Ghee Sweets' },
 ]
 
+// The gift boxes page takes its picture from here.
 export const collections: Collection[] = [
-  {
-    title: 'Festival Specials',
-    subtitle: 'Make every celebration a little sweeter.',
-    image: '/brand/homecelebration1.webp',
-    className: 'collection-festival',
-    link: 'Sweets',
-  },
   {
     title: 'Gifts from the heart',
     subtitle: 'Thoughtful boxes, filled with joy.',
     image: '/brand/giftbox.webp',
     className: 'collection-gifts',
     link: 'Gift Boxes',
-  },
-  {
-    title: 'Everyday little joys',
-    subtitle: 'A familiar favourite for any day.',
-    image: '/products/laddu.webp',
-    className: 'collection-everyday',
-    link: 'Shop All',
   },
 ]
 

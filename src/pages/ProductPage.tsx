@@ -283,13 +283,6 @@ export function ProductPage({
       (
         page === 'sweets' &&
         category.includes('sweet')
-      ) ||
-      (
-        page === 'savouries' &&
-        (
-          category === 'savouries' ||
-          category === 'traditional-snacks'
-        )
       )
 
     return (
@@ -338,9 +331,7 @@ export function ProductPage({
     (
       page === 'sweets'
         ? 'A heritage of sweetness'
-        : page === 'savouries'
-          ? 'The perfect chai-time companions'
-          : 'Shop all'
+        : 'Shop all'
     )
 
   /*

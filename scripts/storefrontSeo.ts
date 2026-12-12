@@ -51,10 +51,9 @@ function renderBody(page: Page) {
     details = `<h2>${escape(signatureSweetsOffer.title)}</h2><p>${escape(signatureSweetsOffer.subtitle)}</p><ol>${
       signatureSweetsOffer.products.map(name => `<li>${escape(name)}</li>`).join('')
     }</ol><p>₹${signatureSweetsOffer.price} · ${link('tel:+91' + signatureSweetsOffer.contact, 'Call to confirm contents and availability')}</p><h2>Plan a combo for your occasion</h2><p>Tell us the occasion, number of boxes and sweets you have in mind. We will confirm current selection, quantities and pricing.</p>${link('/contact', 'Ask about a custom combo')}`
-  } else if (category || ['/shop-all', '/sweets', '/savouries'].includes(page.path)) {
+  } else if (category || ['/shop-all', '/sweets'].includes(page.path)) {
     const rows = catalogProducts.filter(item => category ? item.category === category.name :
-      page.path === '/shop-all' || (page.path === '/sweets' ? item.category.includes('Sweet') :
-        ['Savouries', 'Traditional Snacks'].includes(item.category)))
+      page.path === '/shop-all' || item.category.includes('Sweet'))
     if (rows.length) details = '<h2>Products</h2>' + linkList(rows.map(item => ({ path: productPath(item.name), heading: item.name })))
     if (page.path === '/shop-all') details += '<h2>Shop by category</h2>' + linkList(categories.map(item => ({path: categoryPath(item), heading: item.name})))
   }

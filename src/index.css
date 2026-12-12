@@ -2519,6 +2519,12 @@ body {
   .site-shell #collections .collection-card:hover .collection-corner { transform: rotate(-35deg); }
 }
 .site-shell #collections .collection-card:focus-visible { outline: 3px solid var(--celebration-gold); outline-offset: 4px; }
+.site-shell #collections .collection-grid--single { grid-template-columns: minmax(0, 1fr); max-width: 520px; margin-inline: auto; }
+/* Phones: the card keeps its 3:4 shape and a deeper shade, so the text stays readable over the photo's gold emblem. */
+@media (max-width: 700px) {
+  .site-shell #collections .collection-grid--single .collection-card { aspect-ratio: 3 / 4; }
+  .site-shell #collections .collection-grid--single .collection-shade { background: linear-gradient(to top, rgba(9,34,23,.98), rgba(14,44,30,.92) 30%, rgba(22,61,43,.72) 56%, transparent 85%); }
+}
 @media (max-width: 1024px) {
   .site-shell #collections.collection-section { padding-inline: 28px; }
   .site-shell #collections .collection-grid { gap: 15px; }

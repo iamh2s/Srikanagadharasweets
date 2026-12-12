@@ -25,7 +25,6 @@ export function SiteFooter({ footerRef, onNavigate }: SiteFooterProps) {
           <h3>Explore</h3>
           <a href="/shop-all" onClick={(event) => navigate(event, 'shop-all')}>Shop all</a>
           <a href="/sweets" onClick={(event) => navigate(event, 'sweets')}>Sweets</a>
-          <a href="/savouries" onClick={(event) => navigate(event, 'savouries')}>Savouries</a>
           <a href="/gift-boxes" onClick={(event) => navigate(event, 'gift-boxes')}>Gift boxes</a>
           <Link to="/special-offers">Combo & special offers</Link>
           <Link to="/festival-preorders">Festival pre-orders</Link>

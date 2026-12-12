@@ -51,6 +51,21 @@ test('special offers page includes the signature selection and custom combo deta
   assert.match(html, /Ask about a custom combo/)
 })
 
+// The owner, 11 Dec 2026: the shop sells only sweets, with no savouries, snacks or mixtures.
+test('the store offers only sweets: no savouries page, link or wording', async () => {
+  // Old /savouries links get the sweets page, and it is no longer listed.
+  assert.match(await htmlFor('/savouries'), /rel="canonical" href="[^"]+\/sweets"/)
+  assert.doesNotMatch(await artifact('sitemap.xml'), /savour/i)
+  const words = /savour|snack|murukku|mixture|namkeen/i
+  for (const path of ['/', '/sweets', '/shop-all', '/savouries']) assert.doesNotMatch(await htmlFor(path), words, path)
+  // The page copy built into the app: the hero, footer, search, bar defaults and landing line.
+  const found = spawnSync('git', ['grep', '-nIiE', words.source, '--', 'src', 'shared', 'index.html', 'scripts'],
+    { cwd: fileURLToPath(new URL('..', import.meta.url)), encoding: 'utf8' })
+  // Only the two old-URL mappings to /sweets may still name it.
+  const left = found.stdout.split('\n').filter(line => line && !/['"]\/?savouries['"][:,] ['"]\/?sweets['"]/.test(line))
+  assert.deepEqual(left, [], 'no source mentions them')
+})
+
 test('aliases point to their preferred URL and private pages stay outside the sitemap', async () => {
   assert.match(await htmlFor('/about'), /rel="canonical" href="[^"]+\/our-story"/)
   // About is its own page again, with its own title, apart from the contact and help page.

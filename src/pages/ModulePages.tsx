@@ -64,8 +64,8 @@ export function ModulePages(props: ModulePagesProps) {
       {/* 01 — Cinematic hero for every module */}
       <CinematicHero page={page} />
 
-      {/* 02 — Shop All, Sweets and Savouries */}
-      {['shop-all', 'sweets', 'savouries'].includes(page) && (
+      {/* 02 — Shop All and Sweets */}
+      {['shop-all', 'sweets'].includes(page) && (
         <ProductPage {...props} />
       )}
 

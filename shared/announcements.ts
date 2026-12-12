@@ -4,7 +4,7 @@ export const defaultAnnouncements: readonly string[] = [
   'Delivery All Over India',
   'Freshly Made in Small Batches',
   'Authentic Traditional Recipes',
-  'Sweets, Savouries & Gift Boxes',
+  'Traditional Sweets & Gift Boxes',
   'Thoughtfully Packed for Every Occasion',
   'A Little Taste of Tradition in Every Bite',
 ]

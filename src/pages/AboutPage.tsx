@@ -12,8 +12,7 @@ const steps = [
   { title: 'Time-honoured craft', photo: story.craft,
     text: ['Good things take patience. We hold close to the methods that make every bite familiar.'] },
   { title: 'Inside the sweet box', photo: story.box,
-    text: ['Open a mixed box and each sweet has its own texture. Motichoor Laddu pulls apart into tiny pearls. Kaju Katli has a smooth cashew bite, while Badusha breaks into delicate layers.',
-      'For a tea-time spread, set a little Butter Murukku beside the sweets. Its salty crunch makes a lovely pairing with a soft piece of Mysore Pak.'] },
+    text: ['Open a mixed box and each sweet has its own texture. Motichoor Laddu pulls apart into tiny pearls. Kaju Katli has a smooth cashew bite, while Badusha breaks into delicate layers.'] },
   { title: 'Made for sharing', photo: story.sharing,
     text: ['Every box is prepared with one simple thought: who will you share it with?'] },
 ]

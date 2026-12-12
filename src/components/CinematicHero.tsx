@@ -9,7 +9,6 @@ import './CinematicHero.css'
 const pageImages: Record<string, string> = {
   'shop-all': '/brand/indian-sweets-hero.webp',
   sweets: '/brand/indian-sweets-hero.webp',
-  savouries: '/brand/homecelebration2.webp',
   'gift-boxes': '/brand/giftbox.webp',
   'special-offers': '/brand/homegift.webp',
 }
@@ -40,14 +39,6 @@ const pageCopy: Record<string, PageCopy> = {
     accent: 'sweeter ways.',
     summary:
       'From ghee-rich classics to delicate milk sweets, every piece carries a taste of home.',
-  },
-
-  savouries: {
-    kicker: 'CRUNCH INTO SOMETHING GOOD',
-    title: 'A little spice,',
-    accent: 'a lot of joy.',
-    summary:
-      'Small-batch savouries made for chai breaks, long conversations, and one-more-handful moments.',
   },
 
   'gift-boxes': {

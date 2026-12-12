@@ -657,16 +657,6 @@
   object-position: center 48%;
 }
 
-/* SAVOURIES */
-
-.module-hero-savouries {
-  --hero-gold: #e9b968;
-}
-
-.module-hero-savouries .module-hero-image {
-  object-position: center;
-}
-
 /* GIFT BOXES */
 
 .module-hero-gift-boxes {
