@@ -3,9 +3,9 @@ import { spawn } from 'node:child_process'
 import { createHmac, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { readdirSync } from 'node:fs'
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import express from 'express'
@@ -31,7 +31,14 @@ async function openChrome(t, { limit = 5000 } = {}) {
   const profile = await mkdtemp(join(tmpdir(), 'sks-browser-pilot-'))
   const chrome = spawn(process.env.SKS_TEST_CHROME, ['--headless=new', '--remote-debugging-port=0',
     '--user-data-dir=' + profile, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true })
-  t.after(() => { chrome.kill() })
+  const exited = new Promise(resolve => chrome.once('exit', resolve))
+  // Chrome holds its profile until it exits; delete it then, or every test leaves about 20 MB in the temp folder.
+  t.after(async () => {
+    chrome.kill()
+    if (chrome.pid !== undefined) await exited // a Chrome that never started has no exit to wait for
+    // shortcut: a profile still locked after the retries stays behind; make this throw if leftovers come back.
+    await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => {})
+  })
   let startupError
   chrome.once('error', error => { startupError = error.code ?? error.name })
   let startupOutput = ''
@@ -349,6 +356,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   // Categories: every picture "upload" is answered on this machine, and Chrome gets the fixture photo for it.
   const photo = await readFile('src/assets/seasonal-fruits.webp')
   const tooBig = join(await mkdtemp(join(tmpdir(), 'sks-category-')), 'too-big.webp')
+  t.after(() => rm(dirname(tooBig), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => {}))
   await writeFile(tooBig, Buffer.alloc(2 * 1024 * 1024 + 1))
   const stored = url => run(`(async () => { const { data } = await fetch('/api/v1/admin/categories', { cache: 'no-store' }).then(r => r.json());
     return data.find(item => item.slug === 'test-category') ?? null })()`).then(row => url ? row?.image : row)
