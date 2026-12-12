@@ -218,3 +218,13 @@ test('production builds stop unless VITE_SITE_URL is the shop https origin', asy
     await rm(outDir, { recursive: true, force: true })
   }
 })
+
+test('the page description and the footer use the full name, Sri Kanagadhara Sweets', async () => {
+  const index = await readFile(new URL('../index.html', import.meta.url), 'utf8')
+  const footer = await readFile(new URL('../src/components/SiteFooter.tsx', import.meta.url), 'utf8')
+  assert.match(index, /content="Discover traditional Indian sweets from Sri Kanagadhara Sweets\. Made for sharing, celebrations, and little everyday joys\."/)
+  assert.match(footer, /Sri Kanagadhara Sweets\. Made with a little sweetness\./)
+  for (const [name, text] of [['index.html', index], ['SiteFooter.tsx', footer]]) {
+    assert.doesNotMatch(text.replaceAll('Sri Kanagadhara Sweets', ''), /Kanagadhara Sweets/, name + ' has a short name left')
+  }
+})
