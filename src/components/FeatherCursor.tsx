@@ -104,8 +104,10 @@ export function FeatherCursor() {
     const onPointerDown = (event: PointerEvent) => {
       if (event.pointerType === 'touch' || event.button !== 0) return
 
-      // The first chime builds the audio context, a long task: start it once the splash has painted.
-      requestAnimationFrame(() => window.setTimeout(() => { if (mounted) playClickChime() }))
+      // Building the audio context is a long task, so the first click starts it once the splash has painted.
+      // After that the chime plays inside the click: Safari starts sound only there.
+      if (audioContextRef.current) playClickChime()
+      else requestAnimationFrame(() => window.setTimeout(() => { if (mounted) playClickChime() }))
       if (reducedMotion.matches) return
 
       const effects: CursorEffect[] = [{

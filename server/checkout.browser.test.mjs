@@ -796,6 +796,47 @@ test('an old savouries link shows the sweets page, and nothing links to savourie
   assert.doesNotMatch(await run('document.body.innerText'), /savour|snack|murukku|mixture|namkeen/i)
 })
 
+// WebKit starts audio only inside a user gesture: once the audio context exists, the click itself must start the chime.
+test('the click chime builds no audio while idle, builds it after the first click, and plays later clicks inside the click', { timeout: 60_000 }, async t => {
+  const origin = await serveSite(t)
+  const { send, run, wait } = await openChrome(t, { limit: 15_000 })
+  await send('Page.enable')
+  // A fine pointer turns the feather cursor on, and a fake AudioContext notes whether each call came during a click.
+  await send('Page.addScriptToEvaluateOnNewDocument', { source: `
+    localStorage.setItem('kanagadhara.cookie-choice.v1', 'essential')
+    sessionStorage.setItem('sks-welcomed', '1')
+    const realMatchMedia = window.matchMedia.bind(window)
+    window.matchMedia = query => realMatchMedia(query === '(hover: hover) and (pointer: fine)' ? 'all' : query)
+    const chime = window.chimeLog = []
+    const when = () => window.inClick ? 'in the click' : 'later'
+    window.addEventListener('pointerdown', () => { window.inClick = true }, true)
+    window.AudioContext = class {
+      constructor() { chime.push('create ' + when()); this.state = 'suspended'; this.currentTime = 0; this.destination = {} }
+      // Like Safari: resume() starts the sound only inside a click.
+      resume() { chime.push('resume ' + when()); if (window.inClick) this.state = 'running'; return Promise.resolve() }
+      createOscillator() { return { frequency: { setValueAtTime() {} }, connect() {}, start() { chime.push('start ' + when()) }, stop() {} } }
+      createGain() { return { gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {} } }
+    }` })
+  await send('Page.navigate', { url: origin + '/no-such-page' })
+  await wait("document.body.classList.contains('feather-cursor-enabled') && Boolean(document.querySelector('#not-found-title'))")
+  // Added after the cursor's own listener, so it runs after it: the click's synchronous dispatch ends here.
+  await run("window.addEventListener('pointerdown', () => { window.inClick = false }); true")
+  const log = async () => JSON.parse(await run('JSON.stringify(chimeLog)'))
+  const click = async () => {
+    const [x, y] = JSON.parse(await run("JSON.stringify((box => [box.x + box.width / 2, box.y + box.height / 2])(document.querySelector('#not-found-title').getBoundingClientRect()))"))
+    for (const type of ['mousePressed', 'mouseReleased']) await send('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 })
+  }
+  await new Promise(resolve => setTimeout(resolve, 500))
+  assert.deepEqual(await log(), [], 'no audio while idle')
+  await click()
+  await wait("chimeLog.some(call => call.startsWith('start'))")
+  const first = await log()
+  assert.deepEqual(first.filter(call => call.startsWith('create')), ['create later'], 'the first click builds the audio once, after the click')
+  await click()
+  await wait('chimeLog.length > ' + first.length)
+  assert.equal((await log())[first.length], 'resume in the click', 'the second click starts the chime inside the click, where Safari allows sound')
+})
+
 test('with reduced motion the About story stays plain text and fetches no footage or story code', { timeout: 60_000 }, async t => {
   const chunk = readdirSync(resolve('server/data/checkout-browser-dist/assets')).find(name => /^storyTimeline-.*\.js$/.test(name))
   assert.ok(chunk, 'the build has the story chunk this test watches for')
