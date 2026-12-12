@@ -10,7 +10,9 @@
   display: grid;
   grid-template: "head" auto "copy" 1fr "progress" auto / minmax(0, 1fr);
   gap: 1rem;
-  height: 100svh;
+  /* The visible screen height (dvh), so no strip shows when a phone's address bar hides. */
+  height: 100vh;
+  height: 100dvh;
   padding: calc(var(--ks-header-space, 0px) + clamp(1rem, 3vh, 2rem)) clamp(1.25rem, 5vw, 4.5rem) clamp(1.25rem, 4vh, 2.5rem);
   overflow: hidden;
   background: radial-gradient(110% 85% at 64% 46%, #fffaf0 0%, #f8eedb 70%);

@@ -23,7 +23,7 @@
     "dev:api": "npm run build:api && npm run start:api",
     "start:api": "node server/dist/server/index.js",
     "test:api": "npm run build:api && node --test server/catalog.test.mjs server/adminSession.test.mjs server/foundation.test.mjs server/specialOffers.test.mjs server/provisionAdmin.test.mjs server/whatsapp.test.mjs server/deliveryZones.test.mjs",
-    "test": "npm run test:api && node --test tests/saved-bag.test.mjs tests/analytics-consent.test.mjs tests/storefront-a11y.test.mjs tests/admin-enquiries.test.mjs tests/delivery-charges.test.mjs"
+    "test": "npm run test:api && node --test tests/saved-bag.test.mjs tests/analytics-consent.test.mjs tests/storefront-a11y.test.mjs tests/admin-enquiries.test.mjs tests/delivery-charges.test.mjs tests/about-story.test.mjs"
   },
   "dependencies": {
     "@countrystatecity/countries": "^3.0.1",

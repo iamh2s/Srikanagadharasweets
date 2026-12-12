@@ -69,6 +69,8 @@
 }
 /* About's story runs dark footage under the bar: a thicker tint keeps the dark links at 4.5:1 or more (R13-1). */
 .ks-header--over-footage .ks-nav-frame, .ks-header--over-footage.is-scrolled .ks-nav-frame { background: rgba(255, 249, 238, .8); }
+/* At 80% the tint hides most of the blur, which otherwise repaints under every frame of the footage: dropped here. */
+.ks-header--over-footage .ks-nav-frame, .ks-header--over-footage.is-scrolled .ks-nav-frame { -webkit-backdrop-filter: none; backdrop-filter: none; }
 .ks-header .ks-nav-frame::before { border-color: rgba(198, 150, 50, .46); }
 .ks-header .ks-corner { color: var(--ks-border-gold); }
 .ks-header .ks-logo-divider {
