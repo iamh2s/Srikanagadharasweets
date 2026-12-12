@@ -32,7 +32,7 @@ Check `http://127.0.0.1:3002/health/live` and `/health/ready`. The ready endpoin
 
 Production API replicas share Redis rate-limit counters. Limiter storage failures reject API requests. Local development uses in-memory counters. Direct connections are the default. Set TRUSTED_PROXY_IPS to a comma-separated list of exact addresses of controlled proxy hops only after verifying the ingress chain. Restrict access to the backend and have the edge normalize forwarding headers. The Vercel storefront routes do not proxy API traffic.
 
-The API applies its per-client quota to all `/api` requests and accepts up to 64 open API responses per process. Excess concurrency returns HTTP 503 with a retry hint. Enquiry submissions require the Turnstile `inquiry` action when the server has Turnstile configured, and have a separate limit of 10 per 15 minutes. Only submissions that pass validation and the security check count toward it. Google sign-ins are limited to 10 refused attempts per 15 minutes per address; successful sign-ins never count.
+The API applies its per-client quota to all `/api` requests and accepts up to 64 open API responses per process. Excess concurrency returns HTTP 503 with a retry hint. Enquiry submissions require the Turnstile `inquiry` action when the server has Turnstile configured, and have a separate limit of 10 per 15 minutes. Only submissions that pass validation and the security check count toward it. Sign-ins are limited to 10 refused attempts per 15 minutes per address.
 
 ## Production credentials and customer data
 
