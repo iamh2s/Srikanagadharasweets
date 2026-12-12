@@ -106,11 +106,15 @@ test('quote-order message texts: at most 60 characters each, the link whole, tim
   assert.equal(istTime(new Date('2026-12-13T06:35:00Z')), '13 December 2026, 12:05 pm IST')
   const id = '0f8fad5b-d9cb-469f-a165-70867728950e'
   const link = 'https://rzp.io/i/' + 'A'.repeat(70)
-  const sent = quoteParameters({ id, subtotalPaise: 123450, buyerName: 'Dr. Priya Devi' }, { deliveryPaise: 6000, totalPaise: 129450,
+  const sent = quoteParameters({ id, subtotalPaise: 123450, discountPaise: 0, buyerName: 'Dr. Priya Devi' }, { deliveryPaise: 6000, totalPaise: 129450,
     shortUrl: link, sendKind: 'DATE', sendAt: new Date('2026-12-13T08:30:00Z'), expireBy: new Date('2026-12-13T06:30:00Z') })
   assert.deepEqual(sent, ['Priya', id, '1,234.50', '60', '1,294.50', link, 'on 13 December 2026', '13 December 2026, 12:00 pm IST'])
-  assert.equal(quoteParameters({ id, subtotalPaise: 100, buyerName: null }, { deliveryPaise: 0, totalPaise: 100, shortUrl: link,
+  assert.equal(quoteParameters({ id, subtotalPaise: 100, discountPaise: 0, buyerName: null }, { deliveryPaise: 0, totalPaise: 100, shortUrl: link,
     sendKind: 'SOON', sendAt: new Date(), expireBy: new Date('2026-12-13T06:30:00Z') })[6], 'today, within 30 minutes')
+  // With a coupon, {{3}} is the sweets after the discount, so {{3}} + {{4}} = {{5}} (docs/coupon-codes-spec.md).
+  const discounted = quoteParameters({ id, subtotalPaise: 123450, discountPaise: 12345, buyerName: 'Ravi' }, { deliveryPaise: 6000,
+    totalPaise: 117105, shortUrl: link, sendKind: 'SOON', sendAt: new Date(), expireBy: new Date('2026-12-13T06:30:00Z') })
+  assert.deepEqual(discounted.slice(2, 5), ['1,111.05', '60', '1,171.05'])
   assert.deepEqual(dispatchParameters({ id, buyerName: 'Ravi', courierName: '  ', trackingNumber: null }),
     ['Ravi', id, "the shop's delivery", 'not available'])
   assert.deepEqual(dispatchParameters({ id, buyerName: 'Ravi', courierName: 'Speed\nPost', trackingNumber: 'X'.repeat(80) }),

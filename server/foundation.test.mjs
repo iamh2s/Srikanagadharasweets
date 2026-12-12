@@ -2,7 +2,7 @@ import { createHmac, randomUUID } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { test } from 'node:test'
-import { Router } from 'express'
+import express, { Router } from 'express'
 import { TimeoutError } from 'redis'
 import { adminManagement } from './dist/server/adminSession.js'
 import { createApp } from './dist/server/app.js'
@@ -516,4 +516,78 @@ test('sign-in failures log a safe stage and request ID without exposing credenti
     assert.ok(!entry.includes(sensitive))
   }
   assert.equal(consoleErrors.mock.calls.length, scenarios.length)
+})
+
+test('coupon orders: the code shape, and 10 failed coupon tries per customer through the mounted order route', async t => {
+  let outcome = { error: 'COUPON_INVALID' }
+  let transactions = 0
+  const prisma = { $transaction: async () => { transactions++; return outcome } }
+  const customerOnly = (req, res, next) => { res.locals.customerUid = req.get('X-Fixture-Customer'); next() }
+  const failing = { increment: async () => { throw new Error('fixture store down') }, decrement: async () => {}, resetKey: async () => {} }
+  const app = express()
+  app.use((_req, res, next) => { res.locals.requestId = 'fixture-request'; next() })
+  app.use('/orders', customerOrderRoutes(prisma, customerOnly))
+  app.use('/broken', customerOrderRoutes(prisma, customerOnly, Date.now, true, undefined, false, false, failing))
+  app.use((_error, _req, res, _next) => res.status(500).json({ error: { code: 'INTERNAL_ERROR' } }))
+  const server = app.listen(0, '127.0.0.1')
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  await once(server, 'listening')
+  const order = extra => ({ address: { recipient: 'Fixture Buyer', contact: '+919000000001', street: '1 Fixture Street', city: 'Chennai',
+    state: 'Tamil Nadu', pincode: '600001' }, date: '2026-12-20', slotId: 'morning', items: [{ sku: 'KS-1-250g', quantity: 1 }], ...extra })
+  const post = async (customer, extra, path = '/orders') => {
+    const response = await fetch('http://127.0.0.1:' + server.address().port + path, { method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': randomUUID(), 'X-Fixture-Customer': customer },
+      body: JSON.stringify(order(extra)) })
+    return { status: response.status, body: await response.json().catch(() => null) }
+  }
+
+  // Wrong shapes are 400 before any database work, and they count as tries.
+  const before = transactions
+  for (const extra of [{ couponCode: 'AB' }, { couponCode: 'A'.repeat(21) }, { couponCode: 'DIWALI-10' }, { couponCode: ' DIWALI10' },
+    { couponCode: 10 }, { couponCode: null }, { couponCode: 'TEST10', discountPaise: 100 }, { couponCode: 'TEST10', couponPercent: 10 },
+    { couponCode: 'TEST10', subtotalPaise: 100 }, { couponCode: 'TEST10', totalPaise: 100 }]) {
+    const { status, body } = await post('shape-customer', extra)
+    assert.equal(status, 400, JSON.stringify(extra))
+    assert.equal(body.error.code, 'INVALID_INPUT')
+  }
+  assert.equal(transactions, before)
+  assert.equal((await post('shape-customer', { couponCode: 'TEST10' })).status, 429)
+  // A body with an amount and no code is still refused.
+  for (const extra of [{ discountPaise: 100 }, { couponPercent: 10 }]) assert.equal((await post('no-code', extra)).status, 400)
+
+  for (let i = 0; i < 10; i++) {
+    const { status, body } = await post('customer-a', { couponCode: 'nope10' })
+    assert.equal(status, 409)
+    assert.deepEqual(body.error, { code: 'COUPON_INVALID', message: "This coupon code doesn't work for this order." })
+  }
+  const blocked = await post('customer-a', { couponCode: 'TEST10' })
+  assert.equal(blocked.status, 429)
+  assert.deepEqual(blocked.body.error, { code: 'COUPON_TRIES', message: 'Too many tries. Please wait a few minutes.' })
+  // Another customer on the same address is not affected, and orders without a code never count.
+  assert.equal((await post('customer-b', { couponCode: 'NOPE10' })).status, 409)
+  outcome = { error: 'STOCK_UNAVAILABLE' }
+  for (let i = 0; i < 12; i++) assert.equal((await post('customer-a')).body.error.code, 'STOCK_UNAVAILABLE')
+
+  // Good coupon orders don't count.
+  const instant = new Date('2026-12-12T10:00:00Z')
+  outcome = { created: true, order: { id: randomUUID(), paymentState: 'UNPAID', quoteState: null, quotes: [], lines: [], createdAt: instant,
+    paidAt: null, heldUntil: new Date(instant.getTime() + 15 * 60_000), expiresAt: new Date(instant.getTime() + 30 * 60_000),
+    dispatchDate: new Date('2026-12-20T00:00:00Z'), deliverySlot: 'morning', deliveryAddress: order().address, deliveryZone: 'local',
+    deliveryMinDays: null, deliveryMaxDays: null, subtotalPaise: 31000, deliveryPaise: 4000, discountPaise: 3100, totalPaise: 31900,
+    couponCode: 'TEST10', couponPercent: 10, quoteEndReason: null, dispatchedAt: null } }
+  for (let i = 0; i < 12; i++) {
+    const { status, body } = await post('customer-c', { couponCode: 'test10' })
+    assert.equal(status, 201)
+    assert.equal(body.data.discountPaise, 3100)
+    assert.deepEqual(body.data.coupon, { code: 'TEST10', percentOff: 10 })
+  }
+  outcome = { error: 'COUPON_INVALID' }
+  for (let i = 0; i < 10; i++) assert.equal((await post('customer-c', { couponCode: 'NOPE10' })).status, 409)
+  assert.equal((await post('customer-c', { couponCode: 'NOPE10' })).status, 429)
+
+  // A limit store that fails refuses coupon orders rather than letting them through; orders without a code don't use it.
+  const reached = transactions
+  assert.equal((await post('customer-d', { couponCode: 'TEST10' }, '/broken')).status, 500)
+  assert.equal(transactions, reached)
+  assert.equal((await post('customer-d', undefined, '/broken')).status, 409)
 })

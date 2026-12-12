@@ -20,7 +20,7 @@ const sweepActor = () => systemActor()
 type Claim = { row: DeliveryQuote, cancelling?: DeliveryQuote, customerId: string }
 type LockedOrder = {
   id: string, customerId: string, quoteState: string | null, quoteVersion: number, paymentState: string,
-  heldUntil: Date, expiresAt: Date, subtotalPaise: number, dispatchDate: Date,
+  heldUntil: Date, expiresAt: Date, subtotalPaise: number, dispatchDate: Date, couponPercent: number | null,
 }
 const refusal = (code: string, status: Refusal['status'] = 409): Refusal => ({ status, code })
 const isUnique = (error: unknown) => (error as { code?: unknown } | null)?.code === 'P2002'
@@ -45,7 +45,7 @@ export async function heldByOthers(tx: Prisma.TransactionClient, orderId: string
 export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient, applyCapture: ApplyCapture, now = Date.now) {
   const lockOrder = async (tx: Prisma.TransactionClient, id: string) => (await tx.$queryRaw<LockedOrder[]>`
     SELECT "id", "customerId", "quoteState", "quoteVersion", "paymentState"::text AS "paymentState", "heldUntil", "expiresAt",
-      "subtotalPaise", "dispatchDate"
+      "subtotalPaise", "dispatchDate", "couponPercent"
     FROM "CommerceOrder" WHERE "id" = ${id}::uuid FOR UPDATE`)[0]
   const audit = (tx: Prisma.TransactionClient, actor: Actor, action: string, reference: string, detail: string) =>
     tx.adminAuditEvent.create({ data: { actor: actor.uid, requestId: actor.requestId, action, reference, detail } })
@@ -146,7 +146,7 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
         ? await tx.deliveryQuote.update({ where: { id: prior.id }, data: { leaseToken, leaseUntil: lease } })
         : await tx.deliveryQuote.create({ data: {
           orderId, version, idempotencyKey: key, intentHash: hash, deliveryPaise: input.deliveryPaise,
-          totalPaise: orderAmounts(order.subtotalPaise, null, input.deliveryPaise).totalPaise, sendKind: input.send.kind, sendAt: plan.sendAt,
+          totalPaise: orderAmounts(order.subtotalPaise, order.couponPercent, input.deliveryPaise).totalPaise, sendKind: input.send.kind, sendAt: plan.sendAt,
           referenceId: orderId + ':' + version, expireBy: plan.expireBy, state: 'CREATING', leaseUntil: lease, leaseToken,
           createdBy: actor.uid,
         } })

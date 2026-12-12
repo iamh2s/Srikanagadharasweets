@@ -156,6 +156,10 @@ const publicCatalog =
 // CUSTOMER ORDERS
 // ======================================================
 
+const rateLimitStore = (prefix: string) => isProduction && foundation
+  ? redisRateLimitStore(foundation.redis, prefix)
+  : undefined
+
 const orders =
   foundation &&
   identity
@@ -167,6 +171,7 @@ const orders =
         enableLocalAdmin ? catalog.testPayments().customerHistory : undefined,
         Boolean(whatsapp),
         Boolean(quoteMessages?.shopAlert),
+        rateLimitStore('sks:rate:coupons:'),
       )
     : undefined
 
@@ -232,9 +237,6 @@ const localAdmin =
 // Trust only controlled proxies that normalize forwarding headers.
 const trustedProxies = (process.env.TRUSTED_PROXY_IPS ?? '').split(',').map(value => value.trim()).filter(Boolean)
 if (trustedProxies.some(address => !isIP(address))) throw new Error('TRUSTED_PROXY_IPS requires explicit IP addresses.')
-const rateLimitStore = (prefix: string) => isProduction && foundation
-  ? redisRateLimitStore(foundation.redis, prefix)
-  : undefined
 
 const persistentManagement = foundation && identity && env.POSTGRES_ADMIN_ENABLED === '1' && env.AUTH_ORIGIN
   ? { admin: postgresAdminRoutes(foundation.prisma, catalog.specialOffers(), identity.adminOnly, undefined, googleDirectory, {
