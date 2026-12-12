@@ -142,6 +142,28 @@ test('requires a fresh enquiry CAPTCHA when configured', async t => {
   assert.equal(catalog.inquiries().list().length, 1)
 })
 
+test('only enquiries that pass the security check count toward the enquiry limit', async t => {
+  const captcha = { siteKey: 'fixture-site-key', verify: async token => token === 'fixture-valid' }
+  const catalog = catalogDatabase(':memory:')
+  const server = createApp(undefined, catalog, false, undefined, undefined, undefined,
+    undefined, undefined, undefined, undefined, false, undefined, undefined, true, { captcha })
+    .listen(0, '127.0.0.1')
+  t.after(async () => { await new Promise(resolve => server.close(resolve)); catalog.close() })
+  await once(server, 'listening')
+  const post = token => fetch('http://127.0.0.1:' + server.address().port + '/api/v1/inquiries', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Inquiry-Request': '1',
+      'Idempotency-Key': randomUUID(), 'X-Captcha-Token': token },
+    body: JSON.stringify({ name: 'Fixture Customer', email: 'customer@example.invalid',
+      subject: 'Fixture enquiry', message: 'A test enquiry.' }),
+  })
+  for (let i = 0; i < 12; i++) assert.equal((await post('invalid')).status, 403)
+  for (let i = 0; i < 10; i++) assert.equal((await post('fixture-valid')).status, 201)
+  const limited = await post('fixture-valid')
+  assert.equal(limited.status, 429)
+  assert.equal((await limited.json()).error.code, 'RATE_LIMITED')
+  assert.equal(catalog.inquiries().list().length, 10)
+})
+
 test('rate limits clients independently only through an explicitly trusted proxy', async () => {
   for (const trustedProxies of [[], ['127.0.0.1']]) {
     const limited = createApp(1, undefined, false, undefined, undefined, undefined,
