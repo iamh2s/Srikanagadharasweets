@@ -272,8 +272,21 @@ Each end sets `quoteEndReason`, which the buyer's order page shows:
 ### 7. Messages
 
 The existing `CommerceNotification` sender sends these. Each message goes out only while `WHATSAPP_ORDER_MESSAGES` is on and the order has an opt-in. For a QUOTE order the opt-in label becomes `wa-v2`, whose text covers the charge, the link and dispatch updates.
-- The channel names are `WA_QUOTE_<version>` (one row per quote version), `WA_DISPATCH` and `WA_CLOSED`.
-- Each template name gets its own environment variable, next to `WHATSAPP_TEMPLATE_NAME`.
+- The channel names are `WA_QUOTE_<version>` (one row per quote version), `WA_DISPATCH` and `WA_CLOSED`. The R16 migration widens R8's `CommerceNotification_channel` CHECK to these, `WA_SHOP_NEW` and R8's `WHATSAPP`. The `(orderId, channel)` unique index keeps one row per order and channel. An R15 build claims and shows only `WHATSAPP` rows, so it leaves the new ones alone.
+- Each template name gets its own environment variable, next to `WHATSAPP_TEMPLATE_NAME`: `WHATSAPP_QUOTE_TEMPLATE` (default `delivery_quote`), `WHATSAPP_DISPATCH_TEMPLATE` (default `order_on_the_way`) and `WHATSAPP_CLOSED_TEMPLATE` (default `order_not_completed`). They share R8's switch, phone number id, token and language. A name that isn't lower-case letters, digits and `_` turns these three messages off with R8's `WHATSAPP_CONFIG_INVALID` warning, and R8's confirmation keeps working.
+- **Enqueued with the change it reports**, in the same transaction, with `ON CONFLICT DO NOTHING`:
+  - `WA_QUOTE_<version>` in B, when that version goes ACTIVE;
+  - `WA_DISPATCH` in "Mark as sent";
+  - `WA_CLOSED` at every end of a quote order, except the buyer's own cancel;
+  - `WA_SHOP_NEW` when a QUOTE order is placed, only while the shop alert is on.
+  The three buyer rows are written only for an order whose opt-in label is `wa-v2`. A FIXED order keeps `wa-v1`, whose text covers the confirmation only, so it gets none of them.
+- **Checked again just before each send.** The times are compared on the injected clock, as holds are; claims and leases stay on the database clock. A row that no longer fits is FAILED without a send: `NOT_ELIGIBLE` when the order moved on, `GAVE_UP` when its time passed.
+  - `WA_QUOTE_<version>`: that version is still the ACTIVE row, the order is unpaid, and the row's `expireBy` is ahead.
+  - `WA_DISPATCH`: the order is paid and was marked sent within the last 24 hours.
+  - `WA_CLOSED`: the order ended unpaid, no capture is recorded for it (the text says nothing was charged), and its `heldUntil` is within the last 24 hours. An end sets `heldUntil` to the end time at the latest.
+  - `WA_SHOP_NEW`: the order still awaits its quote, and `heldUntil` is ahead.
+  - The buyer rows go to the order's delivery contact, as R8's confirmation does. `WA_SHOP_NEW` goes to `SHOP_ALERT_WHATSAPP_TO`.
+- Parameters are at most 60 characters each, as in R8, except the payment link ({{6}}). The link is sent whole: it is the stored `shortUrl`, already checked to be https on `rzp.io` or `razorpay.com`. Times read like "12 December 2026, 3:40 pm IST".
 - **Fallback until the owner's Meta setup is done:** Razorpay's notify carries the link by SMS, and by email when the buyer has one (§3), the admin page shows the link with a Copy button, and the buyer's account order page shows "Pay ₹total".
 
 Template text for the owner to submit to Meta later (Utility category, English; every variable comes from the order on the server):
@@ -304,7 +317,7 @@ When the admin leaves them blank, {{3}} is "the shop's delivery" and {{4}} is "n
 - **Email can't go from the live server today.** Render Free blocks outbound traffic on ports 25, 465 and 587 since 26 Sep 2025 (https://render.com/docs/free, "Other limitations"; changelog entry of 16 Sep 2025). The nodemailer + `GMAIL_SMTP_USER`/`GMAIL_APP_PASSWORD` pattern of `referenceNotifications.ts` would fail there. Email waits for the Hostinger move (check that plan's outbound SMTP then), or a paid Render instance.
 - **In R16 (decided, master 11 Dec): WhatsApp to the shop's number.** It uses HTTPS, so it works on Render Free, and it reuses the existing sender and outbox with one more template (`shop_new_quote_order`, below). It covers the design's main risk, a missed 24-hour deadline.
   - One row per new QUOTE order (channel `WA_SHOP_NEW`), enqueued in the order transaction and sent to `SHOP_ALERT_WHATSAPP_TO`, not to the customer.
-  - It stays off unless `SHOP_ALERT_WHATSAPP_TO` (the shop's number, set in the hosting panel) and `WHATSAPP_SHOP_ALERT_TEMPLATE` are both set; both arrive with the owner's Meta setup. While it's off, no row is enqueued, and V1 works with the nav count alone.
+  - It stays off unless `SHOP_ALERT_WHATSAPP_TO` (the shop's number, set in the hosting panel) and `WHATSAPP_SHOP_ALERT_TEMPLATE` are both set, with R8's switch on; both arrive with the owner's Meta setup. While it's off, no row is enqueued, and V1 works with the nav count alone. One of the two set alone, or a value that isn't a +91 mobile number or a template name, logs `WHATSAPP_SHOP_ALERT_INVALID` (never the value) and leaves the alert off.
   - The message carries no customer name or phone: only the order number, the sweets amount, the PIN and the deadline.
 
 ### 8. Policy wording (draft; not published until master says so)
@@ -442,6 +455,7 @@ No route moves an order out of PAID, EXPIRED or CANCELLED. A refund keeps using 
 - `DeliveryQuote_link_when_live`: a row that isn't CREATING or FAILED has `linkId` and `shortUrl`.
 - `DeliveryQuote_creating_has_lease`: a CREATING row has `leaseUntil` and `leaseToken`.
 - `CommerceCapture_amount`: `amountPaise > 0`.
+- `CommerceNotification_channel` (replaced): `WHATSAPP`, `WA_DISPATCH`, `WA_CLOSED`, `WA_SHOP_NEW`, or `WA_QUOTE_1` to `WA_QUOTE_20` (§7).
 
 **New `CommerceCapture`:** one row for every captured payment id we learn of, append-only (H1).
 - `providerPaymentId` `VARCHAR(80)` primary key, `orderId` FK, `amountPaise`, `currency`, `providerCreatedAt`, `recordedAt`.
@@ -523,6 +537,7 @@ Every row below is RED first, or is caught by the named mutant. The fake provide
 | Admin list | A PAID FIXED order with no `dispatchedAt` is in `readyToSend`; a sent one and an unpaid one are not. The counts match the full totals past 100. | `readyToSend` limited to QUOTE orders |
 | End reasons | Each of the four ends sets its `quoteEndReason`, and the buyer's order shows it. | A reason left null |
 | Shop alert | With both settings: one `WA_SHOP_NEW` row per new QUOTE order, addressed to the shop number, whose parameters hold no customer name or phone. With either unset: no row. A FIXED order: no row. | Alert enqueued while unset; customer name in the parameters |
+| Quote messages (§7) | A buyer who ticked the `wa-v2` box gets one `WA_QUOTE_1` row at the quote and one `WA_QUOTE_2` at a re-quote, one `WA_DISPATCH` at "Mark as sent", and one `WA_CLOSED` when the shop cancels. The buyer's own cancel writes none, and a buyer who didn't tick the box gets none. The sender sends the current version with the link whole. A replaced version, and a `WA_CLOSED` for an order with a recorded capture, are FAILED `NOT_ELIGIBLE` with no Graph call. `WA_SHOP_NEW` goes to the shop's number. | A row for an unticked order; a replaced link sent; "nothing was charged" sent after a payment |
 | Ownership | Another buyer's `GET /orders/:id` and cancel: 404. The admin routes without an admin, from a foreign origin or with a bad CSRF token: 403. | — |
 | Migration | Fresh database, and a database at R15 with zones and orders: the backfill gives the right modes and earlier orders are unchanged. Refused by CHECK: charge without FIXED; AWAITING_QUOTE with delivery > 0; `quoteVersion` −1 or 21; an unknown `state`, `sendKind` or capture `reason`; a second CREATING row or a second CANCELLING/ACTIVE row for one order. | Backfill to FIXED for null charges; any CHECK or index dropped |
 | Migration transaction (N3) | A forced failure in the last statement leaves only the failed `_prisma_migrations` row. The repair line clears it, migrate then applies the migration, and the line run again changes nothing. An attempt that committed while its record didn't finish: the repair line marks it applied, and migrate has nothing left to apply. The line waits while another session holds lock 72707369. On a healthy database the line changes nothing. R15-shaped refund rows validate under the new FK, and each new CHECK refuses a bad row. | `BEGIN`/`COMMIT` removed; a committed attempt marked rolled back; the lock removed |
@@ -536,7 +551,7 @@ Same name, on the Hostinger line after review:
 - `mode`, `quoteState`, `sendKind`, `state` and `reason` are `VARCHAR` with CHECKs, as elsewhere on that line.
 - The two partial unique indexes become two generated columns with unique indexes, as the owner-slot column does: `creatingOrderId = IF(state = 'CREATING', orderId, NULL)` and `openOrderId = IF(state IN ('CANCELLING','ACTIVE'), orderId, NULL)`.
 - `IS DISTINCT FROM` becomes `NOT (… <=> …)`. `LEAST` and `ON DUPLICATE KEY UPDATE` replace their PostgreSQL forms. The capture upsert is a no-op only for a row with a final reason: an `UNVERIFIED` row goes on through the core to its guarded update, as on PostgreSQL (auditor N2).
-- The `CommerceRefund.orderId` FK to `CommerceOrder`, `notifiedAt`, and every CHECK of §12, the extra ones included, are mirrored.
+- The `CommerceRefund.orderId` FK to `CommerceOrder`, `notifiedAt`, and every CHECK of §12, the extra ones included, are mirrored. `CommerceNotification.channel` becomes `utf8mb4_bin`, so its CHECK matches case-exactly there too.
 - The sweep's `FOR UPDATE SKIP LOCKED` works on MySQL 8.0 and MariaDB 10.6+.
 - The zone read uses `LOCK IN SHARE MODE`, as in the R15 twin.
 - `referenceId`, `linkId`, `idempotencyKey` and `providerPaymentId` are `utf8mb4_bin`.

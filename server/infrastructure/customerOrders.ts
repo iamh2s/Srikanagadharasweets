@@ -6,7 +6,7 @@ import { deliveryQuote } from '../delivery.js'
 import { zoneFor, type DeliveryZoneRow } from '../deliveryZones.js'
 import { ORDER_TAIL, orderTotalPaise, PAY_GRACE, QUOTE_HOLD, QUOTE_LIMIT, storedSend } from '../deliveryQuotes.js'
 import type { testPaymentStore } from '../razorpayTest.js'
-import { WHATSAPP_OPT_IN_LABEL } from './whatsapp.js'
+import { enqueueMessage, QUOTE_OPT_IN_LABEL, WHATSAPP_OPT_IN_LABEL } from './whatsapp.js'
 
 const requiredText = (limit: number) => z.string().trim().min(1).max(limit)
 const orderInput = z.strictObject({
@@ -65,7 +65,7 @@ function publicOrder(order: Order, now: number) {
 
 export function customerOrderRoutes(
   prisma: PrismaClient, customerOnly: RequestHandler, now = Date.now, allowTestCheckout = true,
-  localHistory?: ReturnType<typeof testPaymentStore>['customerHistory'], whatsapp = false,
+  localHistory?: ReturnType<typeof testPaymentStore>['customerHistory'], whatsapp = false, shopAlert = false,
 ) {
   const router = Router()
   const fail = (res: Response, status: number, code: string, message: string) =>
@@ -146,9 +146,12 @@ export function customerOrderRoutes(
             : { heldUntil: new Date(instant + hold), expiresAt: new Date(instant + unpaidWindow) }),
           createdAt: new Date(instant), lines: { create: lines },
           // The WhatsApp opt-in counts only while the feature is on, and never for a gift (the contact may be the receiver).
-          ...(optIn && whatsapp && address.giftMessage === undefined && { whatsappOptInAt: new Date(instant), whatsappOptInLabel: WHATSAPP_OPT_IN_LABEL }) },
+          // A quote order's box has its own text, which covers the charge, the link and dispatch updates (§7).
+          ...(optIn && whatsapp && address.giftMessage === undefined && { whatsappOptInAt: new Date(instant),
+            whatsappOptInLabel: delivery.awaitsQuote ? QUOTE_OPT_IN_LABEL : WHATSAPP_OPT_IN_LABEL }) },
         include: orderLines,
       })
+      if (delivery.awaitsQuote && shopAlert) await enqueueMessage(tx, order.id, 'WA_SHOP_NEW')
       return { order, created: true } as const
     }, { isolationLevel: 'ReadCommitted' })
     if ('error' in result && result.error) {

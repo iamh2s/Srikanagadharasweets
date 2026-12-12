@@ -5,6 +5,7 @@ import { quoteInput, storedSend } from '../deliveryQuotes.js'
 import { checkoutDetails } from '../security/identity.js'
 import { recheckAdmin, recordAction } from './adminCatalog.js'
 import type { DeliveryQuoteService, Refusal } from './deliveryQuoteService.js'
+import { enqueueMessage } from './whatsapp.js'
 
 // The UI shows these texts as they are (docs/delivery-quotes-spec.md §10).
 export const quoteMessages: Record<string, string> = {
@@ -158,6 +159,7 @@ export function deliveryQuoteAdminRoutes(db: PrismaClient, quotes: DeliveryQuote
       if (order.dispatchedAt) return 'ALREADY_SENT'
       const at = new Date(now())
       await tx.commerceOrder.update({ where: { id: id.data }, data: { dispatchedAt: at, courierName: courier, trackingNumber: tracking } })
+      await enqueueMessage(tx, id.data, 'WA_DISPATCH')
       await recordAction(tx, res, 'Order sent', id.data)
       return { at, courier, tracking }
     }, { isolationLevel: 'ReadCommitted' })

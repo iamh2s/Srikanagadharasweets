@@ -20,7 +20,7 @@ import { postgresCatalog } from './infrastructure/postgresCatalog.js'
 import { customerOrderRoutes } from './infrastructure/customerOrders.js'
 import { commercePaymentRoutes } from './infrastructure/commercePayments.js'
 import { startReferenceNotifications } from './referenceNotifications.js'
-import { readWhatsAppConfig, startWhatsAppLoop, whatsAppSender } from './infrastructure/whatsapp.js'
+import { readQuoteMessages, readWhatsAppConfig, startWhatsAppLoop, whatsAppSender } from './infrastructure/whatsapp.js'
 
 // ======================================================
 // ENVIRONMENT CONFIGURATION
@@ -103,8 +103,10 @@ const ready = foundation
 // ======================================================
 
 const whatsapp = foundation ? readWhatsAppConfig() : undefined
+// R16's quote-order messages and shop alert (docs/delivery-quotes-spec.md §7) ride on the same switch and credentials.
+const quoteMessages = whatsapp ? readQuoteMessages() : undefined
 const stopWhatsApp = foundation && whatsapp
-  ? startWhatsAppLoop(whatsAppSender(foundation.prisma, whatsapp).run)
+  ? startWhatsAppLoop(whatsAppSender(foundation.prisma, whatsapp, fetch, quoteMessages).run)
   : undefined
 
 // ======================================================
@@ -164,6 +166,7 @@ const orders =
         enableTestOrders,
         enableLocalAdmin ? catalog.testPayments().customerHistory : undefined,
         Boolean(whatsapp),
+        Boolean(quoteMessages?.shopAlert),
       )
     : undefined
 

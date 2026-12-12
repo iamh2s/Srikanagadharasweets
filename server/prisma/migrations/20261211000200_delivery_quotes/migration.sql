@@ -94,6 +94,11 @@ CREATE TABLE "CommerceCapture" (
 CREATE INDEX "CommerceCapture_orderId_idx" ON "CommerceCapture"("orderId");
 CREATE INDEX "CommerceCapture_reason_recordedAt_idx" ON "CommerceCapture"("reason", "recordedAt");
 
+-- §7: the quote-order messages share R8's outbox, one row per order and channel. An R15 build reads WHATSAPP rows only.
+ALTER TABLE "CommerceNotification" DROP CONSTRAINT "CommerceNotification_channel";
+ALTER TABLE "CommerceNotification" ADD CONSTRAINT "CommerceNotification_channel" CHECK (
+    "channel" IN ('WHATSAPP', 'WA_DISPATCH', 'WA_CLOSED', 'WA_SHOP_NEW') OR "channel" ~ '^WA_QUOTE_([1-9]|1[0-9]|20)$');
+
 -- A refund of an extra capture names that payment. Refunds now reference the order rather than its CommercePayment
 -- row: a quote order whose only capture was superseded has no such row, yet its capture must be refundable.
 ALTER TABLE "CommerceRefund" ADD COLUMN "providerPaymentId" VARCHAR(80);

@@ -7,6 +7,7 @@ import {
 import { checkoutDetails } from '../security/identity.js'
 import type { ApplyCapture, CaptureEvent, CaptureTarget } from './commercePayments.js'
 import { providerStatus, trustedShortUrl, type LinkCustomer, type PaymentLinkClient, type ProviderLink } from './paymentLinks.js'
+import { enqueueMessage } from './whatsapp.js'
 
 // The shop's delivery quote (docs/delivery-quotes-spec.md §3–§5): claim, Razorpay Payment Link, commit, then notify.
 // Lock order everywhere: the order row, then its DeliveryQuote rows, then InventoryDay rows.
@@ -195,6 +196,7 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
         heldUntil: new Date(expireBy.getTime() + PAY_GRACE), expiresAt: new Date(expireBy.getTime() + ORDER_TAIL),
         ...(moved && { dispatchDate: day }),
       } })
+      await enqueueMessage(tx, order.id, `WA_QUOTE_${current.version}`)
       const send = storedSend(current).send
       await audit(tx, actor, 'Delivery quote sent', order.id,
         current.deliveryPaise + ' paise, send ' + (send.kind === 'SOON' ? 'SOON' : send.date))
@@ -369,10 +371,12 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
   }
 
   // Ends an open quote order (§5): heldUntil only moves earlier, so the window CHECK holds for a late event (M6).
-  // CREATING rows are failed; the caller cancels their links after commit with `cancelReferences`.
-  async function endOrder(tx: Prisma.TransactionClient, order: LockedOrder, state: 'EXPIRED' | 'CANCELLED', reason: string) {
+  // CREATING rows are failed; the caller cancels their links after commit with `cancelReferences`. The buyer hears of
+  // every end except their own cancel (§7).
+  async function endOrder(tx: Prisma.TransactionClient, order: LockedOrder, state: 'EXPIRED' | 'CANCELLED', reason: string, tell = true) {
     await tx.$executeRaw`UPDATE "CommerceOrder" SET "quoteState" = ${state}, "quoteEndReason" = ${reason},
       "heldUntil" = LEAST("heldUntil", ${new Date(now())}) WHERE "id" = ${order.id}::uuid`
+    if (tell) await enqueueMessage(tx, order.id, 'WA_CLOSED')
     const creating = await tx.deliveryQuote.findMany({ where: { orderId: order.id, state: 'CREATING' }, select: { referenceId: true } })
     await tx.deliveryQuote.updateMany({ where: { orderId: order.id, state: 'CREATING' }, data: { state: 'FAILED' } })
     return creating.map(row => row.referenceId)
@@ -459,7 +463,7 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
       }
       if (live) await tx.deliveryQuote.updateMany({ where: { id: live.id, state: { in: ['ACTIVE', 'CANCELLING'] } }, data: { state: 'CANCELLED', leaseUntil: null } })
       // A quote request between A and B finds its row FAILED and answers 409 (§5).
-      failed = await endOrder(tx, order, 'CANCELLED', reason)
+      failed = await endOrder(tx, order, 'CANCELLED', reason, 'actor' in who)
       if ('actor' in who) await audit(tx, who.actor, 'Delivery quote order cancelled', orderId, reason)
       return { status: 200 as const }
     }, { isolationLevel: 'ReadCommitted' })

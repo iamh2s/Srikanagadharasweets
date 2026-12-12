@@ -8,6 +8,7 @@ import { createApp } from './dist/server/app.js'
 import { catalogDatabase } from './dist/server/catalogDatabase.js'
 import { customerOrderRoutes } from './dist/server/infrastructure/customerOrders.js'
 import { commercePaymentRoutes } from './dist/server/infrastructure/commercePayments.js'
+import { istTime, readQuoteMessages, whatsAppSender } from './dist/server/infrastructure/whatsapp.js'
 
 // R16 delivery quotes (docs/delivery-quotes-spec.md) on a disposable database. Razorpay is a fake that keeps its links,
 // payments and refunds in memory; nothing leaves the machine. Phone numbers are fictional (+91 90000 xxxxx).
@@ -719,4 +720,93 @@ test('the sweep adopts a link whose create reply was lost, fails what Razorpay n
   assert.equal((await order(missing.id)).quoteEndReason, 'NOT_CONFIRMED')
   assert.equal((await order(adopted.id)).quoteEndReason, 'LINK_EXPIRED')
   assert.deepEqual(await states(adopted.id), [[1, 'EXPIRED']])
+})
+
+test('quote-order WhatsApp messages: one row with each change, each checked again just before it is sent (§7)', async () => {
+  // A second app whose order routes have WhatsApp and the shop alert on; the admin and payment routes are the same ones.
+  const customer = (req, res, next) => {
+    res.locals.customerUid = req.get('X-Order-Test-Actor')
+    return res.locals.customerUid ? next() : res.sendStatus(401)
+  }
+  const app = createApp(undefined, catalog, false, undefined, async () => true, undefined, undefined,
+    customerOrderRoutes(db, customer, () => now, true, undefined, true, true), payments).listen(0, '127.0.0.1')
+  await once(app, 'listening')
+  const place = async (ticked = true) => {
+    const buyer = await newBuyer()
+    const response = await fetch('http://127.0.0.1:' + app.address().port + '/api/v1/orders', { method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': randomUUID(), 'X-Order-Test-Actor': buyer.uid },
+      body: JSON.stringify({ address: { recipient: 'Gift Receiver', contact: '+919000079999', street: 'Example Street', city: 'New Delhi',
+        state: 'Delhi', pincode: '110001' }, date: '2026-12-03', slotId: 'quote', items: [{ sku, quantity: 1 }], ...(ticked && { whatsappOptIn: true }) }) })
+    assert.equal(response.status, 201)
+    return { buyer, ...(await response.json()).data }
+  }
+  // Earlier files may leave due rows behind; this test's sender runs see only its own. Graph is a fake that keeps the calls.
+  await db.$executeRaw`UPDATE "CommerceNotification" SET "state" = 'FAILED', "lastError" = 'GAVE_UP', "leaseUntil" = NULL
+    WHERE "state" IN ('QUEUED', 'SENDING')`
+  const calls = []
+  const graph = async (target, init) => {
+    calls.push(JSON.parse(init.body))
+    return Response.json({ messages: [{ id: 'wamid.R16W' + calls.length }] })
+  }
+  const sender = whatsAppSender(db, { phoneNumberId: '1234567890', templateName: 'order_confirmed', language: 'en', token: 'EAAfixture' + 'x'.repeat(40) },
+    graph, readQuoteMessages({ SHOP_ALERT_WHATSAPP_TO: '+919000070001', WHATSAPP_SHOP_ALERT_TEMPLATE: 'shop_new_quote_order' }), () => now)
+  const run = async () => {
+    calls.length = 0
+    await sender.run()
+    return [...calls]
+  }
+  const by = (sent, template) => sent.filter(call => call.template.name === template)
+    .map(call => [call.to, ...call.template.components[0].parameters.map(parameter => parameter.text)])
+  const rows = async id => (await db.commerceNotification.findMany({ where: { orderId: id }, orderBy: { channel: 'asc' } }))
+    .map(row => [row.channel, row.state, row.lastError])
+  try {
+    const [a, b, c, d, e] = [await place(), await place(false), await place(), await place(), await place()]
+    assert.deepEqual([(await order(a.id)).whatsappOptInLabel, (await order(b.id)).whatsappOptInLabel], ['wa-v2', null])
+    for (const placed of [a, b, c, d, e]) assert.deepEqual(await rows(placed.id), [['WA_SHOP_NEW', 'QUEUED', null]])
+
+    // The shop alert goes to the shop's number with the order, the sweets amount, the PIN and the deadline only.
+    const first = await run()
+    const alerts = by(first, 'shop_new_quote_order')
+    assert.equal(alerts.length, 5)
+    for (const placed of [a, b, c, d, e]) {
+      assert.deepEqual(alerts.find(alert => alert[1] === placed.id),
+        ['919000070001', placed.id, '200', '110001', istTime((await order(placed.id)).heldUntil)])
+    }
+    assert.ok(!/9000079999|Quote Buyer|Receiver|example\.test/.test(JSON.stringify(first)))
+
+    // A row per quote version for a ticked buyer, none for the unticked one. Only the current version is sent, its link whole.
+    assert.equal((await quote(a.id, dateQuote(0))).status, 200)
+    assert.equal((await quote(a.id, soonQuote(1))).status, 200)
+    for (const placed of [b, d, e]) assert.equal((await quote(placed.id, dateQuote(0))).status, 200)
+    const second = await run()
+    const replaced = await order(a.id)
+    assert.deepEqual(by(second, 'delivery_quote').find(call => call[2] === a.id), ['919000079999', 'Quote', a.id, '200', '40', '240',
+      linkFor(a.id, 2).short_url, 'today, within 30 minutes', istTime(replaced.quotes[1].expireBy)])
+    assert.deepEqual(by(second, 'delivery_quote').map(call => call[2]).sort(), [a.id, d.id, e.id].sort())
+    assert.deepEqual(await rows(a.id), [['WA_QUOTE_1', 'FAILED', 'NOT_ELIGIBLE'], ['WA_QUOTE_2', 'SENT', null], ['WA_SHOP_NEW', 'SENT', null]])
+    assert.deepEqual(await rows(b.id), [['WA_SHOP_NEW', 'SENT', null]])
+
+    // Paid and marked as sent: "on its way" with the courier and the tracking number.
+    razorpay.pay(linkFor(d.id, 1).id, 'pay_R16W1')
+    assert.deepEqual((await quoteAction(d.id, 'check')).body.data, { outcome: 'paid' })
+    const sentOut = await admin('/orders/' + d.id + '/dispatch', { method: 'POST', body: { courier: 'Speed Post', tracking: 'EE123456789IN' } })
+    assert.equal(sentOut.status, 200)
+
+    // Ends: the shop's cancel tells the buyer, the buyer's own cancel doesn't, and a recorded capture stops "nothing was charged".
+    assert.equal((await quoteAction(a.id, 'cancel', { version: 2, reason: 'CUSTOMER_ASKED' })).status, 200)
+    assert.equal((await asBuyer(c.buyer, '/orders/' + c.id + '/cancel', { method: 'POST' })).status, 200)
+    assert.equal((await quoteAction(e.id, 'cancel', { version: 1, reason: 'NOT_DELIVERABLE' })).status, 200)
+    // A payment that reached Razorpay after the cancel, recorded to refund as the capture core records one.
+    await db.commerceCapture.create({ data: { providerPaymentId: 'pay_R16W2', orderId: e.id, amountPaise: 26000, currency: 'INR',
+      providerCreatedAt: new Date(now), reason: 'QUOTE_SUPERSEDED' } })
+    const third = await run()
+    assert.deepEqual(by(third, 'order_on_the_way'), [['919000079999', 'Quote', d.id, 'Speed Post', 'EE123456789IN']])
+    assert.deepEqual(by(third, 'order_not_completed'), [['919000079999', 'Quote', a.id, 'you asked us to cancel it']])
+    assert.deepEqual((await rows(d.id)).filter(row => row[0].startsWith('WA_')),
+      [['WA_DISPATCH', 'SENT', null], ['WA_QUOTE_1', 'SENT', null], ['WA_SHOP_NEW', 'SENT', null]])
+    assert.deepEqual(await rows(c.id), [['WA_SHOP_NEW', 'SENT', null]])
+    assert.deepEqual((await rows(e.id)).find(row => row[0] === 'WA_CLOSED'), ['WA_CLOSED', 'FAILED', 'NOT_ELIGIBLE'])
+  } finally {
+    await new Promise(resolve => app.close(resolve))
+  }
 })
