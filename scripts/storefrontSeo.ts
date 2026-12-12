@@ -37,7 +37,7 @@ function renderBody(page: Page) {
   if (['/contact', '/stores', '/'].includes(page.path)) {
     details = `<address>${escape(storeAddress)}<br>${link('tel:' + internationalPhone, 'Call ' + storePhone)}</address>`
   } else if (topic) {
-    const sections = topic.entries.map(([heading, text]) => `<section><h2>${escape(heading)}</h2><p>${escape(text)}</p></section>`)
+    const sections = topic.entries.map(([heading, text, id]) => `<section${id ? ` id="${id}"` : ''}><h2>${escape(heading)}</h2><p>${escape(text)}</p></section>`)
     details = `<p>${escape(topic.intro)}</p>${sections.join('')}<p>${link('/contact', 'Contact the shop')}</p>`
   } else if (product) {
     const packs = Object.entries(product.prices).map(([weight, price]) =>
