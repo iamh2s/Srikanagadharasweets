@@ -816,3 +816,63 @@ test('quote-order WhatsApp messages: one row with each change, each checked agai
     await new Promise(resolve => app.close(resolve))
   }
 })
+
+test('a quote order with a coupon: sweets after the discount, then the charge, on the card, the link and the message (R17)', async () => {
+  now = start
+  const code = 'QUOTE' + tag.toUpperCase()
+  await db.coupon.create({ data: { code, percentOff: 15, updatedBy: 'fixture-admin' } })
+  // Earlier tests may leave due rows behind; this test's sender run sees only its own.
+  await db.$executeRaw`UPDATE "CommerceNotification" SET "state" = 'FAILED', "lastError" = 'GAVE_UP', "leaseUntil" = NULL
+    WHERE "state" IN ('QUEUED', 'SENDING')`
+  const customer = (req, res, next) => {
+    res.locals.customerUid = req.get('X-Order-Test-Actor')
+    return res.locals.customerUid ? next() : res.sendStatus(401)
+  }
+  const app = createApp(undefined, catalog, false, undefined, async () => true, undefined, undefined,
+    customerOrderRoutes(db, customer, () => now, true, undefined, true, true), payments).listen(0, '127.0.0.1')
+  await once(app, 'listening')
+  try {
+    const buyer = await newBuyer()
+    const response = await fetch('http://127.0.0.1:' + app.address().port + '/api/v1/orders', { method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': randomUUID(), 'X-Order-Test-Actor': buyer.uid },
+      body: JSON.stringify({ address: { recipient: 'Gift Receiver', contact: '+919000079999', street: 'Example Street', city: 'New Delhi',
+        state: 'Delhi', pincode: '110001' }, date: '2026-12-03', slotId: 'quote', items: [{ sku, quantity: 1 }], whatsappOptIn: true,
+        couponCode: code.toLowerCase() }) })
+    const placed = (await response.json()).data
+    assert.equal(response.status, 201)
+    // 15% off ₹200 of sweets; the delivery waits for the shop.
+    assert.deepEqual([placed.status, placed.subtotalPaise, placed.discountPaise, placed.deliveryPaise, placed.totalPaise, placed.coupon],
+      ['AWAITING_QUOTE', 20000, 3000, 0, 17000, { code, percentOff: 15 }])
+    const card = (await admin('/delivery-quotes')).body.data.waiting.find(item => item.orderId === placed.id)
+    assert.deepEqual([card.subtotalPaise, card.discountPaise, card.coupon], [20000, 3000, { code, percentOff: 15 }])
+
+    // A later change to the code never reaches the order: the quote uses the order's own 15%.
+    await db.coupon.update({ where: { code }, data: { percentOff: 50 } })
+    const sent = await quote(placed.id, dateQuote(0))
+    assert.equal(sent.status, 200, JSON.stringify(sent.body))
+    const link = linkFor(placed.id, 1)
+    assert.deepEqual([sent.body.data.totalPaise, link.amount], [23000, 23000])
+    const stored = await order(placed.id)
+    assert.deepEqual([stored.deliveryPaise, stored.discountPaise, stored.totalPaise], [6000, 3000, 23000])
+    const view = (await asBuyer(buyer, '/orders/' + placed.id)).body.data
+    assert.deepEqual([view.quote.totalPaise, view.discountPaise, view.totalPaise], [23000, 3000, 23000])
+
+    // The quote message adds up: sweets ₹170 + delivery ₹60 = total ₹230.
+    const calls = []
+    const graph = async (_target, init) => {
+      calls.push(JSON.parse(init.body))
+      return Response.json({ messages: [{ id: 'wamid.R17C' + calls.length }] })
+    }
+    await whatsAppSender(db, { phoneNumberId: '1234567890', templateName: 'order_confirmed', language: 'en', token: 'EAAfixture' + 'x'.repeat(40) },
+      graph, readQuoteMessages({ SHOP_ALERT_WHATSAPP_TO: '+919000070001', WHATSAPP_SHOP_ALERT_TEMPLATE: 'shop_new_quote_order' }), () => now).run()
+    const message = calls.find(call => call.template.name === 'delivery_quote')
+    assert.deepEqual(message.template.components[0].parameters.map(parameter => parameter.text).slice(1, 5), [placed.id, '170', '60', '230'])
+
+    // The buyer pays the link: the webhook's amount check passes against the discounted total.
+    const payment = razorpay.pay(link.id, 'pay_R17C1')
+    assert.equal((await webhook('payment_link.paid', { payment_link: razorpay.links.get(link.id), payment })).status, 204)
+    assert.deepEqual([(await order(placed.id)).paymentState, await capture('pay_R17C1')], ['PAID', 'APPLIED'])
+  } finally {
+    await new Promise(resolve => app.close(resolve))
+  }
+})

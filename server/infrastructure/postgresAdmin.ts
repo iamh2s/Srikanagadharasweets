@@ -10,6 +10,7 @@ import { adminCatalog, adminFailure, identifier, managementJson, noStore, rechec
 import { superAdminRoutes, type GoogleDirectory } from './superAdminManagement.js'
 import { AdminMediaError, adminMedia } from './adminMedia.js'
 import { announcementAdminRoutes, announcementStore } from './announcements.js'
+import { couponAdminRoutes, orderCoupon } from './couponStore.js'
 import { deliveryZoneAdminRoutes, deliveryZoneStore } from './deliveryZoneStore.js'
 import { deliveryZoneNames, type DeliveryZoneId } from '../deliveryZones.js'
 import { unqueuedWhatsApp } from './whatsapp.js'
@@ -50,7 +51,7 @@ function asOrder(row: Prisma.CommerceOrderGetPayload<{ include: typeof orderData
     orderStatus: row.paymentState === 'PAID' ? 'Paid' : row.paymentState === 'PAYMENT_REVIEW' ? 'Payment review'
       : row.expiresAt.getTime() <= Date.now() ? 'Expired' : 'Awaiting payment',
     quote: { pincode: address.pincode ?? '', slot: { startsAt: start ? date + 'T' + start : date, endsAt: end ? date + 'T' + end : date },
-      subtotalPaise: row.subtotalPaise, deliveryPaise: row.deliveryPaise,
+      subtotalPaise: row.subtotalPaise, deliveryPaise: row.deliveryPaise, discountPaise: row.discountPaise, coupon: orderCoupon(row),
       // The zone and expected window snapshotted at order time; null before zones existed and, for the window, on local orders.
       deliveryZone: row.deliveryZone, deliveryZoneName: row.deliveryZone ? deliveryZoneNames[row.deliveryZone as DeliveryZoneId] ?? row.deliveryZone : null,
       expectedFrom: row.deliveryMinDays === null ? null : addDays(row.dispatchDate, row.deliveryMinDays),
@@ -77,6 +78,7 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
   if (directory) router.use(superAdminRoutes(db, directory))
   router.use(announcementAdminRoutes(announcementStore(db), adminOnly))
   router.use(deliveryZoneAdminRoutes(deliveryZoneStore(db), adminOnly))
+  router.use(couponAdminRoutes(db, adminOnly))
 
   router.get('/offers', async (_req, res) => res.json({ data: await offers.list(true) }))
   router.get('/offer-media/:id', async (req, res) => {

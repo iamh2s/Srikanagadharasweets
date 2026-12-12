@@ -7,6 +7,7 @@ import { deliveryQuote } from '../delivery.js'
 import { zoneFor, type DeliveryZoneRow } from '../deliveryZones.js'
 import { ORDER_TAIL, orderAmounts, PAY_GRACE, QUOTE_HOLD, QUOTE_LIMIT, storedSend } from '../deliveryQuotes.js'
 import type { testPaymentStore } from '../razorpayTest.js'
+import { orderCoupon } from './couponStore.js'
 import { enqueueMessage, QUOTE_OPT_IN_LABEL, WHATSAPP_OPT_IN_LABEL } from './whatsapp.js'
 
 const requiredText = (limit: number) => z.string().trim().min(1).max(limit)
@@ -56,8 +57,7 @@ function publicOrder(order: Order, now: number) {
     expectedFrom: order.deliveryMinDays === null ? null : addDays(order.dispatchDate, order.deliveryMinDays),
     expectedTo: order.deliveryMaxDays === null ? null : addDays(order.dispatchDate, order.deliveryMaxDays),
     subtotalPaise: order.subtotalPaise, deliveryPaise: order.deliveryPaise, totalPaise: order.totalPaise,
-    discountPaise: order.discountPaise,
-    coupon: order.couponCode === null ? null : { code: order.couponCode, percentOff: order.couponPercent },
+    discountPaise: order.discountPaise, coupon: orderCoupon(order),
     items: order.lines.map(({ sku, productName, weightGrams, quantity, unitPricePaise, lineTotalPaise }) =>
       ({ sku, productName, weightGrams, quantity, unitPricePaise, lineTotalPaise })),
     quoteState: order.quoteState, quoteDeadline: waiting ? order.heldUntil : null,

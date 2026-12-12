@@ -839,3 +839,127 @@ test('the delivery zones migration seeds five closed zones and leaves earlier or
     }
   }
 })
+
+test('admins add, list, change, turn off and delete coupon codes with a version check and one audit row per change', async t => {
+  const connectionString = new URL(process.env.SKS_ORDER_TEST_DATABASE_URL)
+  assert.equal(connectionString.hostname, '127.0.0.1')
+  assert.match(connectionString.pathname, /^\/sks_order_test_[a-z0-9]+$/)
+  const redisUrl = new URL(process.env.SKS_RATE_LIMIT_TEST_REDIS_URL)
+  assert.equal(redisUrl.hostname, '127.0.0.1')
+  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: connectionString.href }) })
+  const redis = createClient({ url: redisUrl.href })
+  const owner = 'admin-fixture-' + randomUUID()
+  const shopper = 'customer-fixture-' + randomUUID()
+  const store = foundationSpecialOfferStore(db)
+  const catalog = catalogDatabase(':memory:', store)
+  t.after(async () => { if (redis.isOpen) redis.destroy(); await db.coupon.deleteMany({}); await db.$disconnect(); catalog.close() })
+  await redis.connect()
+  await db.administrator.create({ data: { firebaseUid: owner } })
+  await db.coupon.deleteMany({}) // the disposable database may hold an earlier run's codes
+  const origin = 'https://store.example.invalid'
+  const session = identityRoutes({ ...firebaseIdentity(db, redis, 'fixture-coupons', undefined, true),
+    async allowSignIn() { return true }, // this test covers the coupon guards, not the sign-in limit
+    async verify(token) {
+      const uid = token === 'known-admin-token-fixture' ? owner : token === 'known-customer-token-fixture' ? shopper : null
+      return uid && { uid, provider: 'google.com', authTime: Math.floor(Date.now() / 1000), emailVerified: true, mfa: false }
+    },
+    async account() { return { disabled: false, validAfter: 0 } },
+  }, { authOrigin: origin, secure: true, captcha: { siteKey: 'fixture', async verify(token) { return token === 'fixture' } } })
+  // The second admin check of a request is the write's re-check: revokeOnRecheck removes the admin between the two.
+  let revokeOnRecheck = false
+  const adminOnly = async (req, res, next) => {
+    res.locals.adminChecks = (res.locals.adminChecks ?? 0) + 1
+    if (revokeOnRecheck && res.locals.adminChecks === 2) {
+      await db.administrator.update({ where: { firebaseUid: owner }, data: { revokedAt: new Date() } })
+    }
+    return session.adminOnly(req, res, next)
+  }
+  const server = createApp(240, catalog, false, undefined, async () => true, session.router, postgresCatalog(db),
+    undefined, undefined, undefined, false, session.customerOnly, undefined, false, undefined,
+    { admin: postgresAdminRoutes(db, store, adminOnly), enquiries: postgresEnquiries(db), origin }).listen(0, '127.0.0.1')
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  await once(server, 'listening')
+  const base = 'http://127.0.0.1:' + server.address().port + '/api/v1'
+  async function signIn(intent) {
+    const r = await fetch(base + '/auth/session', { method: 'POST', headers: { Origin: origin, 'X-SKS-Auth': '1', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ intent, idToken: 'known-' + intent + '-token-fixture', captchaToken: 'fixture' }) })
+    assert.equal(r.status, 200)
+    return { Cookie: r.headers.get('set-cookie').split(';')[0], 'X-CSRF-Token': (await r.json()).data.csrfToken, Origin: origin, 'X-SKS-Auth': '1' }
+  }
+  const staff = await signIn('admin')
+  const customer = await signIn('customer')
+  const send = (method, path, body, headers = staff) => fetch(base + '/admin/coupons' + path, { method,
+    headers: { ...headers, ...(body !== undefined && { 'Content-Type': 'application/json' }) },
+    body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body) })
+  const read = async response => [response.status, response.status === 204 ? null
+    : response.status < 300 ? (await response.json()).data : (await response.json()).error.code]
+  const list = async (headers = staff) => {
+    const r = await fetch(base + '/admin/coupons', { headers })
+    return [r.status, r.headers.get('cache-control'), r.status === 200 ? (await r.json()).data : null]
+  }
+  const audits = async action => (await db.adminAuditEvent.findMany({ where: { action, actor: owner } }))
+    .map(row => [row.reference, row.detail]).sort()
+  const bare = coupon => [coupon.code, coupon.percentOff, coupon.active, coupon.version]
+
+  assert.deepEqual(await list(), [200, 'no-store', []])
+  // Added in capitals at version 1; who saved it stays in the database.
+  const [addedStatus, added] = await read(await send('POST', '', { code: 'diwali10', percentOff: 10 }))
+  assert.deepEqual([addedStatus, bare(added)], [201, ['DIWALI10', 10, true, 1]])
+  assert.ok(!('updatedBy' in added) && !Number.isNaN(Date.parse(added.updatedAt)))
+  assert.equal((await db.coupon.findUniqueOrThrow({ where: { code: 'DIWALI10' } })).updatedBy, owner)
+  assert.deepEqual(await read(await send('POST', '', { code: 'Diwali10', percentOff: 20 })), [409, 'COUPON_EXISTS'])
+  // Refused input writes nothing.
+  for (const body of [{ code: 'DI', percentOff: 10 }, { code: 'A'.repeat(21), percentOff: 10 }, { code: 'DIWALI-5', percentOff: 10 },
+    { code: 'NEW5', percentOff: 0 }, { code: 'NEW5', percentOff: 91 }, { code: 'NEW5', percentOff: 1.5 }, { code: 'NEW5', percentOff: '5' },
+    { code: 'NEW5' }, { percentOff: 5 }, { code: 'NEW5', percentOff: 5, extra: true }, { code: 'NEW5', percentOff: 5, active: false }]) {
+    assert.deepEqual(await read(await send('POST', '', body)), [400, 'INVALID_INPUT'], JSON.stringify(body))
+  }
+  for (const body of ['not json', '[]', 'null']) assert.deepEqual(await read(await send('POST', '', body)), [400, 'INVALID_INPUT'], body)
+  assert.equal((await send('POST', '', JSON.stringify({ code: 'NEW5', percentOff: 5, pad: 'x'.repeat(1024) }))).status, 413)
+  assert.deepEqual(await audits('Coupon added'), [['DIWALI10', '10%']])
+
+  // Change the percent, then turn it off: version + 1 each time. A stale version and a missing code are refused.
+  assert.deepEqual(bare((await read(await send('PATCH', '/diwali10', { percentOff: 15, version: 1 })))[1]), ['DIWALI10', 15, true, 2])
+  assert.deepEqual(bare((await read(await send('PATCH', '/DIWALI10', { active: false, version: 2 })))[1]), ['DIWALI10', 15, false, 3])
+  assert.deepEqual(await read(await send('PATCH', '/DIWALI10', { active: true, version: 2 })), [409, 'VERSION_CONFLICT'])
+  assert.deepEqual(await read(await send('PATCH', '/NOPE10', { active: true, version: 1 })), [404, 'NOT_FOUND'])
+  for (const [path, body] of [['/DIWALI10', { version: 3 }], ['/DIWALI10', { percentOff: 0, version: 3 }],
+    ['/DIWALI10', { percentOff: 91, version: 3 }], ['/DIWALI10', { percentOff: 1.5, version: 3 }], ['/DIWALI10', { active: 'yes', version: 3 }],
+    ['/DIWALI10', { active: true }], ['/DIWALI10', { active: true, version: 3, code: 'OTHER10' }], ['/DI', { active: true, version: 3 }],
+    ['/DIWALI-10', { active: true, version: 3 }]]) {
+    assert.deepEqual(await read(await send('PATCH', path, body)), [400, 'INVALID_INPUT'], path + ' ' + JSON.stringify(body))
+  }
+  assert.deepEqual(await audits('Coupon changed'), [['DIWALI10', '15%, off'], ['DIWALI10', '15%, on']])
+
+  // At most 100 codes, listed by code.
+  await db.coupon.createMany({ data: Array.from({ length: 99 }, (_, index) => ({ code: 'BULK' + String(index).padStart(3, '0'),
+    percentOff: 5, updatedBy: owner })) })
+  assert.deepEqual(await read(await send('POST', '', { code: 'ONEMORE', percentOff: 5 })), [409, 'COUPON_LIMIT'])
+  const codes = (await list())[2].map(coupon => coupon.code)
+  assert.deepEqual([codes.length, codes[0], codes.at(-1)], [100, 'BULK000', 'DIWALI10'])
+  await db.coupon.deleteMany({ where: { code: { startsWith: 'BULK' } } })
+
+  // A real delete, once.
+  assert.deepEqual(await read(await send('DELETE', '/diwali10')), [204, null])
+  assert.deepEqual(await read(await send('DELETE', '/DIWALI10')), [404, 'NOT_FOUND'])
+  assert.deepEqual(await read(await send('DELETE', '/DI')), [400, 'INVALID_INPUT'])
+  assert.deepEqual(await audits('Coupon deleted'), [['DIWALI10', '15%']])
+
+  // Without an admin session, from another origin, without the CSRF token, or by an admin removed mid-request: refused.
+  assert.equal((await send('POST', '', { code: 'GUARD10', percentOff: 10 })).status, 201)
+  const writes = [['POST', '', { code: 'NEW10', percentOff: 10 }], ['PATCH', '/GUARD10', { active: false, version: 1 }], ['DELETE', '/GUARD10']]
+  for (const headers of [{}, customer, { ...staff, Origin: 'https://other.example.invalid' }, { ...staff, 'X-CSRF-Token': 'invalid' }]) {
+    for (const [method, path, body] of writes) assert.equal((await send(method, path, body, headers)).status, 403, method + ' ' + JSON.stringify(headers))
+  }
+  for (const headers of [{}, customer]) assert.equal((await list(headers))[0], 403)
+  for (const [method, path, body] of writes) {
+    revokeOnRecheck = true
+    assert.equal((await send(method, path, body)).status, 403, method + ' by a removed admin')
+    revokeOnRecheck = false
+    await db.administrator.update({ where: { firebaseUid: owner }, data: { revokedAt: null } })
+    Object.assign(staff, await signIn('admin'))
+  }
+  assert.deepEqual(bare(await db.coupon.findUniqueOrThrow({ where: { code: 'GUARD10' } })), ['GUARD10', 10, true, 1])
+  assert.equal(await db.coupon.count(), 1)
+  assert.deepEqual([(await audits('Coupon added')).length, (await audits('Coupon changed')).length, (await audits('Coupon deleted')).length], [2, 2, 1])
+})
