@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
-import { annotation, buildSummary, eventReasons, failedDeploysToInspect, httpsOrigin, ingestionDelay, logSignals, logSummary, logTimeline, logTokens,
+import { annotation, apiRouteHeaderProblem, buildSummary, eventReasons, failedDeploysToInspect, httpsOrigin, ingestionDelay, logSignals, logSummary, logTimeline, logTokens,
   logWindow, oldestFirst, provisionAlert, readLogPages, renderDiagnostics, renderSettingsCheck, requestPromotion, smoke, vercelIdle, vercelRecovery, vercelRollbackTarget } from '../scripts/release-production.mjs'
 
 const origin = 'https://fixture.vercel.app'
@@ -599,4 +600,36 @@ test('recovery after a failed promotion over a Git build restores the last relea
     { message: 'Unknown frontend revision is live; stop automatic recovery' })
   assert.throws(() => vercelRecovery({ live: git, candidate, prior: git, target: last, promotionMayBePending: true }),
     { message: 'Vercel promotion may still be pending; verify dashboard status before rolling back Render' })
+})
+
+test('the API route sets its header from the per-request variable, and the build check refuses changes or resolved values', async () => {
+  const value = 'Fixture0value0for0the0route0check0abcdefgh'
+  const source = await readFile(new URL('../vercel.json', import.meta.url), 'utf8')
+  assert.equal(apiRouteHeaderProblem(source, value), null)
+  // The shape vercel build writes to .vercel/output/config.json (seen with the pinned CLI).
+  const transform = { type: 'request.headers', op: 'set', target: { key: 'x-sks-origin-lock' }, args: '$ORIGIN_LOCK_SECRET', env: ['ORIGIN_LOCK_SECRET'] }
+  const built = (change = {}, extra = []) => JSON.stringify({ version: 3, routes: [{ handle: 'filesystem' }, ...extra,
+    { src: '^/api/(.*)$', dest: 'https://fixture.onrender.com/api/$1', transforms: [{ ...transform, ...change }] }] })
+  assert.equal(apiRouteHeaderProblem(built(), value), null)
+  assert.equal(apiRouteHeaderProblem(built(), ''), null)
+  assert.equal(apiRouteHeaderProblem(built(), undefined), null)
+  const changed = 'API route header transform changed'
+  assert.equal(apiRouteHeaderProblem(built({ args: value }), value), changed)
+  assert.equal(apiRouteHeaderProblem(built({ args: value }), ''), changed)
+  assert.equal(apiRouteHeaderProblem(built({ op: 'append' }), value), changed)
+  assert.equal(apiRouteHeaderProblem(built({ env: [] }), value), changed)
+  assert.equal(apiRouteHeaderProblem(built({ target: { key: 'x-other' } }), value), changed)
+  assert.equal(apiRouteHeaderProblem(built({ type: 'response.headers' }), value), changed)
+  const noTransform = JSON.stringify({ routes: [{ src: '^/api/(.*)$', dest: 'https://fixture.onrender.com/api/$1' }] })
+  assert.equal(apiRouteHeaderProblem(noTransform, value), changed)
+  const twice = JSON.stringify({ routes: [{ src: '^/api/(.*)$', dest: 'https://fixture.onrender.com/api/$1', transforms: [transform, transform] }] })
+  assert.equal(apiRouteHeaderProblem(twice, value), changed)
+  assert.equal(apiRouteHeaderProblem(built({}, [{ src: '^/x$', headers: { 'x-leak': value } }]), value), 'resolved value in the build output')
+  assert.equal(apiRouteHeaderProblem(built({}, [{ src: '^/v2/(.*)$', dest: 'https://other.example/api/$1' }]), value), 'expected one API route, found 2')
+  assert.equal(apiRouteHeaderProblem('{"routes":[]}', value), 'expected one API route, found 0')
+  assert.equal(apiRouteHeaderProblem('{"version":3}', value), 'expected one API route, found 0')
+  assert.equal(apiRouteHeaderProblem('not json', value), 'config unreadable')
+  for (const reason of [apiRouteHeaderProblem(built({ args: value }), value), apiRouteHeaderProblem(built({}, [{ src: value }]), value)]) {
+    assert.ok(!reason.includes(value), 'the reason never carries the value')
+  }
 })

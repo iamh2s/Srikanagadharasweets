@@ -59,7 +59,16 @@
 
     {
       "src": "/api/(.*)",
-      "dest": "https://srikanagadharasweets.onrender.com/api/$1"
+      "dest": "https://srikanagadharasweets.onrender.com/api/$1",
+      "transforms": [
+        {
+          "type": "request.headers",
+          "op": "set",
+          "target": { "key": "x-sks-origin-lock" },
+          "args": "$ORIGIN_LOCK_SECRET",
+          "env": ["ORIGIN_LOCK_SECRET"]
+        }
+      ]
     },
 
     {

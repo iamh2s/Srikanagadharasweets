@@ -47,6 +47,20 @@ export function httpsOrigin(value) {
   return url.protocol === 'https:' && !url.username && !url.password && url.pathname === '/' && !url.search && !url.hash
 }
 
+// The API route must set its header from the variable that Vercel resolves per request, never from a value baked into
+// the build. Returns a short reason (no config text, no values) or null. Works on vercel.json and on the built config.
+export function apiRouteHeaderProblem(configText, value) {
+  let routes
+  try { routes = JSON.parse(configText).routes } catch { return 'config unreadable' }
+  const api = (Array.isArray(routes) ? routes : []).filter(r => /^https:\/\/[^/]+\/api\/\$1$/.test(r?.dest ?? ''))
+  if (api.length !== 1) return 'expected one API route, found ' + api.length
+  const sets = (api[0].transforms ?? []).filter(t => t?.type === 'request.headers' && t.target?.key === 'x-sks-origin-lock')
+  if (sets.length !== 1 || sets[0].op !== 'set' || sets[0].args !== '$ORIGIN_LOCK_SECRET' ||
+    !(Array.isArray(sets[0].env) && sets[0].env.includes('ORIGIN_LOCK_SECRET'))) return 'API route header transform changed'
+  if (value && configText.includes(value)) return 'resolved value in the build output'
+  return null
+}
+
 const requireCondition = (condition, message) => { if (!condition) throw new ReleaseError(message) }
 // VR-1: Vercel's Git integration can build a pushed commit by itself while this release starts. Wait out only a Git
 // build of this release's own commit; stop at once for a promotion, a rollback or any other pending deployment.
@@ -615,6 +629,8 @@ async function main() {
       'Vercel production Firebase web configuration is incomplete')
     requireCondition(httpsOrigin(settings.VITE_SITE_URL), 'Vercel production VITE_SITE_URL is missing or not https')
     await cli('build', '--prod')
+    const routeProblem = apiRouteHeaderProblem(await readFile('.vercel/output/config.json', 'utf8'), settings.ORIGIN_LOCK_SECRET)
+    requireCondition(!routeProblem, 'Vercel build output check failed: ' + routeProblem)
     const scanDir = await mkdtemp(join(tmpdir(), 'sks-production-scan-'))
     const scanConfig = join(scanDir, 'gitleaks.toml')
     const scanReport = join(scanDir, 'report.json')
