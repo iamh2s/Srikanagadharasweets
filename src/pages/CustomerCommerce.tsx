@@ -13,6 +13,7 @@ import { PhoneField } from '../components/PhoneField'
 import { Field, RequiredNote } from '../components/Field'
 import StoreLoading from '../components/StoreLoading'
 import { reportFieldError, validFormEmail } from '../data/formValidation'
+import { COUPON_REFUSALS, CouponBox, couponProblem } from './CouponCheckout'
 import { QuoteCheckout, QuoteOrderStatus, QuotePlaced, QUOTE_WHATSAPP_LABEL, type PlacedQuote, type QuoteFields } from './QuoteOrders'
 import './CustomerCommerce.css'
 
@@ -94,10 +95,12 @@ type CheckoutProfile = { details: Partial<Address & { contact: string; email: st
 // The order the PostgreSQL checkout reserves. The WhatsApp choice is always sent, false unless the customer ticked the box,
 // and false for a gift (a gift message, even an empty one), which goes to someone else's number.
 export const orderInput = (customer: Omit<OrderInput['address'], 'pincode'>, pincode: string, delivery: { date: string; slotId: string },
-  cart: Bag['cart'], whatsappOptIn: boolean): OrderInput => ({
+  cart: Bag['cart'], whatsappOptIn: boolean, couponCode = ''): OrderInput => ({
   address: { ...customer, pincode }, date: delivery.date, slotId: delivery.slotId,
   items: cart.map(({ product, weight, quantity }) => ({ sku: `KS-${product.id}-${weight}`, quantity })),
   whatsappOptIn: whatsappOptIn && customer.giftMessage === undefined,
+  // Only the code, in capitals; the server reads its percent and computes every amount (R17).
+  ...(couponCode.trim() ? { couponCode: couponCode.trim().toUpperCase() } : {}),
 })
 // Shown only while the server offers WhatsApp confirmations and the order is not a gift.
 export function WhatsAppOptIn({ offered, gift, checked, change, label = 'This is my WhatsApp number. Send my order confirmation here.' }: {
@@ -193,6 +196,9 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
   const [closed, setClosed] = useState(false)
   const [slotId, setSlotId] = useState('')
   const [reserved, setReserved] = useState(false)
+  const [coupon, setCoupon] = useState('')
+  const [couponError, setCouponError] = useState('')
+  const couponIssue = couponProblem(coupon)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [detailsSaved, setDetailsSaved] = useState(false)
@@ -245,13 +251,25 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
 
   // A "Shop confirms" zone: the order is placed without paying, and the shop sends the total (R16 §2, §9).
   async function placeQuote() {
+    if (couponIssue) return setCouponError(couponIssue)
     quoteKey.current ??= crypto.randomUUID()
-    const order = await readCheckout<PlacedQuote>('/orders', {
-      method: 'POST', headers: authWrite(profile.csrfToken, { 'Idempotency-Key': quoteKey.current }),
-      body: JSON.stringify(orderInput(customer, address.pin, { date: delivery!.date, slotId }, cart, offerWhatsApp && whatsApp)),
-    })
+    let order: PlacedQuote
+    try {
+      order = await readCheckout<PlacedQuote>('/orders', {
+        method: 'POST', headers: authWrite(profile.csrfToken, { 'Idempotency-Key': quoteKey.current }),
+        body: JSON.stringify(orderInput(customer, address.pin, { date: delivery!.date, slotId }, cart, offerWhatsApp && whatsApp, coupon)),
+      })
+    } catch (err) {
+      const { code } = err as { code?: string }
+      if (!code || !COUPON_REFUSALS.includes(code)) throw err
+      // A refused code placed nothing: it shows by the box, and a new code gets a new key.
+      quoteKey.current = null
+      return setCouponError(err instanceof Error ? err.message : 'This coupon code doesn’t work for this order.')
+    }
     placed?.(order)
   }
+  const couponBox = postgresCheckoutEnabled && <CouponBox value={coupon} error={couponError} locked={reserved}
+    change={value => { setCoupon(value); setCouponError('') }} />
   const quote = postgresCheckoutEnabled && delivery?.mode === 'QUOTE'
 
   return <div className="cc-grid"><div className="cc-stack">
@@ -264,10 +282,12 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
       {!reserved && <button type="button" className="cc-link" onClick={() => setDelivery(null)}>Edit details</button>}
       {quote ? <QuoteCheckout subtotalPaise={Math.round(cartTotal * 100)} email={Boolean(customer.email)} whatsApp={offerWhatsApp && whatsApp && !gift}
         whatsAppBox={<WhatsAppOptIn offered={offerWhatsApp} gift={gift} checked={whatsApp} change={setWhatsApp} label={QUOTE_WHATSAPP_LABEL} />}
-        place={placeQuote} /> : <>
+        couponBox={couponBox} place={placeQuote} /> : <>
       <DeliveryChoice delivery={delivery} slotId={slotId} reserved={reserved} choose={setSlotId} />
+      {couponBox}
       {postgresCheckoutEnabled ? <PostgresCheckoutPayment key={slotId} csrfToken={profile.csrfToken} reserve={setReserved}
-        input={orderInput(customer, address.pin, { date: delivery.date, slotId }, cart, offerWhatsApp && whatsApp)} /> : <TestPayment key={slotId} csrfToken={profile.csrfToken} pincode={address.pin} cart={cart} date={delivery.date} slotId={slotId} customer={customer} />}
+        couponProblem={couponIssue} couponRefused={setCouponError}
+        input={orderInput(customer, address.pin, { date: delivery.date, slotId }, cart, offerWhatsApp && whatsApp, coupon)} /> : <TestPayment key={slotId} csrfToken={profile.csrfToken} pincode={address.pin} cart={cart} date={delivery.date} slotId={slotId} customer={customer} />}
       </>}
     </Panel> : <form className="ks-form" onSubmit={review}><Panel title="Contact and delivery">
       <fieldset className="cc-checkout-fields" disabled={busy}>
@@ -384,6 +404,7 @@ export function AccountOrderDetails({ order, changed }: { order: AccountOrder; c
       {item.productName} · {item.weightLabel ?? (item.weightGrams ? item.weightGrams + ' g' : 'Quantity')} × {item.quantity} · {formatPrice(item.lineTotalPaise / 100)}
     </li>)}</ul>
     {order.subtotalPaise !== undefined && <p>Items subtotal {formatPrice(order.subtotalPaise / 100)}</p>}
+    {order.coupon && <p>Coupon {order.coupon.code} ({order.coupon.percentOff}% off sweets) −{formatPrice((order.discountPaise ?? 0) / 100)}</p>}
     {order.quoteState && <QuoteOrderStatus order={order} cancel={async () => { await cancelQuoteOrder(order.id); changed?.() }} />}
     {!order.quoteState && order.dispatch && <QuoteOrderStatus order={order} cancel={async () => {}} />}
     {order.deliveryPaise !== undefined && chargeKnown && <p>Delivery charge {formatPrice(order.deliveryPaise / 100)}</p>}

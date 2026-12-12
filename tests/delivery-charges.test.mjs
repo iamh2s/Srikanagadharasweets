@@ -380,3 +380,62 @@ test('coupon writes send the admin headers and the version; a delete answers 204
   assert.equal(taken.error?.code, 'COUPON_EXISTS')
   assert.equal(taken.error?.message, 'That coupon code already exists.')
 })
+
+// R17 checkout: the browser sends only the code; the server's order says the discount.
+const couponCheckout = () => vite.ssrLoadModule('/src/pages/CouponCheckout.tsx')
+
+test('the order carries a typed coupon code in capitals, and no code key when the box is empty', () => {
+  const customer = { recipient: 'Asha', contact: '+919000000000', street: '1 Main Road', country: 'India', city: 'Chennai', state: 'Tamil Nadu' }
+  const delivery = { date: '2026-12-12', slotId: 'slot-1' }
+  const line = { product: { id: 'kaju-katli' }, weight: '500g', quantity: 1 }
+  assert.equal(checkout.orderInput(customer, '600001', delivery, [line], false, ' test10 ').couponCode, 'TEST10')
+  assert.equal('couponCode' in checkout.orderInput(customer, '600001', delivery, [line], false, ''), false)
+  assert.equal('couponCode' in checkout.orderInput(customer, '600001', delivery, [line], false), false)
+  for (const field of ['discountPaise', 'couponPercent', 'totalPaise', 'subtotalPaise']) {
+    assert.equal(field in checkout.orderInput(customer, '600001', delivery, [line], false, 'TEST10'), false, 'never an amount: ' + field)
+  }
+})
+
+test('the coupon box is optional, says the code is checked on continuing, and shows a refusal under it', async () => {
+  const { CouponBox, couponProblem } = await couponCheckout()
+  const box = (props = {}) => plain(renderToString(createElement(CouponBox, { value: '', change: () => {}, error: '', locked: false, ...props })))
+  const html = box()
+  assert.match(html, /<label[^>]*>Coupon code \(optional\)<\/label>/)
+  assert.match(html, /<input[^>]*name="coupon-code"[^>]*maxLength="20"/)
+  assert.ok(html.includes('Coupon checked when you continue.'))
+  assert.doesNotMatch(html, /role="alert"/)
+  const refused = box({ value: 'TEST10', error: 'This coupon code doesn’t work for this order.' })
+  assert.match(refused, /<p[^>]*role="alert"[^>]*>This coupon code doesn’t work for this order\.<\/p>/)
+  assert.match(refused, /aria-invalid="true"/)
+  assert.match(box({ locked: true }), /<input[^>]*disabled=""/)
+  assert.equal(couponProblem(''), '')
+  assert.equal(couponProblem('test10'), '')
+  assert.equal(couponProblem('AB'), 'Enter 3 to 20 letters or numbers, with no spaces.')
+  assert.equal(couponProblem('DIWALI 10'), 'Enter 3 to 20 letters or numbers, with no spaces.')
+})
+
+test('a reserved order and My orders show the server’s coupon line; a quote order adds up Sweets − Coupon + Delivery', async () => {
+  const { CouponLine } = await couponCheckout()
+  const line = plain(renderToString(createElement(CouponLine, { coupon: { code: 'TEST10', percentOff: 10 }, discountPaise: 3100 })))
+  assert.match(line, /Coupon TEST10 \(10% off sweets\)[\s\S]*−₹31/)
+  assert.equal(plain(renderToString(createElement(CouponLine, { coupon: null, discountPaise: 0 }))), '')
+  const account = plain(renderToString(createElement(MemoryRouter, null, createElement(checkout.AccountOrderDetails, { order: {
+    id: 'O1', status: 'PAID', subtotalPaise: 31000, deliveryPaise: 6000, discountPaise: 3100, totalPaise: 33900, coupon: { code: 'TEST10', percentOff: 10 },
+    createdAt: '2026-12-11T10:00:00Z', items: [] } }))))
+  assert.ok(account.indexOf('Items subtotal') < account.indexOf('Coupon TEST10') && account.indexOf('Coupon TEST10') < account.indexOf('Delivery charge'))
+  const quoted = plain(renderToString(createElement(MemoryRouter, null, createElement((await quoteModule()).QuoteOrderStatus, { order: {
+    id: 'abcdef12-3456-4789-8abc-def012345678', status: 'AWAITING_PAYMENT', quoteState: 'QUOTED', subtotalPaise: 31000, discountPaise: 3100,
+    coupon: { code: 'TEST10', percentOff: 10 }, quote: { deliveryPaise: 6000, totalPaise: 33900, payUrl: 'https://rzp.io/l/abc', expireBy: '2026-12-13T06:30:00.000Z', sendText: 'on 14 December 2026' } },
+  cancel: async () => {} }))))
+  for (const words of ['Sweets', '₹310', 'Coupon TEST10 (10% off sweets)', '−₹31', 'Delivery', '₹60', 'Total', '₹339']) assert.ok(quoted.includes(words), words)
+  assert.ok(quoted.indexOf('Coupon TEST10') < quoted.indexOf('Delivery'))
+})
+
+test('the admin quote card and order view show the coupon when the server sends one', async () => {
+  const panel = await panelModule()
+  const html = plain(renderToString(createElement(panel.WaitingCard, { order: waitingOrder({ subtotalPaise: 31000, discountPaise: 3100, coupon: { code: 'TEST10', percentOff: 10 } }),
+    csrfToken: 't', now: Date.parse('2026-12-12T05:00:00.000Z'), today: '2026-12-12', reload: () => {} })))
+  assert.match(html, /Coupon TEST10 \(10% off sweets\)[^<]*−₹31/)
+  assert.equal(panel.quotePreview(waitingOrder({ subtotalPaise: 31000, discountPaise: 3100 }), 6000), 33900, 'sweets − coupon + delivery')
+  assert.equal(panel.quotePreview(waitingOrder({ subtotalPaise: 31000 }), 6000), 37000)
+})

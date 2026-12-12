@@ -15,6 +15,8 @@ type Quote = { deliveryPaise: number; totalPaise: number; payUrl: string; expire
 export type WaitingOrder = {
   orderId: string; quoteVersion: number; quoteState: string; createdAt: string; deadline: string; buyerFirstName: string | null
   city: string | null; pincode: string | null; zoneName: string | null; items: Item[]; subtotalPaise: number; quote: Quote | null
+  /** R17: the order's coupon snapshot, when the server sends it. */
+  discountPaise?: number; coupon?: { code: string; percentOff: number } | null
 }
 export type ReadyOrder = {
   orderId: string; paidAt: string; buyerFirstName: string | null; city: string | null; pincode: string | null; zoneName: string | null
@@ -56,6 +58,8 @@ export async function adminPost<T>(path: string, body: unknown, csrfToken: strin
 }
 const failure = (err: unknown) => err as Error & { code?: string; status?: number }
 
+/** The preview total: sweets less the order's coupon, plus the typed charge. Display only; the server computes the real one. */
+export const quotePreview = (order: WaitingOrder, deliveryPaise: number) => order.subtotalPaise - (order.discountPaise ?? 0) + deliveryPaise
 const itemLine = (item: Item) => `${item.name}${item.weight ? ` · ${item.weight} g` : ''} × ${item.quantity}`
 function OrderSummary({ order }: { order: Pick<WaitingOrder, 'orderId' | 'buyerFirstName' | 'city' | 'pincode' | 'zoneName' | 'items'> }) {
   return <>
@@ -155,6 +159,7 @@ export function WaitingCard({ order, csrfToken, now, today, reload }: {
     </div>
     <OrderSummary order={order} />
     <p>Sweets {rupees(order.subtotalPaise)}</p>
+    {order.coupon && <p>Coupon {order.coupon.code} ({order.coupon.percentOff}% off sweets) −{rupees(order.discountPaise ?? 0)}</p>}
     {quote && payUrl && <div className="ks-admin-quote-sent">
       <p>Delivery {rupees(quote.deliveryPaise)} · Total {rupees(quote.totalPaise)} · goes out {quote.sendText}</p>
       <Field label="Payment link">
@@ -203,7 +208,7 @@ export function WaitingCard({ order, csrfToken, now, today, reload }: {
         <input type="date" name={name('date')} min={addDays(today, 1)} max={addDays(today, 30)} value={draft.date} disabled={busy}
           onChange={event => setDraft(current => ({ ...current, date: event.target.value }))} />
       </Field>}
-      <p aria-live="polite">{typeof charge === 'number' ? `Total ${rupees(order.subtotalPaise + charge)}` : ''}</p>
+      <p aria-live="polite">{typeof charge === 'number' ? `Total ${rupees(quotePreview(order, charge))}` : ''}</p>
       <button type="submit" className="ks-admin-primary" disabled={busy} aria-busy={busy}>Send total to customer<span className="sr-only">: order {orderNumber(id)}</span></button>
     </form>}
     <p className="ks-admin-status" role="status" ref={statusLine} tabIndex={-1}>{status}</p>

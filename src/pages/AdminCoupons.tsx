@@ -2,16 +2,14 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Field } from '../components/Field'
 import { reportFieldError } from '../data/formValidation'
 import { authWrite } from './PostgresCheckoutPayment'
+import { CODE_PROBLEM, couponCode } from './CouponCheckout'
 
 // R17 (docs/coupon-codes-spec.md): admins add, change, turn off or on, and delete coupon codes. The server checks every rule again.
 
 export type Coupon = { code: string; percentOff: number; active: boolean; version: number; updatedAt: string }
 type CouponFields = { code: string; percent: string }
 
-export const CODE_PROBLEM = 'Enter 3 to 20 letters or numbers, with no spaces.'
 const PERCENT_PROBLEM = 'Enter a whole percent from 1 to 90.'
-/** A code as the server stores it (capitals), or null when it isn't 3 to 20 letters or digits. */
-export const couponCode = (text: string) => /^[A-Z0-9]{3,20}$/.test(text.trim().toUpperCase()) ? text.trim().toUpperCase() : null
 const percentOff = (text: string) => /^\d{1,2}$/.test(text.trim()) && Number(text) >= 1 && Number(text) <= 90 ? Number(text) : null
 
 /** What to send for a new coupon, or the box to fix and why. */

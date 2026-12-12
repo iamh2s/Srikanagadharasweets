@@ -63,6 +63,8 @@ type StoreOrder = {
   reference: string; amountPaise: number; createdAt: string; orderStatus?: string
   providerOrderId?: string | null; providerPaymentId?: string | null; adminNote?: string | null
   whatsapp?: OrderWhatsApp
+  // R17: the coupon snapshot (docs/coupon-codes-spec.md, asOrder).
+  discountPaise?: number; coupon?: { code: string; percentOff: number } | null
   quote: {
     pincode: string
     slot: { startsAt: string; endsAt: string }
@@ -1050,6 +1052,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
           <dt>{order.quote.expectedFrom ? 'Dispatch date' : 'Delivery slot'}</dt><dd>{deliverySlotText(order.quote.slot)}</dd>
           {order.quote.expectedFrom && order.quote.expectedTo && <><dt>Expected delivery</dt><dd>{arrivalWindow(order.quote.expectedFrom, order.quote.expectedTo)}</dd></>}
           <dt>Items subtotal</dt><dd>{formatPrice(order.quote.subtotalPaise / 100)}</dd>
+          {order.coupon && <><dt>Coupon {order.coupon.code} ({order.coupon.percentOff}% off sweets)</dt><dd>−{formatPrice((order.discountPaise ?? 0) / 100)}</dd></>}
           <dt>Delivery fee</dt><dd>{formatPrice(order.quote.deliveryPaise / 100)}</dd>
           {order.quote.customer?.giftMessage !== undefined && <><dt>Gift message</dt><dd>{order.quote.customer.giftMessage || 'Gift packaging requested'}</dd></>}
           {order.providerOrderId && <><dt>Razorpay order</dt><dd>{order.providerOrderId}</dd></>}
