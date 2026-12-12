@@ -319,6 +319,8 @@ export function commercePaymentRoutes(
     const later = async (orderId?: string) => {
       if (now() < createdAt * 1000 + retryWindow) return fail(res, 503, 'PAYMENT_UNCONFIRMED', 'The payment is not confirmed yet.')
       if (orderId && payment.success) await recordUnverified(orderId, payment.data)
+      // Nothing recorded: one line, so the owner can find the payment in the Razorpay dashboard (R16-2b).
+      else console.info(JSON.stringify({ event: 'payment_webhook_unresolved', kind, paymentId: payment.success ? payment.data.id : null }))
       res.sendStatus(204)
     }
     const notOurs = () => {
