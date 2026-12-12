@@ -469,7 +469,7 @@ No route moves an order out of PAID, EXPIRED or CANCELLED. A refund keeps using 
 
 **No rollback below R16 (M7; decided, master 11 Dec): fix forward.** Once R16's migration has run, never roll the API back below R16. The reasons:
 - R15's `/payments/attempts` has no QUOTE_ORDER guard, so an AWAITING_QUOTE order could be paid at the sweets-only total.
-- R15's zone PATCH can't send `mode`, so closing or opening a zone breaks the mode CHECK (500).
+- R15's zone PATCH can't send `mode`, so closing or opening a zone breaks the mode CHECK (500). The same holds on the MySQL line.
 
 The release script already refuses an automatic Render rollback for a release with a migration. R16 ships as one release. Payments are off on live, so no quote order can exist before the payments go-live.
 
@@ -549,14 +549,14 @@ Plus the R15 suites unchanged, unit tests for the send-time constants in IST (ac
 
 Same name, on the Hostinger line after review:
 - `mode`, `quoteState`, `sendKind`, `state` and `reason` are `VARCHAR` with CHECKs, as elsewhere on that line.
-- The two partial unique indexes become two generated columns with unique indexes, as the owner-slot column does: `creatingOrderId = IF(state = 'CREATING', orderId, NULL)` and `openOrderId = IF(state IN ('CANCELLING','ACTIVE'), orderId, NULL)`.
+- The two partial unique indexes become two stored generated columns with unique indexes, as the owner-slot column does: `creatingOrderId = IF(state = 'CREATING', RTRIM(orderId), NULL)` and `openOrderId = IF(state IN ('CANCELLING','ACTIVE'), RTRIM(orderId), NULL)`. `RTRIM` is there because MariaDB refuses a plain `CHAR` column in that place, as for `defaultFor`. MySQL allows no cascade on a base column of a stored generated column, so the quote's order key is `RESTRICT` on update too.
 - `IS DISTINCT FROM` becomes `NOT (… <=> …)`. `LEAST` and `ON DUPLICATE KEY UPDATE` replace their PostgreSQL forms. The capture upsert is a no-op only for a row with a final reason: an `UNVERIFIED` row goes on through the core to its guarded update, as on PostgreSQL (auditor N2).
-- The `CommerceRefund.orderId` FK to `CommerceOrder`, `notifiedAt`, and every CHECK of §12, the extra ones included, are mirrored. `CommerceNotification.channel` becomes `utf8mb4_bin`, so its CHECK matches case-exactly there too.
+- The `CommerceRefund.orderId` FK to `CommerceOrder`, `notifiedAt`, and every CHECK of §12, the extra ones included, are mirrored. The channel CHECK lists the 24 channels and compares bytes (`CAST(channel AS BINARY) IN (…)`), so case, padding, a leading zero and a final newline are refused; the column keeps its collation. It uses no regex: the engines' regex libraries differ, and MySQL's `$` also matches before a final newline (master, 12 Dec).
 - The sweep's `FOR UPDATE SKIP LOCKED` works on MySQL 8.0 and MariaDB 10.6+.
 - The zone read uses `LOCK IN SHARE MODE`, as in the R15 twin.
 - `referenceId`, `linkId`, `idempotencyKey` and `providerPaymentId` are `utf8mb4_bin`.
 - The copy tool copies `DeliveryZone`. It skips `DeliveryQuote` and `CommerceCapture` along with the other commerce tables.
-- **Repair notes:** MySQL commits each DDL statement on its own, so `BEGIN`/`COMMIT` gives no atomicity there. The twin needs its own repair notes before the Hostinger move: a line that drops only what exists, then marks the attempt rolled back, checked on a throwaway MySQL and MariaDB. Its first statement takes `GET_LOCK('prisma_migrate', …)` in the same session, before anything else (auditor N3).
+- **Repair:** MySQL commits each DDL statement on its own, so `BEGIN`/`COMMIT` gives no atomicity there. The twin's migration is ten statements, each one whole change. `server/prisma/repair/20261211000200_delivery_quotes.sql` (branch `codex/mysql-delivery-quotes`, `be5181a`) first takes `GET_LOCK('prisma_migrate', 10)` in its session and holds it to the end (auditor N3). It changes nothing unless the migration has one failed attempt, no applied one, and empty `DeliveryQuote` and `CommerceCapture` tables. It then undoes only what exists and marks the attempt rolled back. The operator steps are in docs/MYSQL_MIGRATION_PLAN.md, "Failed R16 migration". Its rehearsal on MySQL 8.0 and MariaDB 10.11 is still to run.
 
 ## Boundaries (deltas only)
 
