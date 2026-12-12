@@ -2,7 +2,7 @@
 
 ## Overview
 
-Sri Kanagadhara Sweets is a full-stack TypeScript application for a sweets and savouries storefront. It combines a React single-page application, an Express API, PostgreSQL/Prisma foundation services, Firebase identity, Redis-backed limits, and local preview storage.
+Sri Kanagadhara Sweets is a full-stack TypeScript application for a sweets storefront. It combines a React single-page application, an Express API, PostgreSQL/Prisma foundation services, Firebase identity, Redis-backed limits, and local preview storage.
 
 The project supports multiple runtime configurations:
 

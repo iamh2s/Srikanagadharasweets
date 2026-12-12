@@ -58,8 +58,8 @@ test('the store offers only sweets: no savouries page, link or wording', async (
   assert.doesNotMatch(await artifact('sitemap.xml'), /savour/i)
   const words = /savour|snack|murukku|mixture|namkeen/i
   for (const path of ['/', '/sweets', '/shop-all', '/savouries']) assert.doesNotMatch(await htmlFor(path), words, path)
-  // The page copy built into the app: the hero, footer, search, bar defaults and landing line.
-  const found = spawnSync('git', ['grep', '-nIiE', words.source, '--', 'src', 'shared', 'index.html', 'scripts'],
+  // The page copy built into the app (the hero, footer, search, bar defaults and landing line), and the public README.
+  const found = spawnSync('git', ['grep', '-nIiE', words.source, '--', 'src', 'shared', 'index.html', 'scripts', 'README.md'],
     { cwd: fileURLToPath(new URL('..', import.meta.url)), encoding: 'utf8' })
   // git grep exits 0 when it finds the two mappings below, so any other status means the scan did not run.
   assert.equal(found.status, 0, found.stderr)
