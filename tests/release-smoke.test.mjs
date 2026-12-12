@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
-import { annotation, apiRouteHeaderProblem, buildSummary, eventReasons, failedDeploysToInspect, httpsOrigin, ingestionDelay, logSignals, logSummary, logTimeline, logTokens,
+import { annotation, apiRouteHeaderProblem, buildSummary, stageTimer, eventReasons, failedDeploysToInspect, httpsOrigin, ingestionDelay, logSignals, logSummary, logTimeline, logTokens,
   logWindow, oldestFirst, provisionAlert, readLogPages, renderDiagnostics, renderSettingsCheck, requestPromotion, smoke, vercelIdle, vercelRecovery, vercelRollbackTarget } from '../scripts/release-production.mjs'
 
 const origin = 'https://fixture.vercel.app'
@@ -632,4 +632,22 @@ test('the API route sets its header from the per-request variable, and the build
   for (const reason of [apiRouteHeaderProblem(built({ args: value }), value), apiRouteHeaderProblem(built({}, [{ src: value }]), value)]) {
     assert.ok(!reason.includes(value), 'the reason never carries the value')
   }
+})
+
+test('the release timing notice holds stage names and whole seconds only, one line for the run', () => {
+  let clock = 1_000
+  const timer = stageTimer(() => clock)
+  timer.start()
+  clock += 44_600
+  timer.lap('vercel_pull_build_scan')
+  clock += 5_000
+  timer.start()
+  clock += 121_400
+  timer.lap('render_deploy_wait')
+  clock += 30_000
+  timer.lap('staged_upload')
+  assert.equal(timer.line(), 'vercel_pull_build_scan 45s | render_deploy_wait 121s | staged_upload 30s')
+  assert.equal(annotation('notice', 'Release timing', timer.line()),
+    '::notice title=Release timing::vercel_pull_build_scan 45s | render_deploy_wait 121s | staged_upload 30s')
+  assert.equal(stageTimer(() => 0).line(), '')
 })

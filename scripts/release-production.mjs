@@ -102,6 +102,16 @@ const describe = error => error instanceof ReleaseError ? error.message : 'Unexp
 export const annotation = (level, title, text) =>
   '::' + level + ' title=' + title + '::' + String(text).replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A')
 const notice = text => { console.log(text); console.log(annotation('notice', 'Release', text)) }
+// Stage durations for one public timing notice at the end of a successful release: stage names and whole seconds only.
+export function stageTimer(now = Date.now) {
+  let mark = now()
+  const laps = []
+  return {
+    start: () => { mark = now() },
+    lap: name => { const at = now(); laps.push(name + ' ' + Math.round((at - mark) / 1000) + 's'); mark = at },
+    line: () => laps.join(' | '),
+  }
+}
 const word = value => /^[a-z_]{1,40}$/i.test(value ?? '') ? value : 'unknown'
 const isoTime = value => Number.isNaN(Date.parse(value)) ? 'unknown' : new Date(value).toISOString()
 
@@ -620,7 +630,9 @@ async function main() {
   requireCondition(priorVercel.readyState === 'READY', 'Existing Vercel production deployment is not ready')
   const existing = deployments.find(d => d.meta?.releaseSha === sha && (d.readyState ?? d.state) === 'READY')
 
+  const timer = stageTimer()
   if (priorVercel.meta?.releaseSha !== sha && !existing) {
+    timer.start()
     await cli('pull', '--yes', '--environment=production')
     const settings = parseEnv(await readFile('.vercel/.env.production.local', 'utf8'))
     const publicFirebaseKey = settings.VITE_FIREBASE_API_KEY
@@ -669,6 +681,7 @@ async function main() {
       await rmdir(scanDir).catch(() => {})
     }
     console.log('Vercel production build prepared from the tested checkout')
+    timer.lap('vercel_pull_build_scan')
   }
 
   if ((await mainHead()).object?.sha !== sha) {
@@ -694,8 +707,10 @@ async function main() {
   let candidate
   let promotionMayBePending = false
   try {
+    timer.start()
     const target = active[0] ?? (backendChange ? await startRender() : priorRender)
     await waitRender(target.id, sha)
+    timer.lap('render_deploy_wait')
     if (priorVercel.meta?.releaseSha === sha) {
       await smoke(storefront)
       console.log('Verified release already live on both hosts')
@@ -708,11 +723,14 @@ async function main() {
       const hostname = output.match(/^https:\/\/([a-z0-9-]+\.vercel\.app)$/im)?.[1]
       requireCondition(hostname, 'Vercel CLI did not return a valid deployment URL')
       candidate = await vercelDeployment(hostname)
+      timer.lap('staged_upload')
     }
     requireCondition(candidate.readyState === 'READY' && candidate.target === 'production' && candidate.meta?.releaseSha === sha,
       'Vercel staged production deployment does not match the tested commit')
     requireCondition(/^[a-z0-9-]+\.vercel\.app$/i.test(candidate.url), 'Unexpected Vercel deployment host')
+    timer.start()
     await smoke('https://' + candidate.url, { staged: true })
+    timer.lap('staged_smoke')
     requireCondition(deploymentId(await vercelDeployment(storefrontHost)) === deploymentId(priorVercel),
       'Vercel production changed before promotion')
     requireCondition((await renderDeployments()).find(d => d.status === 'live')?.commit?.id === sha, 'Render changed before frontend promotion')
@@ -722,7 +740,10 @@ async function main() {
     promotionMayBePending = false
     notice('Vercel deployment promoted to production')
     await smoke(storefront)
+    timer.lap('promotion_final_smoke')
     console.log('Vercel production commit and storefront API connectivity verified: ' + sha)
+    // One notice, on success only: a failing release keeps its notice budget (at most eight).
+    console.log(annotation('notice', 'Release timing', timer.line()))
   } catch (error) {
     if (error instanceof PromotionRejected) promotionMayBePending = false
     failure('Release failed: ', error)
