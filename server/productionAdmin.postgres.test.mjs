@@ -348,7 +348,7 @@ test('admins edit the announcement bar with a version check; the public list nev
   await db.announcementBar.deleteMany() // the disposable database may hold an earlier run's row
   const origin = 'https://store.example.invalid'
   const session = identityRoutes({ ...firebaseIdentity(db, redis, 'fixture-admin', undefined, true),
-    async allowSignIn() { return true }, // this test covers the announcement guards, not the sign-in limit
+    async allowSignIn() { return true }, recordFailedSignIn: async () => {}, // this test covers the announcement guards, not the sign-in limit
     async verify(token) {
       const uid = token === 'known-admin-token-fixture' ? owner : token === 'known-customer-token-fixture' ? shopper : null
       return uid && { uid, provider: 'google.com', authTime: Math.floor(Date.now() / 1000), emailVerified: true, mfa: false }
@@ -694,7 +694,7 @@ test('admins open, change and close delivery zones with a version check and one 
   await reset() // the disposable database may hold an earlier run's zones
   const origin = 'https://store.example.invalid'
   const session = identityRoutes({ ...firebaseIdentity(db, redis, 'fixture-zones', undefined, true),
-    async allowSignIn() { return true }, // this test covers the zone guards, not the sign-in limit
+    async allowSignIn() { return true }, recordFailedSignIn: async () => {}, // this test covers the zone guards, not the sign-in limit
     async verify(token) {
       const uid = token === 'known-admin-token-fixture' ? owner : token === 'known-customer-token-fixture' ? shopper : null
       return uid && { uid, provider: 'google.com', authTime: Math.floor(Date.now() / 1000), emailVerified: true, mfa: false }

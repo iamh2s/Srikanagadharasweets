@@ -85,6 +85,7 @@ test('verified Google administrators can sign in with CAPTCHA alone while custom
   })
   const { router } = identityRoutes({
     allowSignIn: async () => true,
+    recordFailedSignIn: async () => {},
     verify: async token => ({ uid: token, provider: 'google.com', emailVerified: true,
       authTime: Math.floor(Date.now() / 1000), mfa: false }),
     activeAdmin: async uid => uid === 'fixture-admin-identity',
@@ -187,6 +188,7 @@ test('Firebase session boundary checks origins, account status, verified Google 
     recordAdminLogin: async () => {},
     revokeFirebase: async uid => { revoked.add(uid) },
     allowSignIn: async () => true,
+    recordFailedSignIn: async () => {},
     sessions: {
       // Same rule as the Redis store: one live session per UID and role.
       issue: async (digest, session) => {
@@ -455,6 +457,36 @@ test('API limiter waits for Redis, fails closed, and retries initialization', as
   assert.equal((await request('192.0.2.2')).status, 429)
 })
 
+test('only refused sign-ins count toward the sign-in limit, never successes, 429s or 503s', async t => {
+  let failures = 0
+  const { router } = identityRoutes({
+    allowSignIn: async () => failures < 10,
+    recordFailedSignIn: async () => { failures++ },
+    verify: async token => token === 'fixture-valid-identity' ? { uid: 'fixture-customer', email: 'fixture@example.invalid',
+      provider: 'google.com', emailVerified: true, authTime: Math.floor(Date.now() / 1000), mfa: false } : null,
+    activeAdmin: async () => false,
+    registerCustomer: async () => true,
+    recordAdminLogin: async () => {},
+    sessions: { issue: async () => {}, read: async () => null, remove: async () => {}, revokeAll: async () => {} },
+  }, { authOrigin: 'https://foundation.example.invalid', secure: true,
+    captcha: { siteKey: 'fixture', async verify() { throw new Error('Provider unavailable') } } })
+  const catalog = catalogDatabase(':memory:')
+  const server = createApp(undefined, catalog, false, undefined, undefined, router).listen(0, '127.0.0.1')
+  t.after(async () => { await new Promise(resolve => server.close(resolve)); catalog.close() })
+  await once(server, 'listening')
+  const signIn = async (idToken, intent = 'customer') => (await fetch('http://127.0.0.1:' + server.address().port + '/api/v1/auth/session', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'https://foundation.example.invalid', 'X-SKS-Auth': '1' },
+    body: JSON.stringify({ idToken, intent, captchaToken: 'fixture' }),
+  })).status
+  for (let i = 0; i < 12; i++) assert.equal(await signIn('fixture-valid-identity'), 200)
+  for (let i = 0; i < 3; i++) assert.equal(await signIn('fixture-other-identity', 'admin'), 503)
+  assert.equal(failures, 0)
+  for (let i = 0; i < 10; i++) assert.equal(await signIn('fixture-other-identity'), 401)
+  assert.equal(await signIn('fixture-other-identity'), 429)
+  assert.equal(await signIn('fixture-valid-identity'), 429)
+  assert.equal(failures, 10)
+})
+
 test('sign-in failures log a safe stage and request ID without exposing credentials', async t => {
   const consoleErrors = t.mock.method(console, 'error', () => {})
   const sensitive = 'fixture private credential should never be reported'
@@ -465,6 +497,7 @@ test('sign-in failures log a safe stage and request ID without exposing credenti
   }
   const { router } = identityRoutes({
     async allowSignIn() { failAt('sign_in_rate_limit', 'untrusted-' + sensitive); return true },
+    async recordFailedSignIn() {},
     async verify() {
       failAt('firebase_verify_token', 'app/invalid-credential')
       return { uid: 'fixture', email: 'fixture@example.invalid', emailVerified: true,

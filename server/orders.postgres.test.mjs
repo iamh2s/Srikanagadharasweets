@@ -621,7 +621,12 @@ test('identity adapter synchronizes customer records and stores sessions with ex
   const next = randomUUID()
   const session = { uid, role: 'customer', authTime: Math.floor(Date.now() / 1000),
     expiresAt: Date.now() + 60_000, mfa: false }
+  // Reading the count never adds to it; the tenth recorded refusal closes the window.
+  for (let i = 0; i < 12; i++) assert.equal(await identity.allowSignIn(uid), true)
+  for (let i = 0; i < 9; i++) await identity.recordFailedSignIn(uid)
   assert.equal(await identity.allowSignIn(uid), true)
+  await identity.recordFailedSignIn(uid)
+  assert.equal(await identity.allowSignIn(uid), false)
   assert.equal(await identity.registerCustomer(uid, 'fixture@example.invalid'), true)
   assert.equal(await identity.registerCustomer(uid, 'fixture@example.invalid'), true)
   assert.equal(await db.customer.count({ where: { firebaseUid: uid } }), 1)
@@ -654,7 +659,8 @@ test('one UID keeps an admin and a storefront session in Redis, and a revoke end
   const network = randomUUID()
   const services = firebaseIdentity(db, redis, 'fixture-session-scope')
   const auth = identityRoutes({
-    ...services, allowSignIn: ip => services.allowSignIn(network + ':' + ip), revokeFirebase: async () => {},
+    ...services, allowSignIn: ip => services.allowSignIn(network + ':' + ip),
+    recordFailedSignIn: ip => services.recordFailedSignIn(network + ':' + ip), revokeFirebase: async () => {},
     verify: async () => ({ uid, email: 'fixture.scope@gmail.com', provider: 'google.com', emailVerified: true, mfa: false,
       authTime: Math.floor(Date.now() / 1000) }),
     account: async () => ({ disabled: false, validAfter: 0 }),
@@ -1041,7 +1047,8 @@ test('administrator invitations require verified Google sign-in and revocation i
   const services = firebaseIdentity(db, redis, 'fixture-management-suite', directory)
   let network = randomUUID()
   const auth = identityRoutes({
-    ...services, allowSignIn: ip => services.allowSignIn(network + ':' + ip), verify: async token => claims.get(token) ?? null,
+    ...services, allowSignIn: ip => services.allowSignIn(network + ':' + ip),
+    recordFailedSignIn: ip => services.recordFailedSignIn(network + ':' + ip), verify: async token => claims.get(token) ?? null,
     account: async uid => ({ disabled: accountMap.get(uid) === 'ineligible', validAfter: 0 }),
   }, { authOrigin: origin, secure: true, captcha: { siteKey: 'fixture', verify: async token => token === 'fixture-proof' } })
   const admin = postgresAdminRoutes(db, catalog.specialOffers(), auth.adminOnly, undefined, directory)
@@ -1097,6 +1104,8 @@ test('administrator invitations require verified Google sign-in and revocation i
   const adminSession = credentials[valid.findIndex(value => value.status === 200)]
   assert(adminSession)
   assert.equal((await signIn(createToken(secondUid))).status, 403)
+  // Six refusals so far; the four successful sign-ins never count. Four more reach ten, then the window is closed.
+  for (let i = 0; i < 4; i++) assert.equal((await signIn(createToken(secondUid))).status, 403)
   assert.equal((await signIn(createToken(secondUid))).status, 429)
   network = randomUUID()
 
