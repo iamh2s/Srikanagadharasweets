@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { annotation, buildSummary, eventReasons, failedDeploysToInspect, httpsOrigin, ingestionDelay, logSignals, logSummary, logTimeline, logTokens,
+import { annotation, buildSummary, stageTimer, eventReasons, failedDeploysToInspect, httpsOrigin, ingestionDelay, logSignals, logSummary, logTimeline, logTokens,
   logWindow, oldestFirst, provisionAlert, readLogPages, renderDiagnostics, renderSettingsCheck, requestPromotion, smoke, vercelIdle, vercelRecovery, vercelRollbackTarget } from '../scripts/release-production.mjs'
 
 const origin = 'https://fixture.vercel.app'
@@ -599,4 +599,22 @@ test('recovery after a failed promotion over a Git build restores the last relea
     { message: 'Unknown frontend revision is live; stop automatic recovery' })
   assert.throws(() => vercelRecovery({ live: git, candidate, prior: git, target: last, promotionMayBePending: true }),
     { message: 'Vercel promotion may still be pending; verify dashboard status before rolling back Render' })
+})
+
+test('the release timing notice holds stage names and whole seconds only, one line for the run', () => {
+  let clock = 1_000
+  const timer = stageTimer(() => clock)
+  timer.start()
+  clock += 44_600
+  timer.lap('vercel_pull_build_scan')
+  clock += 5_000
+  timer.start()
+  clock += 121_400
+  timer.lap('render_deploy_wait')
+  clock += 30_000
+  timer.lap('staged_upload')
+  assert.equal(timer.line(), 'vercel_pull_build_scan 45s | render_deploy_wait 121s | staged_upload 30s')
+  assert.equal(annotation('notice', 'Release timing', timer.line()),
+    '::notice title=Release timing::vercel_pull_build_scan 45s | render_deploy_wait 121s | staged_upload 30s')
+  assert.equal(stageTimer(() => 0).line(), '')
 })
