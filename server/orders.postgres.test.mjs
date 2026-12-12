@@ -1443,6 +1443,10 @@ test('coupon codes: the server prices the discount, keeps a copy on the order an
   assert.deepEqual([replay.status, replay.body.data.id], [200, first.id])
   assert.deepEqual([(await post(body({ couponCode: 'MAX90' }), key)).body.error.code, (await post(body(), key)).body.error.code],
     ['ORDER_CHANGED', 'ORDER_CHANGED'])
+  // The browser never sends a percent or a discount: either one is refused before anything is read.
+  for (const extra of [{ couponCode: 'TEST10', percentOff: 90 }, { discountPaise: 30000 }]) {
+    assert.equal((await post(body(extra))).status, 400, JSON.stringify(extra))
+  }
   // An order without a code keeps the hash it had before coupons existed.
   const plain = (await post(body())).body.data
   assert.deepEqual([plain.discountPaise, plain.coupon, plain.totalPaise], [0, null, 35000])
