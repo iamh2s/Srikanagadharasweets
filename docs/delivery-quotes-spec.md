@@ -86,7 +86,7 @@ Checkout copy (contract for Frontend, see §9). The "how" part follows the buyer
   - a retry while the first attempt still holds its 30 s lease is 409 QUOTE_IN_PROGRESS, "Please try again in 30 seconds."
 - **Guards:** adminOnly, same origin, X-SKS-Auth, CSRF, then recheckAdmin, as for offer writes.
 - **Validation:** `deliveryPaise` is an integer from 0 to 500000. Any `totalPaise` or `subtotalPaise` field in the body is 400.
-- **Cap:** at most `MAX_QUOTES_PER_ORDER = 20` quote versions per order; the 21st is 409 QUOTE_CAP. Every quote texts the buyer, and `<uuid>:<version>` stays within Razorpay's 40-character `reference_id`.
+- **Cap:** at most `MAX_QUOTES_PER_ORDER = 20` quote attempts per order, a failed attempt included; the 21st is 409 QUOTE_CAP. Every quote texts the buyer, and `<uuid>:<version>` stays within Razorpay's 40-character `reference_id`.
 
 **Send time and link lifetime (named constants).**
 
@@ -114,10 +114,10 @@ The server runs these steps. The lock order is always the order row, then its `D
       - the same key with the same order and hash: an ACTIVE or PAID row replays its stored result (200); a CREATING row inside its lease is 409 QUOTE_IN_PROGRESS; a CREATING row past its lease continues as this request's own attempt: steps 3, 4 and 6 run again, it takes a fresh lease and `leaseToken`, an ACTIVE row of the order is marked CANCELLING again, and steps 2–6 follow; a FAILED, CANCELLED or EXPIRED row is 409 VERSION_CONFLICT;
       - the same key with another order or another hash: 409 QUOTE_CHANGED.
    3. Require `quoteState` AWAITING_QUOTE or QUOTED and `paymentState` UNPAID, else 409 QUOTE_NOT_ALLOWED. Require `now < heldUntil`, else 409 ORDER_EXPIRED: a quote is never sent after the stock hold has ended.
-   4. Require `version = quoteVersion`, else 409 VERSION_CONFLICT. Require `quoteVersion < MAX_QUOTES_PER_ORDER`, else 409 QUOTE_CAP.
+   4. Require `version = quoteVersion`, else 409 VERSION_CONFLICT. A new attempt's number is one past the highest attempt the order has had, failed ones included, because a failed attempt keeps its number and its Razorpay `reference_id` (R16-1); if that is over `MAX_QUOTES_PER_ORDER`, 409 QUOTE_CAP.
    5. **Unfinished rows of this order** under another key: a CREATING row inside its lease is 409 QUOTE_IN_PROGRESS. A CREATING row past its lease, or a CANCELLING row, is resolved first ("Unfinished rows" below, outside this transaction), and then the request starts again at step 1, once.
    6. **Stock, read only:** when the send day (IST) differs from `dispatchDate`, read that day's stock against the other open holds, without locks or writes. A shortfall is 409 STOCK_UNAVAILABLE.
-   7. **Claim:** insert the `DeliveryQuote` row in state CREATING with `version = quoteVersion + 1`, `referenceId = <orderId>:<version>`, `deliveryPaise`, `totalPaise = subtotalPaise + deliveryPaise` (computed by the server only, in the one function that also totals a checkout: items, then delivery, then the payment amount; R17's discount goes in there, before the total), `sendKind`, `sendAt`, `expireBy`, the key and hash, `createdBy`, and a 30 s lease with a fresh `leaseToken` on the database clock. If the order has an ACTIVE row, mark it CANCELLING. The two partial unique indexes (§12) refuse a concurrent claim: 409 QUOTE_IN_PROGRESS.
+   7. **Claim:** insert the `DeliveryQuote` row in state CREATING with that `version`, `referenceId = <orderId>:<version>`, `deliveryPaise`, `totalPaise = subtotalPaise + deliveryPaise` (computed by the server only, in the one function that also totals a checkout: items, then delivery, then the payment amount; R17's discount goes in there, before the total), `sendKind`, `sendAt`, `expireBy`, the key and hash, `createdBy`, and a 30 s lease with a fresh `leaseToken` on the database clock. If the order has an ACTIVE row, mark it CANCELLING. The two partial unique indexes (§12) refuse a concurrent claim: 409 QUOTE_IN_PROGRESS.
 2. **Cancel the old link**, when step 1.7 marked one CANCELLING. Razorpay cancels only a link in the `created` state and answers 400 otherwise. The server never parses the error text: after any 400 it re-fetches the old link (`GET /v1/payment_links/:id`) and acts on its `status`:
    - `paid` or `partially_paid`: that link was the valid quote. Apply or review its payment (§4), not as QUOTE_SUPERSEDED. Mark the new row FAILED and answer 409 ALREADY_PAID.
    - `cancelled` or `expired`: the old link is dead, so carry on.
@@ -135,10 +135,10 @@ The server runs these steps. The lock order is always the order row, then its `D
 4. **Transaction B.**
    1. Lock the order again, then the quote row `FOR UPDATE`.
    2. **Takeover check:** if the row is already ACTIVE with this link id, another attempt finished it: return the stored result. If the row is still CREATING with this request's `leaseToken`, carry on. If an end (§5) or a paid capture has marked it FAILED, answer as step 3 would: 409 ORDER_EXPIRED when the order is still open but its hold or the order has run out, else 409 QUOTE_NOT_ALLOWED (auditor I-b). Otherwise another attempt has taken it over: 409 QUOTE_IN_PROGRESS. For each of these refusals, cancel the link after commit, only if no row holds its link id. A `paid` answer to that cancel goes through §4.
-   3. Re-check the order: `quoteState` AWAITING_QUOTE or QUOTED, `paymentState` UNPAID, `now < heldUntil`, `now < expiresAt`, and `version = quoteVersion + 1`. A failure marks the row FAILED, cancels the link after commit, and answers 409 QUOTE_NOT_ALLOWED or ORDER_EXPIRED.
+   3. Re-check the order: `quoteState` AWAITING_QUOTE or QUOTED, `paymentState` UNPAID, `now < heldUntil`, `now < expiresAt`, and `version > quoteVersion` (no later quote has replaced it). A failure marks the row FAILED, cancels the link after commit, and answers 409 QUOTE_NOT_ALLOWED or ORDER_EXPIRED.
    4. **Stock:** when the send day differs from `dispatchDate`, lock that day's `InventoryDay` rows `FOR UPDATE`, re-check against the other open holds, and move `dispatchDate`. A shortfall marks the new row FAILED and the old CANCELLING row CANCELLED (its link is already cancelled), cancels the new link after commit, and answers 409 STOCK_UNAVAILABLE. The order then stays QUOTED with no active link until a new quote or `heldUntil`.
    5. Mark the old CANCELLING row CANCELLED first, then the new row ACTIVE with the link id, `shortUrl` and `expireBy`. `expireBy` is taken from the fetched link's `expire_by`, the time Razorpay enforces, and the order's windows below follow it (auditor I-c).
-   6. Update the order: `deliveryPaise`, `totalPaise`, `quoteState = QUOTED`, `quoteVersion + 1`, `heldUntil = expireBy + PAY_GRACE`, `expiresAt = expireBy + ORDER_TAIL`.
+   6. Update the order: `deliveryPaise`, `totalPaise`, `quoteState = QUOTED`, `quoteVersion = version`, `heldUntil = expireBy + PAY_GRACE`, `expiresAt = expireBy + ORDER_TAIL`.
    7. Write one audit row "Delivery quote sent" with the order id and the detail "N paise, send SOON|date". Enqueue the WhatsApp quote message (§7).
 5. **Send the link, after B commits:** `POST /v1/payment_links/:id/notify_by/sms`, and `/notify_by/email` when the buyer's profile has an email. The first send that reaches the buyer, by SMS or email, sets the row's `notifiedAt` (auditor I-d; decided, master 11 Dec). A failure changes nothing else: the link stays ACTIVE, `notifiedAt` stays null, and the buyer still has My orders and WhatsApp. The admin can press "Send again".
 6. **Response:** 200 with `{orderId, version, deliveryPaise, totalPaise, payUrl, expireBy, send, sendAt, sendText, notified}`. `sendText` is the server-made phrase the customer reads ({{7}} in §7, e.g. "today, within 30 minutes"); the admin card shows the same text. `notified` is `notifiedAt is not null`, read from the row, so a same-key replay returns the stored quote with the same `notified` and makes no notify call (auditor I-d).
@@ -167,7 +167,7 @@ The server runs these steps. The lock order is always the order row, then its `D
 **Time limits.** Razorpay needs a 2xx within 5 s, and after 24 h of failed retries it disables the webhook, which is the one webhook for every payment. So:
 - Each Razorpay call has a 2 s timeout, and all of one webhook's calls share a 3 s budget (auditor I-e): a call starts only while time is left, and is cut off when the budget ends. A timeout or a spent budget is "try again later".
 - **Bounded 503:** a webhook answers 503 only while `now < created_at + RETRY_WINDOW` (30 min). It uses the payment's `created_at` when the signed payload has a payment, else the event's. After that it records what it can and answers 204: a captured payment known from the signed payload gets a `CommerceCapture` row with reason `UNVERIFIED` (§12). The sweep and `/check` carry on from there.
-- A payment we can't attribute to ourselves is never a 503 (below).
+- A payment we can't attribute to ourselves is never a 503 (below). A lookup that fails is not that: it is "try again later" (R16-2).
 
 **Parsing Razorpay bodies (decided, master 11 Dec; L7).** Every Razorpay body (webhook, link fetch, payment fetch, cancel, create and notify answers) is strict on the fields we rely on: ids, `amount`, `amount_paid`, `currency`, `status`, `reference_id`, `created_at`, and `payments[].payment_id` / `plink_id` / `status`. Unknown or extra fields are ignored. A malformed or partial answer means "try again later": a 503 inside the window, the sweep, or 502 PAYMENT_UNCONFIRMED from `/check`. It is never PAYMENT_REVIEW. REVIEW is only for well-formed answers that fail a check.
 
@@ -189,7 +189,7 @@ The server runs these steps. The lock order is always the order row, then its `D
 **`payment.captured`:**
 - Its `order_id` matches a `CommercePayment`: the R15 path, plus the capture record (below).
 - Otherwise the server looks for its link with `GET /v1/payment_links?payment_id=<id>`. A link whose `reference_id` is one of ours runs the `payment_link.paid` steps for that link.
-- Anything else is not ours, for example a link the owner made in the Razorpay dashboard: 204 and a log line, never 503 (L3).
+- Anything else is not ours, for example a link the owner made in the Razorpay dashboard: 204 and a log line, never 503 (L3). Only a lookup that answers decides this: a timeout, an error or a malformed answer is "try again later", 503 inside the window (R16-2).
 - Both events reach one apply path, and the capture record makes the second one a no-op.
 
 **`payment_link.expired` and `payment_link.cancelled` (M9):**

@@ -816,3 +816,67 @@ test('quote-order WhatsApp messages: one row with each change, each checked agai
     await new Promise(resolve => app.close(resolve))
   }
 })
+
+// R16-1: a failed attempt must not block every later quote of the order (auditor probes AUDIT-A and AUDIT-B).
+test('AUDIT-A: after an attempt fails on a foreign short_url, a changed quote with a new key goes through', async () => {
+  now = start
+  const placed = await placeOrder(await newBuyer())
+  razorpay.shortUrlNext('https://rzp.example.test/i/1')
+  const first = await quote(placed.id, dateQuote(0))
+  assert.equal(first.status, 502) // the row ends FAILED and the link is cancelled
+  const again = await quote(placed.id, dateQuote(0, 7000))
+  assert.equal(again.status, 200)
+  assert.equal((await states(placed.id)).at(-1)[1], 'ACTIVE')
+  // The new attempt takes the next number and its own Razorpay reference; the order's version follows it.
+  assert.deepEqual(await states(placed.id), [[1, 'FAILED'], [2, 'ACTIVE']])
+  assert.deepEqual([again.body.data.version, (await order(placed.id)).quoteVersion, linkFor(placed.id, 2).amount], [2, 2, 27000])
+  assert.equal((await quote(placed.id, soonQuote(2))).status, 200)
+  assert.deepEqual(await states(placed.id), [[1, 'FAILED'], [2, 'CANCELLED'], [3, 'ACTIVE']])
+})
+
+test('AUDIT-B: after a create Razorpay could not answer, a changed quote with a new key goes through', async () => {
+  const placed = await placeOrder(await newBuyer())
+  razorpay.down.add('payment_links')
+  assert.equal((await quote(placed.id, dateQuote(0))).status, 502) // the row stays CREATING until the resolver fails it
+  razorpay.down.clear()
+  const again = await quote(placed.id, dateQuote(0, 7000))
+  assert.equal(again.status, 200)
+  assert.equal((await states(placed.id)).at(-1)[1], 'ACTIVE')
+  assert.deepEqual(await states(placed.id), [[1, 'FAILED'], [2, 'ACTIVE']])
+})
+
+test('R16-1: after transaction B refuses for stock, a re-quote for a later day goes through', async () => {
+  const placed = await placeOrder(await newBuyer())
+  // A "soon" quote moves the order to today; the last units go while Razorpay is still making the link.
+  const today = { variantId_dispatchDate: { variantId, dispatchDate: days[0] } }
+  const before = await stock(days[0])
+  razorpay.beforeCreate(() => db.inventoryDay.update({ where: today, data: { stock: 0 } }))
+  try {
+    const refused = await quote(placed.id, soonQuote(0))
+    assert.deepEqual([refused.status, refused.body.error.code], [409, 'STOCK_UNAVAILABLE'])
+    assert.deepEqual(await states(placed.id), [[1, 'FAILED']])
+    assert.equal(razorpay.links.get(linkFor(placed.id, 1).id).status, 'cancelled')
+  } finally {
+    await db.inventoryDay.update({ where: today, data: { stock: before } })
+  }
+  const later = await quote(placed.id, { deliveryPaise: 6000, send: { kind: 'DATE', date: '2026-12-04' }, version: 0 })
+  assert.equal(later.status, 200, JSON.stringify(later.body))
+  assert.deepEqual(await states(placed.id), [[1, 'FAILED'], [2, 'ACTIVE']])
+  assert.equal((await order(placed.id)).dispatchDate.toISOString().slice(0, 10), '2026-12-04')
+})
+
+// R16-2: a failed payment_id lookup is "unknown, retry", never "not ours" (auditor probe AUDIT-C).
+test('AUDIT-C: a capture on a replaced link is recorded even when the first payment.captured lookup fails', async () => {
+  const placed = await placeOrder(await newBuyer())
+  assert.equal((await quote(placed.id, dateQuote(0))).status, 200)
+  const old = linkFor(placed.id, 1)
+  assert.equal((await quote(placed.id, dateQuote(1, 7000))).status, 200)
+  // The buyer started paying the old link before its cancel; Razorpay still captures it.
+  const late = razorpay.pay(old.id, 'pay_AUDITC' + tag)
+  razorpay.down.add('payment_links?payment_id')
+  assert.equal((await webhook('payment.captured', { payment: late })).status, 503)
+  razorpay.down.clear()
+  assert.ok([200, 204].includes((await webhook('payment.captured', { payment: late })).status))
+  assert.equal(await capture(late.id), 'QUOTE_SUPERSEDED')
+  assert.ok((await toRefund()).toRefund.some(item => item.providerPaymentId === late.id))
+})
