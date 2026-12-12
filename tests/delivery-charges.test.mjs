@@ -193,3 +193,61 @@ test('one Refund press refunds the remaining amount of that capture, with one ke
   const refused = await withFetch({ status: 409, body: { error: { code: 'PAYMENT_UNAVAILABLE', message: 'This payment cannot be refunded.' } } }, () => review.refundCapture(item, 'key-1', 'c'))
   assert.equal(refused.error?.message, 'This payment cannot be refunded.')
 })
+
+// R16 §9: checkout in a "Shop confirms" zone, and the buyer's order page.
+const quoteModule = () => vite.ssrLoadModule('/src/pages/QuoteOrders.tsx')
+
+test('a shop-confirmed checkout shows the sweets and "confirmed by the shop", never a total, and places the order with no payment', async () => {
+  const quotes = await quoteModule()
+  const render = props => plain(renderToString(createElement(MemoryRouter, null, createElement(quotes.QuoteCheckout,
+    { subtotalPaise: 45000, email: 'a@example.com', whatsApp: false, whatsAppBox: null, place: async () => {}, ...props }))))
+  const html = render({})
+  assert.ok(html.includes('Sweets'), 'the sweets line')
+  assert.ok(html.includes('₹450'))
+  assert.ok(html.includes('Delivery: confirmed by the shop'))
+  assert.doesNotMatch(html, /Total/, 'no total before the shop confirms the charge')
+  assert.match(html, /<button[^>]*type="button"[^>]*>Place order \(no payment now\)<\/button>/)
+  assert.ok(html.includes('The shop will send you the delivery charge and the total by SMS, by email. You pay once, by a Razorpay link. Nothing is charged now. You can also pay from My orders.'))
+  assert.equal(quotes.quoteCopy({ email: false, whatsApp: true }),
+    'The shop will send you the delivery charge and the total by SMS and on WhatsApp. You pay once, by a Razorpay link. Nothing is charged now. You can also pay from My orders.')
+  assert.equal(quotes.QUOTE_WHATSAPP_LABEL, 'Send me the delivery charge, payment link and order updates on WhatsApp.')
+})
+
+test('after a quote order the page names the order and its deadline in a focusable heading', async () => {
+  const quotes = await quoteModule()
+  const html = plain(renderToString(createElement(MemoryRouter, null, createElement(quotes.QuotePlaced,
+    { order: { id: 'abcdef12-3456-4789-8abc-def012345678', quoteDeadline: '2026-12-13T10:10:00.000Z' } }))))
+  assert.match(html, /<h2[^>]*tabindex="-1"[^>]*>Order ABCDEF12 placed\. Waiting for the shop’s delivery charge \(by 13 Dec, 3:40 pm\)<\/h2>/i)
+  assert.match(html, /href="\/account\/orders\/abcdef12-3456-4789-8abc-def012345678"/)
+})
+
+test('the buyer’s quote order shows waiting, the pay link only when it is https, the end reason, or that it is on its way', async () => {
+  const quotes = await quoteModule()
+  const show = order => plain(renderToString(createElement(MemoryRouter, null, createElement(quotes.QuoteOrderStatus, { order, cancel: async () => {} }))))
+  const base = { id: 'abcdef12-3456-4789-8abc-def012345678', subtotalPaise: 45000, quoteState: 'AWAITING_QUOTE', quote: null, quoteEndReason: null, dispatch: null }
+  const waiting = show({ ...base, status: 'AWAITING_QUOTE', quoteDeadline: '2026-12-13T10:10:00.000Z' })
+  assert.ok(waiting.includes('Waiting for the shop’s delivery charge, by 13 Dec, 3:40 pm'))
+  assert.doesNotMatch(waiting, /Pay ₹/, 'never a dead Pay link')
+  const quote = { deliveryPaise: 6000, totalPaise: 51000, payUrl: 'https://rzp.io/l/abc', expireBy: '2026-12-13T06:30:00.000Z', send: { kind: 'SOON' }, sendAt: '2026-12-12T10:40:00.000Z', sendText: 'today, within 30 minutes' }
+  const quoted = show({ ...base, status: 'AWAITING_PAYMENT', quoteState: 'QUOTED', quoteDeadline: null, quote })
+  for (const words of ['Sweets', '₹450', 'Delivery', '₹60', 'Total', '₹510', 'We will send it today, within 30 minutes', 'Valid until 13 Dec, 12:00 pm']) assert.ok(quoted.includes(words), words)
+  assert.match(quoted, /<a[^>]*href="https:\/\/rzp\.io\/l\/abc"[^>]*>Pay ₹510<\/a>/)
+  assert.doesNotMatch(quoted, /target="_blank"/, 'the link opens in the same tab')
+  assert.match(quoted, /<button[^>]*>Cancel order<\/button>/)
+  const unsafe = show({ ...base, status: 'AWAITING_PAYMENT', quoteState: 'QUOTED', quoteDeadline: null, quote: { ...quote, payUrl: 'javascript:alert(1)' } })
+  assert.doesNotMatch(unsafe, /javascript:|Pay ₹/, 'a link that is not https is never rendered')
+  const lines = {
+    LINK_EXPIRED: 'The payment link expired. Nothing was charged.',
+    NOT_CONFIRMED: 'The shop couldn’t confirm the delivery charge in time. Nothing was charged.',
+    NOT_DELIVERABLE: 'The shop can’t deliver to this address. Nothing was charged.',
+    CUSTOMER_CANCELLED: 'You cancelled this order. Nothing was charged.',
+  }
+  for (const [reason, line] of Object.entries(lines)) {
+    const html = show({ ...base, status: reason === 'LINK_EXPIRED' || reason === 'NOT_CONFIRMED' ? 'EXPIRED' : 'CANCELLED', quoteState: 'EXPIRED', quoteEndReason: reason })
+    assert.ok(html.includes(line), reason)
+    assert.doesNotMatch(html, /Cancel order|Pay ₹/)
+  }
+  const sent = show({ ...base, status: 'PAID', quoteState: 'QUOTED', dispatch: { at: '2026-12-14T05:00:00.000Z', courier: 'DTDC', tracking: 'X123' } })
+  assert.ok(sent.includes('On its way'))
+  assert.ok(sent.includes('DTDC') && sent.includes('X123'))
+})
