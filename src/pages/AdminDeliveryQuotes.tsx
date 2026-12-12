@@ -118,7 +118,7 @@ export function WaitingCard({ order, csrfToken, now, today, reload }: {
       const sent = await adminPost<{ notified: boolean; totalPaise: number; sendText: string }>('/admin/delivery-quotes/' + id, result.body, csrfToken, intent.current.key)
       intent.current = null
       setEditing(false)
-      report(`Sent the total of ${rupees(sent.totalPaise)}, sent ${sent.sendText}. ` + (sent.notified ? 'The link reached the customer.' : 'The link hasn’t reached the customer yet: use Send again.'))
+      report(`Sent the total of ${rupees(sent.totalPaise)}. The order goes out ${sent.sendText}. ` + (sent.notified ? 'The link reached the customer.' : 'The link hasn’t reached the customer yet: use Send again.'))
       reload(id)
     } catch (err) {
       // A refusal is final for this intent; a lost answer or a 502 keeps the key for the retry.
@@ -156,7 +156,7 @@ export function WaitingCard({ order, csrfToken, now, today, reload }: {
     <OrderSummary order={order} />
     <p>Sweets {rupees(order.subtotalPaise)}</p>
     {quote && payUrl && <div className="ks-admin-quote-sent">
-      <p>Delivery {rupees(quote.deliveryPaise)} · Total {rupees(quote.totalPaise)} · sent {quote.sendText}</p>
+      <p>Delivery {rupees(quote.deliveryPaise)} · Total {rupees(quote.totalPaise)} · goes out {quote.sendText}</p>
       <Field label="Payment link">
         <input ref={linkBox} name={name('link')} readOnly value={payUrl} onFocus={event => event.currentTarget.select()} />
       </Field>
