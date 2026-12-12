@@ -101,6 +101,20 @@ Lines keep their full prices. The line CHECK (`lineTotalPaise = quantity * unitP
   - then `to_regclass('public."Coupon"')` decides: if the table is there, mark the attempt finished; if not, mark it
     rolled back.
 - Rehearse the repair line in three cases: committed but not recorded, failed before COMMIT, and a healthy no-op.
+- The line, rehearsed on 12 Dec on throwaway Postgres 17 databases at R16's migrations, each holding a paid order and an
+  order waiting for its delivery charge:
+
+  ```
+  echo 'DO $ BEGIN PERFORM pg_advisory_xact_lock(72707369); IF to_regclass($q$public."Coupon"$q$) IS NOT NULL THEN UPDATE _prisma_migrations SET finished_at = now(), applied_steps_count = 1 WHERE migration_name = $m$20261212000100_coupons$m$ AND finished_at IS NULL AND rolled_back_at IS NULL; ELSE UPDATE _prisma_migrations SET rolled_back_at = now() WHERE migration_name = $m$20261212000100_coupons$m$ AND finished_at IS NULL AND rolled_back_at IS NULL; END IF; END $;' | npx prisma db execute --stdin
+  ```
+
+  - Failed before COMMIT (a forced error in the last statement): only the failed row is left, with no `Coupon` table and
+    the old totals CHECK still in place. Starts stop at P3009 until the line marks the attempt rolled back. Then
+    `npm run db:migrate` applies it, and the line run again changes nothing.
+  - Committed but never recorded finished: the line waits for Prisma's lock, held for 4 s by another session, then
+    marks the attempt finished. Deploy then has nothing left to apply.
+  - Healthy: the line changes nothing. R16's orders have no coupon and a 0 discount, and Postgres validated both new
+    CHECKs on them. 15 bad rows are each refused by their own constraint, and 5 good rows are accepted.
 
 **MySQL twin** (on the MySQL line):
 - `Coupon.code` and `CommerceOrder.couponCode` both use `utf8mb4_bin` (C-c). The primary key and both `REGEXP` CHECKs
