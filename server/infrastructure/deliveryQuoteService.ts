@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { Prisma, type DeliveryQuote, type PrismaClient } from '../generated/prisma/client.js'
 import {
-  MAX_NOTIFY_PER_VERSION, MAX_QUOTES_PER_ORDER, ORDER_TAIL, orderTotalPaise, PAY_GRACE, quoteIntentHash, sendPlan, storedSend,
+  MAX_NOTIFY_PER_VERSION, MAX_QUOTES_PER_ORDER, ORDER_TAIL, orderAmounts, PAY_GRACE, quoteIntentHash, sendPlan, storedSend,
   type QuoteInput,
 } from '../deliveryQuotes.js'
 import { checkoutDetails } from '../security/identity.js'
@@ -146,7 +146,7 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
         ? await tx.deliveryQuote.update({ where: { id: prior.id }, data: { leaseToken, leaseUntil: lease } })
         : await tx.deliveryQuote.create({ data: {
           orderId, version, idempotencyKey: key, intentHash: hash, deliveryPaise: input.deliveryPaise,
-          totalPaise: orderTotalPaise(order.subtotalPaise, input.deliveryPaise), sendKind: input.send.kind, sendAt: plan.sendAt,
+          totalPaise: orderAmounts(order.subtotalPaise, null, input.deliveryPaise).totalPaise, sendKind: input.send.kind, sendAt: plan.sendAt,
           referenceId: orderId + ':' + version, expireBy: plan.expireBy, state: 'CREATING', leaseUntil: lease, leaseToken,
           createdBy: actor.uid,
         } })

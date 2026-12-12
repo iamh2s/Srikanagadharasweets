@@ -23,9 +23,13 @@ export const QUOTE_LIMIT = 2
 export const MAX_QUOTES_PER_ORDER = 20
 export const MAX_NOTIFY_PER_VERSION = 3
 
-// The one place an order's total is worked out: items, then delivery. A checkout's payment and a quote's link both
-// charge this total; R17's discount slots in here, before the total.
-export const orderTotalPaise = (subtotalPaise: number, deliveryPaise: number) => subtotalPaise + deliveryPaise
+// The one place an order's amounts are worked out (docs/coupon-codes-spec.md): a coupon comes off the sweets only, rounded
+// as special offers are, then delivery is added. A checkout's payment and a quote's link both charge this total; a quote
+// order has no delivery (null) until the shop sets it.
+export function orderAmounts(subtotalPaise: number, percentOff: number | null, deliveryPaise: number | null) {
+  const sweetsPaise = percentOff === null ? subtotalPaise : Math.round(subtotalPaise * (100 - percentOff) / 100)
+  return { discountPaise: subtotalPaise - sweetsPaise, totalPaise: sweetsPaise + (deliveryPaise ?? 0) }
+}
 
 export const quoteInput = z.strictObject({
   deliveryPaise: z.number().int().min(0).max(500_000),

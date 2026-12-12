@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { MAX_QUOTES_PER_ORDER, orderTotalPaise, quoteInput, quoteIntentHash, sendPlan } from './dist/server/deliveryQuotes.js'
+import { MAX_QUOTES_PER_ORDER, orderAmounts, quoteInput, quoteIntentHash, sendPlan } from './dist/server/deliveryQuotes.js'
 import { trustedShortUrl } from './dist/server/infrastructure/paymentLinks.js'
 import { closedParameters, dispatchParameters, istTime, quoteParameters, readQuoteMessages, shopAlertParameters }
   from './dist/server/infrastructure/whatsapp.js'
@@ -64,9 +64,22 @@ test('a link\'s short_url is trusted only on https at rzp.io or razorpay.com exa
     'https://rzp.io:8443/i/x', 'https://buyer@rzp.io/i/x', 'rzp.io/i/x', '']) assert.equal(trustedShortUrl(url), false, url)
 })
 
-test('an order total is items, then delivery: the one function a checkout and a quote share', () => {
-  assert.equal(orderTotalPaise(20000, 6000), 26000)
-  assert.equal(orderTotalPaise(20000, 0), 20000)
+test('order amounts: a coupon comes off the sweets only, rounded as special offers are, then delivery is added', () => {
+  assert.deepEqual(orderAmounts(20000, null, 6000), { discountPaise: 0, totalPaise: 26000 })
+  assert.deepEqual(orderAmounts(20000, null, null), { discountPaise: 0, totalPaise: 20000 })
+  // Odd subtotals at 1%, 10% and 90%: Math.round of the sweets after the discount, as mapOffer does for offers.
+  assert.deepEqual(orderAmounts(12345, 1, 0), { discountPaise: 123, totalPaise: 12222 })
+  assert.deepEqual(orderAmounts(12345, 10, 5000), { discountPaise: 1234, totalPaise: 16111 })
+  assert.deepEqual(orderAmounts(12345, 90, 5000), { discountPaise: 11110, totalPaise: 6235 })
+  for (const [subtotal, percent] of [[999, 10], [12345, 33], [3333, 15], [101, 50], [5, 10]]) {
+    const sweets = Math.round(subtotal * (100 - percent) / 100)
+    assert.equal(orderAmounts(subtotal, percent, null).discountPaise, subtotal - sweets, subtotal + ' at ' + percent)
+  }
+  // Delivery is never discounted: the same discount with any charge.
+  assert.equal(orderAmounts(20000, 25, 0).discountPaise, orderAmounts(20000, 25, 99900).discountPaise)
+  assert.equal(orderAmounts(20000, 25, 99900).totalPaise, 15000 + 99900)
+  // A quote order before its charge: sweets after the discount only.
+  assert.deepEqual(orderAmounts(20000, 25, null), { discountPaise: 5000, totalPaise: 15000 })
 })
 
 test('quote-order messages: default names, a bad name turns only them off, the shop alert needs both settings (§7)', t => {

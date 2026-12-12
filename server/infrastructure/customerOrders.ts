@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { Prisma, type PrismaClient } from '../generated/prisma/client.js'
 import { deliveryQuote } from '../delivery.js'
 import { zoneFor, type DeliveryZoneRow } from '../deliveryZones.js'
-import { ORDER_TAIL, orderTotalPaise, PAY_GRACE, QUOTE_HOLD, QUOTE_LIMIT, storedSend } from '../deliveryQuotes.js'
+import { ORDER_TAIL, orderAmounts, PAY_GRACE, QUOTE_HOLD, QUOTE_LIMIT, storedSend } from '../deliveryQuotes.js'
 import type { testPaymentStore } from '../razorpayTest.js'
 import { enqueueMessage, QUOTE_OPT_IN_LABEL, WHATSAPP_OPT_IN_LABEL } from './whatsapp.js'
 
@@ -134,7 +134,7 @@ export function customerOrderRoutes(
         return { error: 'STOCK_UNAVAILABLE' } as const
       }
       const subtotalPaise = lines.reduce((sum, line) => sum + line.lineTotalPaise, 0)
-      const totalPaise = orderTotalPaise(subtotalPaise, delivery.chargePaise)
+      const { totalPaise } = orderAmounts(subtotalPaise, null, delivery.chargePaise)
       if (totalPaise > 2_147_483_647) return { error: 'ORDER_LIMIT' } as const
       const order = await tx.commerceOrder.create({
         data: { customerId: owner.id, idempotencyKey: key.data, intentHash: hash, dispatchDate,
