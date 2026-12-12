@@ -59,6 +59,8 @@ export function playStory({ track, chapters, bar, videos }: StoryParts) {
         follow()
       },
     })
+    // The nav drops its blur only while the footage plays pinned under it (Navbar.css).
+    ScrollTrigger.create({ trigger: track, start: 'top bottom', end: 'bottom bottom', toggleClass: { targets: document.documentElement, className: 'ks-story-playing' } })
     timeline.to(clock, { now: END, duration: END }, 0)
     timeline.fromTo(bar, { scaleX: 0 }, { scaleX: 1, duration: END }, 0)
     const items = Array.from(chapters.children)
@@ -79,6 +81,7 @@ export function playStory({ track, chapters, bar, videos }: StoryParts) {
   if (footage[0]) wake(footage[0])
   return () => {
     context.revert()
+    document.documentElement.classList.remove('ks-story-playing')
     for (const { video } of footage) { video.removeEventListener('loadedmetadata', follow); video.removeEventListener('seeked', follow) }
   }
 }
