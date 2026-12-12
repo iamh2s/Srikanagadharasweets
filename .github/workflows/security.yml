@@ -149,7 +149,16 @@ jobs:
           docker exec "$POSTGRES_CONTAINER" createdb -U postgres sks_order_test_browser
           npm run db:migrate
           npm exec -- vite build --outDir server/data/checkout-browser-dist
-          SKS_TEST_CHROME="$(command -v google-chrome)" SKS_ORDER_TEST_DATABASE_URL="$DATABASE_URL" npm run test:checkout:browser
+          # On failure, name the failing tests in a public annotation (job logs need a sign-in). Names only, from the
+          # "✖ failing tests:" summary of node's spec reporter, escaped like annotation() in scripts/release-production.mjs.
+          set -o pipefail
+          log="$RUNNER_TEMP/browser-test.log"
+          if ! SKS_TEST_CHROME="$(command -v google-chrome)" SKS_ORDER_TEST_DATABASE_URL="$DATABASE_URL" npm run test:checkout:browser 2>&1 | tee "$log"; then
+            names="$(awk '/^✖ failing tests:/ { f = 1; next } f && /^✖ / { sub(/^✖ /, ""); sub(/ \([0-9.]+[a-z]*\)$/, ""); print }
+              /^ *not ok [0-9]+ - / { sub(/^ *not ok [0-9]+ - /, ""); sub(/ # .*$/, ""); print }' "$log" | tr -d '\r' | sort -u | sed ':a;N;$!ba;s/\n/ | /g' | cut -c1-900 | sed 's/%/%25/g')"
+            echo "::error title=Browser test::${names:-no test name found}"
+            exit 1
+          fi
 
   release:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
