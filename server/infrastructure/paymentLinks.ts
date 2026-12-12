@@ -25,7 +25,8 @@ const linkList = z.object({ payment_links: z.array(providerLink).max(20) })
 export const trustedShortUrl = (value: string) => {
   try {
     const url = new URL(value)
-    return url.protocol === 'https:' && (url.hostname === 'rzp.io' || url.hostname === 'razorpay.com') && !url.username && !url.password
+    // `host` carries any port, so only these two exact hosts on the default port pass.
+    return url.protocol === 'https:' && (url.host === 'rzp.io' || url.host === 'razorpay.com') && !url.username && !url.password
   } catch {
     return false
   }

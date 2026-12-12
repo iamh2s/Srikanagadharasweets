@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { MAX_QUOTES_PER_ORDER, quoteInput, quoteIntentHash, sendPlan } from './dist/server/deliveryQuotes.js'
+import { MAX_QUOTES_PER_ORDER, orderTotalPaise, quoteInput, quoteIntentHash, sendPlan } from './dist/server/deliveryQuotes.js'
+import { trustedShortUrl } from './dist/server/infrastructure/paymentLinks.js'
 
 // docs/delivery-quotes-spec.md §3: send time and link lifetime. 11 Dec 2026 is a Friday; IST is UTC+5:30.
 const at = iso => Date.parse(iso)
@@ -51,4 +52,17 @@ test('the request hash changes with every field of the intent', () => {
   assert.equal(quoteIntentHash(structuredClone(body)), hash)
   for (const other of [{ ...body, deliveryPaise: 12001 }, { ...body, version: 2 }, { ...body, send: { kind: 'SOON' } },
     { ...body, send: { kind: 'DATE', date: '2026-12-13' } }]) assert.notEqual(quoteIntentHash(other), hash)
+})
+
+test('a link\'s short_url is trusted only on https at rzp.io or razorpay.com exactly (§3)', () => {
+  for (const url of ['https://rzp.io/i/AbC123', 'https://razorpay.com/payment-links/x', 'https://rzp.io:443/i/x']) {
+    assert.equal(trustedShortUrl(url), true, url)
+  }
+  for (const url of ['http://rzp.io/i/x', 'https://rzp.io.example.test/i/x', 'https://example.test/rzp.io', 'https://pay.rzp.io/i/x',
+    'https://rzp.io:8443/i/x', 'https://buyer@rzp.io/i/x', 'rzp.io/i/x', '']) assert.equal(trustedShortUrl(url), false, url)
+})
+
+test('an order total is items, then delivery: the one function a checkout and a quote share', () => {
+  assert.equal(orderTotalPaise(20000, 6000), 26000)
+  assert.equal(orderTotalPaise(20000, 0), 20000)
 })

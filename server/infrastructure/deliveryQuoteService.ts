@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto'
 import { Prisma, type DeliveryQuote, type PrismaClient } from '../generated/prisma/client.js'
 import {
-  MAX_NOTIFY_PER_VERSION, MAX_QUOTES_PER_ORDER, ORDER_TAIL, PAY_GRACE, quoteIntentHash, sendPlan, storedSend, type QuoteInput,
+  MAX_NOTIFY_PER_VERSION, MAX_QUOTES_PER_ORDER, ORDER_TAIL, orderTotalPaise, PAY_GRACE, quoteIntentHash, sendPlan, storedSend,
+  type QuoteInput,
 } from '../deliveryQuotes.js'
 import { checkoutDetails } from '../security/identity.js'
 import type { ApplyCapture, CaptureEvent, CaptureTarget } from './commercePayments.js'
@@ -97,9 +98,11 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
     return result.outcome
   }
 
-  // Adopt only a link that is still `created`, for this row's amount, with time left (audit I-c).
+  // Adopt only a link that is still `created`, for this row's amount, with time left (audit I-c). B takes expireBy from
+  // the link; our create sent the row's in whole seconds, so a later one isn't the link we planned.
   const adoptable = (link: ProviderLink, row: DeliveryQuote) => link.status === 'created' && link.amount === row.totalPaise
-    && link.currency === 'INR' && link.reference_id === row.referenceId && link.expire_by * 1000 > now() && trustedShortUrl(link.short_url)
+    && link.currency === 'INR' && link.reference_id === row.referenceId && link.expire_by * 1000 > now()
+    && link.expire_by * 1000 <= row.expireBy.getTime() && trustedShortUrl(link.short_url)
 
   // Transaction A (§3 step 1): claim only. No order column, stock or dispatchDate changes here.
   async function claim(orderId: string, input: QuoteInput, key: string, hash: string, actor: Actor) {
@@ -108,8 +111,9 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
       if (!order) return { refused: refusal('ORDER_NOT_FOUND', 404) }
       const [{ dbNow }] = await tx.$queryRaw<{ dbNow: Date }[]>`SELECT now() AS "dbNow"`
       const lease = new Date(dbNow.getTime() + 30_000)
-      // The key comes first, so a retry after success replays its result even once the order has moved on.
-      const prior = await tx.deliveryQuote.findUnique({ where: { idempotencyKey: key } })
+      // The key comes first, so a retry after success replays its result even once the order has moved on. The row
+      // lock (after the order's) keeps a sweep takeover from changing it until this transaction ends.
+      const [prior] = await tx.$queryRaw<DeliveryQuote[]>`SELECT * FROM "DeliveryQuote" WHERE "idempotencyKey" = ${key}::uuid FOR UPDATE`
       if (prior && (prior.orderId !== orderId || prior.intentHash !== hash)) return { refused: refusal('QUOTE_CHANGED') }
       if (prior && (prior.state === 'ACTIVE' || prior.state === 'PAID')) return { replay: prior }
       if (prior && prior.state !== 'CREATING') return { refused: refusal('VERSION_CONFLICT') }
@@ -141,7 +145,7 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
         ? await tx.deliveryQuote.update({ where: { id: prior.id }, data: { leaseToken, leaseUntil: lease } })
         : await tx.deliveryQuote.create({ data: {
           orderId, version, idempotencyKey: key, intentHash: hash, deliveryPaise: input.deliveryPaise,
-          totalPaise: order.subtotalPaise + input.deliveryPaise, sendKind: input.send.kind, sendAt: plan.sendAt,
+          totalPaise: orderTotalPaise(order.subtotalPaise, input.deliveryPaise), sendKind: input.send.kind, sendAt: plan.sendAt,
           referenceId: orderId + ':' + version, expireBy: plan.expireBy, state: 'CREATING', leaseUntil: lease, leaseToken,
           createdBy: actor.uid,
         } })
@@ -158,7 +162,7 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
   async function finish(row: DeliveryQuote, link: ProviderLink, actor: Actor) {
     return db.$transaction(async tx => {
       const order = await lockOrder(tx, row.orderId)
-      const current = await tx.deliveryQuote.findUniqueOrThrow({ where: { id: row.id } })
+      const [current] = await tx.$queryRaw<DeliveryQuote[]>`SELECT * FROM "DeliveryQuote" WHERE "id" = ${row.id}::uuid FOR UPDATE`
       if (current.state === 'ACTIVE' && current.linkId === link.id) return { done: current, fresh: false }
       const instant = now()
       const late = instant >= order.heldUntil.getTime() || instant >= order.expiresAt.getTime()
@@ -180,12 +184,15 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
       }
       // Old row first: the partial unique index is checked row by row (§12).
       await tx.deliveryQuote.updateMany({ where: { orderId: order.id, state: 'CANCELLING' }, data: { state: 'CANCELLED', leaseUntil: null } })
+      // The link's own expire_by is the one Razorpay enforces, so the row and the order's windows follow it (auditor I-c).
+      const expireBy = new Date(link.expire_by * 1000)
       const done = await tx.deliveryQuote.update({ where: { id: current.id }, data: {
-        state: 'ACTIVE', linkId: link.id, shortUrl: link.short_url, leaseUntil: null, leaseToken: null, lastCheckedAt: new Date(instant),
+        state: 'ACTIVE', linkId: link.id, shortUrl: link.short_url, expireBy, leaseUntil: null, leaseToken: null,
+        lastCheckedAt: new Date(instant),
       } })
       await tx.commerceOrder.update({ where: { id: order.id }, data: {
         deliveryPaise: current.deliveryPaise, totalPaise: current.totalPaise, quoteState: 'QUOTED', quoteVersion: current.version,
-        heldUntil: new Date(current.expireBy.getTime() + PAY_GRACE), expiresAt: new Date(current.expireBy.getTime() + ORDER_TAIL),
+        heldUntil: new Date(expireBy.getTime() + PAY_GRACE), expiresAt: new Date(expireBy.getTime() + ORDER_TAIL),
         ...(moved && { dispatchDate: day }),
       } })
       const send = storedSend(current).send
@@ -195,13 +202,19 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
     }, { isolationLevel: 'ReadCommitted' })
   }
 
-  // §3 step 5: after B commits. A failure changes nothing; the admin can press "Send again".
+  // §3 step 5: after B commits. The first send that reaches the buyer sets notifiedAt; until then the card shows
+  // "Not sent yet" and "Send again" (auditor I-d). A failure changes nothing else.
   async function notify(row: DeliveryQuote, customer: LinkCustomer) {
     const send = async (medium: 'sms' | 'email') => links.notify(row.linkId!, medium).then(() => true, () => false)
-    return { sms: customer.contact ? await send('sms') : false, email: customer.email ? await send('email') : false }
+    const sent = { sms: customer.contact ? await send('sms') : false, email: customer.email ? await send('email') : false }
+    if (sent.sms || sent.email) {
+      await db.deliveryQuote.updateMany({ where: { id: row.id, notifiedAt: null }, data: { notifiedAt: new Date(now()) } })
+    }
+    return sent
   }
 
-  const describe = (row: DeliveryQuote, notified: { sms: boolean, email: boolean } | null) => ({
+  // `notified` comes from the row, so a same-key replay answers as the first request did (auditor I-d).
+  const describe = (row: DeliveryQuote, notified = row.notifiedAt !== null) => ({
     orderId: row.orderId, version: row.version, deliveryPaise: row.deliveryPaise, totalPaise: row.totalPaise, payUrl: row.shortUrl,
     expireBy: row.expireBy, ...storedSend(row), sendAt: row.sendAt, notified,
   })
@@ -217,8 +230,7 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
         throw error
       })
       if (result.refused) return result.refused
-      // A replay does not say whether the buyer was notified (audit I-d is with master).
-      if (result.replay) return { status: 200, data: describe(result.replay, null) }
+      if (result.replay) return { status: 200, data: describe(result.replay) }
       if (result.resolve) {
         if (round) return refusal('QUOTE_IN_PROGRESS')
         await resolveUnfinished(orderId)
@@ -267,7 +279,9 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
       await cancelOrphan(link)
       return finished.refused
     }
-    return { status: 200, data: describe(finished.done, finished.fresh ? await notify(finished.done, customer) : null) }
+    if (!finished.fresh) return { status: 200, data: describe(finished.done) }
+    const sent = await notify(finished.done, customer)
+    return { status: 200, data: describe(finished.done, sent.sms || sent.email) }
   }
 
   async function resend(orderId: string, version: number, actor: Actor): Promise<Refusal | { status: 200, data: { sms: boolean, email: boolean } }> {
@@ -474,7 +488,11 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
   }
 
   // An open quote order past heldUntil with no live link (§4 Sweep, §5): NOT_CONFIRMED before any quote, else LINK_EXPIRED.
-  async function expireOrder(orderId: string) {
+  async function expireOrder(orderId: string, quoteVersion: number, expiresAt: Date) {
+    // One last look at the current link before the order ends (audit N1): a payment made before expireBy may not have
+    // reached us. If Razorpay can't answer, the next sweep looks again, until expiresAt.
+    const last = await db.deliveryQuote.findFirst({ where: { orderId, version: quoteVersion, linkId: { not: null } } })
+    if (last) await settleRow(last).catch(error => { if (now() < expiresAt.getTime()) throw error })
     let failed: string[] = []
     await db.$transaction(async tx => {
       const order = await lockOrder(tx, orderId)
@@ -492,11 +510,12 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
     const counts = { orders: 0, ended: 0, verified: 0, failed: 0 }
     const due = await db.$queryRaw<{ orderId: string }[]>`
       WITH due AS (
-        SELECT "id" FROM "DeliveryQuote"
-        WHERE ("state" IN ('CREATING', 'CANCELLING') AND "leaseUntil" <= now())
-          OR ("state" = 'ACTIVE' AND ("lastCheckedAt" IS NULL OR "lastCheckedAt" <= ${new Date(instant.getTime() - activeCheckEvery)}
-            OR ("expireBy" <= ${instant} AND "lastCheckedAt" < "expireBy")))
-        ORDER BY "lastCheckedAt" NULLS FIRST, "id" LIMIT ${batch} FOR UPDATE SKIP LOCKED
+        -- SKIP LOCKED is on the order row, which is always locked before its quote rows (auditor checklist).
+        SELECT q."id" FROM "DeliveryQuote" q JOIN "CommerceOrder" o ON o."id" = q."orderId"
+        WHERE (q."state" IN ('CREATING', 'CANCELLING') AND q."leaseUntil" <= now())
+          OR (q."state" = 'ACTIVE' AND (q."lastCheckedAt" IS NULL OR q."lastCheckedAt" <= ${new Date(instant.getTime() - activeCheckEvery)}
+            OR (q."expireBy" <= ${instant} AND q."lastCheckedAt" < q."expireBy")))
+        ORDER BY q."lastCheckedAt" NULLS FIRST, q."id" LIMIT ${batch} FOR UPDATE OF o SKIP LOCKED
       )
       UPDATE "DeliveryQuote" AS quote SET "lastCheckedAt" = ${instant} FROM due WHERE quote."id" = due."id"
       RETURNING quote."orderId"`
@@ -512,10 +531,10 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
     }
     const ending = await db.commerceOrder.findMany({ where: { quoteState: { in: ['AWAITING_QUOTE', 'QUOTED'] }, paymentState: 'UNPAID',
       heldUntil: { lte: instant }, quotes: { none: { state: { in: ['ACTIVE', 'CANCELLING', 'CREATING'] } } } },
-    orderBy: { heldUntil: 'asc' }, take: batch, select: { id: true } })
+    orderBy: { heldUntil: 'asc' }, take: batch, select: { id: true, quoteVersion: true, expiresAt: true } })
     for (const order of ending) {
       try {
-        await expireOrder(order.id)
+        await expireOrder(order.id, order.quoteVersion, order.expiresAt)
         counts.ended++
       } catch {
         counts.failed++

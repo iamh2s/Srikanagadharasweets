@@ -372,6 +372,7 @@ model DeliveryQuote {
   leaseToken     String?       @db.Uuid
   lastCheckedAt  DateTime?     @db.Timestamptz(3)
   notifyCount    Int           @default(0)
+  notifiedAt     DateTime?     @db.Timestamptz(3)
   createdBy      String        @db.VarChar(128)
   createdAt      DateTime      @default(now()) @db.Timestamptz(3)
 

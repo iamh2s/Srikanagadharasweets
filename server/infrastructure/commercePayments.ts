@@ -1,11 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { json, raw, Router, type ErrorRequestHandler, type RequestHandler, type Response } from 'express'
 import { z } from 'zod'
-import { Prisma, type PrismaClient } from '../generated/prisma/client.js'
+import { Prisma, type DeliveryQuote, type PrismaClient } from '../generated/prisma/client.js'
 import { receiptMatch, requestRazorpay, verifiesRazorpaySignature } from '../razorpayTest.js'
 import { commerceRefundRoutes } from './commerceRefunds.js'
 import { isDependencyUnavailable } from './dependencyUnavailable.js'
-import { capturesToRefund, deliveryQuoteAdminRoutes, quoteMessages } from './deliveryQuoteRoutes.js'
+import { capturesNotVerified, capturesToRefund, deliveryQuoteAdminRoutes, quoteMessages } from './deliveryQuoteRoutes.js'
 import { deliveryQuoteService, heldByOthers } from './deliveryQuoteService.js'
 import { linkedPayment, paymentLinkClient, providerLink, type LinkedPayment } from './paymentLinks.js'
 
@@ -83,7 +83,9 @@ export function createCommercePaymentService(db: PrismaClient, { keyId, keySecre
     }
     if (existing && existing.reason !== 'UNVERIFIED') return 'duplicate'
     if (target) {
-      const row = await tx.deliveryQuote.findUniqueOrThrow({ where: { id: target.quoteId } })
+      // Locked after the order, so the PAID update below can't land on a row another path just moved.
+      const [row] = await tx.$queryRaw<DeliveryQuote[]>`SELECT * FROM "DeliveryQuote" WHERE "id" = ${target.quoteId}::uuid FOR UPDATE`
+      if (!row) throw new Error('The quote row is missing.')
       const open = order.paymentState === 'UNPAID' && (order.quoteState === 'AWAITING_QUOTE' || order.quoteState === 'QUOTED')
       // An EXPIRED row still counts until the order ends at heldUntil, for a payment started before expiry (auditor N1).
       if (!open || row.orderId !== order.id || !(row.state === 'ACTIVE' || row.state === 'CANCELLING'
@@ -375,8 +377,9 @@ export function commercePaymentRoutes(
         select: { orderId: true, state: true, reviewReason: true, providerOrderId: true, createdAt: true, reconcileChecks: true,
           order: { select: { paymentState: true, totalPaise: true, heldUntil: true } } },
       })
-      const refunds = await capturesToRefund(db)
-      res.json({ data: queue, toRefund: refunds.items, counts: { toRefund: refunds.total } })
+      const [refunds, unverified] = await Promise.all([capturesToRefund(db), capturesNotVerified(db)])
+      res.json({ data: queue, toRefund: refunds.items, notVerified: unverified.items,
+        counts: { toRefund: refunds.total, notVerified: unverified.total } })
     })
     routes.post('/admin/payment-review/:id/reconcile', adminOnly, async (req, res) => {
       const id = z.uuid().safeParse(req.params.id)

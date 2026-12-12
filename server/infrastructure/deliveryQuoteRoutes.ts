@@ -55,6 +55,17 @@ export async function capturesToRefund(db: PrismaClient) {
   return { items: rows.map(({ total: _total, ...row }) => row), total: rows[0]?.total ?? 0 }
 }
 
+// Captures still UNVERIFIED an hour after they were recorded: Payment review lists them as "Not verified yet" (auditor
+// N2). recordedAt comes from the database clock, so the hour does too.
+export async function capturesNotVerified(db: PrismaClient) {
+  const rows = await db.$queryRaw<{ providerPaymentId: string, orderId: string, amountPaise: number, recordedAt: Date,
+    total: number }[]>`
+    SELECT "providerPaymentId", "orderId", "amountPaise", "recordedAt", (count(*) OVER ())::int AS "total"
+    FROM "CommerceCapture" WHERE "reason" = 'UNVERIFIED' AND "recordedAt" <= now() - interval '1 hour'
+    ORDER BY "recordedAt", "providerPaymentId" LIMIT 100`
+  return { items: rows.map(({ total: _total, ...row }) => row), total: rows[0]?.total ?? 0 }
+}
+
 // The admin's quote, send-again, check, cancel and "Mark as sent" routes (§3–§6). The caller mounts them where the
 // order routes are (§13), so they are 404 everywhere else.
 export function deliveryQuoteAdminRoutes(db: PrismaClient, quotes: DeliveryQuoteService, adminOnly: RequestHandler, now = Date.now) {
@@ -91,7 +102,8 @@ export function deliveryQuoteAdminRoutes(db: PrismaClient, quotes: DeliveryQuote
         const row = order.quotes[0]
         return { ...describe(order), quoteVersion: order.quoteVersion, quoteState: order.quoteState, createdAt: order.createdAt,
           deadline: order.heldUntil, subtotalPaise: order.subtotalPaise, quote: row ? { deliveryPaise: row.deliveryPaise,
-            totalPaise: row.totalPaise, payUrl: row.shortUrl, expireBy: row.expireBy, ...storedSend(row), sendAt: row.sendAt } : null }
+            totalPaise: row.totalPaise, payUrl: row.shortUrl, expireBy: row.expireBy, ...storedSend(row), sendAt: row.sendAt,
+            notified: row.notifiedAt !== null } : null }
       }),
       readyToSend: ready.map(order => ({ ...describe(order), paidAt: order.paidAt, totalPaise: order.totalPaise,
         dispatchDate: order.dispatchDate.toISOString().slice(0, 10) })),

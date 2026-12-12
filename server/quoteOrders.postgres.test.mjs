@@ -40,6 +40,7 @@ function fakeRazorpay() {
   let serial = 0
   let loseNextCreate = false
   let onCreate
+  let shortUrl
   const reply = (body, status = 200) => Response.json(body, { status })
   // A created link past its expire_by reads as expired, as Razorpay would report it.
   const read = link => {
@@ -49,7 +50,8 @@ function fakeRazorpay() {
   function addLink({ amount, reference_id, expire_by }) {
     const id = 'plink_R16' + ++serial
     const link = { id, amount, amount_paid: 0, currency: 'INR', status: 'created', reference_id,
-      short_url: 'https://rzp.io/i/r16' + serial, expire_by, payments: null }
+      short_url: shortUrl ?? 'https://rzp.io/i/r16' + serial, expire_by, payments: null }
+    shortUrl = undefined
     links.set(id, link)
     return link
   }
@@ -66,13 +68,13 @@ function fakeRazorpay() {
     })
     let match
     if (method === 'POST' && path === 'payment_links') {
-      if ([...links.values()].some(link => link.reference_id === body.reference_id)) return reply({ error: { code: 'BAD_REQUEST_ERROR' } }, 400)
       // Whatever the test runs while Razorpay is still creating the link, between transactions A and B.
       if (onCreate) {
         const hook = onCreate
         onCreate = undefined
         await hook()
       }
+      if ([...links.values()].some(link => link.reference_id === body.reference_id)) return reply({ error: { code: 'BAD_REQUEST_ERROR' } }, 400)
       const link = addLink(body)
       if (!loseNextCreate) return reply(link)
       loseNextCreate = false
@@ -120,7 +122,7 @@ function fakeRazorpay() {
     return payment
   }
   return { request, links, calls, down, slow, pay, addLink, loseNextCreate: () => { loseNextCreate = true },
-    beforeCreate: hook => { onCreate = hook } }
+    beforeCreate: hook => { onCreate = hook }, shortUrlNext: url => { shortUrl = url } }
 }
 
 before(async () => {
@@ -140,7 +142,10 @@ before(async () => {
     next()
   }
   const fixtureAdmin = (req, res, next) => {
-    if (req.get('X-Order-Test-Admin') !== 'fixture-admin') return res.sendStatus(403)
+    // 'revoked-fixture-admin' passes the route's guard and fails the write's re-check: an admin removed mid-request.
+    const admin = req.get('X-Order-Test-Admin')
+    res.locals.adminChecks = (res.locals.adminChecks ?? 0) + 1
+    if (admin !== 'fixture-admin' && (admin !== 'revoked-fixture-admin' || res.locals.adminChecks > 1)) return res.sendStatus(403)
     res.locals.adminUid = 'fixture-admin'
     next()
   }
@@ -241,7 +246,7 @@ test('a quote makes one link, a webhook pays it once, and "Mark as sent" closes 
   const link = linkFor(placed.id, 1)
   assert.deepEqual(sent.body.data, { orderId: placed.id, version: 1, deliveryPaise: 6000, totalPaise: 26000, payUrl: link.short_url,
     expireBy: '2026-12-03T04:00:00.000Z', send: { kind: 'DATE', date: '2026-12-03' }, sendText: 'on 3 December 2026',
-    sendAt: '2026-12-03T08:30:00.000Z', notified: { sms: true, email: true } })
+    sendAt: '2026-12-03T08:30:00.000Z', notified: true })
   const created = razorpay.calls.filter(item => item.method === 'POST' && item.path === 'payment_links' && item.body.reference_id === link.reference_id)
   assert.equal(created.length, 1)
   assert.deepEqual(created[0].body.customer, { name: 'Quote Buyer', contact: buyer.phone, email: buyer.email })
@@ -256,8 +261,10 @@ test('a quote makes one link, a webhook pays it once, and "Mark as sent" closes 
   const notices = () => razorpay.calls.filter(item => item.path.includes('/notify_by/')).length
   const noticesBefore = notices()
   const replay = await quote(placed.id, dateQuote(0), key)
-  assert.deepEqual([replay.status, replay.body.data.notified, replay.body.data.payUrl], [200, null, link.short_url])
+  assert.deepEqual([replay.status, replay.body.data.notified, replay.body.data.payUrl], [200, true, link.short_url])
   assert.equal(notices(), noticesBefore, 'a replay notifies nobody (I-d)')
+  const card = (await admin('/delivery-quotes')).body.data.waiting.find(item => item.orderId === placed.id)
+  assert.equal(card.quote.notified, true)
   assert.equal((await quote(placed.id, dateQuote(0, 7000), key)).body.error.code, 'QUOTE_CHANGED')
   assert.equal(razorpay.calls.filter(item => item.method === 'POST' && item.path === 'payment_links' && item.body.reference_id === link.reference_id).length, 1)
   const view = (await asBuyer(buyer, '/orders/' + placed.id)).body.data
@@ -274,6 +281,11 @@ test('a quote makes one link, a webhook pays it once, and "Mark as sent" closes 
   assert.equal(razorpay.links.get(link.id).status, 'cancelled')
   assert.deepEqual(await states(placed.id), [[1, 'CANCELLED'], [2, 'ACTIVE']])
   assert.equal((await order(placed.id)).dispatchDate.toISOString().slice(0, 10), '2026-12-02')
+  // Late events for the replaced link change only that row (M9): the re-fetched status decides, not the event's name.
+  for (const event of ['payment_link.cancelled', 'payment_link.expired']) {
+    assert.equal((await webhook(event, { payment_link: { ...razorpay.links.get(link.id), status: 'expired' } })).status, 204)
+  }
+  assert.deepEqual([(await order(placed.id)).quoteState, await states(placed.id)], ['QUOTED', [[1, 'CANCELLED'], [2, 'ACTIVE']]])
 
   const link2 = linkFor(placed.id, 2)
   const payment = razorpay.pay(link2.id, 'pay_R16A1')
@@ -308,6 +320,25 @@ test('a quote makes one link, a webhook pays it once, and "Mark as sent" closes 
   assert.equal(await db.adminAuditEvent.count({ where: { action: 'Order sent', reference: placed.id } }), 1)
   const shipped = (await asBuyer(buyer, '/orders/' + placed.id)).body.data
   assert.deepEqual([shipped.status, shipped.dispatch.courier, shipped.dispatch.tracking], ['PAID', 'DTDC', 'X1234'])
+})
+
+test('a quote whose SMS and email both fail says "Not sent yet" until "Send again" reaches the buyer (I-d)', async () => {
+  const placed = await placeOrder(await newBuyer())
+  // Only the notify calls start with this: the create is a POST to payment_links.
+  razorpay.down.add('payment_links/plink_')
+  const key = randomUUID()
+  const sent = await quote(placed.id, dateQuote(0), key)
+  razorpay.down.delete('payment_links/plink_')
+  assert.deepEqual([sent.status, sent.body.data.notified], [200, false])
+  const card = async () => (await admin('/delivery-quotes')).body.data.waiting.find(item => item.orderId === placed.id).quote
+  assert.equal((await card()).notified, false)
+  const notices = () => razorpay.calls.filter(item => item.path.includes('/notify_by/')).length
+  const before = notices()
+  assert.equal((await quote(placed.id, dateQuote(0), key)).body.data.notified, false)
+  assert.equal(notices(), before, 'a replay notifies nobody')
+  assert.deepEqual((await quoteAction(placed.id, 'notify', { version: 1 })).body.data, { sms: true, email: true })
+  assert.equal((await card()).notified, true)
+  assert.equal((await quote(placed.id, dateQuote(0), key)).body.data.notified, true)
 })
 
 test('a payment on the old link wins over a re-quote: it pays the order and no new link is made', async () => {
@@ -401,10 +432,18 @@ test('Razorpay unreachable: 503 inside 30 minutes, UNVERIFIED after, and "Check 
   assert.equal((await refund({ orderId: placed.id, reason: 'OTHER', amountPaise: 100, providerPaymentId: 'pay_R16E1' })).body.error.code,
     'PAYMENT_UNAVAILABLE')
   assert.equal((await toRefund()).toRefund.some(item => item.providerPaymentId === 'pay_R16E1'), false)
+  // An hour on, Payment review lists it as "Not verified yet" (auditor N2). recordedAt runs on the database clock.
+  assert.equal((await toRefund()).notVerified.some(item => item.providerPaymentId === 'pay_R16E1'), false)
+  await db.commerceCapture.update({ where: { providerPaymentId: 'pay_R16E1' }, data: { recordedAt: new Date(Date.now() - 61 * minute) } })
+  const review = await toRefund()
+  assert.deepEqual(review.notVerified.filter(item => item.providerPaymentId === 'pay_R16E1').map(item => [item.orderId, item.amountPaise]),
+    [[placed.id, placed.subtotalPaise + 6000]])
+  assert.equal(review.counts.notVerified, review.notVerified.length)
   assert.equal((await quoteAction(placed.id, 'check')).body.error.code, 'PAYMENT_UNCONFIRMED')
   razorpay.down.clear()
   assert.deepEqual((await quoteAction(placed.id, 'check')).body.data, { outcome: 'paid' })
   assert.equal(await capture('pay_R16E1'), 'APPLIED')
+  assert.equal((await toRefund()).notVerified.some(item => item.providerPaymentId === 'pay_R16E1'), false)
   const audit = await db.adminAuditEvent.findMany({ where: { action: 'Payment capture verified', reference: 'pay_R16E1' } })
   assert.deepEqual(audit.map(row => [row.actor, row.detail]), [['fixture-admin', 'APPLIED']])
   assert.deepEqual((await quoteAction(placed.id, 'check')).body.data, { outcome: 'paid' })
@@ -445,6 +484,11 @@ test('buyer and admin cancels end the order and its link; the buyer may hold two
   assert.ok(ended.heldUntil.getTime() <= now)
   assert.equal((await asBuyer(buyer, '/orders/' + first.id)).body.data.status, 'CANCELLED')
   assert.equal((await orderRequest(buyer)).status, 201)
+  // Two orders racing for a buyer's last waiting place: one wins.
+  const racer = await newBuyer()
+  await placeOrder(racer)
+  const raced = await Promise.all([orderRequest(racer), orderRequest(racer)])
+  assert.deepEqual(raced.map(item => item.status).sort(), [201, 409])
 
   assert.equal((await quote(second.id, dateQuote(0))).status, 200)
   const link = linkFor(second.id, 1)
@@ -473,6 +517,99 @@ test('a buyer cancel between transactions A and B: B answers QUOTE_NOT_ALLOWED a
   const ended = await order(placed.id)
   assert.deepEqual([ended.quoteState, ended.quoteEndReason, ended.quoteVersion], ['CANCELLED', 'CUSTOMER_CANCELLED', 0])
   assert.deepEqual(await states(placed.id), [[1, 'FAILED']])
+})
+
+test('an admin removed mid-request is refused before any write or Razorpay call', async () => {
+  const placed = await placeOrder(await newBuyer())
+  const revoked = (path, body, headers = {}) => call('/admin' + path, { method: 'POST', body,
+    headers: { 'X-Order-Test-Admin': 'revoked-fixture-admin', ...headers } })
+  const calls = razorpay.calls.length
+  assert.equal((await revoked('/delivery-quotes/' + placed.id, dateQuote(0), { 'Idempotency-Key': randomUUID() })).status, 403)
+  assert.equal((await revoked('/delivery-quotes/' + placed.id + '/notify', { version: 1 })).status, 403)
+  assert.equal((await revoked('/delivery-quotes/' + placed.id + '/cancel', { version: 0, reason: 'NOT_DELIVERABLE' })).status, 403)
+  assert.equal((await revoked('/orders/' + placed.id + '/dispatch', {})).status, 403)
+  assert.equal(razorpay.calls.length, calls)
+  const stored = await order(placed.id)
+  assert.deepEqual([stored.quoteState, stored.quotes.length], ['AWAITING_QUOTE', 0])
+})
+
+test('a quote past the cap, past the hold, or with a foreign short_url never leaves a live link', async () => {
+  const capped = await placeOrder(await newBuyer())
+  await db.commerceOrder.update({ where: { id: capped.id }, data: { quoteVersion: 20 } })
+  const held = await placeOrder(await newBuyer())
+  now += 2 * minute
+  await db.commerceOrder.update({ where: { id: held.id }, data: { heldUntil: new Date(now - minute) } })
+  const calls = razorpay.calls.length
+  assert.equal((await quote(capped.id, dateQuote(20))).body.error.code, 'QUOTE_CAP')
+  assert.equal((await quote(held.id, dateQuote(0))).body.error.code, 'ORDER_EXPIRED')
+  assert.equal(razorpay.calls.length, calls)
+
+  const placed = await placeOrder(await newBuyer())
+  razorpay.shortUrlNext('https://rzp.example.test/i/1')
+  const refused = await quote(placed.id, dateQuote(0))
+  assert.deepEqual([refused.status, refused.body.error?.code], [502, 'PAYMENT_LINK_UNAVAILABLE'])
+  assert.equal(razorpay.links.get(linkFor(placed.id, 1).id).status, 'cancelled')
+  const stored = await order(placed.id)
+  assert.deepEqual([stored.quoteState, stored.quotes.some(row => row.state === 'ACTIVE' || row.shortUrl)], ['AWAITING_QUOTE', false])
+})
+
+test('a re-quote whose old-link cancel fails changes nothing, and the same key then succeeds', async () => {
+  const placed = await placeOrder(await newBuyer())
+  assert.equal((await quote(placed.id, dateQuote(0))).status, 200)
+  const link = linkFor(placed.id, 1)
+  const before = await order(placed.id)
+  const stockBefore = [await stock(days[0]), await stock(days[1])]
+  const key = randomUUID()
+  razorpay.down.add('payment_links/' + link.id)
+  const failed = await quote(placed.id, soonQuote(1), key)
+  assert.deepEqual([failed.status, failed.body.error?.code], [502, 'PAYMENT_LINK_UNAVAILABLE'])
+  const after = await order(placed.id)
+  assert.deepEqual([after.quoteVersion, after.dispatchDate.toISOString(), after.totalPaise],
+    [1, before.dispatchDate.toISOString(), before.totalPaise])
+  assert.deepEqual(await states(placed.id), [[1, 'ACTIVE'], [2, 'CREATING']])
+  assert.equal(razorpay.links.get(link.id).status, 'created')
+  assert.deepEqual([await stock(days[0]), await stock(days[1])], stockBefore)
+  razorpay.down.clear()
+  const retried = await quote(placed.id, soonQuote(1), key)
+  assert.equal(retried.status, 200, JSON.stringify(retried.body))
+  assert.deepEqual(await states(placed.id), [[1, 'CANCELLED'], [2, 'ACTIVE']])
+})
+
+test('racing quotes make one link, and the same key inside its lease is QUOTE_IN_PROGRESS', async () => {
+  const placed = await placeOrder(await newBuyer())
+  const raced = await Promise.all([quote(placed.id, dateQuote(0)), quote(placed.id, dateQuote(0, 7000))])
+  assert.deepEqual(raced.map(item => item.status).sort(), [200, 409])
+  assert.equal([...razorpay.links.values()].filter(link => link.reference_id.startsWith(placed.id)).length, 1)
+  const key = randomUUID()
+  let during
+  razorpay.beforeCreate(async () => { during = await quote(placed.id, soonQuote(1), key) })
+  const sent = await quote(placed.id, soonQuote(1), key)
+  assert.equal(sent.status, 200, JSON.stringify(sent.body))
+  assert.deepEqual([during?.status, during?.body.error?.code], [409, 'QUOTE_IN_PROGRESS'])
+  assert.equal(razorpay.calls.filter(item => item.method === 'POST' && item.path === 'payment_links'
+    && item.body.reference_id === placed.id + ':2').length, 1)
+})
+
+test('an expired event for a paid link applies the payment; a malformed re-fetch is "try again later"', async () => {
+  const placed = await placeOrder(await newBuyer())
+  assert.equal((await quote(placed.id, dateQuote(0))).status, 200)
+  const link = razorpay.links.get(linkFor(placed.id, 1).id)
+  razorpay.pay(link.id, 'pay_R16F1')
+  assert.equal((await webhook('payment_link.expired', { payment_link: { ...link, status: 'expired' } })).status, 204)
+  assert.deepEqual([(await order(placed.id)).paymentState, await capture('pay_R16F1')], ['PAID', 'APPLIED'])
+
+  const odd = await placeOrder(await newBuyer())
+  assert.equal((await quote(odd.id, dateQuote(0))).status, 200)
+  const oddLink = razorpay.links.get(linkFor(odd.id, 1).id)
+  const payment = razorpay.pay(oddLink.id, 'pay_R16F2')
+  const amountPaid = oddLink.amount_paid
+  delete oddLink.amount_paid
+  assert.equal((await webhook('payment_link.paid', { payment_link: oddLink, payment })).status, 503)
+  const waiting = await order(odd.id)
+  assert.deepEqual([waiting.paymentState, waiting.payment, await capture('pay_R16F2')], ['UNPAID', null, undefined])
+  oddLink.amount_paid = amountPaid
+  assert.equal((await webhook('payment_link.paid', { payment_link: oddLink, payment })).status, 204)
+  assert.equal((await order(odd.id)).paymentState, 'PAID')
 })
 
 test('a failed or lost link create retries safely with the same key: one link per quote', async () => {
@@ -504,16 +641,20 @@ test('a payment started before its link expired still counts until heldUntil; th
   const buyer = await newBuyer()
   const late = await placeOrder(buyer)
   const lapsed = await placeOrder(buyer)
-  for (const placed of [late, lapsed]) assert.equal((await quote(placed.id, soonQuote(0))).status, 200)
+  const unheard = await placeOrder(await newBuyer())
+  for (const placed of [late, lapsed, unheard]) assert.equal((await quote(placed.id, soonQuote(0))).status, 200)
   const lateLink = linkFor(late.id, 1)
   const lapsedLink = linkFor(lapsed.id, 1)
+  const unheardLink = linkFor(unheard.id, 1)
   const expireBy = lateLink.expire_by * 1000
   now = expireBy + 1000
-  for (const link of [lateLink, lapsedLink]) {
+  for (const link of [lateLink, lapsedLink, unheardLink]) {
     assert.equal((await webhook('payment_link.expired', { payment_link: razorpay.links.get(link.id) })).status, 204)
   }
   assert.deepEqual([(await order(late.id)).quoteState, await states(late.id)], ['QUOTED', [[1, 'EXPIRED']]])
-  assert.equal((await asBuyer(buyer, '/orders/' + late.id)).body.data.quote, null)
+  // From expireBy the buyer reads "The payment link expired", though the order stays open until heldUntil.
+  const view = (await asBuyer(buyer, '/orders/' + late.id)).body.data
+  assert.deepEqual([view.status, view.quoteEndReason, view.quote, view.quoteDeadline], ['EXPIRED', 'LINK_EXPIRED', null, null])
 
   // Started a minute before expiry, captured after it: the link still reads expired.
   const payment = razorpay.pay(lateLink.id, 'pay_R16H1', { createdAt: expireBy - minute })
@@ -522,10 +663,15 @@ test('a payment started before its link expired still counts until heldUntil; th
   assert.equal((await webhook('payment.captured', { payment })).status, 204)
   assert.equal((await order(late.id)).paymentState, 'PAID')
 
+  // A capture whose webhook never comes: the sweep's last look at heldUntil applies it before ending anything.
+  razorpay.pay(unheardLink.id, 'pay_R16H3', { createdAt: expireBy - minute })
+  razorpay.links.get(unheardLink.id).status = 'expired'
+
   // The other order ends at heldUntil (expireBy + 10 minutes); a capture after that waits for a refund.
   now = expireBy + 11 * minute
-  await sweepUntil(async () => (await order(lapsed.id)).quoteState === 'EXPIRED')
+  await sweepUntil(async () => (await order(lapsed.id)).quoteState === 'EXPIRED' && (await order(unheard.id)).paymentState === 'PAID')
   assert.equal((await order(lapsed.id)).quoteEndReason, 'LINK_EXPIRED')
+  assert.equal(await capture('pay_R16H3'), 'APPLIED')
   const after = razorpay.pay(lapsedLink.id, 'pay_R16H2', { createdAt: expireBy - minute })
   razorpay.links.get(lapsedLink.id).status = 'expired'
   assert.equal((await webhook('payment.captured', { payment: after })).status, 204)
@@ -538,25 +684,34 @@ test('the sweep adopts a link whose create reply was lost, fails what Razorpay n
   const missing = await placeOrder(buyer)
   const wrong = await placeOrder(await newBuyer())
   const stale = await placeOrder(await newBuyer())
+  const later = await placeOrder(await newBuyer())
   // Rows a crash between Razorpay's create and transaction B leaves: CREATING, lease run out.
   const expireBy = new Date(Math.floor((now + 20 * hour) / 1000) * 1000)
   const lapsedBy = new Date(Math.floor((now - minute) / 1000) * 1000)
-  for (const [placed, until] of [[adopted, expireBy], [missing, expireBy], [wrong, expireBy], [stale, lapsedBy]]) {
+  for (const [placed, until] of [[adopted, expireBy], [missing, expireBy], [wrong, expireBy], [stale, lapsedBy], [later, expireBy]]) {
     await db.deliveryQuote.create({ data: { orderId: placed.id, version: 1, idempotencyKey: randomUUID(), intentHash: '0'.repeat(64),
       deliveryPaise: 3000, totalPaise: placed.subtotalPaise + 3000, sendKind: 'DATE', sendAt: new Date('2026-12-03T08:30:00Z'),
       referenceId: placed.id + ':1', expireBy: until, state: 'CREATING', leaseUntil: new Date(Date.now() - minute), leaseToken: randomUUID(),
       createdBy: 'fixture-admin' } })
   }
-  razorpay.addLink({ reference_id: adopted.id + ':1', amount: adopted.subtotalPaise + 3000, expire_by: expireBy.getTime() / 1000 })
-  // Audit I-c: a link for another amount, or one past its expire_by, is never adopted.
+  // Audit I-c: B takes expireBy from the adopted link, here 30 s before the row's.
+  razorpay.addLink({ reference_id: adopted.id + ':1', amount: adopted.subtotalPaise + 3000, expire_by: expireBy.getTime() / 1000 - 30 })
+  // A link for another amount, past its expire_by, or later than the row planned is never adopted.
   const odd = razorpay.addLink({ reference_id: wrong.id + ':1', amount: 1, expire_by: expireBy.getTime() / 1000 })
   const lapsed = razorpay.addLink({ reference_id: stale.id + ':1', amount: stale.subtotalPaise + 3000, expire_by: lapsedBy.getTime() / 1000 })
+  const longer = razorpay.addLink({ reference_id: later.id + ':1', amount: later.subtotalPaise + 3000, expire_by: expireBy.getTime() / 1000 + 60 })
   await sweepUntil(async () => (await order(adopted.id)).quoteState === 'QUOTED' && (await states(wrong.id))[0][1] === 'FAILED'
-    && (await states(stale.id))[0][1] === 'FAILED')
+    && (await states(stale.id))[0][1] === 'FAILED' && (await states(later.id))[0][1] === 'FAILED')
   assert.deepEqual(await states(adopted.id), [[1, 'ACTIVE']])
+  const linkExpiry = expireBy.getTime() - 30_000
+  const adoptedRow = await db.deliveryQuote.findFirst({ where: { orderId: adopted.id, version: 1 } })
+  const adoptedOrder = await order(adopted.id)
+  assert.deepEqual([adoptedRow.expireBy.getTime(), adoptedOrder.heldUntil.getTime(), adoptedOrder.expiresAt.getTime()],
+    [linkExpiry, linkExpiry + 10 * minute, linkExpiry + 30 * minute])
   assert.ok(razorpay.calls.some(item => item.path === 'payment_links/' + linkFor(adopted.id, 1).id + '/notify_by/sms'))
   assert.deepEqual(await states(missing.id), [[1, 'FAILED']])
   assert.equal(razorpay.links.get(odd.id).status, 'cancelled')
+  assert.deepEqual([razorpay.links.get(longer.id).status, (await order(later.id)).quoteState], ['cancelled', 'AWAITING_QUOTE'])
   assert.deepEqual([razorpay.links.get(lapsed.id).status, (await order(stale.id)).quoteState], ['expired', 'AWAITING_QUOTE'])
 
   now += 25 * hour

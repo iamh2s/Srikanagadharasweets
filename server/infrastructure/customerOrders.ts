@@ -4,7 +4,7 @@ import { z } from 'zod'
 import { Prisma, type PrismaClient } from '../generated/prisma/client.js'
 import { deliveryQuote } from '../delivery.js'
 import { zoneFor, type DeliveryZoneRow } from '../deliveryZones.js'
-import { ORDER_TAIL, QUOTE_HOLD, QUOTE_LIMIT, storedSend } from '../deliveryQuotes.js'
+import { ORDER_TAIL, orderTotalPaise, PAY_GRACE, QUOTE_HOLD, QUOTE_LIMIT, storedSend } from '../deliveryQuotes.js'
 import type { testPaymentStore } from '../razorpayTest.js'
 import { WHATSAPP_OPT_IN_LABEL } from './whatsapp.js'
 
@@ -34,9 +34,13 @@ const addDays = (date: Date, days: number) => new Date(date.getTime() + days * 8
 function publicOrder(order: Order, now: number) {
   // Only a live link is shown; an ACTIVE row past expireBy waits for the sweep. Never a dead Pay link (docs/delivery-quotes-spec.md §9, §11).
   const active = order.paymentState === 'UNPAID' ? order.quotes.find(quote => quote.expireBy.getTime() > now) : undefined
+  // From a quoted order's expireBy (its heldUntil less PAY_GRACE) the buyer reads "The payment link expired", though a
+  // payment started before then still counts until heldUntil (audit N1).
+  const linkExpired = order.quoteState === 'QUOTED' && order.paymentState === 'UNPAID' && !active
+    && now >= order.heldUntil.getTime() - PAY_GRACE
   // An open quote order with no live link waits for the shop's charge until heldUntil.
   const waiting = (order.quoteState === 'AWAITING_QUOTE' || order.quoteState === 'QUOTED') && order.paymentState === 'UNPAID'
-    && !active && order.heldUntil.getTime() > now
+    && !active && !linkExpired && order.heldUntil.getTime() > now
   const status = order.paymentState !== 'UNPAID' ? order.paymentState
     : order.quoteState === 'CANCELLED' || order.quoteState === 'EXPIRED' ? order.quoteState
     : order.quoteState ? (active ? 'AWAITING_PAYMENT' : waiting ? 'AWAITING_QUOTE' : 'EXPIRED')
@@ -54,7 +58,7 @@ function publicOrder(order: Order, now: number) {
     quoteState: order.quoteState, quoteDeadline: waiting ? order.heldUntil : null,
     quote: active ? { deliveryPaise: active.deliveryPaise, totalPaise: active.totalPaise, payUrl: active.shortUrl,
       expireBy: active.expireBy, ...storedSend(active), sendAt: active.sendAt } : null,
-    quoteEndReason: order.quoteEndReason,
+    quoteEndReason: linkExpired ? 'LINK_EXPIRED' : order.quoteEndReason,
     dispatch: order.dispatchedAt ? { at: order.dispatchedAt, courier: order.courierName, tracking: order.trackingNumber } : null,
   }
 }
@@ -130,7 +134,7 @@ export function customerOrderRoutes(
         return { error: 'STOCK_UNAVAILABLE' } as const
       }
       const subtotalPaise = lines.reduce((sum, line) => sum + line.lineTotalPaise, 0)
-      const totalPaise = subtotalPaise + delivery.chargePaise
+      const totalPaise = orderTotalPaise(subtotalPaise, delivery.chargePaise)
       if (totalPaise > 2_147_483_647) return { error: 'ORDER_LIMIT' } as const
       const order = await tx.commerceOrder.create({
         data: { customerId: owner.id, idempotencyKey: key.data, intentHash: hash, dispatchDate,

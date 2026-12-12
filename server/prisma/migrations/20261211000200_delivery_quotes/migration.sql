@@ -49,6 +49,7 @@ CREATE TABLE "DeliveryQuote" (
     "leaseToken" UUID,
     "lastCheckedAt" TIMESTAMPTZ(3),
     "notifyCount" INTEGER NOT NULL DEFAULT 0,
+    "notifiedAt" TIMESTAMPTZ(3),
     "createdBy" VARCHAR(128) NOT NULL,
     "createdAt" TIMESTAMPTZ(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 

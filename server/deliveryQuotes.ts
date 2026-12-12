@@ -23,6 +23,10 @@ export const QUOTE_LIMIT = 2
 export const MAX_QUOTES_PER_ORDER = 20
 export const MAX_NOTIFY_PER_VERSION = 3
 
+// The one place an order's total is worked out: items, then delivery. A checkout's payment and a quote's link both
+// charge this total; R17's discount slots in here, before the total.
+export const orderTotalPaise = (subtotalPaise: number, deliveryPaise: number) => subtotalPaise + deliveryPaise
+
 export const quoteInput = z.strictObject({
   deliveryPaise: z.number().int().min(0).max(500_000),
   send: z.discriminatedUnion('kind', [
