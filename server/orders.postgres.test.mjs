@@ -1384,9 +1384,9 @@ test('coupon codes: the server prices the discount, keeps a copy on the order an
   const stock = { create: { dispatchDate: day, stock: 50 } }
   await db.product.create({ data: { name: 'Coupon fixture sweet', slug: 'coupon-fixture-sweet', description: 'Coupon codes',
     category: { create: { name: 'Coupon fixture', slug: 'coupon-fixture' } },
-    variants: { create: [{ sku: 'KS-78-250g', weightGrams: 250, pricePaise: 10000, inventory: stock },
-      { sku: 'KS-78-500g', weightGrams: 500, pricePaise: 500, inventory: stock },
-      { sku: 'KS-78-1kg', weightGrams: 1000, pricePaise: 1000, inventory: stock }] } } })
+    variants: { create: [{ sku: 'KS-79-250g', weightGrams: 250, pricePaise: 10000, inventory: stock },
+      { sku: 'KS-79-500g', weightGrams: 500, pricePaise: 500, inventory: stock },
+      { sku: 'KS-79-1kg', weightGrams: 1000, pricePaise: 1000, inventory: stock }] } } })
   await db.coupon.createMany({ data: [['TEST10', 10, true], ['OFF10', 10, false], ['MAX90', 90, true], ['GONE10', 10, true]]
     .map(([code, percentOff, active]) => ({ code, percentOff, active, updatedBy: 'fixture-admin' })) })
   const now = Date.parse('2026-11-25T05:00:00Z')
@@ -1420,7 +1420,7 @@ test('coupon codes: the server prices the discount, keeps a copy on the order an
   t.after(() => { catalog.close(); return new Promise(resolve => server.close(resolve)) })
   await once(server, 'listening')
   const api = 'http://127.0.0.1:' + server.address().port + '/api/v1'
-  const body = (extra = {}, items = [{ sku: 'KS-78-250g', quantity: 3 }]) => ({ address: { recipient: 'Coupon Guest',
+  const body = (extra = {}, items = [{ sku: 'KS-79-250g', quantity: 3 }]) => ({ address: { recipient: 'Coupon Guest',
     contact: '+919000000078', street: 'Example Street', city: 'Ambur', state: 'Tamil Nadu', pincode: '635802' },
     date: '2026-11-26', slotId: 'morning', items, ...extra })
   const post = async (input, key = randomUUID(), uid = 'fixture-coupon-a') => {
@@ -1447,7 +1447,7 @@ test('coupon codes: the server prices the discount, keeps a copy on the order an
   const plain = (await post(body())).body.data
   assert.deepEqual([plain.discountPaise, plain.coupon, plain.totalPaise], [0, null, 35000])
   assert.equal((await db.commerceOrder.findUniqueOrThrow({ where: { id: plain.id } })).intentHash,
-    'e27ee38003c1a90ae80922874cee40244c8f1b1df2974795a294b4c5987ea4b8')
+    '5899d16715cd78fb698eff6a0fd7c1d8a14e794b21dc9cab38ae0176daf0d730')
 
   // Unknown, turned off, deleted, and a discount that would leave under ₹1 of sweets: one answer, and nothing is written.
   await db.coupon.delete({ where: { code: 'GONE10' } })
@@ -1455,14 +1455,14 @@ test('coupon codes: the server prices the discount, keeps a copy on the order an
   const before = await rows()
   const refusals = []
   for (const input of [body({ couponCode: 'NOPE10' }), body({ couponCode: 'off10' }), body({ couponCode: 'GONE10' }),
-    body({ couponCode: 'MAX90' }, [{ sku: 'KS-78-500g', quantity: 1 }])]) {
+    body({ couponCode: 'MAX90' }, [{ sku: 'KS-79-500g', quantity: 1 }])]) {
     const refused = await post(input, randomUUID(), 'fixture-coupon-b')
     refusals.push([refused.status, refused.body.error])
   }
   assert.deepEqual(refusals, Array(4).fill([409, { code: 'COUPON_INVALID', message: "This coupon code doesn't work for this order." }]))
   assert.deepEqual(await rows(), before)
   // Exactly ₹1 left is allowed: 90% off ₹10.
-  const floor = (await post(body({ couponCode: 'MAX90' }, [{ sku: 'KS-78-1kg', quantity: 1 }]))).body.data
+  const floor = (await post(body({ couponCode: 'MAX90' }, [{ sku: 'KS-79-1kg', quantity: 1 }]))).body.data
   assert.deepEqual([floor.subtotalPaise, floor.discountPaise, floor.totalPaise], [1000, 900, 5100])
 
   // An admin change still in its transaction holds the coupon row: the order waits for it (FOR SHARE) and uses the saved percent.
