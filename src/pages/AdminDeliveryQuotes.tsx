@@ -6,7 +6,7 @@ import { Field } from '../components/Field'
 import { reportFieldError } from '../data/formValidation'
 import { rupeesToPaise } from './AdminDeliveryZones'
 import { authWrite } from './PostgresCheckoutPayment'
-import { orderNumber, quoteTime, safePayUrl } from './QuoteOrders'
+import { chargeLine, orderNumber, quoteTime, safePayUrl, type EndedCharge } from './QuoteOrders'
 
 // The admin's "Delivery quotes" panel (docs/delivery-quotes-spec.md §9, §10). The server computes every total and has the last word.
 
@@ -56,6 +56,16 @@ export async function adminPost<T>(path: string, body: unknown, csrfToken: strin
     { code: answer?.error?.code as string | undefined, status: response?.status ?? 0 })
   return answer?.data as T
 }
+const outcomes: Record<string, string> = {
+  paid: 'Paid. The order is now under Paid, ready to send.', expired: 'The payment link expired.',
+  waiting: 'Still waiting for the customer’s payment.', review: 'The payment was sent to payment review.',
+}
+/** The line for a "Check payment" answer; an expired link says what happened to any late payment (auditor U-2). */
+export const checkedLine = ({ outcome, endedCharge }: { outcome: string; endedCharge?: EndedCharge }) =>
+  [outcomes[outcome] ?? 'Checked.', outcome === 'expired' ? chargeLine(endedCharge, 'admin') : ''].filter(Boolean).join(' ')
+/** The line after the shop cancels an order. */
+export const cancelledLine = (id: string, { endedCharge }: { endedCharge?: EndedCharge }) =>
+  [`Order ${orderNumber(id)} cancelled.`, chargeLine(endedCharge, 'admin')].filter(Boolean).join(' ')
 const failure = (err: unknown) => err as Error & { code?: string; status?: number }
 
 /** The preview total: sweets less the order's coupon, plus the typed charge. Display only; the server computes the real one. */
@@ -142,10 +152,6 @@ export function WaitingCard({ order, csrfToken, now, today, reload }: {
       reload(id)
     } catch (err) { refused(err) } finally { setBusy(false) }
   }
-  const checked: Record<string, string> = {
-    paid: 'Paid. The order is now under Paid, ready to send.', expired: 'The payment link expired. Nothing was charged.',
-    waiting: 'Still waiting for the customer’s payment.', review: 'The payment was sent to payment review.',
-  }
 
   async function copy() {
     try { await navigator.clipboard.writeText(quote!.payUrl); setCopied('Link copied.') }
@@ -176,7 +182,7 @@ export function WaitingCard({ order, csrfToken, now, today, reload }: {
       </>}
       <div className="ks-admin-record-actions">
         <button type="button" className="ks-admin-primary" disabled={busy}
-          onClick={() => void act('/check', {}, (data: { outcome: string }) => checked[data.outcome] ?? 'Checked.')}>Check payment</button>
+          onClick={() => void act('/check', {}, (data: { outcome: string; endedCharge?: EndedCharge }) => checkedLine(data))}>Check payment</button>
         {!editing && <button type="button" className="ks-admin-edit" disabled={busy} onClick={() => setEditing(true)}>Change charge</button>}
         {!cancelling && <button type="button" className="ks-admin-edit" disabled={busy} onClick={() => setCancelling(true)}>Cancel order</button>}
       </div>
@@ -188,7 +194,7 @@ export function WaitingCard({ order, csrfToken, now, today, reload }: {
       {([['NOT_DELIVERABLE', 'The shop can’t deliver to this address'], ['CUSTOMER_ASKED', 'The customer asked to cancel']] as const).map(([value, label]) =>
         <label key={value}><input type="radio" name={name('reason')} value={value} checked={reason === value} onChange={() => setReason(value)} /><span>{label}</span></label>)}
       <div className="ks-admin-record-actions">
-        <button type="button" className="ks-admin-primary" onClick={() => void act('/cancel', { version: order.quoteVersion, reason }, () => `Order ${orderNumber(id)} cancelled. Nothing was charged.`)}>Cancel this order</button>
+        <button type="button" className="ks-admin-primary" onClick={() => void act('/cancel', { version: order.quoteVersion, reason }, (data: { endedCharge?: EndedCharge } | null) => cancelledLine(id, data ?? {}))}>Cancel this order</button>
         <button type="button" className="ks-admin-edit" onClick={() => setCancelling(false)}>Keep the order</button>
       </div>
     </fieldset>}

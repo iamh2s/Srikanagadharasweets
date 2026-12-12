@@ -243,7 +243,7 @@ test('the buyer’s quote order shows waiting, the pay link only when it is http
     CUSTOMER_CANCELLED: 'You cancelled this order. Nothing was charged.',
   }
   for (const [reason, line] of Object.entries(lines)) {
-    const html = show({ ...base, status: reason === 'LINK_EXPIRED' || reason === 'NOT_CONFIRMED' ? 'EXPIRED' : 'CANCELLED', quoteState: 'EXPIRED', quoteEndReason: reason })
+    const html = show({ ...base, status: reason === 'LINK_EXPIRED' || reason === 'NOT_CONFIRMED' ? 'EXPIRED' : 'CANCELLED', quoteState: 'EXPIRED', quoteEndReason: reason, endedCharge: null })
     assert.ok(html.includes(line), reason)
     assert.doesNotMatch(html, /Cancel order|Pay ₹/)
   }
@@ -438,4 +438,42 @@ test('the admin quote card and order view show the coupon when the server sends 
   assert.match(html, /Coupon TEST10 \(10% off sweets\)[^<]*−₹31/)
   assert.equal(panel.quotePreview(waitingOrder({ subtotalPaise: 31000, discountPaise: 3100 }), 6000), 33900, 'sweets − coupon + delivery')
   assert.equal(panel.quotePreview(waitingOrder({ subtotalPaise: 31000 }), 6000), 37000)
+})
+
+test('My orders asks before cancelling: one question, "Cancel this order" and "Keep the order" (auditor U-1)', async () => {
+  const quotes = await quoteModule()
+  const order = { id: 'abcdef12-3456-4789-8abc-def012345678', status: 'AWAITING_QUOTE', subtotalPaise: 45000, quoteState: 'AWAITING_QUOTE',
+    quoteDeadline: '2026-12-13T10:10:00.000Z', quote: null, quoteEndReason: null, dispatch: null }
+  const first = plain(renderToString(createElement(MemoryRouter, null, createElement(quotes.QuoteOrderStatus, { order, cancel: async () => {} }))))
+  assert.match(first, /<button type="button"[^>]*>Cancel order<\/button>/)
+  assert.doesNotMatch(first, /Cancel this order/, 'one tap never ends the order')
+  const ask = plain(renderToString(createElement(quotes.CancelConfirm, { id: order.id, busy: false, confirm: () => {}, keep: () => {} })))
+  assert.match(ask, /role="group"/)
+  assert.match(ask, /<p[^>]*tabindex="-1"[^>]*>Cancel order ABCDEF12\?<\/p>/i)
+  assert.match(ask, /<button type="button"[^>]*>Cancel this order<\/button>/)
+  assert.match(ask, /<button type="button"[^>]*>Keep the order<\/button>/)
+})
+
+test('an ended order says what happened to any late payment, for the buyer and the admin (auditor U-2)', async () => {
+  const quotes = await quoteModule()
+  assert.equal(quotes.chargeLine(null), 'Nothing was charged.')
+  assert.equal(quotes.chargeLine({ amountPaise: 51000, refunded: false }), 'Your payment of ₹510 will be refunded.')
+  assert.equal(quotes.chargeLine({ amountPaise: 51000, refunded: true }), 'Your payment of ₹510 has been refunded.')
+  assert.equal(quotes.chargeLine(undefined), '', 'an older answer makes no claim')
+  assert.equal(quotes.chargeLine(null, 'admin'), 'Nothing was charged.')
+  assert.equal(quotes.chargeLine({ amountPaise: 51000, refunded: false }, 'admin'), 'The customer’s payment of ₹510 will be refunded: it is listed under To refund in Payment review.')
+  assert.equal(quotes.chargeLine({ amountPaise: 51000, refunded: true }, 'admin'), 'The customer’s payment of ₹510 has been refunded.')
+  const show = endedCharge => plain(renderToString(createElement(MemoryRouter, null, createElement(quotes.QuoteOrderStatus, { order: {
+    id: 'abcdef12-3456-4789-8abc-def012345678', status: 'CANCELLED', quoteState: 'CANCELLED', quoteEndReason: 'CUSTOMER_CANCELLED', quote: null, dispatch: null, endedCharge },
+  cancel: async () => {} }))))
+  assert.match(show({ amountPaise: 51000, refunded: false }), /<p>You cancelled this order\. Your payment of ₹510 will be refunded\.<\/p>/)
+  assert.doesNotMatch(show({ amountPaise: 51000, refunded: true }), /Nothing was charged/)
+  assert.match(show(undefined), /<p>You cancelled this order\.<\/p>/)
+  const panel = await panelModule()
+  assert.equal(panel.checkedLine({ outcome: 'expired', endedCharge: null }), 'The payment link expired. Nothing was charged.')
+  assert.equal(panel.checkedLine({ outcome: 'expired', endedCharge: { amountPaise: 51000, refunded: false } }),
+    'The payment link expired. The customer’s payment of ₹510 will be refunded: it is listed under To refund in Payment review.')
+  assert.equal(panel.checkedLine({ outcome: 'paid' }), 'Paid. The order is now under Paid, ready to send.')
+  assert.equal(panel.cancelledLine('abcdef12-3456-4789-8abc-def012345678', { endedCharge: null }), 'Order ABCDEF12 cancelled. Nothing was charged.')
+  assert.equal(panel.cancelledLine('abcdef12-3456-4789-8abc-def012345678', {}), 'Order ABCDEF12 cancelled.')
 })

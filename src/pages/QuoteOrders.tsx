@@ -67,24 +67,53 @@ export type QuoteFields = {
   quoteState?: string | null; quoteDeadline?: string | null; quoteEndReason?: string | null
   quote?: { deliveryPaise: number; totalPaise: number; payUrl: string; expireBy: string; sendText: string } | null
   dispatch?: { at: string; courier: string | null; tracking: string | null } | null
+  endedCharge?: EndedCharge
+}
+/** A payment captured on an ended order (auditor U-2): null when nothing was charged; undefined from a server that doesn't say. */
+export type EndedCharge = { amountPaise: number; refunded: boolean } | null | undefined
+/** What happened to the money on an ended order. Makes no claim when the server didn't say. */
+export function chargeLine(charge: EndedCharge, who: 'buyer' | 'admin' = 'buyer') {
+  if (charge === undefined) return ''
+  if (charge === null) return 'Nothing was charged.'
+  const payment = `${who === 'admin' ? 'The customer’s' : 'Your'} payment of ${rupees(charge.amountPaise)}`
+  return charge.refunded ? payment + ' has been refunded.'
+    : payment + (who === 'admin' ? ' will be refunded: it is listed under To refund in Payment review.' : ' will be refunded.')
 }
 const endLines: Record<string, string> = {
-  LINK_EXPIRED: 'The payment link expired. Nothing was charged.',
-  NOT_CONFIRMED: 'The shop couldn’t confirm the delivery charge in time. Nothing was charged.',
-  NOT_DELIVERABLE: 'The shop can’t deliver to this address. Nothing was charged.',
-  CUSTOMER_CANCELLED: 'You cancelled this order. Nothing was charged.',
+  LINK_EXPIRED: 'The payment link expired.',
+  NOT_CONFIRMED: 'The shop couldn’t confirm the delivery charge in time.',
+  NOT_DELIVERABLE: 'The shop can’t deliver to this address.',
+  CUSTOMER_CANCELLED: 'You cancelled this order.',
+}
+
+/** The one question before a buyer ends their order (auditor U-1): it takes focus, and "Keep the order" goes back. */
+export function CancelConfirm({ id, busy, confirm, keep }: { id: string; busy: boolean; confirm: () => void; keep: () => void }) {
+  const question = useRef<HTMLParagraphElement>(null)
+  useEffect(() => { question.current?.focus() }, [])
+  return <div className="cc-stack cc-confirm" role="group" aria-labelledby={'cancel-' + id}>
+    <p id={'cancel-' + id} ref={question} tabIndex={-1}>Cancel order {orderNumber(id)}?</p>
+    <button type="button" className="button button-primary" disabled={busy} aria-busy={busy} onClick={confirm}>Cancel this order</button>
+    <button type="button" className="button" disabled={busy} onClick={keep}>Keep the order</button>
+  </div>
 }
 
 /** The buyer's quote order: waiting, the total to pay, how it ended, or on its way. Never a dead Pay link. */
 export function QuoteOrderStatus({ order, cancel }: { order: QuoteFields; cancel: () => Promise<void> }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [asking, setAsking] = useState(false)
+  const opener = useRef<HTMLButtonElement>(null)
+  // "Keep the order" puts focus back on the button that asked.
+  const [kept, setKept] = useState(0)
+  useEffect(() => { if (kept) opener.current?.focus() }, [kept])
   if (order.dispatch) return <section className="cc-stack"><h3>On its way</h3>
     {order.dispatch.courier && <p>Courier {order.dispatch.courier}</p>}
     {order.dispatch.tracking && <p style={{ overflowWrap: 'anywhere' }}>Tracking number {order.dispatch.tracking}</p>}
   </section>
   if (!order.quoteState) return null
-  if (['EXPIRED', 'CANCELLED'].includes(order.status) && order.quoteEndReason) return <p>{endLines[order.quoteEndReason]}</p>
+  if (['EXPIRED', 'CANCELLED'].includes(order.status) && order.quoteEndReason) {
+    return <p>{[endLines[order.quoteEndReason], chargeLine(order.endedCharge)].filter(Boolean).join(' ')}</p>
+  }
   const unpaid = order.status === 'AWAITING_QUOTE' || order.status === 'AWAITING_PAYMENT'
   const payUrl = safePayUrl(order.quote?.payUrl)
   async function press() {
@@ -106,7 +135,8 @@ export function QuoteOrderStatus({ order, cancel }: { order: QuoteFields; cancel
       <a className="button button-primary" href={payUrl}>Pay {rupees(order.quote.totalPaise)}</a>
       <p>Valid until {quoteTime(order.quote.expireBy)}</p>
     </>}
-    {unpaid && <button type="button" className="cc-link" disabled={busy} aria-busy={busy} onClick={() => void press()}>Cancel order</button>}
+    {unpaid && !asking && <button type="button" className="cc-link" ref={opener} onClick={() => setAsking(true)}>Cancel order</button>}
+    {unpaid && asking && <CancelConfirm id={order.id} busy={busy} confirm={() => void press()} keep={() => { setAsking(false); setKept(value => value + 1) }} />}
     {error && <p role="alert">{error}</p>}
   </section>
 }
