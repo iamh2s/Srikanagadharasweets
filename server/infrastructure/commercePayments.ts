@@ -339,8 +339,9 @@ export function commercePaymentRoutes(
           if (fetched.order_id !== gateway.order_id) throw new Error('The payment does not match its order.')
           outcome = fetched.status === 'captured' ? await applyCapture(fetched, event) : 'waiting'
         } else {
-          // A Payment Link's capture reaches us through its link; anything else is not ours (L3), never a 503.
-          const found = await links.byPayment(gateway.id, deadline).catch(() => undefined)
+          // A Payment Link's capture reaches us through its link. Only a lookup that answers with no link of ours is "not
+          // ours" (L3); a lookup that fails goes to later() through the catch below, as any unconfirmed payment (R16-2).
+          const found = await links.byPayment(gateway.id, deadline)
           const row = found && await db.deliveryQuote.findUnique({ where: { referenceId: found.reference_id } })
           if (!found || !row) return notOurs()
           orderId = row.orderId

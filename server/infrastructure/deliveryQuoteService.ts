@@ -122,7 +122,11 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
       if (!open(order)) return { refused: refusal('QUOTE_NOT_ALLOWED') }
       if (now() >= order.heldUntil.getTime()) return { refused: refusal('ORDER_EXPIRED') }
       if (input.version !== order.quoteVersion) return { refused: refusal('VERSION_CONFLICT') }
-      if (order.quoteVersion >= MAX_QUOTES_PER_ORDER) return { refused: refusal('QUOTE_CAP') }
+      // A new attempt takes the number after every earlier one: a failed attempt keeps its number and its Razorpay
+      // reference, so reusing them would refuse every later quote (R16-1). A taken-over attempt keeps its own.
+      const { _max } = await tx.deliveryQuote.aggregate({ where: { orderId }, _max: { version: true } })
+      const version = prior?.version ?? Math.max(order.quoteVersion, _max.version ?? 0) + 1
+      if (version > MAX_QUOTES_PER_ORDER) return { refused: refusal('QUOTE_CAP') }
       const unfinished = await tx.deliveryQuote.findMany({ where: { orderId, state: { in: ['CREATING', 'CANCELLING'] },
         ...(prior && { id: { not: prior.id } }) } })
       if (unfinished.some(row => row.state === 'CREATING' && row.leaseUntil! > dbNow)) return { refused: refusal('QUOTE_IN_PROGRESS') }
@@ -141,7 +145,6 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
         await tx.deliveryQuote.update({ where: { id: cancelling.id },
           data: { state: 'CANCELLING', leaseUntil: new Date(dbNow.getTime() + cancellingGrace) } })
       }
-      const version = order.quoteVersion + 1
       const row = prior
         ? await tx.deliveryQuote.update({ where: { id: prior.id }, data: { leaseToken, leaseUntil: lease } })
         : await tx.deliveryQuote.create({ data: {
@@ -171,7 +174,8 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
       // (auditor I-b).
       if (current.state === 'FAILED') return { refused: refusal(open(order) && late ? 'ORDER_EXPIRED' : 'QUOTE_NOT_ALLOWED') }
       if (current.state !== 'CREATING' || current.leaseToken !== row.leaseToken) return { refused: refusal('QUOTE_IN_PROGRESS') }
-      if (!open(order) || late || order.quoteVersion + 1 !== current.version) {
+      // A row at or below the order's quote version was replaced by a later quote.
+      if (!open(order) || late || current.version <= order.quoteVersion) {
         await tx.deliveryQuote.update({ where: { id: current.id }, data: { state: 'FAILED' } })
         return { refused: refusal(open(order) && late ? 'ORDER_EXPIRED' : 'QUOTE_NOT_ALLOWED') }
       }
