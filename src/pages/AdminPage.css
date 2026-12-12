@@ -128,3 +128,9 @@
   .ks-admin-zone-fields { grid-template-columns: repeat(3, minmax(0, 1fr)) auto; align-items: end; }
   .ks-admin-zone-fields > p { grid-column: span 2; align-self: center; }
 }
+/* A radio group in an admin form: each choice is a 44 px target, one column on phones. */
+.ks-admin-choices { display: flex; flex-wrap: wrap; gap: 4px 16px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.ks-admin-choices legend { width: 100%; padding: 0; margin-bottom: 2px; font-weight: 600; }
+.ks-admin-choices label { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; }
+.ks-admin-choices input { width: 20px; height: 20px; margin: 0; accent-color: #174a39; }
+@media (max-width: 480px) { .ks-admin-choices { flex-direction: column; } }

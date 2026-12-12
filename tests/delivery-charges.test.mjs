@@ -33,7 +33,7 @@ after(async () => { await vite?.close() })
 
 // React's server render separates adjacent text with comments; the shopper sees one sentence.
 const plain = html => html.replaceAll('<!-- -->', '')
-const zone = (id, fields = {}) => ({ id, name: 'Zone ' + id, chargePaise: null, minDays: null, maxDays: null, open: false, version: 3, updatedAt: null, ...fields })
+const zone = (id, fields = {}) => ({ id, name: 'Zone ' + id, mode: fields.chargePaise == null ? 'CLOSED' : 'FIXED', chargePaise: null, minDays: null, maxDays: null, open: false, version: 3, updatedAt: null, ...fields })
 
 test('a charge typed in rupees is sent in paise; an empty box closes the zone', () => {
   assert.equal(zones.rupeesToPaise('60'), 6000)
@@ -46,14 +46,22 @@ test('a charge typed in rupees is sent in paise; an empty box closes the zone', 
 })
 
 test('the form sends only what the server accepts: days for every zone but local, both or neither, and days before opening', () => {
-  assert.deepEqual(zones.zoneInput('local', { charge: '40', minDays: '3', maxDays: '5' }), { input: { chargePaise: 4000, minDays: null, maxDays: null } })
-  assert.deepEqual(zones.zoneInput('south', { charge: '120', minDays: '3', maxDays: '5' }), { input: { chargePaise: 12000, minDays: 3, maxDays: 5 } })
-  assert.deepEqual(zones.zoneInput('south', { charge: '', minDays: '', maxDays: '' }), { input: { chargePaise: null, minDays: null, maxDays: null } })
-  assert.equal(zones.zoneInput('south', { charge: '120', minDays: '', maxDays: '' }).field, 'minDays', 'a non-local zone needs its days to open')
-  assert.equal(zones.zoneInput('south', { charge: '', minDays: '3', maxDays: '' }).field, 'maxDays')
-  assert.equal(zones.zoneInput('south', { charge: '120', minDays: '6', maxDays: '5' }).field, 'maxDays')
-  assert.equal(zones.zoneInput('south', { charge: '120', minDays: '3', maxDays: '31' }).field, 'maxDays')
-  assert.equal(zones.zoneInput('south', { charge: '12.345', minDays: '3', maxDays: '5' }).field, 'charge')
+  const fixed = fields => ({ mode: 'FIXED', ...fields })
+  assert.deepEqual(zones.zoneInput('local', fixed({ charge: '40', minDays: '3', maxDays: '5' })), { input: { mode: 'FIXED', chargePaise: 4000, minDays: null, maxDays: null } })
+  assert.deepEqual(zones.zoneInput('south', fixed({ charge: '120', minDays: '3', maxDays: '5' })), { input: { mode: 'FIXED', chargePaise: 12000, minDays: 3, maxDays: 5 } })
+  assert.equal(zones.zoneInput('south', fixed({ charge: '', minDays: '3', maxDays: '5' })).field, 'charge', 'a fixed zone needs its charge')
+  assert.equal(zones.zoneInput('south', fixed({ charge: '120', minDays: '', maxDays: '' })).field, 'minDays', 'a non-local zone needs its days to open')
+  assert.equal(zones.zoneInput('south', fixed({ charge: '', minDays: '3', maxDays: '' })).field, 'charge')
+  assert.equal(zones.zoneInput('south', fixed({ charge: '120', minDays: '6', maxDays: '5' })).field, 'maxDays')
+  assert.equal(zones.zoneInput('south', fixed({ charge: '120', minDays: '3', maxDays: '31' })).field, 'maxDays')
+  assert.equal(zones.zoneInput('south', fixed({ charge: '12.345', minDays: '3', maxDays: '5' })).field, 'charge')
+})
+
+test('"Shop confirms" and "Closed" send no charge, whatever the charge box holds, and keep the days rules', () => {
+  assert.deepEqual(zones.zoneInput('south', { mode: 'QUOTE', charge: '120', minDays: '', maxDays: '' }), { input: { mode: 'QUOTE', chargePaise: null, minDays: null, maxDays: null } })
+  assert.deepEqual(zones.zoneInput('local', { mode: 'QUOTE', charge: '', minDays: '', maxDays: '' }), { input: { mode: 'QUOTE', chargePaise: null, minDays: null, maxDays: null } }, 'local may be QUOTE')
+  assert.deepEqual(zones.zoneInput('south', { mode: 'CLOSED', charge: '120', minDays: '3', maxDays: '5' }), { input: { mode: 'CLOSED', chargePaise: null, minDays: 3, maxDays: 5 } })
+  assert.equal(zones.zoneInput('south', { mode: 'CLOSED', charge: '', minDays: '3', maxDays: '' }).field, 'maxDays')
 })
 
 async function withFetch(reply, run) {
@@ -66,12 +74,12 @@ async function withFetch(reply, run) {
 test('saving a zone sends paise and the loaded version with the CSRF token; a stale version is a conflict, not an error', async () => {
   const saved = zone('south', { chargePaise: 12000, minDays: 3, maxDays: 5, open: true, version: 4 })
   const ok = await withFetch({ status: 200, body: { data: saved } },
-    () => zones.saveDeliveryZone('south', { chargePaise: 12000, minDays: 3, maxDays: 5 }, 3, 'csrf-fixture'))
+    () => zones.saveDeliveryZone('south', { mode: 'FIXED', chargePaise: 12000, minDays: 3, maxDays: 5 }, 3, 'csrf-fixture'))
   assert.deepEqual(ok.result, saved)
   assert.equal(ok.calls[0].url, '/api/v1/admin/delivery-zones/south')
   assert.equal(ok.calls[0].init.method, 'PATCH')
   assert.equal(ok.calls[0].init.headers['X-CSRF-Token'], 'csrf-fixture')
-  assert.deepEqual(JSON.parse(ok.calls[0].init.body), { chargePaise: 12000, minDays: 3, maxDays: 5, version: 3 })
+  assert.deepEqual(JSON.parse(ok.calls[0].init.body), { mode: 'FIXED', chargePaise: 12000, minDays: 3, maxDays: 5, version: 3 })
 
   const stale = await withFetch({ status: 409, body: { error: { code: 'VERSION_CONFLICT', message: 'Someone else changed this zone.' } } },
     () => zones.saveDeliveryZone('south', { chargePaise: 12000, minDays: 3, maxDays: 5 }, 3, 'csrf-fixture'))
@@ -94,9 +102,17 @@ test('each zone row shows its name, state and values; local has no day fields; a
   assert.match(south, /name="zone-south-minDays"[^>]*value="3"/)
   assert.match(south, /name="zone-south-maxDays"[^>]*value="5"/)
   assert.match(south, /Save<span class="sr-only">: Zone south<\/span>/, 'each Save names its zone')
+  // The mode is a labelled radio group; the charge box shows only for a fixed charge.
+  assert.match(south, /<legend>[^<]*<\/legend>/)
+  for (const label of ['Fixed charge', 'Shop confirms', 'Closed']) assert.match(south, new RegExp('type="radio"[^>]*name="zone-south-mode"[^<]*/?>' + '(<span>)?' + label))
+  assert.match(south, /checked="" value="FIXED"/)
   const closed = row(zone('far'))
-  assert.match(closed, />Closed</)
-  assert.match(closed, /name="zone-far-charge"[^>]*value=""/)
+  assert.match(closed, /ks-admin-pill">Closed</)
+  assert.match(closed, /checked="" value="CLOSED"/)
+  assert.doesNotMatch(closed, /name="zone-far-charge"/, 'no charge box unless the charge is fixed')
+  const quote = row(zone('far', { mode: 'QUOTE', open: true }))
+  assert.match(quote, /ks-admin-pill">Shop confirms</)
+  assert.doesNotMatch(quote, /name="zone-far-charge"/)
   assert.doesNotMatch(closed, /role="alert"/)
   assert.match(row(zone('far'), true), /role="alert" tabindex="-1">Someone else changed this zone after you opened it, so nothing was saved\. These are the newest values\./)
 })
