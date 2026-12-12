@@ -61,6 +61,8 @@ test('the store offers only sweets: no savouries page, link or wording', async (
   // The page copy built into the app: the hero, footer, search, bar defaults and landing line.
   const found = spawnSync('git', ['grep', '-nIiE', words.source, '--', 'src', 'shared', 'index.html', 'scripts'],
     { cwd: fileURLToPath(new URL('..', import.meta.url)), encoding: 'utf8' })
+  // git grep exits 0 when it finds the two mappings below, so any other status means the scan did not run.
+  assert.equal(found.status, 0, found.stderr)
   // Only the two old-URL mappings to /sweets may still name it.
   const left = found.stdout.split('\n').filter(line => line && !/['"]\/?savouries['"][:,] ['"]\/?sweets['"]/.test(line))
   assert.deepEqual(left, [], 'no source mentions them')
