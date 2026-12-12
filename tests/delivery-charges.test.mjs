@@ -251,3 +251,79 @@ test('the buyer’s quote order shows waiting, the pay link only when it is http
   assert.ok(sent.includes('On its way'))
   assert.ok(sent.includes('DTDC') && sent.includes('X123'))
 })
+
+// R16 §9: the admin "Delivery quotes" panel.
+const panelModule = () => vite.ssrLoadModule('/src/pages/AdminDeliveryQuotes.tsx')
+const waitingOrder = (fields = {}) => ({ orderId: 'abcdef12-3456-4789-8abc-def012345678', quoteVersion: 0, quoteState: 'AWAITING_QUOTE',
+  createdAt: '2026-12-12T04:00:00.000Z', deadline: '2026-12-13T04:00:00.000Z', buyerFirstName: 'Asha', city: 'Vellore', pincode: '632001',
+  zoneName: 'south', items: [{ name: 'Mysore Pak', weight: 500, quantity: 2 }], subtotalPaise: 45000, quote: null, ...fields })
+
+test('the quote form sends the charge in paise, the send choice in IST and the version; a bad charge or date names its field', async () => {
+  const panel = await panelModule()
+  const today = '2026-12-12'
+  assert.deepEqual(panel.quoteBody(waitingOrder(), { charge: '60', send: 'TOMORROW', date: '' }, today),
+    { body: { deliveryPaise: 6000, send: { kind: 'DATE', date: '2026-12-13' }, version: 0 } })
+  assert.deepEqual(panel.quoteBody(waitingOrder({ quoteVersion: 2 }), { charge: '0', send: 'SOON', date: '' }, today).body,
+    { deliveryPaise: 0, send: { kind: 'SOON' }, version: 2 })
+  assert.deepEqual(panel.quoteBody(waitingOrder(), { charge: '75.5', send: 'TWO_DAYS', date: '' }, '2026-12-31').body.send, { kind: 'DATE', date: '2027-01-02' })
+  assert.deepEqual(panel.quoteBody(waitingOrder(), { charge: '60', send: 'PICK', date: '2027-01-11' }, today).body.send, { kind: 'DATE', date: '2027-01-11' })
+  assert.equal(panel.quoteBody(waitingOrder(), { charge: '', send: 'SOON', date: '' }, today).field, 'charge')
+  assert.equal(panel.quoteBody(waitingOrder(), { charge: '5000.01', send: 'SOON', date: '' }, today).field, 'charge')
+  assert.equal(panel.quoteBody(waitingOrder(), { charge: '60', send: 'PICK', date: '' }, today).field, 'date')
+  assert.equal(panel.quoteBody(waitingOrder(), { charge: '60', send: 'PICK', date: '2026-12-12' }, today).field, 'date', 'from tomorrow')
+  assert.equal(panel.quoteBody(waitingOrder(), { charge: '60', send: 'PICK', date: '2027-01-12' }, today).field, 'date', 'up to 30 days ahead')
+})
+
+test('a waiting card shows the order, its urgency, the form with Tomorrow chosen, and after a quote the link, Send again and Check payment', async () => {
+  const panel = await panelModule()
+  const card = (order, now = Date.parse('2026-12-13T02:30:00.000Z')) => plain(renderToString(createElement(panel.WaitingCard,
+    { order, csrfToken: 't', now, today: '2026-12-13', reload: () => {} })))
+  const html = card(waitingOrder())
+  for (const words of ['Asha', 'Vellore', '632001', 'south', 'Mysore Pak', '500 g', '× 2', '₹450', 'Quote by 13 Dec, 9:30 am', 'Soon']) assert.ok(html.includes(words), words)
+  assert.match(html, /<input[^>]*name="quote-abcdef12-3456-4789-8abc-def012345678-charge"[^>]*inputMode="decimal"/)
+  for (const label of ['In 30 minutes', 'Tomorrow', 'In 2 days', 'Pick a date']) assert.ok(html.includes(label), label)
+  assert.match(html, /checked="" value="TOMORROW"/)
+  assert.match(html, /aria-live="polite"/)
+  assert.match(html, /<button type="submit"[^>]*>Send total to customer/)
+  assert.doesNotMatch(card(waitingOrder(), Date.parse('2026-12-12T20:00:00.000Z')), /Soon/, 'not under 2 hours yet')
+  const quote = { deliveryPaise: 6000, totalPaise: 51000, payUrl: 'https://rzp.io/l/abc', expireBy: '2026-12-13T06:30:00.000Z', send: { kind: 'SOON' }, sendAt: '2026-12-13T03:00:00.000Z', sendText: 'today, within 30 minutes', notified: false }
+  const quoted = card(waitingOrder({ quoteState: 'QUOTED', quoteVersion: 1, quote }))
+  assert.match(quoted, /<input[^>]*readonly=""[^>]*value="https:\/\/rzp\.io\/l\/abc"/)
+  for (const words of ['Copy', 'Valid until 13 Dec, 12:00 pm', 'today, within 30 minutes', 'Not sent yet', 'Send again', 'Check payment', 'Change charge', 'Cancel order', '₹510']) assert.ok(quoted.includes(words), words)
+  assert.doesNotMatch(quoted, /Send total to customer/, 'the form waits for Change charge')
+  const reached = card(waitingOrder({ quoteState: 'QUOTED', quoteVersion: 1, quote: { ...quote, notified: true } }))
+  assert.doesNotMatch(reached, /Send again|Not sent yet/)
+  assert.ok(reached.includes('The link reached the customer.'))
+  assert.doesNotMatch(card(waitingOrder({ quoteState: 'QUOTED', quoteVersion: 1, quote: { ...quote, payUrl: 'http://evil.example/x' } })), /evil\.example/, 'https only')
+  const lost = card(waitingOrder({ quoteState: 'QUOTED', quoteVersion: 1, quote: null }))
+  assert.ok(lost.includes('No active payment link. Send the total again.'))
+  assert.match(lost, /Send total to customer/)
+})
+
+test('a paid card offers courier and tracking and one button that names the order; the panel points to payments to refund', async () => {
+  const panel = await panelModule()
+  const html = plain(renderToString(createElement(panel.ReadyCard, { order: { orderId: 'abcdef12-3456-4789-8abc-def012345678', paidAt: '2026-12-12T05:00:00.000Z',
+    buyerFirstName: 'Asha', city: 'Vellore', pincode: '632001', zoneName: 'south', items: [{ name: 'Mysore Pak', weight: 500, quantity: 2 }], totalPaise: 51000, dispatchDate: '2026-12-13' },
+  csrfToken: 't', sent: () => {} })))
+  assert.match(html, /name="courier"[^>]*maxLength="60"|maxLength="60"[^>]*name="courier"/)
+  assert.match(html, /name="tracking"/)
+  assert.match(html, /<button type="submit"[^>]*>Mark as sent and tell the customer<span class="sr-only">: order ABCDEF12<\/span><\/button>/)
+  const line = plain(renderToString(createElement(MemoryRouter, null, createElement(panel.RefundLine, { count: 2 }))))
+  assert.match(line, /<a[^>]*href="\/[^"]*\/payments"[^>]*>2 payments to refund<\/a>/)
+  assert.equal(plain(renderToString(createElement(MemoryRouter, null, createElement(panel.RefundLine, { count: 0 })))), '')
+})
+
+test('sending a quote posts with the admin headers and its Idempotency-Key; a refusal keeps the server’s code and text', async () => {
+  const panel = await panelModule()
+  const body = { deliveryPaise: 6000, send: { kind: 'SOON' }, version: 0 }
+  const ok = await withFetch({ status: 200, body: { data: { version: 1, notified: true } } }, () => panel.adminPost('/admin/delivery-quotes/abc', body, 'csrf-fixture', 'key-1'))
+  assert.equal(ok.calls[0].url, '/api/v1/admin/delivery-quotes/abc')
+  assert.equal(ok.calls[0].init.headers['Idempotency-Key'], 'key-1')
+  assert.equal(ok.calls[0].init.headers['X-CSRF-Token'], 'csrf-fixture')
+  assert.equal(ok.calls[0].init.headers['X-SKS-Auth'], '1')
+  assert.deepEqual(JSON.parse(ok.calls[0].init.body), body)
+  const refused = await withFetch({ status: 409, body: { error: { code: 'STOCK_UNAVAILABLE', message: 'Not enough stock for that day. Pick a later day.' } } },
+    () => panel.adminPost('/admin/delivery-quotes/abc', body, 'c', 'key-1'))
+  assert.equal(refused.error?.code, 'STOCK_UNAVAILABLE')
+  assert.equal(refused.error?.message, 'Not enough stock for that day. Pick a later day.')
+})

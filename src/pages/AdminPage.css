@@ -134,3 +134,13 @@
 .ks-admin-choices label { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer; }
 .ks-admin-choices input { width: 20px; height: 20px; margin: 0; accent-color: #174a39; }
 @media (max-width: 480px) { .ks-admin-choices { flex-direction: column; } }
+/* R16 Delivery quotes: one card per order; one column, and the long payment link wraps, at 320 px. */
+.ks-admin-zones > ol { display: grid; gap: 16px; margin: 0; padding: 0; list-style: none; }
+.ks-admin-quote { display: grid; gap: 10px; min-width: 0; padding: 14px; border: 1px solid var(--admin-line); border-radius: 8px; overflow-wrap: anywhere; }
+.ks-admin-quote ul { margin: 0; padding-inline-start: 18px; }
+.ks-admin-quote p { margin: 0; }
+.ks-admin-quote input[readonly] { width: 100%; min-width: 0; }
+.ks-admin-quote :is(button, input, select) { min-height: 44px; }
+.ks-admin-quote-sent { display: grid; gap: 8px; min-width: 0; }
+.ks-admin-quote-refund a { font-weight: 700; }
+.ks-admin-status:focus { outline: 2px solid #174a39; outline-offset: 2px; }

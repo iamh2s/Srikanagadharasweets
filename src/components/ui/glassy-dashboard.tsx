@@ -10,7 +10,8 @@ import './glassy-dashboard.css'
 
 gsap.registerPlugin(useGSAP)
 
-type Route = { name: string; path: string; icon: LucideIcon }
+// A badge counts what waits on that page; its label names it for screen readers.
+type Route = { name: string; path: string; icon: LucideIcon; badge?: { count: number; label: string } }
 
 export function GlassySurface({ children, className = '' }: { children: ReactNode; className?: string }) {
   return <div className={'gd-app ' + className}>
@@ -54,10 +55,11 @@ export default function GlassyDashboard({ children, routes, currentPath, title, 
     return () => window.removeEventListener('keydown', shortcut)
   }, [])
 
-  function navLink({ name, path, icon: Icon }: Route) {
+  function navLink({ name, path, icon: Icon, badge }: Route) {
     return <Link key={path} to={path} aria-current={path === currentPath ? 'page' : undefined}
       onClick={() => dialog.current?.close()} title={name}>
       <Icon size={18} aria-hidden="true" /><span>{name}</span>
+      {badge && badge.count > 0 && <span className="gd-badge"><span aria-hidden="true">{badge.count}</span><span className="sr-only">, {badge.count} {badge.label}</span></span>}
     </Link>
   }
 
