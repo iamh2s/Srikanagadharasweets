@@ -30,6 +30,19 @@ function jpegWidth(bytes) {
   throw new Error('no size in the JPEG')
 }
 
+// The boxes of an MP4 between two offsets, in file order, as [type, offset, size].
+function mp4Boxes(bytes, from = 0, to = bytes.length) {
+  const boxes = []
+  for (let at = from; at < to;) {
+    const size = bytes.readUInt32BE(at)
+    const length = size === 1 ? Number(bytes.readBigUInt64BE(at + 8)) : size === 0 ? to - at : size
+    assert.ok(length >= 8, 'each box has a valid size')
+    boxes.push([bytes.toString('latin1', at + 4, at + 8), at, length])
+    at += length
+  }
+  return boxes
+}
+
 // Pixel width of an MP4's track, from its tkhd box (16.16 fixed point). Reads the version 0 layout only.
 const mp4Width = bytes => {
   const box = bytes.indexOf('tkhd')
@@ -52,12 +65,17 @@ test('frame times land on whole frames, 24 a second, from the first frame to the
   }
 })
 
-test('each story clip is exactly 24 fps, starts on a keyframe with one at least every 8 frames and ends within 8 of the last, has no sound, is under 2 MB at its expected width, and has a poster no wider than the clip', () => {
+test('each story clip is exactly 24 fps, starts on a keyframe with one at least every 8 frames and ends within 8 of the last, has no sound or metadata boxes, is under 2 MB at its expected width, and has a poster no wider than the clip', () => {
   const clips = readdirSync(kitchen).filter(name => name.endsWith('.mp4')).sort()
   assert.equal(clips.length, 7)
   for (const clip of clips) {
     const name = clip.replace(/\.mp4$/, '')
     const bytes = readFileSync(join(kitchen, clip))
+    // No metadata, so a re-encode cannot bring it back: the old clips had a top-level uuid box and moov/udta (meta, Xtra).
+    const top = mp4Boxes(bytes)
+    assert.deepEqual(top.map(([type]) => type), ['ftyp', 'moov', 'mdat'], `${name} has only ftyp, moov and mdat at the top`)
+    const [, moovAt, moovSize] = top[1]
+    assert.deepEqual(mp4Boxes(bytes, moovAt + 8, moovAt + moovSize).map(([type]) => type), ['mvhd', 'trak'], `${name} has no udta or meta in moov`)
     assert.ok(bytes.length < 2 * 1024 * 1024, `${name} is under 2 MB`)
     assert.equal(bytes.indexOf('soun'), -1, `${name} has no sound track`)
     // Single-track files: mdhd (timescale), stts (the first frame length), stsz (frame count) and stss (keyframes) each appear once.
