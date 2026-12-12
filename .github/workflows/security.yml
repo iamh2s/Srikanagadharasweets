@@ -36,6 +36,7 @@ jobs:
   verify:
     if: github.event_name != 'workflow_dispatch' || inputs.inspect_sha == ''
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     services:
       redis:
         image: redis:7
@@ -111,6 +112,7 @@ jobs:
   browser:
     if: github.event_name != 'workflow_dispatch' || inputs.inspect_sha == ''
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     services:
       postgres:
         image: postgres:17
