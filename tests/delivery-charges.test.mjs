@@ -159,3 +159,37 @@ test('admin orders show a courier order’s dispatch date without hours, and its
   assert.equal(text.arrivalWindow('2026-12-15', '2026-12-18'), 'between 15 December 2026 and 18 December 2026')
   assert.equal(text.arrivalWindow('2026-12-15', '2026-12-15'), 'on 15 December 2026')
 })
+
+// R16 §9: Payment review lists extra captures to refund, and captures not verified yet.
+test('Payment review lists captures to refund in plain words, each with one Refund button, and unverified ones without', async () => {
+  const review = await vite.ssrLoadModule('/src/pages/PaymentReview.tsx')
+  const toRefund = [
+    { providerPaymentId: 'pay_A1', orderId: '11111111-1111-4111-8111-111111111111', reason: 'DUPLICATE_CAPTURE', amountPaise: 45000, refundablePaise: 45000, recordedAt: '2026-12-12T05:00:00.000Z' },
+    { providerPaymentId: 'pay_B2', orderId: '22222222-2222-4222-8222-222222222222', reason: 'QUOTE_SUPERSEDED', amountPaise: 30000, refundablePaise: 10000, recordedAt: '2026-12-12T06:00:00.000Z' },
+    { providerPaymentId: 'pay_C3', orderId: '33333333-3333-4333-8333-333333333333', reason: 'MULTIPLE_CAPTURES', amountPaise: 5000, refundablePaise: 5000, recordedAt: '2026-12-12T07:00:00.000Z' },
+  ]
+  const notVerified = [{ providerPaymentId: 'pay_D4', orderId: '44444444-4444-4444-8444-444444444444', amountPaise: 12000, recordedAt: '2026-12-12T04:00:00.000Z' }]
+  const html = plain(renderToString(createElement(review.CaptureGroups, { toRefund, notVerified, counts: { toRefund: 3, notVerified: 1 }, busy: null, refund: () => {} })))
+  assert.match(html, /<h4[^>]*>To refund \(3\)<\/h4>/)
+  for (const words of ['Paid twice', 'Paid on a replaced or closed link', 'Several payments on one link', 'pay_A1', '11111111']) assert.ok(html.includes(words), words)
+  assert.match(html, /<button type="button"[^>]*>Refund ₹100(\.00)?<span class="sr-only">[^<]*pay_B2/, 'the button names the remaining amount and the payment')
+  assert.equal((html.match(/>Refund ₹/g) ?? []).length, 3)
+  assert.match(html, /<h4[^>]*>Not verified yet \(1\)<\/h4>/)
+  assert.ok(html.includes('pay_D4'))
+  assert.ok(html.indexOf('pay_A1') < html.indexOf('pay_B2'), 'oldest first, as the server sends them')
+  const empty = plain(renderToString(createElement(review.CaptureGroups, { toRefund: [], notVerified: [], counts: { toRefund: 0, notVerified: 0 }, busy: null, refund: () => {} })))
+  assert.ok(empty.includes('Nothing to refund.'))
+  assert.doesNotMatch(empty, /Not verified yet/, 'the group shows only when it has captures')
+})
+
+test('one Refund press refunds the remaining amount of that capture, with one key reused on a retry', async () => {
+  const review = await vite.ssrLoadModule('/src/pages/PaymentReview.tsx')
+  const item = { providerPaymentId: 'pay_B2', orderId: '22222222-2222-4222-8222-222222222222', reason: 'QUOTE_SUPERSEDED', amountPaise: 30000, refundablePaise: 10000, recordedAt: '2026-12-12T06:00:00.000Z' }
+  const ok = await withFetch({ status: 201, body: { data: { id: 'r1', state: 'PENDING' } } }, () => review.refundCapture(item, 'key-1', 'csrf-fixture'))
+  assert.equal(ok.calls[0].url, '/api/v1/admin/refunds')
+  assert.equal(ok.calls[0].init.headers['Idempotency-Key'], 'key-1')
+  assert.equal(ok.calls[0].init.headers['X-CSRF-Token'], 'csrf-fixture')
+  assert.deepEqual(JSON.parse(ok.calls[0].init.body), { orderId: item.orderId, providerPaymentId: 'pay_B2', amountPaise: 10000, reason: 'DUPLICATE_CHARGE' })
+  const refused = await withFetch({ status: 409, body: { error: { code: 'PAYMENT_UNAVAILABLE', message: 'This payment cannot be refunded.' } } }, () => review.refundCapture(item, 'key-1', 'c'))
+  assert.equal(refused.error?.message, 'This payment cannot be refunded.')
+})
