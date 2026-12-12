@@ -881,6 +881,23 @@ test('AUDIT-C: a capture on a replaced link is recorded even when the first paym
   assert.ok((await toRefund()).toRefund.some(item => item.providerPaymentId === late.id))
 })
 
+// R16-2b: past the retry window, a capture nobody could look up is not recorded, so it leaves one line for the owner.
+test('R16-2b: after the retry window, a capture whose link lookup failed answers 204 with one unresolved log line', async t => {
+  const lines = []
+  t.mock.method(console, 'info', line => { try { lines.push(JSON.parse(line)) } catch { /* not a JSON log line */ } })
+  const lost = { id: 'pay_R16U1' + tag, order_id: 'order_R16U1' + tag, amount: 100, currency: 'INR', status: 'captured',
+    created_at: Math.floor((now - 31 * 60_000) / 1000) }
+  razorpay.down.add('payment_links?payment_id')
+  try {
+    assert.equal((await webhook('payment.captured', { payment: lost })).status, 204)
+  } finally {
+    razorpay.down.clear()
+  }
+  assert.equal(await capture(lost.id), undefined)
+  assert.deepEqual(lines.filter(line => line.event?.startsWith('payment_webhook')),
+    [{ event: 'payment_webhook_unresolved', kind: 'payment.captured', paymentId: lost.id }])
+})
+
 test('a quote order with a coupon: sweets after the discount, then the charge, on the card, the link and the message (R17)', async () => {
   now = start
   const code = 'QUOTE' + tag.toUpperCase()
