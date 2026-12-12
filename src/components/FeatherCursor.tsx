@@ -25,6 +25,8 @@ export function FeatherCursor() {
 
     document.body.classList.add('feather-cursor-enabled')
     setEnabled(true)
+    // Set false on unmount, so a chime still queued after it is skipped.
+    let mounted = true
 
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)')
     const addEffects = (nextEffects: CursorEffect[]) => {
@@ -66,7 +68,7 @@ export function FeatherCursor() {
 
       if (context.state === 'suspended') {
         void context.resume().then(
-          playNotes,
+          () => { if (mounted) playNotes() },
           (error: DOMException) => console.warn('Cursor sound could not be started.', error),
         )
         return
@@ -102,7 +104,10 @@ export function FeatherCursor() {
     const onPointerDown = (event: PointerEvent) => {
       if (event.pointerType === 'touch' || event.button !== 0) return
 
-      playClickChime()
+      // Building the audio context is a long task, so the first click starts it once the splash has painted.
+      // After that the chime plays inside the click: Safari starts sound only there.
+      if (audioContextRef.current) playClickChime()
+      else requestAnimationFrame(() => window.setTimeout(() => { if (mounted) playClickChime() }))
       if (reducedMotion.matches) return
 
       const effects: CursorEffect[] = [{
@@ -134,6 +139,7 @@ export function FeatherCursor() {
     window.addEventListener('pointerdown', onPointerDown)
 
     return () => {
+      mounted = false
       document.body.classList.remove('feather-cursor-enabled')
       window.removeEventListener('pointermove', onPointerMove)
       window.removeEventListener('pointerdown', onPointerDown)

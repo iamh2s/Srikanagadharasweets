@@ -23,7 +23,8 @@ const db = new PrismaClient({ adapter: new PrismaPg({ connectionString }) })
 const minute = 60_000
 const hour = 60 * minute
 // Wednesday 2 December 2026, 09:30 IST: a dated quote can be for Thursday the 3rd, a "soon" one moves the order to the 2nd.
-let now = Date.parse('2026-12-02T04:00:00Z')
+const start = Date.parse('2026-12-02T04:00:00Z')
+let now = start
 const days = ['2026-12-02', '2026-12-03', '2026-12-04'].map(date => new Date(date + 'T00:00:00Z'))
 const tag = randomUUID().slice(0, 8)
 const sku = 'KS-' + (800000 + Math.floor(Math.random() * 99999)) + '-250g'
@@ -723,6 +724,8 @@ test('the sweep adopts a link whose create reply was lost, fails what Razorpay n
 })
 
 test('quote-order WhatsApp messages: one row with each change, each checked again just before it is sent (§7)', async () => {
+  // Earlier tests move the clock past a quote's expiry, when 3 December can no longer be ordered.
+  now = start
   // A second app whose order routes have WhatsApp and the shop alert on; the admin and payment routes are the same ones.
   const customer = (req, res, next) => {
     res.locals.customerUid = req.get('X-Order-Test-Actor')
@@ -737,8 +740,9 @@ test('quote-order WhatsApp messages: one row with each change, each checked agai
       headers: { 'Content-Type': 'application/json', 'Idempotency-Key': randomUUID(), 'X-Order-Test-Actor': buyer.uid },
       body: JSON.stringify({ address: { recipient: 'Gift Receiver', contact: '+919000079999', street: 'Example Street', city: 'New Delhi',
         state: 'Delhi', pincode: '110001' }, date: '2026-12-03', slotId: 'quote', items: [{ sku, quantity: 1 }], ...(ticked && { whatsappOptIn: true }) }) })
-    assert.equal(response.status, 201)
-    return { buyer, ...(await response.json()).data }
+    const body = await response.json()
+    assert.equal(response.status, 201, JSON.stringify(body))
+    return { buyer, ...body.data }
   }
   // Earlier files may leave due rows behind; this test's sender runs see only its own. Graph is a fake that keeps the calls.
   await db.$executeRaw`UPDATE "CommerceNotification" SET "state" = 'FAILED', "lastError" = 'GAVE_UP', "leaseUntil" = NULL
@@ -793,6 +797,8 @@ test('quote-order WhatsApp messages: one row with each change, each checked agai
     assert.equal(sentOut.status, 200)
 
     // Ends: the shop's cancel tells the buyer, the buyer's own cancel doesn't, and a recorded capture stops "nothing was charged".
+    // A minute on: an end moves heldUntil to the end time, which the window CHECK keeps after createdAt.
+    now += minute
     assert.equal((await quoteAction(a.id, 'cancel', { version: 2, reason: 'CUSTOMER_ASKED' })).status, 200)
     assert.equal((await asBuyer(c.buyer, '/orders/' + c.id + '/cancel', { method: 'POST' })).status, 200)
     assert.equal((await quoteAction(e.id, 'cancel', { version: 1, reason: 'NOT_DELIVERABLE' })).status, 200)
