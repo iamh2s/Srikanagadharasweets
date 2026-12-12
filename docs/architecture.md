@@ -8,7 +8,7 @@ The original inventory below describes commit 67e1ecf. The catalog milestone add
 
 | Layer | Evidence and implications |
 | --- | --- |
-| Boot and routing | src/main.tsx mounts React StrictMode and BrowserRouter. src/App.tsx selects home, shop-all, sweets, savouries, gift-boxes, our-story, contact, account or fallback. Product detail renders as a routed page at /products/:slug with a quick-view dialog available from product tiles. Production hosting needs deep-link handling and correct missing-page status. |
+| Boot and routing | src/main.tsx mounts React StrictMode and BrowserRouter. src/App.tsx selects home, shop-all, sweets, gift-boxes, our-story, contact, account or fallback. The shop sells only sweets, so /savouries is an alias that shows /sweets. Product detail renders as a routed page at /products/:slug with a quick-view dialog available from product tiles. Production hosting needs deep-link handling and correct missing-page status. |
 | Components and styling | Navbar, shopping overlays, category carousel, cinematic and landing heroes, footer and feather cursor already exist. src/index.css, component CSS, PostCSS and Tailwind configuration coexist. Retain assets in public/brand and emerald, gold, maroon and ivory styling. |
 | Catalog and state | src/data/storefront.ts holds eight products with numeric IDs and three weights. App state calculates display totals. shoppingStorage.ts restores local cart and wishlist by product ID. Preserve saved bags during migration to SKUs. |
 | Commerce boundary | storeContact.ts uses the public VITE_STORE_CONTACT_EMAIL for optional email drafts. Account and newsletter are unavailable. A mail draft does not create an order. |
