@@ -3,7 +3,8 @@ import { storeAddress, storeEmail, storePhone } from './storeLocation'
 export type Topic = {
   title: string
   intro: string
-  entries: [string, string][]
+  // An entry may carry a stable anchor id, for links from outside the site.
+  entries: [heading: string, copy: string, id?: string][]
   request?: 'bulk' | 'festival' | 'grievance'
 }
 
@@ -51,6 +52,7 @@ export const topics: Record<string, Topic> = {
       ['Saved bags and wishlists', 'The storefront uses this browser’s local storage to remember selected product IDs, bag quantities, pack sizes and favourites. Clearing this site’s browser data also clears those selections.'],
       ['Demo addresses and orders', 'Saved demo addresses and order summaries are visible to anyone using this browser profile. Use fictional contact and delivery details. Remove saved addresses in the address book, or clear this site’s browser data to remove stored entries.'],
       ['Email enquiries', 'When the shop inbox is available, you can open and review a draft in your email app. Otherwise you can prepare and copy an unsent enquiry on this page.'],
+      ['How to delete your data', `To ask the shop to delete your data, call us on ${storePhone}, email ${storeEmail}, or use the form on this page. Tell us the phone number or email you use to sign in. We then delete your account, your saved addresses, your enquiries and your choice to get WhatsApp messages. We keep your order and payment records for as long as tax and accounting laws require, because shops must keep them. We reply within 30 days.`, 'delete-your-data'],
     ],
   },
   cookies: {
