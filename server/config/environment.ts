@@ -27,6 +27,9 @@ const settings = z.object({
   TURNSTILE_SITE_KEY: z.string().trim().min(1).optional(),
   TURNSTILE_SECRET_KEY: z.string().trim().min(1).optional(),
   FIREBASE_AUTH_EMULATOR_HOST: z.string().optional(),
+  // Letters and digits only, 40 or more; report-only is exactly '1' when set. Anything else stops the start.
+  ORIGIN_LOCK_SECRET: z.string().regex(/^[A-Za-z0-9]{40,}$/).optional(),
+  ORIGIN_LOCK_REPORT_ONLY: z.literal('1').optional(),
 }).superRefine((value, ctx) => {
   if (value.APP_MODE === 'preview' && value.NODE_ENV === 'production') {
     ctx.addIssue({ code: 'custom', path: ['APP_MODE'], message: 'Preview mode cannot run in production.' })

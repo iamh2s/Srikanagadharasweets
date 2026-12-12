@@ -24,6 +24,7 @@ import type { postgresAdminRoutes } from './infrastructure/postgresAdmin.js'
 import { publicAnnouncements, type AnnouncementSource } from './infrastructure/announcements.js'
 import type { postgresEnquiries } from './infrastructure/postgresEnquiries.js'
 import type { postgresCatalog } from './infrastructure/postgresCatalog.js'
+import type { originLock } from './security/originLock.js'
 import { inquiryRoutes } from './inquiries.js'
 import { locationRoutes } from './locations.js'
 import { catalogSlug as slug } from '../shared/catalogSlug.js'
@@ -116,7 +117,7 @@ export function createApp(
 
   enableLegacyAdmin = false,
   customerOnly?: express.RequestHandler,
-  rateLimits?: { store?: Store; trustedProxies?: string[] },
+  rateLimits?: { store?: Store; trustedProxies?: string[]; originLock?: ReturnType<typeof originLock> },
   orderCheckoutEnabled = true,
   inquiryProtection?: { captcha?: Parameters<typeof inquiryRoutes>[2]; store?: Store },
   persistentManagement?: { admin: ReturnType<typeof postgresAdminRoutes>; enquiries: ReturnType<typeof postgresEnquiries>; origin: string },
@@ -134,7 +135,10 @@ export function createApp(
   app.set('trust proxy', rateLimits?.trustedProxies ?? false)
 
   app.set('query parser', 'simple')
+  if (rateLimits?.originLock) app.use(rateLimits.originLock.read)
   app.use((req, _res, next) => {
+    // The lock header never reaches handlers, logs or responses, even with the lock off.
+    delete req.headers['x-sks-origin-lock']
     // Express uses X-Forwarded-For from explicitly trusted hops only.
     delete req.headers.forwarded
     const trust = app.get('trust proxy fn') as (address: string, hop: number) => boolean
@@ -172,6 +176,9 @@ export function createApp(
 
     next()
   })
+
+  // Requests the lock refuses stop here, before the busy cap, rate limits and routes.
+  if (rateLimits?.originLock) app.use(rateLimits.originLock.enforce(respondError))
 
   // ====================================================
   // API RATE LIMITING

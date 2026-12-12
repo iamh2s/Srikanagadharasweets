@@ -5,7 +5,10 @@ import { after, before, test } from 'node:test'
 import { MemoryStore } from 'express-rate-limit'
 import { redisRateLimitStore } from './dist/server/infrastructure/redisRateLimitStore.js'
 import { createClient } from 'redis'
+import { Router } from 'express'
 import { createApp } from './dist/server/app.js'
+import { commercePaymentRoutes } from './dist/server/infrastructure/commercePayments.js'
+import { evidenceRoute, originLock } from './dist/server/security/originLock.js'
 import { catalogDatabase } from './dist/server/catalogDatabase.js'
 import './dist/server/infrastructure/foundation.js'
 
@@ -503,4 +506,244 @@ test('an admin picture beats the built-in and default pictures, and the public l
   const categories = await postgresCatalog({ category: { findMany: async () => rows } }).categories()
   assert.deepEqual(categories.map(item => item.image), [custom, '/brand/seasonal-fruits.webp', custom])
   assert.deepEqual(categories.map(Object.keys), [['name', 'slug', 'image', 'route'], ['name', 'slug', 'image', 'route'], ['name', 'slug', 'image', 'route']])
+})
+
+// Origin lock (ported with its code from the MySQL line, plus the storefront-edge twin and the report-only evidence).
+const lockSecret = 'FixtureOriginLock' + 'a'.repeat(32)
+const lockPayments = () => commercePaymentRoutes({}, (_req, _res, next) => next(),
+  { keyId: 'rzp_test_Fixture', keySecret: 'fixture-key-secret', webhookSecret: 'fixture-webhook-secret' })
+const quiet = () => {}
+
+test('the origin lock admits only edge-signed requests and keys limits by CF-Connecting-IP', async () => {
+  const secret = lockSecret
+  const payments = lockPayments()
+  const locked = createApp(2, undefined, false, undefined, undefined, undefined, undefined, undefined, payments, undefined, false,
+    undefined, { trustedProxies: ['127.0.0.1'], originLock: originLock({ secret, edge: 'cloudflare' }, quiet) }).listen(0, '127.0.0.1')
+  try {
+    await once(locked, 'listening')
+    const base = 'http://127.0.0.1:' + locked.address().port
+    const get = (headers, path = '/api/v1/categories') => fetch(base + path, { headers })
+    const signed = (address, extra = {}) => ({ 'X-SKS-Origin-Lock': secret, 'CF-Connecting-IP': address, ...extra })
+    for (const headers of [{}, { 'X-SKS-Origin-Lock': secret.slice(0, -1) + 'b' }, { 'X-SKS-Origin-Lock': 'short' },
+      { 'X-SKS-Origin-Lock': '' }, { 'CF-Connecting-IP': '192.0.2.9' }, { 'X-Forwarded-For': '192.0.2.9' }]) {
+      const refused = await get(headers)
+      assert.equal(refused.status, 403)
+      const text = await refused.text()
+      assert.equal(JSON.parse(text).error.code, 'ORIGIN_LOCKED')
+      assert.ok(!text.includes(secret) && !JSON.stringify([...refused.headers]).includes(secret))
+    }
+    assert.equal((await get({}, '/health/ready')).status, 403)
+    assert.equal((await get(signed('not-an-address'))).status, 400)
+    assert.equal((await get({ 'X-SKS-Origin-Lock': secret })).status, 400)
+    // Two requests a minute per client: a forged X-Forwarded-For changes nothing, CF-Connecting-IP picks the bucket.
+    assert.equal((await get(signed('192.0.2.1', { 'X-Forwarded-For': '198.51.100.1' }))).status, 200)
+    assert.equal((await get(signed('192.0.2.1', { 'X-Forwarded-For': '198.51.100.2' }))).status, 200)
+    assert.equal((await get(signed('192.0.2.1', { 'X-Forwarded-For': '198.51.100.3' }))).status, 429)
+    assert.equal((await get(signed('2001:db8::1'))).status, 200)
+
+    const live = await get({}, '/health/live')
+    assert.equal(live.status, 200)
+    assert.deepEqual(await live.json(), { status: 'ok' })
+    const post = (path, headers = {}) => fetch(base + path, { method: 'POST', body: '{}', headers: { 'Content-Type': 'application/json', ...headers } })
+    // The Razorpay webhook passes the lock and is judged by its own signature.
+    const webhook = await post('/api/v1/webhooks/razorpay', { 'X-Razorpay-Signature': 'f'.repeat(64) })
+    assert.equal(webhook.status, 400)
+    assert.equal((await webhook.json()).error.code, 'INVALID_SIGNATURE')
+    for (const path of ['/api/v1/inquiries', '/api/v1/webhooks/razorpay/', '/api/v1/payments/webhooks/razorpay']) {
+      const refused = await post(path)
+      assert.equal(refused.status, 403)
+      assert.equal((await refused.json()).error.code, 'ORIGIN_LOCKED')
+    }
+    // OL-1: edge-signed webhooks are limited per client, so unsigned junk shares one bucket and cannot fill theirs.
+    const webhookStatus = async headers => (await post('/api/v1/webhooks/razorpay', { 'X-Razorpay-Signature': 'f'.repeat(64), ...headers })).status
+    for (const address of ['198.51.100.10', '198.51.100.11', '198.51.100.12']) assert.equal(await webhookStatus(signed(address)), 400)
+    assert.equal(await webhookStatus({}), 400)
+    assert.equal(await webhookStatus({ 'CF-Connecting-IP': '198.51.100.13' }), 429)
+    assert.equal(await webhookStatus(signed('198.51.100.14')), 400)
+  } finally {
+    await new Promise(resolve => locked.close(resolve))
+  }
+})
+
+test('on the storefront edge the lock keys limits by the leftmost X-Forwarded-For entry and exempts only the exact health checks', async () => {
+  const secret = lockSecret
+  const payments = lockPayments()
+  // No trusted proxies, as in production: the lock reads X-Forwarded-For before the app drops it.
+  const locked = createApp(2, undefined, false, undefined, undefined, undefined, undefined, undefined, payments, undefined, false,
+    undefined, { originLock: originLock({ secret, edge: 'vercel' }, quiet) }).listen(0, '127.0.0.1')
+  try {
+    await once(locked, 'listening')
+    const base = 'http://127.0.0.1:' + locked.address().port
+    const get = (headers, path = '/api/v1/categories', method = 'GET') => fetch(base + path, { method, headers })
+    const signed = (forwarded, extra = {}) => ({ 'X-SKS-Origin-Lock': secret, 'X-Forwarded-For': forwarded, ...extra })
+    for (const headers of [{}, { 'X-SKS-Origin-Lock': secret.slice(0, -1) + 'b' }, { 'X-SKS-Origin-Lock': 'short' },
+      { 'X-SKS-Origin-Lock': '' }, { 'CF-Connecting-IP': '192.0.2.9' }, { 'X-Forwarded-For': '192.0.2.9' },
+      { 'X-Forwarded-For': '192.0.2.9, 10.0.0.1' }, { 'X-Real-IP': '192.0.2.9' }]) {
+      const refused = await get(headers)
+      assert.equal(refused.status, 403)
+      const text = await refused.text()
+      assert.equal(JSON.parse(text).error.code, 'ORIGIN_LOCKED')
+      assert.ok(!text.includes(secret) && !JSON.stringify([...refused.headers]).includes(secret))
+    }
+    assert.equal((await get({}, '/health/ready')).status, 200)
+    for (const [method, path] of [['GET', '/health/ready/'], ['GET', '/Health/Ready'], ['HEAD', '/health/ready'], ['GET', '/health/live/']]) {
+      assert.equal((await get({}, path, method)).status, 403, method + ' ' + path)
+    }
+    assert.equal((await get(signed('not-an-address, 10.0.0.1'))).status, 400)
+    assert.equal((await get({ 'X-SKS-Origin-Lock': secret })).status, 400)
+    // Two requests a minute per client: only the leftmost entry picks the bucket, whatever else is forged.
+    const forged = n => ({ 'CF-Connecting-IP': '198.51.100.' + n, 'X-Real-IP': '198.51.100.' + n })
+    assert.equal((await get(signed('192.0.2.1, 10.0.0.1', forged(1)))).status, 200)
+    assert.equal((await get(signed('192.0.2.1, 10.0.0.2', forged(2)))).status, 200)
+    assert.equal((await get(signed('192.0.2.1, 10.0.0.3', forged(3)))).status, 429)
+    assert.equal((await get(signed('2001:db8::1, 10.0.0.1'))).status, 200)
+
+    const live = await get({}, '/health/live')
+    assert.equal(live.status, 200)
+    assert.deepEqual(await live.json(), { status: 'ok' })
+    const post = (path, headers = {}) => fetch(base + path, { method: 'POST', body: '{}', headers: { 'Content-Type': 'application/json', ...headers } })
+    const webhook = await post('/api/v1/webhooks/razorpay', { 'X-Razorpay-Signature': 'f'.repeat(64) })
+    assert.equal(webhook.status, 400)
+    assert.equal((await webhook.json()).error.code, 'INVALID_SIGNATURE')
+    for (const path of ['/api/v1/inquiries', '/api/v1/webhooks/razorpay/', '/api/v1/payments/webhooks/razorpay']) {
+      const refused = await post(path)
+      assert.equal(refused.status, 403)
+      assert.equal((await refused.json()).error.code, 'ORIGIN_LOCKED')
+    }
+    const webhookStatus = async headers => (await post('/api/v1/webhooks/razorpay', { 'X-Razorpay-Signature': 'f'.repeat(64), ...headers })).status
+    for (const address of ['198.51.100.10', '198.51.100.11', '198.51.100.12']) assert.equal(await webhookStatus(signed(address + ', 10.0.0.1')), 400)
+    assert.equal(await webhookStatus({}), 400)
+    assert.equal(await webhookStatus({ 'X-Forwarded-For': '198.51.100.13' }), 429)
+    assert.equal(await webhookStatus(signed('198.51.100.14, 10.0.0.1')), 400)
+  } finally {
+    await new Promise(resolve => locked.close(resolve))
+  }
+})
+
+test('in report-only mode unsigned requests pass on the socket address while signed clients keep their own limits', async t => {
+  const secret = lockSecret
+  const locked = createApp(2, undefined, false, undefined, undefined, undefined, undefined, undefined, undefined, undefined, false,
+    undefined, { originLock: originLock({ secret, edge: 'vercel', reportOnly: true }, quiet) }).listen(0, '127.0.0.1')
+  t.after(() => new Promise(resolve => locked.close(resolve)))
+  await once(locked, 'listening')
+  const get = async headers => (await fetch('http://127.0.0.1:' + locked.address().port + '/api/v1/categories', { headers })).status
+  const signed = forwarded => ({ 'X-SKS-Origin-Lock': secret, 'X-Forwarded-For': forwarded })
+  // Signed without an address, then spoofed headers: all pass the lock and share the socket's bucket.
+  assert.equal(await get({ 'X-SKS-Origin-Lock': secret }), 200)
+  assert.equal(await get({ 'X-Forwarded-For': '192.0.2.1', 'X-Real-IP': '192.0.2.1' }), 200)
+  assert.equal(await get({ 'X-SKS-Origin-Lock': 'wrong', 'CF-Connecting-IP': '192.0.2.2', 'X-Forwarded-For': '192.0.2.2' }), 429)
+  for (const status of [200, 200, 429]) assert.equal(await get(signed('198.51.100.1, 10.0.0.1')), status)
+  assert.equal(await get(signed('198.51.100.2, 10.0.0.1')), 200)
+})
+
+test('origin lock evidence counts refusals by reason, method and route, never an address or header value, and a flush empties it', async t => {
+  const secret = lockSecret
+  const lines = []
+  const lock = originLock({ secret, edge: 'vercel' }, line => lines.push(line))
+  const locked = createApp(undefined, undefined, false, undefined, undefined, undefined, undefined, undefined, undefined, undefined, false,
+    undefined, { originLock: lock }).listen(0, '127.0.0.1')
+  t.after(() => new Promise(resolve => locked.close(resolve)))
+  await once(locked, 'listening')
+  const base = 'http://127.0.0.1:' + locked.address().port
+  const id = randomUUID()
+  const send = (path, headers = {}, method = 'GET') => fetch(base + path, { method, headers })
+  const spoofed = { 'X-Forwarded-For': '192.0.2.77', 'X-Real-IP': '198.51.100.88', 'X-SKS-Origin-Lock': 'wrong-' + id }
+  assert.equal((await send('/api/v1/products/' + id, spoofed)).status, 403)
+  assert.equal((await send('/api/v1/products/' + id + '?ref=' + id)).status, 403)
+  assert.equal((await send('/api/v1/inquiries', spoofed, 'POST')).status, 403)
+  assert.equal((await send('/health/ready/')).status, 403)
+  assert.equal((await send('/health/live')).status, 200)
+  assert.equal((await send('/api/v1/categories', { 'X-SKS-Origin-Lock': secret, 'X-Forwarded-For': 'not-' + id })).status, 400)
+  assert.equal((await send('/api/v1/categories', { 'X-SKS-Origin-Lock': secret, 'X-Forwarded-For': '192.0.2.77, 10.0.0.1', 'X-Real-IP': '192.0.2.77' })).status, 200)
+  assert.equal((await send('/api/v1/categories', { 'X-SKS-Origin-Lock': secret, 'X-Forwarded-For': '192.0.2.78, 10.0.0.1', 'X-Real-IP': '198.51.100.88' })).status, 200)
+  lock.flush()
+  const line = (reason, method, route, count) => ({ event: 'origin_lock_report', mode: 'enforced', reason, method, route, count })
+  assert.deepEqual(lines.map(text => JSON.parse(text)), [
+    line('unsigned', 'GET', '/api/:x/products/:x', 2),
+    line('unsigned', 'POST', '/api/:x/inquiries', 1),
+    line('unsigned', 'GET', '/health/ready/', 1),
+    line('signed_no_address', 'GET', '/api/:x/categories', 1),
+    { event: 'origin_lock_report', mode: 'enforced', reason: 'signed', count: 3, leftmostIsRealIp: { yes: 1, no: 2 } },
+  ])
+  for (const value of [id, secret, '192.0.2.77', '192.0.2.78', '198.51.100.88', '10.0.0.1']) assert.ok(!lines.join('\n').includes(value), value)
+  lines.length = 0
+  lock.flush()
+  assert.deepEqual(lines, [])
+})
+
+test('origin lock evidence stays bounded: about 50 routes then other, unknown methods as OTHER, odd segments as :x', () => {
+  const lines = []
+  const lock = originLock({ secret: lockSecret, edge: 'vercel' }, line => lines.push(line))
+  const read = (method, path) => lock.read({ method, path, headers: {} }, { locals: {} }, () => {})
+  const word = n => [...n.toString(26)].map(digit => String.fromCharCode(97 + parseInt(digit, 26))).join('')
+  for (let n = 0; n < 1000; n++) read('GET', '/api/' + word(n))
+  read('BREW', '/api/tea')
+  lock.flush()
+  const counted = lines.map(text => JSON.parse(text))
+  assert.equal(counted.length, 52)
+  assert.equal(counted.reduce((sum, entry) => sum + entry.count, 0), 1001)
+  assert.deepEqual(counted.slice(-2).map(({ method, route, count }) => ({ method, route, count })),
+    [{ method: 'GET', route: 'other', count: 950 }, { method: 'OTHER', route: 'other', count: 1 }])
+  assert.equal(evidenceRoute('/api/v1/products/' + 'a'.repeat(33)), '/api/:x/products/:x')
+  assert.equal(evidenceRoute('/api/' + 'a'.repeat(32)), '/api/' + 'a'.repeat(32))
+  assert.equal(evidenceRoute('/a/b/c/d/e/f'), '/a/b/c/d/:more')
+  assert.equal(evidenceRoute('/Health/Ready/'), '/Health/Ready/')
+  assert.equal(evidenceRoute('/x%2Fy/a_b'), '/:x/:x')
+})
+
+test('the lock and client headers never reach a route handler, with the lock enforced, report-only or off', async t => {
+  const seen = []
+  const probe = Router().get('/headers', (req, res) => { seen.push(Object.keys(req.headers)); res.json({}) })
+  const headers = { 'X-SKS-Origin-Lock': lockSecret, 'X-Forwarded-For': '192.0.2.1, 10.0.0.1', 'X-Real-IP': '192.0.2.1', 'CF-Connecting-IP': '192.0.2.1' }
+  for (const lock of [originLock({ secret: lockSecret, edge: 'vercel' }, quiet), originLock({ secret: lockSecret, edge: 'vercel', reportOnly: true }, quiet), undefined]) {
+    const server = createApp(undefined, undefined, false, undefined, undefined, probe, undefined, undefined, undefined, undefined, false,
+      undefined, { originLock: lock }).listen(0, '127.0.0.1')
+    t.after(() => new Promise(resolve => server.close(resolve)))
+    await once(server, 'listening')
+    assert.equal((await fetch('http://127.0.0.1:' + server.address().port + '/api/v1/auth/headers', { headers })).status, 200)
+    const hidden = lock ? ['x-sks-origin-lock', 'x-forwarded-for', 'x-real-ip', 'cf-connecting-ip'] : ['x-sks-origin-lock', 'x-forwarded-for']
+    assert.deepEqual(seen.pop().filter(name => hidden.includes(name)), [], lock ? 'lock on' : 'lock off')
+  }
+})
+
+test('two signed clients get their own /api and enquiry limits', async t => {
+  const signed = address => ({ 'X-SKS-Origin-Lock': lockSecret, 'X-Forwarded-For': address + ', 10.0.0.1' })
+  const keys = response => (response.headers.get('ratelimit-policy') ?? '').match(/pk=:[^:]+:/g) ?? []
+  const start = async app => {
+    const server = app.listen(0, '127.0.0.1')
+    t.after(() => new Promise(resolve => server.close(resolve)))
+    await once(server, 'listening')
+    return 'http://127.0.0.1:' + server.address().port
+  }
+  const api = await start(createApp(2, undefined, false, undefined, undefined, undefined, undefined, undefined, undefined, undefined, false,
+    undefined, { originLock: originLock({ secret: lockSecret, edge: 'vercel' }, quiet) }))
+  const first = await fetch(api + '/api/v1/categories', { headers: signed('192.0.2.1') })
+  const second = await fetch(api + '/api/v1/categories', { headers: signed('192.0.2.2') })
+  assert.equal(keys(first).length, 1)
+  assert.notDeepEqual(keys(first), keys(second))
+  assert.equal((await fetch(api + '/api/v1/categories', { headers: signed('192.0.2.1') })).status, 200)
+  assert.equal((await fetch(api + '/api/v1/categories', { headers: signed('192.0.2.1') })).status, 429)
+  assert.equal((await fetch(api + '/api/v1/categories', { headers: signed('192.0.2.2') })).status, 200)
+
+  const catalog = catalogDatabase(':memory:')
+  t.after(() => catalog.close())
+  const captcha = { siteKey: 'fixture-site-key', verify: async token => token === 'fixture-valid' }
+  const enquiries = await start(createApp(undefined, catalog, false, undefined, undefined, undefined, undefined, undefined, undefined, undefined, false,
+    undefined, { originLock: originLock({ secret: lockSecret, edge: 'vercel' }, quiet) }, true, { captcha }))
+  const post = address => fetch(enquiries + '/api/v1/inquiries', {
+    method: 'POST', headers: { ...signed(address), 'Content-Type': 'application/json', 'X-Inquiry-Request': '1',
+      'Idempotency-Key': randomUUID(), 'X-Captcha-Token': 'fixture-valid' },
+    body: JSON.stringify({ name: 'Fixture Customer', email: 'customer@example.invalid', subject: 'Fixture enquiry', message: 'A test enquiry.' }),
+  })
+  const enquiryKeys = []
+  for (let i = 0; i < 10; i++) {
+    const response = await post('192.0.2.1')
+    assert.equal(response.status, 201)
+    enquiryKeys.push(keys(response))
+  }
+  assert.equal((await post('192.0.2.1')).status, 429)
+  const other = await post('192.0.2.2')
+  assert.equal(other.status, 201)
+  assert.equal(enquiryKeys[0].length, 2)
+  assert.deepEqual(keys(other).filter(key => enquiryKeys[0].includes(key)), [])
 })

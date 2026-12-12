@@ -10,6 +10,7 @@ import { catalogDatabase } from './dist/server/catalogDatabase.js'
 import { readEnvironment } from './dist/server/config/environment.js'
 import { customerOrderRoutes } from './dist/server/infrastructure/customerOrders.js'
 import { identityRoutes } from './dist/server/security/identity.js'
+import { originLock } from './dist/server/security/originLock.js'
 import { canonicalGmail, normaliseAdminEmail } from './dist/server/infrastructure/superAdminManagement.js'
 import { turnstile } from './dist/server/security/turnstile.js'
 import { isDependencyUnavailable } from './dist/server/infrastructure/dependencyUnavailable.js'
@@ -549,4 +550,44 @@ test('sign-in failures log a safe stage and request ID without exposing credenti
     assert.ok(!entry.includes(sensitive))
   }
   assert.equal(consoleErrors.mock.calls.length, scenarios.length)
+})
+
+test('start-up refuses a malformed origin lock secret or report-only flag and never prints the value', () => {
+  const secret = 'A1' + 'b'.repeat(38)
+  assert.equal(readEnvironment({ ORIGIN_LOCK_SECRET: secret }).ORIGIN_LOCK_SECRET, secret)
+  assert.equal(readEnvironment({ ORIGIN_LOCK_SECRET: secret, ORIGIN_LOCK_REPORT_ONLY: '1' }).ORIGIN_LOCK_REPORT_ONLY, '1')
+  for (const flag of ['true', '0', 'yes', '']) {
+    assert.throws(() => readEnvironment({ ORIGIN_LOCK_SECRET: secret, ORIGIN_LOCK_REPORT_ONLY: flag }), /ORIGIN_LOCK_REPORT_ONLY/, JSON.stringify(flag))
+  }
+  for (const value of [secret.slice(0, 39), secret.slice(0, 39) + '!', secret + '-', ' ' + secret, '']) {
+    assert.throws(() => readEnvironment({ ORIGIN_LOCK_SECRET: value }),
+      error => error.message.includes('ORIGIN_LOCK_SECRET') && (!value || !error.message.includes(value.trim())), JSON.stringify(value.length))
+  }
+})
+
+test('with the origin lock, each signed client has its own Google sign-in limit', async t => {
+  const failures = new Map()
+  const { router } = identityRoutes({
+    allowSignIn: async network => (failures.get(network) ?? 0) < 10,
+    recordFailedSignIn: async network => { failures.set(network, (failures.get(network) ?? 0) + 1) },
+    verify: async () => null,
+    activeAdmin: async () => false,
+    registerCustomer: async () => true,
+    recordAdminLogin: async () => {},
+    sessions: { issue: async () => {}, read: async () => null, remove: async () => {}, revokeAll: async () => {} },
+  }, { authOrigin: 'https://foundation.example.invalid', secure: true })
+  const secret = 'FixtureOriginLock' + 'a'.repeat(32)
+  const server = createApp(undefined, undefined, false, undefined, undefined, router, undefined, undefined, undefined, undefined, false,
+    undefined, { originLock: originLock({ secret, edge: 'vercel' }, () => {}) }).listen(0, '127.0.0.1')
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  await once(server, 'listening')
+  const signIn = async address => (await fetch('http://127.0.0.1:' + server.address().port + '/api/v1/auth/session', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'https://foundation.example.invalid', 'X-SKS-Auth': '1',
+      'X-SKS-Origin-Lock': secret, 'X-Forwarded-For': address + ', 10.0.0.1' },
+    body: JSON.stringify({ idToken: 'fixture-rejected-identity', intent: 'customer' }),
+  })).status
+  for (let i = 0; i < 10; i++) assert.equal(await signIn('192.0.2.1'), 401)
+  assert.equal(await signIn('192.0.2.1'), 429)
+  assert.equal(await signIn('192.0.2.2'), 401)
+  assert.equal(failures.size, 2)
 })
