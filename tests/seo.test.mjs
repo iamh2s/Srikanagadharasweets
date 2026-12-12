@@ -42,16 +42,6 @@ test('product and local business details are available before JavaScript runs', 
   }
 })
 
-// Meta (WhatsApp) and the DPDP Act need a stable link to the data deletion steps: /privacy#delete-your-data.
-test('the privacy page explains data deletion under a stable anchor before JavaScript runs', async () => {
-  const html = await htmlFor('/privacy')
-  const section = html.slice(html.indexOf('id="delete-your-data"'))
-  assert.ok(html.includes('id="delete-your-data"'), 'the anchor exists')
-  for (const words of ['How to delete your data', 'saved addresses', 'WhatsApp', 'tax', '30 days']) {
-    assert.ok(section.slice(0, 2000).includes(words), words)
-  }
-})
-
 test('special offers page includes the signature selection and custom combo details before JavaScript', async () => {
   const html = await htmlFor('/special-offers')
   assert.match(html, /Combo and Special Offers/)

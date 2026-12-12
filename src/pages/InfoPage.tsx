@@ -263,12 +263,6 @@ export function InfoPage({ page }: { page: string }) {
   useEffect(() => {
     // Scroll a frame after this render is painted: scrolling in the same frame as new content counts as a layout shift.
     let frame = window.requestAnimationFrame(() => { frame = window.requestAnimationFrame(() => {
-      // A link to an anchor in the page (such as /privacy#delete-your-data) opens at that anchor.
-      const anchor = document.getElementById(decodeURIComponent(window.location.hash.slice(1)))
-      if (anchor && root.current?.contains(anchor)) {
-        anchor.focus({ preventScroll: true })
-        return anchor.scrollIntoView({ block: 'start', behavior: 'instant' })
-      }
       const target = root.current?.querySelector<HTMLElement>(page === 'contact' ? '#info-contact-title' : `#info-${page} > summary`)
       if (!target) return
       target.focus({ preventScroll: true })
@@ -316,7 +310,7 @@ export function InfoPage({ page }: { page: string }) {
               <summary><h2>{topic.title}</h2></summary>
               <p>{topic.intro}</p>
               {route === 'privacy' && <p><Link to="/cookies">Read the cookie policy</Link></p>}
-              {topic.entries.map(([heading, copy, id]) => <div key={heading}><h3 id={id} tabIndex={id ? -1 : undefined}>{heading}</h3><p>{copy}</p></div>)}
+              {topic.entries.map(([heading, copy]) => <div key={heading}><h3>{heading}</h3><p>{copy}</p></div>)}
               {route === 'cookies' && <p><button type="button" className="button button-primary"
                 onClick={() => window.dispatchEvent(new Event('sks-cookie-settings'))}>Change cookie settings</button></p>}
             </details>

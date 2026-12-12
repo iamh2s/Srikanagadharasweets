@@ -35,7 +35,6 @@
 
 .ks-info-help { display: grid; gap: 10px; }
 .ks-info-help details { border-bottom: 1px solid var(--line, #dacbb9); scroll-margin-top: 12px; }
-.ks-info-help h3[id] { scroll-margin-top: 12px; }
 .ks-info-help summary { display: flex; align-items: center; min-height: 44px; padding: 8px 0; cursor: pointer; }
 .ks-info-help summary h2 { display: inline; margin: 0; font-size: clamp(1.15rem, 2.6vw, 1.4rem); }
 .ks-info-help details > div { margin-bottom: 12px; }
