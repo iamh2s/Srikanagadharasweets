@@ -128,3 +128,12 @@
   .ks-admin-zone-fields { grid-template-columns: repeat(3, minmax(0, 1fr)) auto; align-items: end; }
   .ks-admin-zone-fields > p { grid-column: span 2; align-self: center; }
 }
+/* Delete customer data: each tick box is a 44 px target; one column at 320 px, masked values wrap. */
+.ks-admin-erasure-preview ul, .ks-admin-erasure-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.ks-admin-erasure-preview fieldset { min-width: 0; margin: 12px 0 0; padding: 10px 12px; border: 1px solid var(--admin-line); border-radius: 8px; }
+.ks-admin-erasure-item { overflow-wrap: anywhere; }
+.ks-admin-erasure-item label { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
+.ks-admin-erasure-item input[type="checkbox"] { flex: none; width: 20px; height: 20px; accent-color: #174a39; }
+.ks-admin-erasure-item p { margin: 0 0 4px 30px; }
+.ks-admin-erasure-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ks-admin-erasure-list button, .ks-admin-zones form button { min-height: 44px; }

@@ -1,7 +1,7 @@
 import { adminPath } from '../data/adminRoute'
 import { lazy, Suspense, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { ArrowRight, Boxes, ChartNoAxesColumnIncreasing, ClipboardList, History, LayoutDashboard, Mail, Package, Percent, Pencil, Search, Trash2, Truck, UserRoundCog, X } from 'lucide-react'
+import { ArrowRight, Boxes, ChartNoAxesColumnIncreasing, ClipboardList, History, LayoutDashboard, Mail, Package, Percent, Pencil, Search, Trash2, Truck, UserRoundCog, UserRoundX, X } from 'lucide-react'
 import { categories, formatPrice } from '../data/storefront'
 import { reportFieldError } from '../data/formValidation'
 import StoreLoading from '../components/StoreLoading'
@@ -18,6 +18,7 @@ import './AdminPage.css'
 import PaymentReview from './PaymentReview'
 import { postgresCheckoutEnabled } from './PostgresCheckoutPayment'
 import { SuperAdminManagement } from './SuperAdminManagement'
+import { CustomerErasureAdmin } from './AdminCustomerErasure'
 import { AdminInventory } from './AdminInventory'
 import { AnnouncementsAdmin } from './AdminAnnouncements'
 import { DeliveryZonesAdmin } from './AdminDeliveryZones'
@@ -34,6 +35,7 @@ const navigation = [
   { name: 'Categories', path: adminPath + '/categories', icon: Boxes },
   { name: 'Order history', path: adminPath + '/orders', icon: ClipboardList },
   { name: 'Super Admin Management', path: adminPath + '/administrators', icon: UserRoundCog },
+  { name: 'Delete customer data', path: adminPath + '/customer-data', icon: UserRoundX },
   { name: 'Inventory', path: adminPath + '/inventory', icon: Boxes },
   { name: 'Delivery charges', path: adminPath + '/delivery', icon: Truck },
   { name: 'Enquiries', path: adminPath + '/inquiries', icon: Mail },
@@ -791,8 +793,9 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
   persistent: boolean; administratorManagement: boolean; operating: OperatingStatus
 }) {
   const path = useLocation().pathname.replace(/\/+$/, '')
-  const routes = navigation.filter(item => (persistent || (item.name !== 'Inventory' && item.name !== 'Delivery charges')) &&
-    (administratorManagement || item.name !== 'Super Admin Management'))
+  // Delete customer data uses the PostgreSQL records and is for Super Admins only; the server also needs a recent sign-in.
+  const routes = navigation.filter(item => (persistent || !['Inventory', 'Delivery charges', 'Delete customer data'].includes(item.name)) &&
+    (administratorManagement || !['Super Admin Management', 'Delete customer data'].includes(item.name)))
   const section = routes.find((item) => item.path === path)?.name
   const bundledCatalog = operating.catalogSource === 'bundled'
   const storefront = useStorefrontCatalog(bundledCatalog && (section === 'Overview' || section === 'Products'))
@@ -1096,6 +1099,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
       </>}
       {section === 'Analytics' && <AdminAnalytics persistent={persistent} />}
       {section === 'Super Admin Management' && <SuperAdminManagement csrfToken={csrfToken} signOut={signOut} />}
+      {section === 'Delete customer data' && persistent && <CustomerErasureAdmin csrfToken={csrfToken} signOut={signOut} />}
       {section === 'Inventory' && persistent && <AdminInventory csrfToken={csrfToken} />}
       {section === 'Delivery charges' && persistent && <DeliveryZonesAdmin csrfToken={csrfToken} />}
       {section === 'Audit log' && <AdminAudit />}
