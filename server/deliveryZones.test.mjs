@@ -31,8 +31,8 @@ test('a zone is open only with a charge, and outside local only with both day co
 
 // 2026-12-10 10:00 IST, a Thursday: the earliest date is Friday 11 December.
 const instant = Date.parse('2026-12-10T04:30:00Z')
-const local = { id: 'local', chargePaise: 4000, minDays: null, maxDays: null }
-const south = { id: 'south', chargePaise: 12000, minDays: 2, maxDays: 4 }
+const local = { id: 'local', mode: 'FIXED', chargePaise: 4000, minDays: null, maxDays: null }
+const south = { id: 'south', mode: 'FIXED', chargePaise: 12000, minDays: 2, maxDays: 4 }
 
 test('local keeps the timed slots; other zones dispatch on the date and give the expected window', async () => {
   const { zoneSlots } = await import('./dist/server/delivery.js')
@@ -46,14 +46,36 @@ test('local keeps the timed slots; other zones dispatch on the date and give the
 test('a quote comes only from an open zone and a slot that fits it', async () => {
   const { deliveryQuote } = await import('./dist/server/delivery.js')
   assert.deepEqual(deliveryQuote(south, '2026-12-11', 'dispatch', instant),
-    { zone: 'south', chargePaise: 12000, minDays: 2, maxDays: 4, slotId: 'dispatch' })
+    { zone: 'south', chargePaise: 12000, minDays: 2, maxDays: 4, slotId: 'dispatch', awaitsQuote: false })
   assert.deepEqual(deliveryQuote(local, '2026-12-11', 'afternoon', instant),
-    { zone: 'local', chargePaise: 4000, minDays: null, maxDays: null, slotId: 'afternoon' })
+    { zone: 'local', chargePaise: 4000, minDays: null, maxDays: null, slotId: 'afternoon', awaitsQuote: false })
   assert.deepEqual(deliveryQuote({ ...local, chargePaise: 0 }, '2026-12-11', 'morning', instant).chargePaise, 0)
-  for (const [zone, slot] of [[undefined, 'morning'], [{ ...local, chargePaise: null }, 'morning'], [{ ...south, maxDays: null }, 'dispatch']]) {
+  for (const [zone, slot] of [[undefined, 'morning'], [{ ...local, mode: 'CLOSED', chargePaise: null }, 'morning'], [{ ...south, maxDays: null }, 'dispatch']]) {
     assert.deepEqual(deliveryQuote(zone, '2026-12-11', slot, instant), { error: 'DELIVERY_UNAVAILABLE' })
   }
   for (const [zone, slot, date] of [[south, 'morning', '2026-12-11'], [local, 'dispatch', '2026-12-11'], [south, 'dispatch', '2026-12-13']]) {
     assert.deepEqual(deliveryQuote(zone, date, slot, instant), { error: 'SLOT_UNAVAILABLE' }, slot + ' ' + date)
+  }
+})
+
+// docs/delivery-quotes-spec.md §1, §2: any zone may be QUOTE, local included; it has one "quote" slot and no timed slots.
+test('a QUOTE zone prices the order at 0 on the quote slot only, under the R15 date rule', async () => {
+  const { deliveryQuote, quoteSlots } = await import('./dist/server/delivery.js')
+  for (const zone of [{ ...south, mode: 'QUOTE', chargePaise: null }, { ...local, mode: 'QUOTE', chargePaise: null }]) {
+    assert.deepEqual(deliveryQuote(zone, '2026-12-11', 'quote', instant),
+      { zone: zone.id, chargePaise: 0, minDays: null, maxDays: null, slotId: 'quote', awaitsQuote: true })
+    for (const slot of ['morning', 'afternoon', 'dispatch']) {
+      assert.deepEqual(deliveryQuote(zone, '2026-12-11', slot, instant), { error: 'SLOT_UNAVAILABLE' }, zone.id + ' ' + slot)
+    }
+    // Not before the earliest date, never a Sunday (13 December).
+    for (const date of ['2026-12-10', '2026-12-13']) {
+      assert.deepEqual(deliveryQuote(zone, date, 'quote', instant), { error: 'SLOT_UNAVAILABLE' }, zone.id + ' ' + date)
+    }
+  }
+  assert.deepEqual(quoteSlots('2026-12-11', instant).slots, [{ id: 'quote', date: '2026-12-11' }])
+  assert.deepEqual(quoteSlots('2026-12-13', instant).slots, [])
+  // "quote" is never a slot of a FIXED zone; a CLOSED zone takes nothing.
+  for (const [zone, error] of [[south, 'SLOT_UNAVAILABLE'], [local, 'SLOT_UNAVAILABLE'], [{ ...south, mode: 'CLOSED', chargePaise: null }, 'DELIVERY_UNAVAILABLE']]) {
+    assert.deepEqual(deliveryQuote(zone, '2026-12-11', 'quote', instant), { error }, zone.id + ' ' + zone.mode)
   }
 })

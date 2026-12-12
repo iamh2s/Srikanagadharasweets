@@ -144,7 +144,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   const created = new Map()
   function capture(id) {
     return { id: 'pay_fixture' + id.replace('order_fixture', ''), order_id: id,
-      amount: created.get(id).amount, currency: 'INR', status: 'captured' }
+      amount: created.get(id).amount, currency: 'INR', status: 'captured', created_at: Math.floor(Date.now() / 1000) }
   }
   const provider = async (url, init) => {
     if (url.endsWith('/orders')) {
@@ -172,7 +172,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   assert.equal(await db.commerceOrder.count(), 0)
   await db.customer.create({ data: { firebaseUid: 'fixture-buyer', checkoutDetails: savedDetails } })
   // Every delivery zone starts closed; the buyer is local, at a fixture charge.
-  await db.deliveryZone.update({ where: { id: 'local' }, data: { chargePaise: 5000 } })
+  await db.deliveryZone.update({ where: { id: 'local' }, data: { mode: 'FIXED', chargePaise: 5000 } })
   const { data: delivery } = await (await fetch(origin + '/api/v1/pincodes/635802')).json()
   const fixtureProduct = await db.product.create({ data: {
     name: 'Fixture Mysore Pak', slug: 'fixture-mysore-pak', description: 'Browser fixture',
@@ -264,7 +264,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   await wait("document.activeElement === document.querySelector('.customer-commerce [role=alert]')")
   assert.equal(await db.commerceOrder.count(), 0)
   // Once an admin opens Tamil Nadu, the same PIN shows its charge, the dispatch date and when the order should arrive.
-  await db.deliveryZone.update({ where: { id: 'tamil-nadu' }, data: { chargePaise: 9000, minDays: 2, maxDays: 4 } })
+  await db.deliveryZone.update({ where: { id: 'tamil-nadu' }, data: { mode: 'FIXED', chargePaise: 9000, minDays: 2, maxDays: 4 } })
   await reserve()
   const words = date => new Intl.DateTimeFormat('en-IN', { dateStyle: 'long', timeZone: 'UTC' }).format(new Date(date + 'T00:00:00Z'))
   const plusDays = days => new Date(Date.parse(delivery.earliestDate) + days * 86_400_000).toISOString().slice(0, 10)

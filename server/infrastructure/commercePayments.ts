@@ -1,10 +1,13 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { json, raw, Router, type ErrorRequestHandler, type RequestHandler, type Response } from 'express'
 import { z } from 'zod'
 import { Prisma, type PrismaClient } from '../generated/prisma/client.js'
 import { receiptMatch, requestRazorpay, verifiesRazorpaySignature } from '../razorpayTest.js'
 import { commerceRefundRoutes } from './commerceRefunds.js'
 import { isDependencyUnavailable } from './dependencyUnavailable.js'
+import { capturesToRefund, deliveryQuoteAdminRoutes, quoteMessages } from './deliveryQuoteRoutes.js'
+import { deliveryQuoteService, heldByOthers } from './deliveryQuoteService.js'
+import { linkedPayment, paymentLinkClient, providerLink, type LinkedPayment } from './paymentLinks.js'
 
 const orderId = z.string().regex(/^order_[A-Za-z0-9]{1,64}$/)
 const paymentId = z.string().regex(/^pay_[A-Za-z0-9]{1,64}$/)
@@ -12,15 +15,27 @@ const input = z.strictObject({ orderId: z.uuid() })
 const callback = input.extend({ razorpay_order_id: orderId, razorpay_payment_id: paymentId,
   razorpay_signature: z.string().regex(/^[a-f0-9]{64}$/i) })
 const providerOrder = z.object({ id: orderId, amount: z.number().int(), currency: z.literal('INR'), receipt: z.string() })
-const providerPayment = z.object({ id: paymentId, order_id: orderId, amount: z.number().int().positive(),
-  currency: z.string().length(3), status: z.string().max(24) })
-type GatewayPayment = z.infer<typeof providerPayment>
-type Event = { eventId: string; payloadHash: string }
+// Razorpay's payment entity. Its `created_at` (Unix seconds) judges the hold (docs/delivery-quotes-spec.md §4 rule 5).
+const providerPayment = linkedPayment
+export type CaptureEvent = { eventId: string; payloadHash: string }
+// A quote order's payment: the row its link belongs to. The core fills `failed` with the CREATING rows it ended, whose
+// links the caller cancels after commit (§4 rule 7).
+export type CaptureTarget = { orderId: string; quoteId: string; linkId: string; failed?: string[] }
+export type ReviewReason = 'MULTIPLE_CAPTURES' | 'AMOUNT_OR_CURRENCY'
+export type CaptureOutcome = 'unknown' | 'duplicate' | 'conflict' | 'recorded' | 'review' | 'paid'
+export type ApplyCapture = (gateway: LinkedPayment, event?: CaptureEvent, forcedReview?: ReviewReason,
+  target?: CaptureTarget, actor?: string) => Promise<CaptureOutcome>
 type Credentials = { keyId: string; keySecret: string; webhookSecret?: string }
-const orderSelect = { id: true, totalPaise: true, heldUntil: true, expiresAt: true, paymentState: true, payment: true } as const
+const orderSelect = { id: true, totalPaise: true, heldUntil: true, expiresAt: true, paymentState: true, quoteState: true, payment: true } as const
 const firstReconcileDelay = 10 * 60_000
 const reconcileInterval = 15 * 60_000
 const lookback = 24 * 60 * 60_000
+// Razorpay wants a 2xx within 5 s: its calls share 3 s per webhook (auditor I-e), and a 503 only comes while the
+// payment (or event) is under RETRY_WINDOW old (§4 bounded 503).
+const webhookBudget = 3000
+const retryWindow = 30 * 60_000
+const linkEvents = new Set(['payment_link.paid', 'payment_link.partially_paid', 'payment_link.expired', 'payment_link.cancelled'])
+const webhookLink = providerLink.pick({ id: true, reference_id: true })
 
 export function createCommercePaymentService(db: PrismaClient, { keyId, keySecret }: Credentials, request = fetch, now = Date.now) {
   if (!/^rzp_test_[A-Za-z0-9]+$/.test(keyId) || !keySecret.trim() || /^\*+$/.test(keySecret.trim())) {
@@ -28,72 +43,114 @@ export function createCommercePaymentService(db: PrismaClient, { keyId, keySecre
   }
   const provider = (path: string, body?: object) => requestRazorpay(request, keyId, keySecret, path, body)
 
-  async function applyCapture(gateway: GatewayPayment, event?: Event, forcedReview?: 'MULTIPLE_CAPTURES') {
-    return db.$transaction(async tx => {
-      const payment = await tx.commercePayment.findUnique({ where: { providerOrderId: gateway.order_id }, select: { orderId: true } })
-      if (!payment) return 'unknown'
-      await tx.$queryRaw`SELECT "id" FROM "CommerceOrder" WHERE "id" = ${payment.orderId}::uuid FOR UPDATE`
-      const order = await tx.commerceOrder.findUniqueOrThrow({ where: { id: payment.orderId },
-        include: { lines: { orderBy: { variantId: 'asc' } }, payment: true } })
-      const current = order.payment!
-      if (event) {
-        const stored = await tx.commercePaymentEvent.createMany({
-          data: { ...event, paymentId: order.id }, skipDuplicates: true,
-        })
-        if (!stored.count) {
-          const prior = await tx.commercePaymentEvent.findUniqueOrThrow({ where: { eventId: event.eventId } })
-          return prior.paymentId === order.id && prior.payloadHash === event.payloadHash ? 'duplicate' : 'conflict'
-        }
+  // The shared core (docs/delivery-quotes-spec.md §4) for every order: one transaction with the order locked. Every captured
+  // payment id gets one CommerceCapture row; only the valid one changes the order.
+  const applyCapture: ApplyCapture = (gateway, event, forcedReview, target, actor = 'payment-webhook') => db.$transaction(async tx => {
+    const bound = target || !gateway.order_id ? null
+      : await tx.commercePayment.findUnique({ where: { providerOrderId: gateway.order_id }, select: { orderId: true } })
+    const id = target?.orderId ?? bound?.orderId
+    if (!id) return 'unknown'
+    await tx.$queryRaw`SELECT "id" FROM "CommerceOrder" WHERE "id" = ${id}::uuid FOR UPDATE`
+    const order = await tx.commerceOrder.findUniqueOrThrow({ where: { id },
+      include: { lines: { orderBy: { variantId: 'asc' } }, payment: true } })
+    if (event) {
+      const prior = await tx.commercePaymentEvent.findUnique({ where: { eventId: event.eventId } })
+      if (prior) return prior.paymentId === order.id && prior.payloadHash === event.payloadHash ? 'duplicate' : 'conflict'
+    }
+    let payment = order.payment
+    const existing = await tx.commerceCapture.findUnique({ where: { providerPaymentId: gateway.id } })
+    // An UNVERIFIED row carries on to its final reason, once and audited (§12, auditor N2); other rows are final.
+    async function record(reason: string) {
+      if (!existing) {
+        await tx.commerceCapture.create({ data: { providerPaymentId: gateway.id, orderId: order.id, amountPaise: gateway.amount,
+          currency: gateway.currency, providerCreatedAt: new Date(gateway.created_at * 1000), reason } })
+      } else if ((await tx.commerceCapture.updateMany({ where: { providerPaymentId: gateway.id, reason: 'UNVERIFIED' }, data: { reason } })).count) {
+        await tx.adminAuditEvent.create({ data: { actor, requestId: randomUUID(), action: 'Payment capture verified',
+          reference: gateway.id, detail: reason } })
       }
-      if (current.state === 'CAPTURED' || current.state === 'REVIEW') {
-        if (current.state === 'CAPTURED' && (forcedReview || current.providerPaymentId !== gateway.id)) {
-          await tx.commercePayment.update({ where: { orderId: order.id }, data: { reviewReason: forcedReview ?? 'DUPLICATE_CAPTURE' } })
-        }
-        return 'duplicate'
+      // The event row's FK is the order's CommercePayment; without one, the capture row deduplicates instead.
+      if (event && payment) await tx.commercePaymentEvent.createMany({ data: { ...event, paymentId: order.id }, skipDuplicates: true })
+    }
+    if (payment?.providerPaymentId) {
+      const same = payment.providerPaymentId === gateway.id
+      // R15 kept only these flags on a CAPTURED row; the capture row keeps the payment id for its refund (§4 rule 3).
+      if (payment.state === 'CAPTURED' && (forcedReview === 'MULTIPLE_CAPTURES' || !same)) {
+        await tx.commercePayment.update({ where: { orderId: order.id },
+          data: { reviewReason: forcedReview === 'MULTIPLE_CAPTURES' ? forcedReview : 'DUPLICATE_CAPTURE' } })
       }
-      const verifiedAt = new Date(now())
-      async function review(reason: string) {
-        await tx.commercePayment.update({ where: { orderId: order.id }, data: {
-          state: 'REVIEW', providerPaymentId: gateway.id, reviewReason: reason, verifiedAt, nextReconcileAt: null,
-        } })
-        await tx.commerceOrder.update({ where: { id: order.id }, data: { paymentState: 'PAYMENT_REVIEW' } })
-        return 'review'
+      await record(same ? 'APPLIED' : forcedReview === 'MULTIPLE_CAPTURES' ? forcedReview : 'DUPLICATE_CAPTURE')
+      return 'duplicate'
+    }
+    if (existing && existing.reason !== 'UNVERIFIED') return 'duplicate'
+    if (target) {
+      const row = await tx.deliveryQuote.findUniqueOrThrow({ where: { id: target.quoteId } })
+      const open = order.paymentState === 'UNPAID' && (order.quoteState === 'AWAITING_QUOTE' || order.quoteState === 'QUOTED')
+      // An EXPIRED row still counts until the order ends at heldUntil, for a payment started before expiry (auditor N1).
+      if (!open || row.orderId !== order.id || !(row.state === 'ACTIVE' || row.state === 'CANCELLING'
+        || (row.state === 'EXPIRED' && row.version === order.quoteVersion))) {
+        await record('QUOTE_SUPERSEDED')
+        return 'recorded'
       }
-      if (forcedReview) return review(forcedReview)
-      if (gateway.amount !== order.totalPaise || gateway.currency !== 'INR') return review('AMOUNT_OR_CURRENCY')
-      if (verifiedAt >= order.heldUntil) return review('HOLD_EXPIRED')
-      const ids = order.lines.map(line => line.variantId)
-      if (!ids.length) return review('STOCK_UNAVAILABLE')
-      const stock = await tx.$queryRaw<{ variantId: number; stock: number }[]>`
-        SELECT "variantId", "stock" FROM "InventoryDay"
-        WHERE "dispatchDate" = ${order.dispatchDate}::date AND "variantId" IN (${Prisma.join(ids)})
-        ORDER BY "variantId" FOR UPDATE`
-      // A competing reservation can take the units once the hold expires.
-      const paidAt = new Date(now())
-      if (paidAt >= order.heldUntil) return review('HOLD_EXPIRED')
-      if (order.lines.some(line => (stock.find(row => row.variantId === line.variantId)?.stock ?? 0) < line.quantity)) {
-        return review('STOCK_UNAVAILABLE')
+    }
+    const verifiedAt = new Date(now())
+    async function settle(state: 'CAPTURED' | 'REVIEW', reviewReason?: string) {
+      const data = { state, providerPaymentId: gateway.id, verifiedAt, nextReconcileAt: null, ...(reviewReason && { reviewReason }) }
+      payment = payment
+        ? await tx.commercePayment.update({ where: { orderId: order.id }, data })
+        : await tx.commercePayment.create({ data: { orderId: order.id, providerOrderId: gateway.order_id ?? target!.linkId, ...data } })
+      await tx.commerceOrder.update({ where: { id: order.id },
+        data: state === 'CAPTURED' ? { paymentState: 'PAID', paidAt: verifiedAt } : { paymentState: 'PAYMENT_REVIEW' } })
+      if (target) {
+        await tx.deliveryQuote.update({ where: { id: target.quoteId }, data: { state: 'PAID', leaseUntil: null } })
+        const creating = await tx.deliveryQuote.findMany({ where: { orderId: order.id, state: 'CREATING' }, select: { referenceId: true } })
+        await tx.deliveryQuote.updateMany({ where: { orderId: order.id, state: 'CREATING' }, data: { state: 'FAILED' } })
+        target.failed = creating.map(row => row.referenceId)
       }
-      for (const line of order.lines) {
-        await tx.inventoryDay.update({
-          where: { variantId_dispatchDate: { variantId: line.variantId, dispatchDate: order.dispatchDate } },
-          data: { stock: { decrement: line.quantity } },
-        })
-      }
-      await tx.commercePayment.update({ where: { orderId: order.id }, data: {
-        state: 'CAPTURED', providerPaymentId: gateway.id, verifiedAt: paidAt, nextReconcileAt: null,
-      } })
-      await tx.commerceOrder.update({ where: { id: order.id }, data: { paymentState: 'PAID', paidAt } })
-      return 'paid'
-    }, { isolationLevel: 'ReadCommitted' })
+      await record('APPLIED')
+      return state === 'CAPTURED' ? 'paid' as const : 'review' as const
+    }
+    if (forcedReview) return settle('REVIEW', forcedReview)
+    if (gateway.amount !== order.totalPaise || gateway.currency !== 'INR') return settle('REVIEW', 'AMOUNT_OR_CURRENCY')
+    if (gateway.created_at * 1000 >= order.heldUntil.getTime()) return settle('REVIEW', 'HOLD_EXPIRED')
+    const ids = order.lines.map(line => line.variantId)
+    if (!ids.length) return settle('REVIEW', 'STOCK_UNAVAILABLE')
+    const stock = await tx.$queryRaw<{ variantId: number; stock: number }[]>`
+      SELECT "variantId", "stock" FROM "InventoryDay"
+      WHERE "dispatchDate" = ${order.dispatchDate}::date AND "variantId" IN (${Prisma.join(ids)})
+      ORDER BY "variantId" FOR UPDATE`
+    // A released hold (heldUntil past, or ended early) reserves nothing: other open holds come first (rule 6).
+    const held = verifiedAt >= order.heldUntil ? await heldByOthers(tx, order.id, order.dispatchDate, ids, verifiedAt) : new Map<number, number>()
+    if (order.lines.some(line => (stock.find(row => row.variantId === line.variantId)?.stock ?? 0) - (held.get(line.variantId) ?? 0)
+      < line.quantity)) {
+      return settle('REVIEW', 'STOCK_UNAVAILABLE')
+    }
+    for (const line of order.lines) {
+      await tx.inventoryDay.update({
+        where: { variantId_dispatchDate: { variantId: line.variantId, dispatchDate: order.dispatchDate } },
+        data: { stock: { decrement: line.quantity } },
+      })
+    }
+    return settle('CAPTURED')
+  }, { isolationLevel: 'ReadCommitted' })
+
+  // What the signed payload proves after RETRY_WINDOW: the capture, as UNVERIFIED, for the sweep and /check (§4).
+  async function recordUnverified(orderId: string, gateway: LinkedPayment) {
+    if (gateway.status !== 'captured') return
+    await db.$transaction(async tx => {
+      await tx.$queryRaw`SELECT "id" FROM "CommerceOrder" WHERE "id" = ${orderId}::uuid FOR UPDATE`
+      await tx.commerceCapture.createMany({ data: { providerPaymentId: gateway.id, orderId, amountPaise: gateway.amount,
+        currency: gateway.currency, providerCreatedAt: new Date(gateway.created_at * 1000), reason: 'UNVERIFIED' }, skipDuplicates: true })
+    })
   }
 
   async function reconcile(providerId: string) {
     const id = orderId.parse(providerId)
     const list = z.object({ items: z.array(providerPayment).max(100) }).parse(await provider('orders/' + id + '/payments'))
     const captures = list.items.filter(item => item.order_id === id && item.status === 'captured')
+      .sort((a, b) => a.created_at - b.created_at || a.id.localeCompare(b.id))
     if (captures.length > 1) {
-      await applyCapture(captures[0], undefined, 'MULTIPLE_CAPTURES')
+      // Every capture is recorded: the earliest binds the order's review row, the rest wait for refund (auditor I-a).
+      for (const capture of captures) await applyCapture(capture, undefined, 'MULTIPLE_CAPTURES')
       return 'multiple'
     }
     return captures.length === 1 ? applyCapture(captures[0]) : 'pending'
@@ -128,7 +185,7 @@ export function createCommercePaymentService(db: PrismaClient, { keyId, keySecre
     }
     return counts
   }
-  return { provider, applyCapture, reconcile, reconcileDue }
+  return { provider, applyCapture, recordUnverified, reconcile, reconcileDue }
 }
 
 export function commercePaymentRoutes(
@@ -138,7 +195,9 @@ export function commercePaymentRoutes(
   const routes = Router()
   const parser = json({ limit: '4kb', inflate: false })
   const { keyId, keySecret, webhookSecret } = credentials
-  const { provider, applyCapture, reconcile } = createCommercePaymentService(db, credentials, request, now)
+  const { provider, applyCapture, recordUnverified, reconcile } = createCommercePaymentService(db, credentials, request, now)
+  const links = paymentLinkClient(request, keyId, keySecret)
+  const quotes = deliveryQuoteService(db, links, applyCapture, now)
   const fail = (res: Response, status: number, code: string, message: string) =>
     res.status(status).json({ error: { code, message }, requestId: res.locals.requestId })
   const owned = (id: string, uid: string) => db.commerceOrder.findFirst({
@@ -156,6 +215,8 @@ export function commercePaymentRoutes(
     if (!result.success) return fail(res, 400, 'INVALID_INPUT', 'Provide an order ID.')
     const order = await owned(result.data.orderId, res.locals.customerUid)
     if (!order) return fail(res, 404, 'ORDER_NOT_FOUND', 'Order unavailable.')
+    // A quote order is paid only through the link the shop sends (docs/delivery-quotes-spec.md §2).
+    if (order.quoteState) return fail(res, 409, 'QUOTE_ORDER', 'This order is paid with the link the shop sends. Open it from My orders.')
     if (order.payment?.providerOrderId) return res.json({ data: describe(order) })
     if (order.heldUntil.getTime() <= now()) return fail(res, 409, 'HOLD_EXPIRED', 'This stock hold has expired.')
     const fresh = (await db.commercePayment.createMany({ data: { orderId: order.id }, skipDuplicates: true })).count === 1
@@ -239,16 +300,71 @@ export function commercePaymentRoutes(
     try { envelope = JSON.parse(req.body.toString('utf8')) } catch {
       return fail(res, 400, 'INVALID_INPUT', 'Invalid webhook body.')
     }
-    if (envelope?.event !== 'payment.captured') return res.sendStatus(204)
-    const payment = providerPayment.safeParse(envelope.payload?.payment?.entity)
+    const kind = envelope?.event
+    if (kind !== 'payment.captured' && !linkEvents.has(kind)) return res.sendStatus(204)
     const eventId = req.get('X-Razorpay-Event-Id') ?? ''
-    if (!payment.success || payment.data.status !== 'captured' || !/^[A-Za-z0-9_-]{1,100}$/.test(eventId)) {
+    const payment = providerPayment.safeParse(envelope.payload?.payment?.entity)
+    const link = webhookLink.safeParse(envelope.payload?.payment_link?.entity)
+    // The payment's created_at when the signed payload has a payment, else the event's (§4 bounded 503).
+    const createdAt = payment.success ? payment.data.created_at : envelope.created_at
+    if (!/^[A-Za-z0-9_-]{1,100}$/.test(eventId) || !Number.isSafeInteger(createdAt) || (kind === 'payment.captured'
+      ? !payment.success || payment.data.status !== 'captured' : !link.success)) {
       return fail(res, 400, 'INVALID_INPUT', 'Invalid capture event.')
     }
-    const result = await applyCapture(payment.data, { eventId, payloadHash: createHash('sha256').update(req.body).digest('hex') })
-    if (result === 'unknown') return fail(res, 503, 'PAYMENT_UNCONFIRMED', 'The provider order is not available yet.')
-    if (result === 'conflict') return fail(res, 409, 'EVENT_CONFLICT', 'Webhook event ID conflicts.')
-    res.sendStatus(204)
+    const event = { eventId, payloadHash: createHash('sha256').update(req.body).digest('hex') }
+    const deadline = Date.now() + webhookBudget
+    // Not confirmed yet: 503 inside the window; after it, record what the signed payload proves and answer 204.
+    const later = async (orderId?: string) => {
+      if (now() < createdAt * 1000 + retryWindow) return fail(res, 503, 'PAYMENT_UNCONFIRMED', 'The payment is not confirmed yet.')
+      if (orderId && payment.success) await recordUnverified(orderId, payment.data)
+      res.sendStatus(204)
+    }
+    const notOurs = () => {
+      console.info(JSON.stringify({ event: 'payment_webhook_not_ours', kind }))
+      res.sendStatus(204)
+    }
+    let orderId: string | undefined
+    try {
+      let outcome: string
+      if (payment.success && kind === 'payment.captured') {
+        const gateway = payment.data
+        const known = gateway.order_id
+          ? await db.commercePayment.findUnique({ where: { providerOrderId: gateway.order_id }, select: { orderId: true } }) : null
+        if (known) {
+          orderId = known.orderId
+          // Every order gains the re-fetch: Razorpay's own status and created_at, never the webhook body's (rule 5).
+          const fetched = await links.payment(gateway.id, deadline)
+          if (fetched.order_id !== gateway.order_id) throw new Error('The payment does not match its order.')
+          outcome = fetched.status === 'captured' ? await applyCapture(fetched, event) : 'waiting'
+        } else {
+          // A Payment Link's capture reaches us through its link; anything else is not ours (L3), never a 503.
+          const found = await links.byPayment(gateway.id, deadline).catch(() => undefined)
+          const row = found && await db.deliveryQuote.findUnique({ where: { referenceId: found.reference_id } })
+          if (!found || !row) return notOurs()
+          orderId = row.orderId
+          outcome = await quotes.linkEvent(row, found.id, deadline, event, found)
+        }
+      } else {
+        const row = link.success ? await db.deliveryQuote.findUnique({ where: { referenceId: link.data.reference_id } }) : null
+        if (!link.success || !row) return notOurs()
+        orderId = row.orderId
+        outcome = await quotes.linkEvent(row, link.data.id, deadline, event)
+      }
+      if (outcome === 'conflict') return fail(res, 409, 'EVENT_CONFLICT', 'Webhook event ID conflicts.')
+      if (outcome === 'waiting' || outcome === 'pending') return later(orderId)
+      res.sendStatus(204)
+    } catch (error) {
+      if (isDependencyUnavailable(error)) throw error
+      await later(orderId)
+    }
+  })
+  // The buyer's own cancel (§5): allowed while the order waits for a charge or for payment.
+  routes.post('/orders/:id/cancel', customerOnly, async (req, res) => {
+    const id = z.uuid().safeParse(req.params.id)
+    if (!id.success) return fail(res, 400, 'INVALID_INPUT', 'Provide an order ID.')
+    const result = await quotes.cancelOrder(id.data, 'CUSTOMER_CANCELLED', { customerUid: res.locals.customerUid })
+    if (result.status === 200) return res.json({ data: { orderId: id.data, status: 'CANCELLED' } })
+    fail(res, result.status, result.code, quoteMessages[result.code] ?? 'Order unavailable.')
   })
   if (adminOnly) {
     routes.use('/admin/refunds', commerceRefundRoutes(db, adminOnly, keyId, keySecret, request, now))
@@ -259,7 +375,8 @@ export function commercePaymentRoutes(
         select: { orderId: true, state: true, reviewReason: true, providerOrderId: true, createdAt: true, reconcileChecks: true,
           order: { select: { paymentState: true, totalPaise: true, heldUntil: true } } },
       })
-      res.json({ data: queue })
+      const refunds = await capturesToRefund(db)
+      res.json({ data: queue, toRefund: refunds.items, counts: { toRefund: refunds.total } })
     })
     routes.post('/admin/payment-review/:id/reconcile', adminOnly, async (req, res) => {
       const id = z.uuid().safeParse(req.params.id)
@@ -274,11 +391,13 @@ export function commercePaymentRoutes(
         fail(res, 502, 'PAYMENT_UNCONFIRMED', 'The provider status could not be confirmed.')
       }
     })
+    routes.use('/admin', deliveryQuoteAdminRoutes(db, quotes, adminOnly, now))
   }
   const parseError: ErrorRequestHandler = (error, _req, res, next) => {
     if ([400, 413, 415].includes(error.status)) fail(res, error.status, 'INVALID_INPUT', 'Invalid payment request body.')
     else next(error)
   }
   routes.use(parseError)
-  return routes
+  // The quote sweep shares this service; index.ts runs it where these routes mount (docs/delivery-quotes-spec.md §13).
+  return Object.assign(routes, { sweep: quotes.sweep })
 }

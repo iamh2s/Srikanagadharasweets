@@ -216,14 +216,14 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
 // Render: in process and non-reentrant; the next run starts 30 s after the current one finishes. Hostinger runs the same
 // run() from its cron instead; the claim token and lease make overlapping runs safe. The returned function stops the
 // loop and waits for a run in progress.
-export function startWhatsAppLoop(run: () => Promise<unknown>, everyMs = 30_000) {
+export function startWhatsAppLoop(run: () => Promise<unknown>, everyMs = 30_000, failure = 'whatsapp_send_unavailable') {
   let stopped = false
   let timer: NodeJS.Timeout | undefined
   let current: Promise<void> | undefined
   const schedule = () => {
     if (stopped) return
     timer = setTimeout(() => {
-      current = run().then(() => {}, () => { console.warn(JSON.stringify({ event: 'whatsapp_send_unavailable' })) })
+      current = run().then(() => {}, () => { console.warn(JSON.stringify({ event: failure })) })
         .finally(() => { current = undefined; schedule() })
     }, everyMs)
     timer.unref()

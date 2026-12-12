@@ -1,0 +1,156 @@
+import { json, Router, type RequestHandler, type Response } from 'express'
+import { z } from 'zod'
+import type { Prisma, PrismaClient } from '../generated/prisma/client.js'
+import { quoteInput, storedSend } from '../deliveryQuotes.js'
+import { checkoutDetails } from '../security/identity.js'
+import { recheckAdmin, recordAction } from './adminCatalog.js'
+import type { DeliveryQuoteService, Refusal } from './deliveryQuoteService.js'
+
+// The UI shows these texts as they are (docs/delivery-quotes-spec.md §10).
+export const quoteMessages: Record<string, string> = {
+  VERSION_CONFLICT: 'This order changed since you opened it. Check the card and send again.',
+  QUOTE_NOT_ALLOWED: "This order can't be changed now. It may already be paid, cancelled or expired.",
+  ORDER_EXPIRED: 'This order has expired. Nothing was charged.',
+  QUOTE_CHANGED: 'This request was already sent with different details. Check the card and send again.',
+  QUOTE_IN_PROGRESS: 'Please try again in 30 seconds.',
+  ALREADY_PAID: 'The customer has already paid for this order. Nothing was changed.',
+  STOCK_UNAVAILABLE: 'Not enough stock for that day. Pick a later day.',
+  PAYMENT_LINK_UNAVAILABLE: "Razorpay couldn't make the payment link just now. Nothing was sent to the customer. Try again in a minute.",
+  PAYMENT_UNCONFIRMED: "Razorpay couldn't be reached to check the payment. Try again in a minute.",
+  NOT_PAID: "This order isn't paid yet, so it can't be marked as sent.",
+  ALREADY_SENT: 'This order is already marked as sent.',
+  QUOTE_CAP: 'This order has had 20 delivery charges. Cancel it and ask the customer to order again.',
+  NOTIFY_LIMIT: 'The link has been sent 3 times. Copy it and send it to the customer yourself.',
+  ORDER_NOT_FOUND: 'Order unavailable.',
+  INVALID_INPUT: 'Check the order, the version and the details, then try again.',
+}
+const orderId = z.uuid()
+const versioned = z.strictObject({ version: z.number().int().min(0).max(20) })
+const cancelInput = versioned.extend({ reason: z.enum(['NOT_DELIVERABLE', 'CUSTOMER_ASKED']) })
+// At most 60 printable characters; blank means "not given" (§6).
+const sentText = z.string().max(60).regex(/^[^\p{C}]*$/u).optional().transform(value => value?.trim() || null)
+const dispatchInput = z.strictObject({ courier: sentText, tracking: sentText })
+const parser = json({ limit: '1kb', inflate: false })
+const listed = {
+  id: true, quoteVersion: true, quoteState: true, createdAt: true, heldUntil: true, paidAt: true, subtotalPaise: true,
+  totalPaise: true, dispatchDate: true, deliveryAddress: true, deliveryZone: true,
+  customer: { select: { name: true, checkoutDetails: true } },
+  lines: { select: { productName: true, weightGrams: true, quantity: true }, orderBy: { variantId: 'asc' } },
+  quotes: { where: { state: 'ACTIVE' }, take: 1 },
+} as const satisfies Prisma.CommerceOrderSelect
+type Listed = Prisma.CommerceOrderGetPayload<{ select: typeof listed }>
+
+// Captures waiting for an admin refund (§4, §9): every reason but APPLIED and UNVERIFIED, not yet fully refunded.
+export async function capturesToRefund(db: PrismaClient) {
+  const rows = await db.$queryRaw<{ providerPaymentId: string, orderId: string, reason: string, amountPaise: number,
+    refundablePaise: number, recordedAt: Date, total: number }[]>`
+    SELECT c."providerPaymentId", c."orderId", c."reason", c."amountPaise", c."recordedAt",
+      (c."amountPaise" - COALESCE(SUM(r."amountPaise") FILTER (WHERE r."state" <> 'FAILED'), 0))::int AS "refundablePaise",
+      (count(*) OVER ())::int AS "total"
+    FROM "CommerceCapture" c LEFT JOIN "CommerceRefund" r ON r."providerPaymentId" = c."providerPaymentId"
+    WHERE c."reason" NOT IN ('APPLIED', 'UNVERIFIED')
+    GROUP BY c."providerPaymentId"
+    HAVING c."amountPaise" - COALESCE(SUM(r."amountPaise") FILTER (WHERE r."state" <> 'FAILED'), 0) > 0
+    ORDER BY c."recordedAt", c."providerPaymentId" LIMIT 100`
+  return { items: rows.map(({ total: _total, ...row }) => row), total: rows[0]?.total ?? 0 }
+}
+
+// The admin's quote, send-again, check, cancel and "Mark as sent" routes (§3–§6). The caller mounts them where the
+// order routes are (§13), so they are 404 everywhere else.
+export function deliveryQuoteAdminRoutes(db: PrismaClient, quotes: DeliveryQuoteService, adminOnly: RequestHandler, now = Date.now) {
+  const routes = Router()
+  const fail = (res: Response, status: number, code: string) =>
+    res.status(status).json({ error: { code, message: quoteMessages[code] }, requestId: res.locals.requestId })
+  const answer = (res: Response, result: Refusal | { status: 200, data: unknown }) =>
+    'code' in result ? fail(res, result.status, result.code) : res.json({ data: result.data })
+  const actor = (res: Response) => ({ uid: String(res.locals.adminUid), requestId: String(res.locals.requestId) })
+  const describe = (order: Listed) => {
+    const address = order.deliveryAddress as { city?: string, pincode?: string }
+    const saved = checkoutDetails.safeParse(order.customer.checkoutDetails)
+    return {
+      orderId: order.id, buyerFirstName: (saved.success ? saved.data.name : order.customer.name ?? '').trim().split(/\s+/)[0] || null,
+      city: address.city ?? null, pincode: address.pincode ?? null, zoneName: order.deliveryZone,
+      items: order.lines.map(line => ({ name: line.productName, weight: line.weightGrams, quantity: line.quantity })),
+    }
+  }
+
+  routes.get('/delivery-quotes', adminOnly, async (_req, res) => {
+    const instant = new Date(now())
+    const waitingWhere: Prisma.CommerceOrderWhereInput = { quoteState: { in: ['AWAITING_QUOTE', 'QUOTED'] }, paymentState: 'UNPAID',
+      heldUntil: { gt: instant } }
+    const readyWhere: Prisma.CommerceOrderWhereInput = { paymentState: 'PAID', dispatchedAt: null }
+    const [waiting, ready, counts, refunds] = await Promise.all([
+      db.commerceOrder.findMany({ where: waitingWhere, orderBy: [{ heldUntil: 'asc' }, { id: 'asc' }], take: 100, select: listed }),
+      db.commerceOrder.findMany({ where: readyWhere, orderBy: [{ paidAt: 'asc' }, { id: 'asc' }], take: 100, select: listed }),
+      Promise.all([db.commerceOrder.count({ where: waitingWhere }), db.commerceOrder.count({ where: readyWhere })]),
+      capturesToRefund(db),
+    ])
+    res.set('Cache-Control', 'no-store').json({ data: {
+      counts: { waiting: counts[0], readyToSend: counts[1], toRefund: refunds.total },
+      waiting: waiting.map(order => {
+        const row = order.quotes[0]
+        return { ...describe(order), quoteVersion: order.quoteVersion, quoteState: order.quoteState, createdAt: order.createdAt,
+          deadline: order.heldUntil, subtotalPaise: order.subtotalPaise, quote: row ? { deliveryPaise: row.deliveryPaise,
+            totalPaise: row.totalPaise, payUrl: row.shortUrl, expireBy: row.expireBy, ...storedSend(row), sendAt: row.sendAt } : null }
+      }),
+      readyToSend: ready.map(order => ({ ...describe(order), paidAt: order.paidAt, totalPaise: order.totalPaise,
+        dispatchDate: order.dispatchDate.toISOString().slice(0, 10) })),
+    } })
+  })
+
+  routes.post('/delivery-quotes/:orderId', adminOnly, parser, async (req, res) => {
+    const id = orderId.safeParse(req.params.orderId)
+    const key = z.uuid().safeParse(req.get('Idempotency-Key'))
+    const input = quoteInput.safeParse(req.body)
+    if (!id.success || !key.success || !input.success) return fail(res, 400, 'INVALID_INPUT')
+    if (!await recheckAdmin(adminOnly, req, res)) return
+    answer(res, await quotes.requestQuote(id.data, input.data, key.data, actor(res)))
+  })
+
+  routes.post('/delivery-quotes/:orderId/notify', adminOnly, parser, async (req, res) => {
+    const id = orderId.safeParse(req.params.orderId)
+    const input = versioned.safeParse(req.body)
+    if (!id.success || !input.success) return fail(res, 400, 'INVALID_INPUT')
+    if (!await recheckAdmin(adminOnly, req, res)) return
+    answer(res, await quotes.resend(id.data, input.data.version, actor(res)))
+  })
+
+  routes.post('/delivery-quotes/:orderId/check', adminOnly, async (req, res) => {
+    const id = orderId.safeParse(req.params.orderId)
+    if (!id.success) return fail(res, 400, 'INVALID_INPUT')
+    answer(res, await quotes.check(id.data, actor(res)))
+  })
+
+  routes.post('/delivery-quotes/:orderId/cancel', adminOnly, parser, async (req, res) => {
+    const id = orderId.safeParse(req.params.orderId)
+    const input = cancelInput.safeParse(req.body)
+    if (!id.success || !input.success) return fail(res, 400, 'INVALID_INPUT')
+    if (!await recheckAdmin(adminOnly, req, res)) return
+    const reason = input.data.reason === 'CUSTOMER_ASKED' ? 'CUSTOMER_CANCELLED' : 'NOT_DELIVERABLE'
+    const result = await quotes.cancelOrder(id.data, reason, { actor: actor(res), version: input.data.version })
+    answer(res, 'code' in result ? result : { status: 200, data: { orderId: id.data, quoteState: 'CANCELLED', quoteEndReason: reason } })
+  })
+
+  // "Mark as sent" for every PAID order, FIXED and QUOTE alike (§6). It can't be undone in V1.
+  routes.post('/orders/:orderId/dispatch', adminOnly, parser, async (req, res) => {
+    const id = orderId.safeParse(req.params.orderId)
+    const input = dispatchInput.safeParse(req.body ?? {})
+    if (!id.success || !input.success) return fail(res, 400, 'INVALID_INPUT')
+    if (!await recheckAdmin(adminOnly, req, res)) return
+    const { courier, tracking } = input.data
+    const result = await db.$transaction(async tx => {
+      const [order] = await tx.$queryRaw<{ paymentState: string, dispatchedAt: Date | null }[]>`SELECT "paymentState"::text AS "paymentState",
+        "dispatchedAt" FROM "CommerceOrder" WHERE "id" = ${id.data}::uuid FOR UPDATE`
+      if (!order) return 'ORDER_NOT_FOUND'
+      if (order.paymentState !== 'PAID') return 'NOT_PAID'
+      if (order.dispatchedAt) return 'ALREADY_SENT'
+      const at = new Date(now())
+      await tx.commerceOrder.update({ where: { id: id.data }, data: { dispatchedAt: at, courierName: courier, trackingNumber: tracking } })
+      await recordAction(tx, res, 'Order sent', id.data)
+      return { at, courier, tracking }
+    }, { isolationLevel: 'ReadCommitted' })
+    if (typeof result === 'string') return fail(res, result === 'ORDER_NOT_FOUND' ? 404 : 409, result)
+    res.json({ data: { orderId: id.data, dispatch: result } })
+  })
+  return routes
+}

@@ -190,6 +190,14 @@ const payments =
       )
     : undefined
 
+// The delivery-quote sweep runs every 5 minutes, only where the quote routes mount (docs/delivery-quotes-spec.md §4, §13).
+const stopQuoteSweep = payments
+  ? startWhatsAppLoop(async () => {
+    const counts = await payments.sweep()
+    if (Object.values(counts).some(Boolean)) console.log(JSON.stringify({ event: 'delivery_quote_sweep', ...counts }))
+  }, 5 * 60_000, 'delivery_quote_sweep_unavailable')
+  : undefined
+
 // ======================================================
 // ADMIN MANAGEMENT
 // ======================================================
@@ -395,6 +403,7 @@ async function shutdown(signal: string) {
   try {
     await stopNotifications?.()
     await stopWhatsApp?.()
+    await stopQuoteSweep?.()
   } catch {
     process.exitCode = 1
   }

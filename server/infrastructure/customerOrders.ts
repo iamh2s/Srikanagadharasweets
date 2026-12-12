@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { Prisma, type PrismaClient } from '../generated/prisma/client.js'
 import { deliveryQuote } from '../delivery.js'
 import { zoneFor, type DeliveryZoneRow } from '../deliveryZones.js'
+import { ORDER_TAIL, QUOTE_HOLD, QUOTE_LIMIT, storedSend } from '../deliveryQuotes.js'
 import type { testPaymentStore } from '../razorpayTest.js'
 import { WHATSAPP_OPT_IN_LABEL } from './whatsapp.js'
 
@@ -16,14 +17,14 @@ const orderInput = z.strictObject({
     pincode: z.string().regex(/^[1-9]\d{5}$/), giftMessage: z.string().trim().max(240).optional(),
   }),
   date: z.iso.date(),
-  slotId: z.enum(['morning', 'afternoon', 'dispatch']),
+  slotId: z.enum(['morning', 'afternoon', 'dispatch', 'quote']),
   items: z.array(z.strictObject({
     sku: z.string().regex(/^KS-[1-9]\d{0,15}-(?:250g|500g|1kg)$/), quantity: z.number().int().min(1).max(100),
   })).min(1).max(30).refine(items => new Set(items.map(item => item.sku)).size === items.length),
   whatsappOptIn: z.boolean().optional(),
 })
 const reference = z.uuid()
-const orderLines = { lines: { orderBy: { variantId: 'asc' } } } satisfies Prisma.CommerceOrderInclude
+const orderLines = { lines: { orderBy: { variantId: 'asc' } }, quotes: { where: { state: 'ACTIVE' }, take: 1 } } satisfies Prisma.CommerceOrderInclude
 type Order = Prisma.CommerceOrderGetPayload<{ include: typeof orderLines }>
 const hold = 15 * 60_000
 const unpaidWindow = 30 * 60_000
@@ -31,8 +32,15 @@ const unpaidWindow = 30 * 60_000
 const addDays = (date: Date, days: number) => new Date(date.getTime() + days * 86_400_000).toISOString().slice(0, 10)
 
 function publicOrder(order: Order, now: number) {
-  const status = order.paymentState !== 'UNPAID' ? order.paymentState : order.expiresAt.getTime() <= now ? 'EXPIRED'
-    : order.heldUntil.getTime() <= now ? 'HOLD_EXPIRED' : 'AWAITING_PAYMENT'
+  // Only a live link is shown; an ACTIVE row past expireBy waits for the sweep. Never a dead Pay link (docs/delivery-quotes-spec.md §9, §11).
+  const active = order.paymentState === 'UNPAID' ? order.quotes.find(quote => quote.expireBy.getTime() > now) : undefined
+  // An open quote order with no live link waits for the shop's charge until heldUntil.
+  const waiting = (order.quoteState === 'AWAITING_QUOTE' || order.quoteState === 'QUOTED') && order.paymentState === 'UNPAID'
+    && !active && order.heldUntil.getTime() > now
+  const status = order.paymentState !== 'UNPAID' ? order.paymentState
+    : order.quoteState === 'CANCELLED' || order.quoteState === 'EXPIRED' ? order.quoteState
+    : order.quoteState ? (active ? 'AWAITING_PAYMENT' : waiting ? 'AWAITING_QUOTE' : 'EXPIRED')
+    : order.expiresAt.getTime() <= now ? 'EXPIRED' : order.heldUntil.getTime() <= now ? 'HOLD_EXPIRED' : 'AWAITING_PAYMENT'
   return {
     id: order.id, status, mode: 'test', currency: 'INR', createdAt: order.createdAt, paidAt: order.paidAt,
     heldUntil: order.heldUntil, expiresAt: order.expiresAt, dispatchDate: order.dispatchDate.toISOString().slice(0, 10),
@@ -43,6 +51,11 @@ function publicOrder(order: Order, now: number) {
     subtotalPaise: order.subtotalPaise, deliveryPaise: order.deliveryPaise, totalPaise: order.totalPaise,
     items: order.lines.map(({ sku, productName, weightGrams, quantity, unitPricePaise, lineTotalPaise }) =>
       ({ sku, productName, weightGrams, quantity, unitPricePaise, lineTotalPaise })),
+    quoteState: order.quoteState, quoteDeadline: waiting ? order.heldUntil : null,
+    quote: active ? { deliveryPaise: active.deliveryPaise, totalPaise: active.totalPaise, payUrl: active.shortUrl,
+      expireBy: active.expireBy, ...storedSend(active), sendAt: active.sendAt } : null,
+    quoteEndReason: order.quoteEndReason,
+    dispatch: order.dispatchedAt ? { at: order.dispatchedAt, courier: order.courierName, tracking: order.trackingNumber } : null,
   }
 }
 
@@ -90,9 +103,14 @@ export function customerOrderRoutes(
       // The charge comes only from the zone row read here; FOR SHARE holds an admin edit until this order commits.
       const zoneId = zoneFor(address.pincode)
       const [zone] = zoneId ? await tx.$queryRaw<DeliveryZoneRow[]>`
-        SELECT "id", "chargePaise", "minDays", "maxDays" FROM "DeliveryZone" WHERE "id" = ${zoneId} FOR SHARE` : []
+        SELECT "id", "mode", "chargePaise", "minDays", "maxDays" FROM "DeliveryZone" WHERE "id" = ${zoneId} FOR SHARE` : []
       const delivery = deliveryQuote(zone, date, slotId, instant)
       if ('error' in delivery) return { error: delivery.error } as const
+      // Counted after the customer lock above, so two concurrent orders can't both pass (docs/delivery-quotes-spec.md §2).
+      if (delivery.awaitsQuote && await tx.commerceOrder.count({ where: { customerId: owner.id,
+        quoteState: { in: ['AWAITING_QUOTE', 'QUOTED'] }, paymentState: 'UNPAID', heldUntil: { gt: new Date(instant) } } }) >= QUOTE_LIMIT) {
+        return { error: 'QUOTE_LIMIT' } as const
+      }
       if (stock.length !== items.length) return { error: 'STOCK_UNAVAILABLE' } as const
       const held = await tx.commerceOrderLine.groupBy({
         by: ['variantId'], where: { variantId: { in: variantIds }, order: {
@@ -118,7 +136,10 @@ export function customerOrderRoutes(
         data: { customerId: owner.id, idempotencyKey: key.data, intentHash: hash, dispatchDate,
           deliverySlot: slotId, deliveryAddress: address, subtotalPaise, deliveryPaise: delivery.chargePaise, totalPaise,
           deliveryZone: delivery.zone, deliveryMinDays: delivery.minDays, deliveryMaxDays: delivery.maxDays,
-          heldUntil: new Date(instant + hold), expiresAt: new Date(instant + unpaidWindow),
+          // A quote order holds stock while the shop sets its charge; the quote then moves both times (§2).
+          ...(delivery.awaitsQuote
+            ? { quoteState: 'AWAITING_QUOTE', heldUntil: new Date(instant + QUOTE_HOLD), expiresAt: new Date(instant + QUOTE_HOLD + ORDER_TAIL) }
+            : { heldUntil: new Date(instant + hold), expiresAt: new Date(instant + unpaidWindow) }),
           createdAt: new Date(instant), lines: { create: lines },
           // The WhatsApp opt-in counts only while the feature is on, and never for a gift (the contact may be the receiver).
           ...(optIn && whatsapp && address.giftMessage === undefined && { whatsappOptInAt: new Date(instant), whatsappOptInLabel: WHATSAPP_OPT_IN_LABEL }) },
@@ -132,6 +153,7 @@ export function customerOrderRoutes(
         STOCK_UNAVAILABLE: 'One or more items are unavailable in the requested quantity.',
         SLOT_UNAVAILABLE: 'Choose an available delivery date and slot.', ORDER_LIMIT: 'Order total exceeds the allowed limit.',
         DELIVERY_UNAVAILABLE: 'Delivery to this PIN code is not open yet. Please call the shop to order.',
+        QUOTE_LIMIT: "You already have 2 orders waiting for the shop's delivery charge. Pay or cancel one first.",
       } as const
       return fail(res, result.error === 'ACCOUNT_UNAVAILABLE' ? 403 : 409, result.error, descriptions[result.error])
     }

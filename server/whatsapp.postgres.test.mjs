@@ -56,7 +56,8 @@ async function placeOrder({ optIn = true, paid = Date.now(), state = paid ? 'PAI
       quantity: 1, unitPricePaise: 124950, lineTotalPaise: 124950 } },
     payment: { create: { providerOrderId: 'order_wa' + n, ...(state === 'PAID' ? { state: 'CAPTURED', providerPaymentId: 'pay_wa' + n, verifiedAt: new Date(paid) } : { state: 'PENDING' }) } },
   } })
-  return { order, contact, gateway: { id: 'pay_wa' + n, order_id: 'order_wa' + n, amount: 124950, currency: 'INR', status: 'captured' } }
+  return { order, contact, gateway: { id: 'pay_wa' + n, order_id: 'order_wa' + n, amount: 124950, currency: 'INR', status: 'captured',
+    created_at: Math.floor(created / 1000) } }
 }
 
 const rows = orderId => db.commerceNotification.findMany({ where: { orderId } })
@@ -304,7 +305,7 @@ test('order create stores the opt-in only while the feature is on and never for 
   await setup()
   const fixtureCustomer = (req, res, next) => { res.locals.customerUid = 'fixture-whatsapp'; next() }
   // Every delivery zone starts closed; this test delivers locally at a fixture charge.
-  await db.deliveryZone.update({ where: { id: 'local' }, data: { chargePaise: 5000 } })
+  await db.deliveryZone.update({ where: { id: 'local' }, data: { mode: 'FIXED', chargePaise: 5000 } })
   const catalog = catalogDatabase(':memory:')
   const at = Date.parse('2026-11-25T05:00:00Z')
   const payments = commercePaymentRoutes(db, fixtureCustomer, credentials, async () => { throw new Error('no Razorpay calls') }, () => at)
@@ -317,7 +318,7 @@ test('order create stores the opt-in only while the feature is on and never for 
   t.after(async () => {
     for (const server of servers) await new Promise(resolve => server.close(resolve))
     catalog.close()
-    await db.deliveryZone.update({ where: { id: 'local' }, data: { chargePaise: null } })
+    await db.deliveryZone.update({ where: { id: 'local' }, data: { mode: 'CLOSED', chargePaise: null } })
   })
   const [on, off] = servers.map(server => 'http://127.0.0.1:' + server.address().port + '/api/v1')
   const input = {
