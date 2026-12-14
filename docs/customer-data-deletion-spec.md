@@ -309,6 +309,18 @@ result shows.
 - New one-row table `CustomerErasureGate` (`id` = 1, seeded by the migration, never updated). It exists only to be locked
   `FOR UPDATE` as the first step of every erasure (§5 step 3).
 - No data migration. This release needs its own line in the migration recovery runbook.
+- As built (migration `20261214000100_customer_erasure`, one BEGIN/COMMIT): `DeliveryQuote_link_when_live_v2` replaces
+  `DeliveryQuote_link_when_live`, so a live quote keeps its `linkId` but may have a null `shortUrl` (§3.1). Each new
+  CHECK goes on before the old one comes off. The scrubbed `deliveryAddress` keeps the key `pincode`, not `pin`: every
+  existing reader (the admin order list, zones, quotes) reads `pincode`.
+
+**Repair line** for `20261214000100_customer_erasure` (R16's N3 form). Because the migration is one transaction, the
+gate table exists only if it committed. The line takes Prisma's lock 72707369 first, then marks the attempt finished if
+`CustomerErasureGate` is there, or rolled back if it is not. In any other state it changes nothing.
+
+```
+echo 'DO $$ BEGIN PERFORM pg_advisory_xact_lock(72707369); IF to_regclass($q$public."CustomerErasureGate"$q$) IS NOT NULL THEN UPDATE _prisma_migrations SET finished_at = now(), applied_steps_count = 1 WHERE migration_name = $m$20261214000100_customer_erasure$m$ AND finished_at IS NULL AND rolled_back_at IS NULL; ELSE UPDATE _prisma_migrations SET rolled_back_at = now() WHERE migration_name = $m$20261214000100_customer_erasure$m$ AND finished_at IS NULL AND rolled_back_at IS NULL; END IF; END $$;' | npx prisma db execute --stdin
+```
 
 **Erasure ledger and restores (E1).** A database restore brings erased rows back. The ledger in Redis
 (`sks:erasure:ledger`, §3.2) is outside the database, so it survives:
@@ -495,3 +507,6 @@ sign-in account is gone from Firebase.
     429 text drops "or ask the owner"; three stale §11 references now point at the decided items.
 - Rev 2.1, auditor PASS with L5 (14 Dec): the admin name is `Administrator.displayName`, else "Store owner" or
   "Super Admin", never the Super Admin page's label, which falls back to the Gmail address (§5, test 20).
+- As built, Backend (14 Dec): the repair line for `20261214000100_customer_erasure` and the as-built notes in §9. The
+  scrubbed `deliveryAddress` keeps the key `pincode`. An old session of an erased customer gets 401 `SIGN_IN_REQUIRED`,
+  the existing code for an inactive customer, and a new sign-in gets 401 `IDENTITY_REJECTED`.
