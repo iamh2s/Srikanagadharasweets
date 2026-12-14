@@ -20,6 +20,7 @@ import { postgresCatalog } from './infrastructure/postgresCatalog.js'
 import { customerOrderRoutes } from './infrastructure/customerOrders.js'
 import { commercePaymentRoutes } from './infrastructure/commercePayments.js'
 import { startReferenceNotifications } from './referenceNotifications.js'
+import { originLock } from './security/originLock.js'
 import { readQuoteMessages, readWhatsAppConfig, startWhatsAppLoop, whatsAppSender } from './infrastructure/whatsapp.js'
 
 // ======================================================
@@ -237,6 +238,10 @@ const localAdmin =
 // Trust only controlled proxies that normalize forwarding headers.
 const trustedProxies = (process.env.TRUSTED_PROXY_IPS ?? '').split(',').map(value => value.trim()).filter(Boolean)
 if (trustedProxies.some(address => !isIP(address))) throw new Error('TRUSTED_PROXY_IPS requires explicit IP addresses.')
+const lock = env.ORIGIN_LOCK_SECRET
+  ? originLock({ secret: env.ORIGIN_LOCK_SECRET, reportOnly: env.ORIGIN_LOCK_REPORT_ONLY === '1', edge: 'vercel' })
+  : undefined
+if (lock) setInterval(lock.flush, 15 * 60_000).unref()
 
 const persistentManagement = foundation && identity && env.POSTGRES_ADMIN_ENABLED === '1' && env.AUTH_ORIGIN
   ? { admin: postgresAdminRoutes(foundation.prisma, catalog.specialOffers(), identity.adminOnly, undefined, googleDirectory, {
@@ -258,7 +263,7 @@ const app = createApp(
   localAdmin,
   false,
   identity?.customerOnly,
-  { store: rateLimitStore('sks:rate:api:'), trustedProxies },
+  { store: rateLimitStore('sks:rate:api:'), trustedProxies, originLock: lock },
   enableTestOrders,
   { captcha, store: rateLimitStore('sks:rate:inquiries:') },
   persistentManagement,
@@ -338,6 +343,8 @@ const server = app.listen(
     )
 
     console.log('========================================\n')
+    // Never log the secret.
+    console.log(lock ? 'origin_lock ' + (env.ORIGIN_LOCK_REPORT_ONLY ? 'report_only' : 'enabled') : 'origin_lock disabled: no secret')
 
     if (
       isFoundation &&
@@ -379,6 +386,8 @@ async function shutdown(signal: string) {
   if (stopping) return
 
   stopping = true
+  // A restart or sleep would otherwise drop the counts gathered since the last report.
+  lock?.flush()
 
   console.log(`\n[API] Shutdown requested: ${signal}`)
 

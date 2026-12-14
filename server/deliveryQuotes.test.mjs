@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { MAX_QUOTES_PER_ORDER, orderAmounts, quoteInput, quoteIntentHash, sendPlan } from './dist/server/deliveryQuotes.js'
+import { endedCharge, MAX_QUOTES_PER_ORDER, orderAmounts, quoteInput, quoteIntentHash, sendPlan } from './dist/server/deliveryQuotes.js'
 import { trustedShortUrl } from './dist/server/infrastructure/paymentLinks.js'
+import { deliveryQuoteService } from './dist/server/infrastructure/deliveryQuoteService.js'
 import { closedParameters, dispatchParameters, istTime, quoteParameters, readQuoteMessages, shopAlertParameters }
   from './dist/server/infrastructure/whatsapp.js'
 
@@ -126,4 +127,28 @@ test('quote-order message texts: at most 60 characters each, the link whole, tim
     deliveryAddress: { recipient: 'Gift Receiver', contact: '+919000079999', pincode: '110001' } })
   assert.deepEqual(alert, [id, '200', '110001', '13 December 2026, 3:40 pm IST'])
   for (const text of [...sent.filter(text => text !== link), ...alert]) assert.ok(text.length <= 60, text)
+})
+
+// §5 (U-2): an ended order says "Nothing was charged" only when no capture was recorded for it.
+test('endedCharge: null with no capture or once paid; else every capture, refunded only when processed refunds cover it', () => {
+  const refund = (amountPaise, state = 'PROCESSED') => ({ amountPaise, state })
+  assert.equal(endedCharge('UNPAID', []), null)
+  assert.equal(endedCharge('PAID', [{ amountPaise: 24000, refunds: [] }]), null)
+  assert.equal(endedCharge('PAYMENT_REVIEW', [{ amountPaise: 24000, refunds: [] }]), null)
+  assert.deepEqual(endedCharge('UNPAID', [{ amountPaise: 24000, refunds: [] }]), { amountPaise: 24000, refunded: false })
+  // Two captures (an old link and a new one) add up; refunds that failed or are still pending don't count as refunded.
+  const two = [{ amountPaise: 24000, refunds: [refund(24000)] }, { amountPaise: 26000, refunds: [refund(26000, 'FAILED'), refund(26000, 'PENDING')] }]
+  assert.deepEqual(endedCharge('UNPAID', two), { amountPaise: 50000, refunded: false })
+  assert.deepEqual(endedCharge('UNPAID', [two[0], { amountPaise: 26000, refunds: [refund(20000), refund(6000)] }]), { amountPaise: 50000, refunded: true })
+})
+
+// I-5: "Check payment" answers 502 PAYMENT_UNCONFIRMED only for Razorpay; a database outage reaches the app's 503.
+test('"Check payment" lets a database outage through to the usual 503 and keeps 502 for anything else (I-5)', async () => {
+  const actor = { uid: 'fixture-admin', requestId: 'fixture-request' }
+  const failingWith = error => deliveryQuoteService({ commerceOrder: { count: async () => 1 },
+    deliveryQuote: { findMany: async () => { throw error } } }, {}, async () => 'unknown')
+  const outage = Object.assign(new Error('Can\'t reach database server'), { code: 'P1001' })
+  await assert.rejects(failingWith(outage).check('00000000-0000-4000-8000-000000000001', actor), outage)
+  assert.deepEqual(await failingWith(new Error('Razorpay answered 500')).check('00000000-0000-4000-8000-000000000001', actor),
+    { status: 502, code: 'PAYMENT_UNCONFIRMED' })
 })
