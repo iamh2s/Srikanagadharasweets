@@ -70,7 +70,7 @@ async function openChrome(t, { limit = 5000 } = {}) {
     if (!reply) return
     replies.delete(message.id)
     clearTimeout(reply.timeout)
-    if (message.error) reply.reject(new Error(message.error.message))
+    if (message.error) reply.reject(new Error(message.error.message + ' (' + reply.method + ')'))
     else reply.resolve(message.result)
   }
   let id = 0
@@ -80,7 +80,7 @@ async function openChrome(t, { limit = 5000 } = {}) {
       replies.delete(next)
       reject(new Error('Chrome command timed out: ' + method + ' ' + (params.expression ?? '')))
     }, method === 'Page.navigate' ? 20_000 : limit) // navigate answers only once the first document commits, which a cold server can delay
-    replies.set(next, { resolve, reject, timeout })
+    replies.set(next, { resolve, reject, timeout, method })
     ws.send(JSON.stringify({ id: next, method, params }))
   })
   async function run(expression) {
@@ -376,6 +376,8 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   await wait("[...document.querySelectorAll('.ks-admin-order-details dt')].some(dt => dt.textContent === 'Coupon TEST10 (10% off sweets)')")
   assert.equal(await run("[...document.querySelectorAll('.ks-admin-order-details dt')].find(dt => dt.textContent === 'Coupon TEST10 (10% off sweets)').nextElementSibling.textContent"), '−₹18')
   await send('Page.navigate', { url: origin + '/adminofkanagadhara' })
+  // The reload below must not race this navigation: CI's faster Chrome answered it with "Not attached to an active page (Page.reload)".
+  await wait("document.body?.innerText.includes('Store overview')")
 
   await send('Page.reload')
   await wait("document.body?.innerText.includes('Store overview') && document.body?.innerText.includes('Razorpay Test Mode is enabled')")
