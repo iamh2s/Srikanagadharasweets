@@ -3,14 +3,17 @@ import { after, before, test } from 'node:test'
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
 import { MemoryRouter } from 'react-router-dom'
+import { readFile } from 'node:fs/promises'
 import { createServer } from 'vite'
 
-// Builds read VITE_* settings from the environment: a test Clarity project and no Google Analytics.
+// Builds read VITE_* settings from the environment: a test Clarity project, a test Tag Manager container and no Firebase Analytics.
 process.env.VITE_CLARITY_PROJECT_ID = 'testproject1'
+process.env.VITE_GTM_ID = 'GTM-TEST123'
 process.env.VITE_FIREBASE_ANALYTICS = '0'
 
 let vite
 let consent
+let gtm
 let App
 const saved = new Map()
 const browser = { scripts: [], reloads: 0 }
@@ -31,7 +34,7 @@ const globals = ['window', 'document', 'localStorage'].map(name => [name, Object
 before(async () => {
   const define = (name, value) => Object.defineProperty(globalThis, name, { configurable: true, writable: true, value })
   define('localStorage', { getItem: key => saved.get(key) ?? null, setItem: (key, value) => saved.set(key, value) })
-  define('window', { location: { pathname: '/', reload: () => { browser.reloads++ } }, dispatchEvent: () => true })
+  define('window', { location: { pathname: '/', hostname: 'www.shop.example.in', reload: () => { browser.reloads++ } }, dispatchEvent: () => true })
   define('document', Object.defineProperties({ createElement: () => ({ dataset: {} }), head: { appendChild: script => browser.scripts.push(script) } }, Object.getOwnPropertyDescriptors(cookieJar)))
   vite = await createServer({
     configFile: false,
@@ -43,6 +46,7 @@ before(async () => {
     appType: 'custom',
   })
   consent = await vite.ssrLoadModule('/src/data/cookiePreference.ts')
+  gtm = await vite.ssrLoadModule('/src/data/googleTagManager.ts')
   App = (await vite.ssrLoadModule('/src/App.tsx')).default
 })
 
@@ -60,41 +64,91 @@ test('the consent banner names Clarity, why it runs, how long it keeps data and 
   assert.match(consent.analyticsNotice, /Microsoft Clarity \(session recordings and heatmaps\) to see how visitors use the shop/)
   assert.match(consent.analyticsNotice, /recordings for 30 days/)
   assert.match(consent.analyticsNotice, /withdraw at any time from Cookie settings in the footer/)
-  assert.doesNotMatch(consent.analyticsNotice, /Google Analytics/, 'only configured services are named')
+  assert.match(consent.analyticsNotice, /Google Analytics \(through Google Tag Manager\) and Microsoft Clarity/, 'the Google line names how it runs')
+  assert.doesNotMatch(consent.analyticsNotice, /Firebase/, 'only configured services are named')
 })
 
-test('Clarity starts only after consent, never on admin pages, and leaving either reloads without it', () => {
+test('only a well-formed Tag Manager container ID is accepted', () => {
+  assert.equal(gtm.validGtmId('GTM-5MGSWRJH'), 'GTM-5MGSWRJH')
+  assert.equal(gtm.validGtmId(' GTM-ABCD '), 'GTM-ABCD')
+  for (const bad of ['', 'G-ABC123', 'gtm-5mgswrjh', 'GTM-ABC', 'GTM-ABCDEFGHIJKLM', 'GTM-AB CD', 'GTM-AB&id=x', 'https://x/GTM-ABCD', undefined]) {
+    assert.equal(gtm.validGtmId(bad), '', String(bad))
+  }
+  assert.equal(gtm.gtmAvailable, true, 'the test container is well formed')
+})
+
+test('Clarity and Tag Manager start only after consent, never on admin pages, and leaving either reloads without them', () => {
   const clarityScripts = () => browser.scripts.filter(script => script.src?.startsWith('https://www.clarity.ms/tag/'))
+  const gtmScripts = () => browser.scripts.filter(script => script.src?.startsWith('https://www.googletagmanager.com/gtm.js'))
+  const commands = () => (window.dataLayer ?? []).map(entry => Array.from(entry))
   consent.configureAnalytics('/shop-all')
   assert.equal(clarityScripts().length, 0, 'no choice yet')
+  assert.equal(gtmScripts().length, 0, 'no choice yet: Tag Manager is not loaded')
+  assert.equal(window.dataLayer, undefined, 'no choice yet: nothing is queued either')
 
   consent.saveCookieChoice('analytics')
   consent.configureAnalytics('/adminofkanagadhara')
   assert.equal(clarityScripts().length, 0, 'admin pages stay untracked')
+  assert.equal(gtmScripts().length, 0, 'admin pages never load Tag Manager')
   assert.notEqual(renderAdmin(), '', 'the admin page renders while no tracker is loaded')
 
   consent.configureAnalytics('/shop-all')
   consent.configureAnalytics('/products/mysore-pak')
   assert.deepEqual(clarityScripts().map(script => script.src), ['https://www.clarity.ms/tag/testproject1'])
   assert.deepEqual(window.clarity.q.at(-1), ['consentv2', { ad_Storage: 'denied', analytics_Storage: 'granted' }])
+  assert.deepEqual(gtmScripts().map(script => script.src), ['https://www.googletagmanager.com/gtm.js?id=GTM-TEST123'], 'loaded once, after consent')
+  assert.equal(gtmScripts()[0].async, true)
+  assert.deepEqual(commands().slice(0, 2), [
+    ['consent', 'default', { ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied', analytics_storage: 'denied' }],
+    ['consent', 'update', { analytics_storage: 'granted' }],
+  ], 'the default denies everything; the update grants analytics storage only')
+  assert.deepEqual(window.dataLayer[2], { 'gtm.blocklist': ['customScripts', 'customPixels', 'nonGooglePixels', 'nonGoogleScripts', 'nonGoogleIframes', 'sandboxedScripts', 'd', 'j', 'jsm'] },
+    'the blocklist comes before the container starts, so no custom or third-party tag can run')
+  assert.equal(window.dataLayer[3].event, 'gtm.js', 'the container starts after the consent commands and the blocklist')
 
   // A client-side move into admin, such as the <Navigate> from /account for a Super Admin.
   consent.configureAnalytics('/adminofkanagadhara')
   assert.equal(renderAdmin(), '', 'App shows nothing of the admin page until the reload lands')
   assert.equal(browser.reloads, 1, 'entering admin reloads without trackers')
   assert.deepEqual(window.clarity.q.slice(-2), [['consent', false], ['stop']])
+  assert.deepEqual(commands().at(-1), ['consent', 'update', { analytics_storage: 'denied' }], 'leaving denies analytics storage')
 
   for (const name of ['_ga', '_ga_ABC', 'theme']) document.cookie = `${name}=1; path=/`
   consent.saveCookieChoice('essential')
   consent.configureAnalytics('/shop-all')
   assert.equal(browser.reloads, 2, 'withdrawing consent reloads without trackers')
+  assert.equal(gtmScripts().length, 1, 'Tag Manager was never loaded a second time')
+  assert.deepEqual(commands().at(-1), ['consent', 'update', { analytics_storage: 'denied' }], 'withdrawal denies analytics storage')
   assert.equal(document.cookie, 'theme=1', 'withdrawing consent expires the Google Analytics cookies')
 })
 
-test('clearGoogleCookies expires _ga and _ga_<id> on this host and leaves other cookies alone', () => {
+test('clearGoogleCookies expires _ga and _ga_<id> on this host and on every parent domain, and leaves other cookies alone', () => {
   for (const name of ['_ga', '_ga_ABC', '_gab', 'session', 'my_ga_pref']) document.cookie = `${name}=1; path=/`
   cookieWrites.length = 0
   consent.clearGoogleCookies()
-  assert.deepEqual(cookieWrites, ['_ga=; Max-Age=0; path=/', '_ga_ABC=; Max-Age=0; path=/'])
+  const expire = name => [`${name}=; Max-Age=0; path=/`, ...['www.shop.example.in', 'shop.example.in', 'example.in'].map(domain => `${name}=; Max-Age=0; path=/; domain=${domain}`)]
+  assert.deepEqual(cookieWrites, [...expire('_ga'), ...expire('_ga_ABC')])
   assert.equal(document.cookie, 'theme=1; _gab=1; session=1; my_ga_pref=1')
+})
+
+test('the content security policy lets Google Analytics 4 send its data, and adds nothing else', async () => {
+  const policies = [
+    JSON.parse(await readFile('vercel.json', 'utf8')).routes[0].headers['Content-Security-Policy'],
+    (await readFile('server/staticSite.ts', 'utf8')).match(/'Content-Security-Policy': "([^"]+)"/)[1],
+  ]
+  for (const policy of policies) {
+    const connect = policy.match(/connect-src ([^;]+)/)[1].split(' ')
+    for (const host of ['https://*.google-analytics.com', 'https://*.analytics.google.com', 'https://*.googletagmanager.com']) assert.ok(connect.includes(host), host)
+    const scripts = policy.match(/script-src ([^;]+)/)[1]
+    assert.ok(scripts.split(' ').includes('https://www.googletagmanager.com'))
+    assert.doesNotMatch(scripts, /unsafe-inline|unsafe-eval/, 'Custom HTML tags stay blocked: scripts get no inline or eval')
+  }
+})
+
+test('the privacy and cookie texts name Google Analytics without a route that may not be the one in use, and say what is deleted', async () => {
+  const { topics } = await vite.ssrLoadModule('/shared/supportTopics.ts')
+  const text = JSON.stringify(topics)
+  assert.doesNotMatch(text, /through Firebase|Google Analytics, through/, 'Firebase may not be how Google Analytics runs')
+  assert.match(text, /the cookies they set on this site are deleted/)
+  assert.doesNotMatch(text, /both services then stop and their cookies are deleted|both analytics services stop and their cookies are deleted/)
 })

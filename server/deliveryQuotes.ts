@@ -66,6 +66,17 @@ export function sendPlan(send: QuoteInput['send'], now: number) {
 }
 
 // A stored quote's send choice and the phrase the buyer reads, as the admin chose them.
+// What an unpaid order's buyer was charged anyway (§5): null when no capture was recorded, so "Nothing was charged"
+// holds; otherwise the captured total, and whether processed refunds cover all of it.
+export const chargeSelect = { select: { amountPaise: true, refunds: { select: { amountPaise: true, state: true } } } } as const
+export function endedCharge(paymentState: string, captures: { amountPaise: number, refunds: { amountPaise: number, state: string }[] }[]) {
+  if (paymentState !== 'UNPAID' || !captures.length) return null
+  const sum = (amounts: number[]) => amounts.reduce((total, amount) => total + amount, 0)
+  const amountPaise = sum(captures.map(capture => capture.amountPaise))
+  const refundedPaise = sum(captures.flatMap(capture => capture.refunds).filter(refund => refund.state === 'PROCESSED').map(refund => refund.amountPaise))
+  return { amountPaise, refunded: refundedPaise >= amountPaise }
+}
+
 export function storedSend({ sendKind, sendAt }: { sendKind: string, sendAt: Date }) {
   const date = istDate(sendAt.getTime())
   return sendKind === 'SOON' ? { send: { kind: 'SOON' as const }, sendText: soonText }

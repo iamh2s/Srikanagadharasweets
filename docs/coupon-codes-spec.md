@@ -101,11 +101,12 @@ Lines keep their full prices. The line CHECK (`lineTotalPaise = quantity * unitP
   - then `to_regclass('public."Coupon"')` decides: if the table is there, mark the attempt finished; if not, mark it
     rolled back.
 - Rehearse the repair line in three cases: committed but not recorded, failed before COMMIT, and a healthy no-op.
-- The line, rehearsed on 12 Dec on throwaway Postgres 17 databases at R16's migrations, each holding a paid order and an
+- The line, rehearsed on 12 Dec and again on 14 Dec (copied out of this file; the one-`$` line it replaced is a syntax
+  error and changes nothing) on throwaway Postgres 17 databases at R16's migrations, each holding a paid order and an
   order waiting for its delivery charge:
 
   ```
-  echo 'DO $ BEGIN PERFORM pg_advisory_xact_lock(72707369); IF to_regclass($q$public."Coupon"$q$) IS NOT NULL THEN UPDATE _prisma_migrations SET finished_at = now(), applied_steps_count = 1 WHERE migration_name = $m$20261212000100_coupons$m$ AND finished_at IS NULL AND rolled_back_at IS NULL; ELSE UPDATE _prisma_migrations SET rolled_back_at = now() WHERE migration_name = $m$20261212000100_coupons$m$ AND finished_at IS NULL AND rolled_back_at IS NULL; END IF; END $;' | npx prisma db execute --stdin
+  echo 'DO $$ BEGIN PERFORM pg_advisory_xact_lock(72707369); IF to_regclass($q$public."Coupon"$q$) IS NOT NULL THEN UPDATE _prisma_migrations SET finished_at = now(), applied_steps_count = 1 WHERE migration_name = $m$20261212000100_coupons$m$ AND finished_at IS NULL AND rolled_back_at IS NULL; ELSE UPDATE _prisma_migrations SET rolled_back_at = now() WHERE migration_name = $m$20261212000100_coupons$m$ AND finished_at IS NULL AND rolled_back_at IS NULL; END IF; END $$;' | npx prisma db execute --stdin
   ```
 
   - Failed before COMMIT (a forced error in the last statement): only the failed row is left, with no `Coupon` table and
@@ -175,9 +176,15 @@ Lines keep their full prices. The line CHECK (`lineTotalPaise = quantity * unitP
   change; a test proves it.
 - **WhatsApp:**
   - In `order_confirmed`, {{3}} is `totalPaise`, the amount paid.
+  - In the shop's `shop_new_quote_order` alert, {{2}} is the sweets after the discount (`subtotalPaise - discountPaise`),
+    so the shop never expects more money than the customer pays. The template has no free-text slot, so the alert
+    doesn't name the code, and no variable is added.
   - R16's quote message "Sweets ₹{{3}} + delivery ₹{{4}} = total ₹{{5}}" sends the sweets after the discount as {{3}},
     so the sum adds up. The template text is unchanged.
-- **Admin orders:** `asOrder` (postgresAdmin.ts:41-51) adds the same two fields as `publicOrder`.
+- **Admin orders:** `asOrder` (postgresAdmin.ts:41-51) adds the same two fields as `publicOrder`, at the top level
+  beside `amountPaise` (not inside `quote`).
+- **Quotes list:** `GET /admin/delivery-quotes` waiting items add `discountPaise` and `coupon` beside
+  `subtotalPaise`, so the shop sets the charge knowing the sweets after the discount.
 - **Analytics:** Postgres analytics report no sales figure (`sales: null`), so nothing changes there.
 - **Legacy test checkout:** the SQLite test checkout (`razorpayTest.ts`, never in production) is left alone.
 

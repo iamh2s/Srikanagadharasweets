@@ -19,10 +19,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 3
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '24.22.1'
       - name: Inspect the staged deployment
@@ -36,6 +36,7 @@ jobs:
   verify:
     if: github.event_name != 'workflow_dispatch' || inputs.inspect_sha == ''
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     services:
       redis:
         image: redis:7
@@ -58,11 +59,11 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '24.22.1'
           cache: npm
@@ -106,6 +107,34 @@ jobs:
       - run: node --test tests/seo.test.mjs
       - name: Scan built storefront
         run: docker run --rm -v "$PWD/dist:/build:ro" ghcr.io/gitleaks/gitleaks:v8.24.3 dir --redact=100 /build
+
+  # The Chrome checkout test runs beside verify (about 60 s off the release path); release waits for both.
+  browser:
+    if: github.event_name != 'workflow_dispatch' || inputs.inspect_sha == ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: local-ci-fixture
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24.22.1'
+          cache: npm
+      - run: npm ci
+      - run: npm run build:api
       - name: Run disposable browser integration
         env:
           POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
@@ -120,23 +149,32 @@ jobs:
           docker exec "$POSTGRES_CONTAINER" createdb -U postgres sks_order_test_browser
           npm run db:migrate
           npm exec -- vite build --outDir server/data/checkout-browser-dist
-          SKS_TEST_CHROME="$(command -v google-chrome)" SKS_ORDER_TEST_DATABASE_URL="$DATABASE_URL" npm run test:checkout:browser
+          # On failure, name the failing tests in a public annotation (job logs need a sign-in). Names only, from the
+          # "✖ failing tests:" summary of node's spec reporter, escaped like annotation() in scripts/release-production.mjs.
+          set -o pipefail
+          log="$RUNNER_TEMP/browser-test.log"
+          if ! SKS_TEST_CHROME="$(command -v google-chrome)" SKS_ORDER_TEST_DATABASE_URL="$DATABASE_URL" npm run test:checkout:browser 2>&1 | tee "$log"; then
+            names="$(awk '/^✖ failing tests:/ { f = 1; next } f && /^✖ / { sub(/^✖ /, ""); sub(/ \([0-9.]+[a-z]*\)$/, ""); print }
+              /^ *not ok [0-9]+ - / { sub(/^ *not ok [0-9]+ - /, ""); sub(/ # .*$/, ""); print }' "$log" | tr -d '\r' | sort -u | sed ':a;N;$!ba;s/\n/ | /g' | cut -c1-900 | sed 's/%/%25/g')"
+            echo "::error title=Browser test::${names:-no test name found}"
+            exit 1
+          fi
 
   release:
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-    needs: verify
+    needs: [verify, browser]
     runs-on: ubuntu-24.04
     timeout-minutes: 55
     concurrency:
       group: sri-kanagadhara-production
       cancel-in-progress: false
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v6
         with:
           node-version: '24.22.1'
           cache: npm

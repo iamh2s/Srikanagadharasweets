@@ -5,7 +5,7 @@ import { z } from 'zod'
 import { Prisma, type PrismaClient } from '../generated/prisma/client.js'
 import { deliveryQuote } from '../delivery.js'
 import { zoneFor, type DeliveryZoneRow } from '../deliveryZones.js'
-import { ORDER_TAIL, orderAmounts, PAY_GRACE, QUOTE_HOLD, QUOTE_LIMIT, storedSend } from '../deliveryQuotes.js'
+import { chargeSelect, endedCharge, ORDER_TAIL, orderAmounts, PAY_GRACE, QUOTE_HOLD, QUOTE_LIMIT, storedSend } from '../deliveryQuotes.js'
 import type { testPaymentStore } from '../razorpayTest.js'
 import { orderCoupon } from './couponStore.js'
 import { enqueueMessage, QUOTE_OPT_IN_LABEL, WHATSAPP_OPT_IN_LABEL } from './whatsapp.js'
@@ -28,7 +28,7 @@ const orderInput = z.strictObject({
   couponCode: z.string().regex(/^[A-Za-z0-9]{3,20}$/).transform(code => code.toUpperCase()).optional(),
 })
 const reference = z.uuid()
-const orderLines = { lines: { orderBy: { variantId: 'asc' } }, quotes: { where: { state: 'ACTIVE' }, take: 1 } } satisfies Prisma.CommerceOrderInclude
+const orderLines = { lines: { orderBy: { variantId: 'asc' } }, quotes: { where: { state: 'ACTIVE' }, take: 1 }, captures: chargeSelect } satisfies Prisma.CommerceOrderInclude
 type Order = Prisma.CommerceOrderGetPayload<{ include: typeof orderLines }>
 const hold = 15 * 60_000
 const unpaidWindow = 30 * 60_000
@@ -63,7 +63,7 @@ function publicOrder(order: Order, now: number) {
     quoteState: order.quoteState, quoteDeadline: waiting ? order.heldUntil : null,
     quote: active ? { deliveryPaise: active.deliveryPaise, totalPaise: active.totalPaise, payUrl: active.shortUrl,
       expireBy: active.expireBy, ...storedSend(active), sendAt: active.sendAt } : null,
-    quoteEndReason: linkExpired ? 'LINK_EXPIRED' : order.quoteEndReason,
+    quoteEndReason: linkExpired ? 'LINK_EXPIRED' : order.quoteEndReason, endedCharge: endedCharge(order.paymentState, order.captures),
     dispatch: order.dispatchedAt ? { at: order.dispatchedAt, courier: order.courierName, tracking: order.trackingNumber } : null,
   }
 }

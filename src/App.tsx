@@ -329,6 +329,12 @@ function App() {
       }))
   }, [isAdminRoute, location.pathname])
   useEffect(() => saveCart(cart, !hasLiveCatalog.current, !offersLoaded.current), [cart])
+  // A placed order that needs no payment now (a "Shop confirms" zone, R16) empties the bag.
+  useEffect(() => {
+    const clear = () => setCart([])
+    window.addEventListener('sks-order-placed', clear)
+    return () => window.removeEventListener('sks-order-placed', clear)
+  }, [])
   useEffect(() => saveWishlist(wishlist), [wishlist])
 
   // =====================================
