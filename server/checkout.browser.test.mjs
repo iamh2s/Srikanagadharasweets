@@ -180,7 +180,8 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   const media = adminMedia(async file => { uploads.push(file); return { url: 'https://res.cloudinary.com/fixture/image/upload/v1/category-' + uploads.length + '.webp' } })
   const admin = postgresAdminRoutes(db, foundationSpecialOfferStore(db), identity.adminOnly, media,
     { byEmail: async () => null, byUid: async () => null }, { catalogSource: 'bundled', checkoutMode: 'razorpay_test' })
-  api = createApp(undefined, catalog, false, undefined, async () => true, identity.router, postgresCatalog(db), orders, payments,
+  // One browser client makes well over 240 requests a minute across this whole flow; the limiter has its own tests.
+  api = createApp(2000, catalog, false, undefined, async () => true, identity.router, postgresCatalog(db), orders, payments,
     undefined, false, undefined, undefined, true, undefined, { admin, enquiries: postgresEnquiries(db), origin }, undefined, deliveryZoneStore(db).find)
   assert.equal(await db.commerceOrder.count(), 0)
   await db.customer.create({ data: { firebaseUid: 'fixture-buyer', checkoutDetails: savedDetails } })
@@ -245,7 +246,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   await wait("location.pathname==='/checkout' && document.querySelector('input[name=email]')?.value==='buyer@example.invalid'")
   assert.equal(await run("document.querySelector('input[autocomplete=street-address]').value"), savedDetails.street)
   assert.equal(await run("document.querySelector('input[name=pincode]').value"), savedDetails.pin)
-  async function reserve() {
+  async function review() {
     await click('Fill sample details')
     await wait("document.querySelector('input[name=contact]')?.value==='9000000000'")
     await run(`(() => {
@@ -256,6 +257,9 @@ test('configured checkout and the admin review queue work in Chrome using dispos
     await run("Array.from(document.querySelectorAll('label')).find(el => el.textContent.includes('Save these details')).querySelector('input').click()")
     await run("document.querySelector('.customer-commerce form').requestSubmit()")
     await wait("document.body?.innerText.includes('Reserve stock and calculate total')")
+  }
+  async function reserve() {
+    await review()
     await click('Reserve stock and calculate total')
     await wait("document.body?.innerText.includes('Pay with Razorpay')")
   }
@@ -305,6 +309,73 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   await wait("document.body?.innerText.includes('Payment confirmed and stock updated.')")
   assert.equal((await db.inventoryDay.findFirst()).stock, 0)
   assert.equal(await db.commerceOrder.count({ where: { paymentState: 'PAID' } }), 2)
+
+  // R17 coupons, driven in Chrome: the admin adds TEST10 through the real route, a wrong code is refused at the box, an empty box
+  // goes on, a real code in lower case is applied by the server alone, and the order screens show the coupon line.
+  const couponAdd = await run(`(async () => {
+    const { data } = await fetch('/api/v1/auth/me?intent=admin').then(result => result.json());
+    return (await fetch('/api/v1/admin/coupons', {
+      method:'POST', headers:{'Content-Type':'application/json','X-SKS-Auth':'1','X-CSRF-Token':data.csrfToken},
+      body:JSON.stringify({code:'TEST10',percentOff:10}),
+    })).status;
+  })()`)
+  assert.equal(couponAdd, 201)
+  await db.inventoryDay.updateMany({ data: { stock: 5 } })
+  const couponBox = "document.querySelector('input[name=coupon-code]')"
+  const typeCode = async text => {
+    await run(`(field => { field.focus(); field.select() })(${couponBox})`)
+    await send('Input.insertText', { text })
+  }
+  const ordersBefore = await db.commerceOrder.count()
+  await send('Page.navigate', { url: origin + '/checkout' })
+  await wait("document.body?.innerText.includes('Fill sample details')")
+  await review()
+  await typeCode('nosuchcode')
+  assert.equal(await run(`${couponBox}.value`), 'NOSUCHCODE', 'the box shows capitals')
+  await click('Reserve stock and calculate total')
+  await wait("document.activeElement?.matches('.cc-stack [role=alert]') && document.activeElement.textContent.length > 0")
+  assert.equal(await db.commerceOrder.count(), ordersBefore, 'a refused code reserves nothing')
+  // Emptying the box lets the shopper go on, with no discount.
+  await run(`(field => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,''); field.dispatchEvent(new Event('input',{bubbles:true})) })(${couponBox})`)
+  await click('Reserve stock and calculate total')
+  await wait("document.body?.innerText.includes('Pay with Razorpay')")
+  assert.equal(await db.commerceOrder.count(), ordersBefore + 1)
+  assert.equal(await run("[...document.querySelectorAll('.cc-total')].some(row => row.textContent.startsWith('Coupon'))"), false)
+  // A real code, typed in lower case: the server's discount and total, at 320 and 1440 px without sideways scrolling.
+  await send('Page.navigate', { url: origin + '/checkout' })
+  await wait("document.body?.innerText.includes('Fill sample details')")
+  await review()
+  await typeCode('test10')
+  assert.equal(await run(`${couponBox}.value`), 'TEST10')
+  await click('Reserve stock and calculate total')
+  await wait("document.body?.innerText.includes('Pay with Razorpay')")
+  const couponOrder = await db.commerceOrder.findFirstOrThrow({ orderBy: { createdAt: 'desc' } })
+  assert.deepEqual([couponOrder.couponCode, couponOrder.couponPercent, couponOrder.subtotalPaise, couponOrder.discountPaise, couponOrder.totalPaise],
+    ['TEST10', 10, 18000, 1800, 25200])
+  assert.deepEqual(await run("[...document.querySelectorAll('.cc-total')].map(row => row.textContent).filter(text => !text.startsWith('Estimated'))"),
+    ['Items₹180', 'Coupon TEST10 (10% off sweets)−₹18', 'Delivery₹90', 'Test total₹252'])
+  for (const width of [320, 1440]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: width < 600 })
+    assert.equal(await run('document.documentElement.scrollWidth <= innerWidth'), true, 'checkout with a coupon at ' + width + ' px')
+    assert.ok(await run(`${couponBox}.getBoundingClientRect().height >= 44`), 'the coupon box is 44 px or more at ' + width + ' px')
+  }
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
+  // The gateway is asked for the discounted total, and the admin's Check Razorpay settles it.
+  await click('Pay with Razorpay')
+  await wait("document.body?.innerText.includes('Checkout closed')")
+  assert.equal(created.get('order_fixture3').amount, 25200, 'Razorpay is asked for the discounted total')
+  await send('Page.navigate', { url: origin + '/adminofkanagadhara' })
+  await wait("document.body?.innerText.includes('Check Razorpay')")
+  await click('Check Razorpay')
+  await wait("document.body?.innerText.includes('Payment confirmed and stock updated.')")
+  // The shopper's order details and the admin's order view both show the coupon line.
+  await send('Page.navigate', { url: origin + '/account/orders/' + couponOrder.id })
+  await wait("document.body?.innerText.includes('Coupon TEST10 (10% off sweets)')")
+  assert.equal(await run("[...document.querySelectorAll('.customer-commerce p')].find(p => p.textContent.startsWith('Coupon TEST10'))?.textContent"), 'Coupon TEST10 (10% off sweets) −₹18')
+  await send('Page.navigate', { url: origin + '/adminofkanagadhara/orders' })
+  await wait("[...document.querySelectorAll('.ks-admin-order-details dt')].some(dt => dt.textContent === 'Coupon TEST10 (10% off sweets)')")
+  assert.equal(await run("[...document.querySelectorAll('.ks-admin-order-details dt')].find(dt => dt.textContent === 'Coupon TEST10 (10% off sweets)').nextElementSibling.textContent"), '−₹18')
+  await send('Page.navigate', { url: origin + '/adminofkanagadhara' })
 
   await send('Page.reload')
   await wait("document.body?.innerText.includes('Store overview') && document.body?.innerText.includes('Razorpay Test Mode is enabled')")
