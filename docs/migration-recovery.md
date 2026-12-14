@@ -62,3 +62,19 @@ Dry-runs (11 Dec, throwaway Postgres 17 databases holding live R14's migrations;
   - healthy: no change.
   - The sample rows were byte for byte the same afterwards, every time.
 - **After any database restore** (a provider restore, a point-in-time recovery, or loading a dump): start the API and check the startup line `erasure_ledger reapplied=<n>` before reopening the site. Until that line appears, every `/api` route and `/health/ready` answer 503. `erasure_ledger waiting` means Redis can't be reached yet: the API keeps trying and serves nothing meanwhile. A Redis move must copy the set `sks:erasure:ledger`.
+
+## Assorted sweets offer (migration `20261214000200_assorted_sweets_offer`)
+
+- **What it does:** data only, no schema change. It archives the earlier published and default offers and adds the one
+  published ASSORTED SWEETS offer, keyed on `seedKey` `assorted-sweets`. It is one BEGIN/COMMIT, so the new row exists
+  only if the migration committed.
+- **Repair line:** use steps 1–6 above, with this line in step 2. Copy it from this file; don't retype it.
+
+  ```
+  echo 'DO $$ BEGIN PERFORM pg_advisory_xact_lock(72707369); IF EXISTS (SELECT 1 FROM "SpecialOffer" WHERE "seedKey" = $k$assorted-sweets$k$) THEN UPDATE _prisma_migrations SET finished_at = now(), applied_steps_count = 1 WHERE migration_name = $m$20261214000200_assorted_sweets_offer$m$ AND finished_at IS NULL AND rolled_back_at IS NULL; ELSE UPDATE _prisma_migrations SET rolled_back_at = now() WHERE migration_name = $m$20261214000200_assorted_sweets_offer$m$ AND finished_at IS NULL AND rolled_back_at IS NULL; END IF; END $$;' | npx prisma db execute --stdin
+  ```
+
+  - It takes Prisma's lock (72707369) first.
+  - If the offer row is there, the migration committed: it marks the attempt finished. If not, it marks the attempt
+    rolled back, and the next deploy applies the migration again. Either way, it changes nothing unless this migration is
+    recorded as failed.

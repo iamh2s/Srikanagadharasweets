@@ -50,11 +50,11 @@ const pageCopy: Record<string, PageCopy> = {
   },
 
   'special-offers': {
-    kicker: 'COMBO & SPECIAL OFFERS',
+    kicker: 'SPECIAL OFFERS',
     title: 'Good things,',
     accent: 'better shared.',
     summary:
-      'Explore our signature sweets offer and ask us to help plan a selection for your next gathering.',
+      'Make your own 1 kg box of assorted sweets for ₹750, mixed as you like.',
   },
 }
 
