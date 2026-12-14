@@ -69,6 +69,7 @@ test('an order shows its WhatsApp confirmation as sent, waiting, failed with the
 // Super Admin "Delete a customer's data" (docs/customer-data-deletion-spec.md §8), built against fakes shaped like §5.
 // Fixture identifiers only (example.test, a made-up number); masked values as the server would send them.
 const erasure = () => vite.ssrLoadModule('/src/pages/AdminCustomerErasure.tsx')
+const infoPage = () => vite.ssrLoadModule('/src/data/hashAnchor.ts')
 const plain = html => html.replaceAll('<!-- -->', '')
 const preview = (fields = {}) => ({
   customers: [
@@ -194,4 +195,12 @@ test('a refusal shows the server’s text, offers a fresh sign-in after 5 minute
     globalThis.fetch = async () => new Response(JSON.stringify({ data: [{ id: 'e1' }] }), { status: 200 })
     assert.deepEqual(await fetchErasures(), [{ id: 'e1' }])
   } finally { globalThis.fetch = real }
+})
+
+test('a link to an anchor on the info page survives a broken escape in the hash (#%E0%A4 does nothing, never throws)', async () => {
+  const { hashAnchorId } = await infoPage()
+  assert.equal(hashAnchorId('#delete-your-data'), 'delete-your-data')
+  assert.equal(hashAnchorId('#delete%20data'), 'delete data')
+  assert.equal(hashAnchorId('#%E0%A4'), '')
+  assert.equal(hashAnchorId(''), '')
 })

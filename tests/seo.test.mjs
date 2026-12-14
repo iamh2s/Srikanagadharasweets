@@ -50,6 +50,9 @@ test('the privacy page explains data deletion under a stable anchor before JavaS
   for (const words of ['How to delete your data', 'saved addresses', 'WhatsApp', 'tax', '30 days']) {
     assert.ok(section.slice(0, 2000).includes(words), words)
   }
+  // Erasure keeps the WhatsApp opt-in record (with no contact left) as proof of consent, so the text must not say it is deleted (D-1).
+  assert.ok(section.slice(0, 2000).includes('your enquiries, and we stop all WhatsApp messages to you.'))
+  assert.ok(!section.slice(0, 2000).includes('your choice to get WhatsApp messages'))
 })
 
 test('special offers page includes the signature selection and custom combo details before JavaScript', async () => {

@@ -1,3 +1,4 @@
+import { hashAnchorId } from '../data/hashAnchor'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowRight, Clock3, Copy, Mail, MapPin, Phone } from 'lucide-react'
@@ -264,7 +265,7 @@ export function InfoPage({ page }: { page: string }) {
     // Scroll a frame after this render is painted: scrolling in the same frame as new content counts as a layout shift.
     let frame = window.requestAnimationFrame(() => { frame = window.requestAnimationFrame(() => {
       // A link to an anchor in the page (such as /privacy#delete-your-data) opens at that anchor.
-      const anchor = document.getElementById(decodeURIComponent(window.location.hash.slice(1)))
+      const anchor = document.getElementById(hashAnchorId(window.location.hash))
       if (anchor && root.current?.contains(anchor)) {
         anchor.focus({ preventScroll: true })
         return anchor.scrollIntoView({ block: 'start', behavior: 'instant' })
