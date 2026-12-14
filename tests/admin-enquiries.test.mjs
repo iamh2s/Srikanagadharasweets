@@ -179,3 +179,19 @@ test('erasure requests post with the admin headers and an Idempotency-Key; a ref
     assert.equal(refused.message, 'Something changed. Find again.')
   } finally { globalThis.fetch = real }
 })
+
+test('a refusal shows the server’s text, offers a fresh sign-in after 5 minutes, and drops a preview the refusal made stale (31679de)', async () => {
+  const { refusal, fetchErasures } = await erasure()
+  assert.deepEqual(refusal('REAUTH_REQUIRED', 'Sign in again.'), { text: 'Sign in again.', reauth: true, stale: false })
+  for (const code of ['PREVIEW_CHANGED', 'SELECTION_INVALID', 'OPEN_ORDER', 'PAYMENT_IN_REVIEW', 'ADMIN_ACCOUNT']) assert.equal(refusal(code, 'x').stale, true, code)
+  for (const code of ['RATE_LIMITED', 'ERASURE_DAILY_LIMIT', 'STARTING', 'NOT_FOUND', 'INVALID_INPUT', undefined]) assert.deepEqual(refusal(code, 'x'), { text: 'x', reauth: false, stale: false }, String(code))
+  // The list read has the same sign-in guard: a 403 REAUTH_REQUIRED there also offers "Sign in again".
+  const real = globalThis.fetch
+  try {
+    globalThis.fetch = async () => new Response(JSON.stringify({ error: { code: 'REAUTH_REQUIRED', message: 'Please sign in again.' } }), { status: 403 })
+    const denied = await fetchErasures().then(() => null, error => error)
+    assert.deepEqual(refusal(denied.code, denied.message), { text: 'Please sign in again.', reauth: true, stale: false })
+    globalThis.fetch = async () => new Response(JSON.stringify({ data: [{ id: 'e1' }] }), { status: 200 })
+    assert.deepEqual(await fetchErasures(), [{ id: 'e1' }])
+  } finally { globalThis.fetch = real }
+})

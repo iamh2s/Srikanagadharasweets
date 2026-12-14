@@ -83,6 +83,21 @@ export async function erasureRequest<T = Record<string, unknown>>(path: string, 
   return answer?.data as T
 }
 
+/** The erasure list. A refusal carries the server's code, since the list needs the same recent sign-in as the other three routes. */
+export async function fetchErasures(signal?: AbortSignal): Promise<ErasureRecord[]> {
+  const response = await fetch('/api/v1/admin/customer-erasures', { cache: 'no-store', signal })
+  const body = await response.json().catch(() => null)
+  if (!response.ok || !Array.isArray(body?.data)) throw Object.assign(new Error(body?.error?.message ?? 'The erasure list could not be loaded.'), { code: body?.error?.code as string | undefined })
+  return body.data
+}
+
+/** What a refusal does to the page: its text shows, REAUTH_REQUIRED offers a fresh sign-in, and a preview it made out of date is dropped. */
+export const refusal = (code: string | undefined, message: string) => ({
+  text: message,
+  reauth: code === 'REAUTH_REQUIRED',
+  stale: ['PREVIEW_CHANGED', 'SELECTION_INVALID', 'OPEN_ORDER', 'PAYMENT_IN_REVIEW', 'ADMIN_ACCOUNT'].includes(code ?? ''),
+})
+
 const reason = (blocked: NonNullable<Blocked>) => blocked.code === 'OPEN_ORDER'
   ? (blocked.orders?.length ? `Open order ${blocked.orders.join(', ')}` : 'An open order') + ': finish or cancel it first.'
   : blocked.code === 'PAYMENT_IN_REVIEW'
@@ -180,20 +195,18 @@ export function CustomerErasureAdmin({ csrfToken, signOut }: { csrfToken: string
   useEffect(() => { if (error) alertLine.current?.focus() }, [error])
   useEffect(() => {
     const request = new AbortController()
-    fetch('/api/v1/admin/customer-erasures', { cache: 'no-store', signal: request.signal }).then(async response => {
-      const body = await response.json().catch(() => null)
-      if (!response.ok || !Array.isArray(body?.data)) throw new Error(body?.error?.message ?? 'The erasure list could not be loaded.')
-      if (!request.signal.aborted) setErasures(body.data)
-    }).catch(failed => { if (!request.signal.aborted) setError({ text: failed instanceof Error ? failed.message : 'The erasure list could not be loaded.', reauth: false }) })
+    fetchErasures(request.signal).then(list => { if (!request.signal.aborted) setErasures(list) })
+      .catch((failed: Error & { code?: string }) => { if (!request.signal.aborted) setError(refusal(failed.code, failed.message || 'The erasure list could not be loaded.')) })
     return () => request.abort()
   }, [reload])
 
   const report = (text: string) => { setStatus(text); setAnnounce(value => value + 1) }
   function refused(err: unknown) {
     const { code, message } = err as Error & { code?: string }
-    setError({ text: message, reauth: code === 'REAUTH_REQUIRED' })
-    // Something changed since the preview: it is dropped, and the admin finds again.
-    if (code === 'PREVIEW_CHANGED' || code === 'SELECTION_INVALID') { setPreview(null); setTicks(noTicks); setTyped('') }
+    const { text, reauth, stale } = refusal(code, message)
+    setError({ text, reauth })
+    // Something changed since the preview: it is dropped, and the admin finds again (a blocked item then shows greyed with its reason).
+    if (stale) { setPreview(null); setTicks(noTicks); setTyped('') }
   }
   function forget() { setPreview(null); setTicks(noTicks); setTyped(''); intent.current = null; looked.current = '' }
 
