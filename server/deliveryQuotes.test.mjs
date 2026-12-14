@@ -123,9 +123,12 @@ test('quote-order message texts: at most 60 characters each, the link whole, tim
   assert.deepEqual(['LINK_EXPIRED', 'NOT_CONFIRMED', 'NOT_DELIVERABLE', 'CUSTOMER_CANCELLED']
     .map(quoteEndReason => closedParameters({ id, buyerName: 'Ravi', quoteEndReason })[2]), ['the payment link expired',
     'the shop could not confirm delivery in time', 'the shop cannot deliver to this address', 'you asked us to cancel it'])
-  const alert = shopAlertParameters({ id, subtotalPaise: 20000, heldUntil: new Date('2026-12-13T10:10:00Z'),
+  const alert = shopAlertParameters({ id, subtotalPaise: 20000, discountPaise: 0, heldUntil: new Date('2026-12-13T10:10:00Z'),
     deliveryAddress: { recipient: 'Gift Receiver', contact: '+919000079999', pincode: '110001' } })
   assert.deepEqual(alert, [id, '200', '110001', '13 December 2026, 3:40 pm IST'])
+  // With a coupon the shop's {{2}} is the sweets after the discount: never more than the customer pays for them (R17).
+  assert.equal(shopAlertParameters({ id, subtotalPaise: 20000, discountPaise: 3000, heldUntil: new Date('2026-12-13T10:10:00Z'),
+    deliveryAddress: { pincode: '110001' } })[1], '170')
   for (const text of [...sent.filter(text => text !== link), ...alert]) assert.ok(text.length <= 60, text)
 })
 

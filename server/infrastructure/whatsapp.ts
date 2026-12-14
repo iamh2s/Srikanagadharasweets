@@ -121,9 +121,10 @@ export const endTexts: Record<string, string> = {
 export const closedParameters = (order: { id: string, buyerName: string | null, quoteEndReason: string }) =>
   [buyerFirstName(order.buyerName), order.id, endTexts[order.quoteEndReason]].map(text => sanitize(text, 60))
 
-// shop_new_quote_order's {{1}}..{{4}}: the order, never the customer's name or phone (§7).
-export const shopAlertParameters = (order: { id: string, subtotalPaise: number, deliveryAddress: unknown, heldUntil: Date }) =>
-  [order.id, rupees(order.subtotalPaise), String((order.deliveryAddress as { pincode?: unknown } | null)?.pincode ?? ''),
+// shop_new_quote_order's {{1}}..{{4}}: the order, never the customer's name or phone (§7). {{2}} is the sweets after any
+// coupon, so the shop never expects more than the customer pays (docs/coupon-codes-spec.md).
+export const shopAlertParameters = (order: { id: string, subtotalPaise: number, discountPaise: number, deliveryAddress: unknown, heldUntil: Date }) =>
+  [order.id, rupees(order.subtotalPaise - order.discountPaise), String((order.deliveryAddress as { pincode?: unknown } | null)?.pincode ?? ''),
     istTime(order.heldUntil)].map(text => sanitize(text, 60))
 
 export type FailureCode = WhatsAppError

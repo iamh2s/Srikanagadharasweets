@@ -41,7 +41,7 @@ function asOrder(row: Prisma.CommerceOrderGetPayload<{ include: typeof orderData
     : row.deliverySlot === 'afternoon' ? ['14:00', '18:00'] : ['', '']
   const address = addressInput.safeParse(row.deliveryAddress).data ?? {}
   return {
-    reference: row.id, amountPaise: row.totalPaise, createdAt: row.createdAt,
+    reference: row.id, amountPaise: row.totalPaise, discountPaise: row.discountPaise, coupon: orderCoupon(row), createdAt: row.createdAt,
     providerOrderId: row.payment?.providerOrderId, providerPaymentId: row.payment?.providerPaymentId,
     adminNote: row.adminNote, paymentState: row.paymentState, gatewayState: row.payment?.state ?? null,
     // R16: null on FIXED orders; dispatch is set once by "Mark as sent" (docs/delivery-quotes-spec.md §6, §10).
@@ -53,7 +53,7 @@ function asOrder(row: Prisma.CommerceOrderGetPayload<{ include: typeof orderData
     orderStatus: row.paymentState === 'PAID' ? 'Paid' : row.paymentState === 'PAYMENT_REVIEW' ? 'Payment review'
       : row.expiresAt.getTime() <= Date.now() ? 'Expired' : 'Awaiting payment',
     quote: { pincode: address.pincode ?? '', slot: { startsAt: start ? date + 'T' + start : date, endsAt: end ? date + 'T' + end : date },
-      subtotalPaise: row.subtotalPaise, deliveryPaise: row.deliveryPaise, discountPaise: row.discountPaise, coupon: orderCoupon(row),
+      subtotalPaise: row.subtotalPaise, deliveryPaise: row.deliveryPaise,
       // The zone and expected window snapshotted at order time; null before zones existed and, for the window, on local orders.
       deliveryZone: row.deliveryZone, deliveryZoneName: row.deliveryZone ? deliveryZoneNames[row.deliveryZone as DeliveryZoneId] ?? row.deliveryZone : null,
       expectedFrom: row.deliveryMinDays === null ? null : addDays(row.dispatchDate, row.deliveryMinDays),

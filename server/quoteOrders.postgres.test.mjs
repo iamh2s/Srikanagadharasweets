@@ -945,6 +945,22 @@ test('a quote order with a coupon: sweets after the discount, then the charge, o
       ['AWAITING_QUOTE', 20000, 3000, 0, 17000, { code, percentOff: 15 }])
     const card = (await admin('/delivery-quotes')).body.data.waiting.find(item => item.orderId === placed.id)
     assert.deepEqual([card.subtotalPaise, card.discountPaise, card.coupon], [20000, 3000, { code, percentOff: 15 }])
+    // The admin order carries them beside amountPaise, as the buyer's order does.
+    const adminView = (await (await fetch('http://127.0.0.1:' + adminServer.address().port + '/api/v1/admin/orders/' + placed.id,
+      { headers: { 'X-Order-Test-Admin': 'fixture-admin' } })).json()).data
+    assert.deepEqual([adminView.discountPaise, adminView.coupon, 'discountPaise' in adminView.quote, 'coupon' in adminView.quote],
+      [3000, { code, percentOff: 15 }, false, false])
+    // The shop's alert names the sweets after the discount (₹170), never the ₹200 before it.
+    const calls = []
+    const graph = async (_target, init) => {
+      calls.push(JSON.parse(init.body))
+      return Response.json({ messages: [{ id: 'wamid.R17C' + calls.length }] })
+    }
+    const sender = whatsAppSender(db, { phoneNumberId: '1234567890', templateName: 'order_confirmed', language: 'en', token: 'EAAfixture' + 'x'.repeat(40) },
+      graph, readQuoteMessages({ SHOP_ALERT_WHATSAPP_TO: '+919000070001', WHATSAPP_SHOP_ALERT_TEMPLATE: 'shop_new_quote_order' }), () => now)
+    await sender.run()
+    const alert = calls.find(call => call.template.name === 'shop_new_quote_order')
+    assert.deepEqual(alert.template.components[0].parameters.map(parameter => parameter.text).slice(0, 3), [placed.id, '170', '110001'])
 
     // A later change to the code never reaches the order: the quote uses the order's own 15%.
     await db.coupon.update({ where: { code }, data: { percentOff: 50 } })
@@ -958,13 +974,7 @@ test('a quote order with a coupon: sweets after the discount, then the charge, o
     assert.deepEqual([view.quote.totalPaise, view.discountPaise, view.totalPaise], [23000, 3000, 23000])
 
     // The quote message adds up: sweets ₹170 + delivery ₹60 = total ₹230.
-    const calls = []
-    const graph = async (_target, init) => {
-      calls.push(JSON.parse(init.body))
-      return Response.json({ messages: [{ id: 'wamid.R17C' + calls.length }] })
-    }
-    await whatsAppSender(db, { phoneNumberId: '1234567890', templateName: 'order_confirmed', language: 'en', token: 'EAAfixture' + 'x'.repeat(40) },
-      graph, readQuoteMessages({ SHOP_ALERT_WHATSAPP_TO: '+919000070001', WHATSAPP_SHOP_ALERT_TEMPLATE: 'shop_new_quote_order' }), () => now).run()
+    await sender.run()
     const message = calls.find(call => call.template.name === 'delivery_quote')
     assert.deepEqual(message.template.components[0].parameters.map(parameter => parameter.text).slice(1, 5), [placed.id, '170', '60', '230'])
 
