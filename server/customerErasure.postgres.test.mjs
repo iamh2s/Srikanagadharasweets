@@ -65,7 +65,7 @@ function fakeAuth() {
   return Object.assign(auth, { revokeRefreshTokens: act('revoke'), deleteUser: act('delete') })
 }
 
-async function harness({ ledger = redis, firebase = fakeAuth(), starting } = {}) {
+async function harness({ ledger = redis, firebase = fakeAuth(), starting, followUpMs } = {}) {
   const { schema, client, db } = await freshSchema()
   const watch = { touched: false }
   // The erasure routes get a database that reports any use, so a body refused by size is shown to read nothing.
@@ -85,7 +85,7 @@ async function harness({ ledger = redis, firebase = fakeAuth(), starting } = {})
     },
     async account(uid) { return firebase.deleted.has(uid) ? null : { disabled: false, validAfter: 0 } },
   }, { authOrigin: origin, secure: true, captcha: { siteKey: 'fixture', async verify(token) { return token === 'fixture' } } })
-  const erasures = customerErasureRoutes(watched, ledger, firebase, session.adminOnly)
+  const erasures = customerErasureRoutes(watched, ledger, firebase, session.adminOnly, undefined, followUpMs)
   const server = createApp(240, catalog, false, undefined, async () => true, session.router, undefined, undefined, undefined,
     undefined, false, session.customerOnly, undefined, false, undefined,
     { admin: postgresAdminRoutes(db, store, session.adminOnly, undefined, undefined, undefined, erasures), enquiries: postgresEnquiries(db), origin },
@@ -706,7 +706,10 @@ test('17. the ledger re-applies erasures after a restore, holds every route and 
   let down = true
   let failures = 0
   const flaky = { sAdd: (...args) => redis.sAdd(...args), get: (...args) => redis.get(...args), del: (...args) => redis.del(...args),
-    async sMembers(...args) { if (down) { failures++; throw new Error('redis unavailable') } return redis.sMembers(...args) } }
+    async sMembers(...args) {
+      if (down) { failures++; throw Object.assign(new Error('redis unavailable for customer:' + person.id), { code: 'ECONNREFUSED' }) }
+      return redis.sMembers(...args)
+    } }
   const started = []
   const logged = []
   const startup = erasureStartup(h.db, flaky, () => started.push('loops'), line => logged.push(line))
@@ -725,7 +728,9 @@ test('17. the ledger re-applies erasures after a restore, holds every route and 
   }
   assert.deepEqual(started, ['loops'])
   assert.ok(failures >= 1)
-  assert.deepEqual(logged.filter(line => line === 'erasure_ledger waiting'), ['erasure_ledger waiting'])
+  // L-a: the waiting line carries the error's code, never its message or an id.
+  assert.deepEqual(logged.filter(line => line.startsWith('erasure_ledger waiting')), ['erasure_ledger waiting ECONNREFUSED'])
+  assert.ok(logged.every(line => !line.includes(person.id) && !line.includes('unavailable')))
   assert.equal((await fetch(gated.base + '/health/ready')).status, 200)
   assert.notEqual((await fetch(gated.base + '/api/v1/auth/me')).status, 503)
 })
@@ -822,4 +827,28 @@ test('20. answers have exactly the contract fields, and the list names admins by
   const text = JSON.stringify(list)
   for (const value of [owner.uid, named.uid, plain.uid, leaving.uid, 'gmail.com', '@']) assert.ok(!text.includes(value), value)
   assert.ok(gift)
+})
+
+test('21. a hung follow-up does not hold the erase answer: it answers pending at the bound, and the follow-up still finishes (auditor L-b)', async () => {
+  const firebase = fakeAuth()
+  let release
+  const hung = new Promise(resolve => { release = resolve })
+  const revoke = firebase.revokeRefreshTokens
+  firebase.revokeRefreshTokens = async uid => { await hung; return revoke(uid) }
+  const h = await harness({ firebase, followUpMs: 300 })
+  const staff = await h.admin()
+  await h.customer({ email: 'hung@example.com' })
+  const preview = await h.preview(staff, 'hung@example.com')
+  // Without the bound the answer would wait for this release.
+  const timer = setTimeout(release, 5_000)
+  const began = Date.now()
+  const answer = (await (await h.erase(staff, 'hung@example.com', preview)).json()).data
+  const waited = Date.now() - began
+  assert.equal(answer.followUp, 'pending')
+  assert.ok(waited < 3_000, 'answered after ' + waited + ' ms')
+  assert.equal((await h.erasures())[0].followUpState, 'PENDING')
+  clearTimeout(timer)
+  release()
+  for (let tries = 0; tries < 50 && (await h.erasures())[0].followUpState !== 'DONE'; tries++) await wait(100)
+  assert.equal((await h.erasures())[0].followUpState, 'DONE')
 })

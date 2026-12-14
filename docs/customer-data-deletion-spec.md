@@ -39,7 +39,7 @@ replaced. "Keep" means unchanged.
 |---|---|---|
 | `Customer` | `name`, `email`, `phone`, `checkoutDetails` (name, email, contact, street, city, state, PIN) | **Pseudonymize**. Orders reference it with `onDelete: Restrict`, so the row stays: set `name`, `email`, `phone` and `checkoutDetails` to null, `status` to DISABLED, `firebaseUid` to `erased:<Customer.id>`, and a new `erasedAt` to now. The `id` (a random UUID) stays as the pseudonymous customer ref. |
 | `CustomerAddress` | Recipient, street, city, state, PIN | **Erase** (delete every row of the customer). |
-| `CommerceOrder.deliveryAddress` (JSON) | Recipient, contact, email, street, city, state, PIN | **Pseudonymize**: replace with `{"erased":true,"state":<state>,"pin":<PIN>}`. State is the place of supply on a GST invoice. The PIN ties the order to its delivery zone and charge. Neither identifies a person alone. **Exception:** an order of ₹50,000 or more also keeps `invoice` until the retention ends (CGST Rule 46, unregistered buyer): the buyer's name and address plus the delivery address when the buyer is erased, only the delivery address when a gift receiver is erased (§5 step 5). Phone and email are erased now. |
+| `CommerceOrder.deliveryAddress` (JSON) | Recipient, contact, email, street, city, state, PIN | **Pseudonymize**: replace with `{"erased":true,"state":<state>,"pincode":<PIN>}` (`pincode` is the key the existing readers use). State is the place of supply on a GST invoice. The PIN ties the order to its delivery zone and charge. Neither identifies a person alone. **Exception:** an order of ₹50,000 or more also keeps `invoice` until the retention ends (CGST Rule 46, unregistered buyer): the buyer's name and address plus the delivery address when the buyer is erased, only the delivery address when a gift receiver is erased (§5 step 5). Phone and email are erased now. |
 | `CommerceOrder.adminNote` | Free text an admin typed; may name the person | **Erase** (null). |
 | `CommerceOrder.trackingNumber` | A courier reference that, on the courier's site, can lead to the delivery address | **Erase** (null). `courierName` and `dispatchedAt` stay. |
 | `CommerceOrder` money, dates, lines, zone, `paymentState`, `paidAt`, `whatsappOptInAt` and label, `dispatchedAt`, `courierName` | Accounting, plus the consent record | **Keep**. The opt-in time and label are kept as proof of the consent the person gave, now pseudonymous. |
@@ -217,7 +217,8 @@ Extra guards on all four:
      `auth/user-not-found` counts as deleted;
    - **DONE** only when the ledger write succeeded and every account has both `sessionsCleared` and `authDeleted`. Then
      clear the uids, set `followUpState` DONE and `completedAt`.
-9. Answer 200 with `{ref, customers, enquiries, orders, followUp: "done" | "pending"}`. Never answer 5xx after the commit.
+9. Answer 200 with `{ref, customers, enquiries, orders, followUp: "done" | "pending"}`. Never answer 5xx after the commit. The answer
+   waits at most 10 s for step 8; past that it says `pending`, and the sweep finishes the follow-up. Retry has the same bound.
 
 ### Partial failure
 
@@ -228,8 +229,9 @@ Extra guards on all four:
 
 **Sign-in guard:**
 - While a `CustomerErasureAccount` row with that `firebaseUid` is not done (the column is indexed, §9), sign-in for the uid is refused with 401
-  IDENTITY_REJECTED, and so is any session request carrying it. Otherwise the `customer.upsert` in
-  `firebaseIdentity.ts:100` would create a fresh customer for an account we are deleting.
+  IDENTITY_REJECTED. Otherwise the `customer.upsert` in `firebaseIdentity.ts:100` would create a fresh customer for an
+  account we are deleting. An old session of an erased customer gets 401 `SIGN_IN_REQUIRED`, the existing answer for an
+  inactive customer: `activeCustomer` finds no customer row for the uid. The follow-up then deletes the session.
 - After DONE, Firebase has no such uid. A later sign-in with the same Google account or phone gets a new uid and a new,
   empty customer, which is correct.
 
