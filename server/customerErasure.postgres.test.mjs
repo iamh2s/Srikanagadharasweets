@@ -710,14 +710,19 @@ test('17. the ledger re-applies erasures after a restore, holds every route and 
   const started = []
   const logged = []
   const startup = erasureStartup(h.db, flaky, () => started.push('loops'), line => logged.push(line))
-  const gated = await harness({ starting: startup.starting })
-  assert.equal((await fetch(gated.base + '/health/ready')).status, 503)
-  for (const path of ['/api/v1/catalog/products', '/api/v1/admin/customer-erasures', '/api/v1/auth/me']) {
-    assert.equal((await fetch(gated.base + path)).status, 503, path)
+  let gated
+  try {
+    gated = await harness({ starting: startup.starting })
+    assert.equal((await fetch(gated.base + '/health/ready')).status, 503)
+    for (const path of ['/api/v1/catalog/products', '/api/v1/admin/customer-erasures', '/api/v1/auth/me']) {
+      assert.equal((await fetch(gated.base + path)).status, 503, path)
+    }
+    assert.deepEqual(started, [])
+  } finally {
+    // Redis comes back even when an assertion above fails, so the retry loop ends and the run can exit.
+    down = false
+    await startup.done
   }
-  assert.deepEqual(started, [])
-  down = false
-  await startup.done
   assert.deepEqual(started, ['loops'])
   assert.ok(failures >= 1)
   assert.deepEqual(logged.filter(line => line === 'erasure_ledger waiting'), ['erasure_ledger waiting'])
