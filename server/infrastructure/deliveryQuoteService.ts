@@ -5,6 +5,7 @@ import {
   type QuoteInput,
 } from '../deliveryQuotes.js'
 import { checkoutDetails } from '../security/identity.js'
+import { isDependencyUnavailable } from './dependencyUnavailable.js'
 import type { ApplyCapture, CaptureEvent, CaptureTarget } from './commercePayments.js'
 import { providerStatus, trustedShortUrl, type LinkCustomer, type PaymentLinkClient, type ProviderLink } from './paymentLinks.js'
 import { enqueueMessage } from './whatsapp.js'
@@ -122,7 +123,11 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
       if (!open(order)) return { refused: refusal('QUOTE_NOT_ALLOWED') }
       if (now() >= order.heldUntil.getTime()) return { refused: refusal('ORDER_EXPIRED') }
       if (input.version !== order.quoteVersion) return { refused: refusal('VERSION_CONFLICT') }
-      if (order.quoteVersion >= MAX_QUOTES_PER_ORDER) return { refused: refusal('QUOTE_CAP') }
+      // A new attempt takes the number after every earlier one: a failed attempt keeps its number and its Razorpay
+      // reference, so reusing them would refuse every later quote (R16-1). A taken-over attempt keeps its own.
+      const { _max } = await tx.deliveryQuote.aggregate({ where: { orderId }, _max: { version: true } })
+      const version = prior?.version ?? Math.max(order.quoteVersion, _max.version ?? 0) + 1
+      if (version > MAX_QUOTES_PER_ORDER) return { refused: refusal('QUOTE_CAP') }
       const unfinished = await tx.deliveryQuote.findMany({ where: { orderId, state: { in: ['CREATING', 'CANCELLING'] },
         ...(prior && { id: { not: prior.id } }) } })
       if (unfinished.some(row => row.state === 'CREATING' && row.leaseUntil! > dbNow)) return { refused: refusal('QUOTE_IN_PROGRESS') }
@@ -141,7 +146,6 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
         await tx.deliveryQuote.update({ where: { id: cancelling.id },
           data: { state: 'CANCELLING', leaseUntil: new Date(dbNow.getTime() + cancellingGrace) } })
       }
-      const version = order.quoteVersion + 1
       const row = prior
         ? await tx.deliveryQuote.update({ where: { id: prior.id }, data: { leaseToken, leaseUntil: lease } })
         : await tx.deliveryQuote.create({ data: {
@@ -171,7 +175,8 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
       // (auditor I-b).
       if (current.state === 'FAILED') return { refused: refusal(open(order) && late ? 'ORDER_EXPIRED' : 'QUOTE_NOT_ALLOWED') }
       if (current.state !== 'CREATING' || current.leaseToken !== row.leaseToken) return { refused: refusal('QUOTE_IN_PROGRESS') }
-      if (!open(order) || late || order.quoteVersion + 1 !== current.version) {
+      // A row at or below the order's quote version was replaced by a later quote.
+      if (!open(order) || late || current.version <= order.quoteVersion) {
         await tx.deliveryQuote.update({ where: { id: current.id }, data: { state: 'FAILED' } })
         return { refused: refusal(open(order) && late ? 'ORDER_EXPIRED' : 'QUOTE_NOT_ALLOWED') }
       }
@@ -278,7 +283,8 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
     }
     const finished = await finish(row, link, actor)
     if (finished.refused) {
-      await cancelOrphan(link)
+      // QUOTE_IN_PROGRESS: another attempt took this row over and may adopt this very link (I-1).
+      if (finished.refused.code !== 'QUOTE_IN_PROGRESS') await cancelOrphan(link)
       return finished.refused
     }
     if (!finished.fresh) return { status: 200, data: describe(finished.done) }
@@ -304,7 +310,7 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
 
   // Unfinished rows (§3), without the original key. CANCELLING rows first, so an old link is dead before any adopt.
   // Never creates a link. 'pending' means Razorpay could not answer yet, or a CREATING row is still inside its lease.
-  async function resolveUnfinished(orderId: string, deadline?: number, actor = sweepActor()): Promise<'done' | 'pending'> {
+  async function resolveUnfinished(orderId: string, deadline?: number, actor = sweepActor(), adopt = true): Promise<'done' | 'pending'> {
     const cancelling = await db.deliveryQuote.findMany({ where: { orderId, state: 'CANCELLING' } })
     for (const row of cancelling) {
       const result = await cancelLink(row.linkId!, deadline)
@@ -313,6 +319,9 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
       if (result.outcome === 'paid') await applyLinkPayment(row, result.link, deadline, undefined, actor)
       else await db.deliveryQuote.updateMany({ where: { id: row.id, state: 'CANCELLING' }, data: { state: 'CANCELLED', leaseUntil: null } })
     }
+    // A buyer's cancel leaves CREATING rows to endOrder, which fails them and cancels their links: no Pay link goes out
+    // seconds before the cancel (I-3).
+    if (!adopt) return 'done'
     const token = randomUUID()
     const [taken] = await db.$queryRaw<DeliveryQuote[]>`UPDATE "DeliveryQuote"
       SET "leaseToken" = ${token}::uuid, "leaseUntil" = now() + interval '30 seconds'
@@ -441,7 +450,7 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
     if (found.paymentState !== 'UNPAID') return refusal(found.quoteState ? 'ALREADY_PAID' : 'QUOTE_NOT_ALLOWED')
     if (found.quoteState !== 'AWAITING_QUOTE' && found.quoteState !== 'QUOTED') return refusal('QUOTE_NOT_ALLOWED')
     if ('version' in who && who.version !== found.quoteVersion) return refusal('VERSION_CONFLICT')
-    await resolveUnfinished(orderId)
+    await resolveUnfinished(orderId, undefined, undefined, !('customerUid' in who))
     const live = await db.deliveryQuote.findFirst({ where: { orderId, state: { in: ['ACTIVE', 'CANCELLING'] } } })
     if (live) {
       const result = await cancelLink(live.linkId!)
@@ -481,7 +490,9 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
       }
       const row = await db.deliveryQuote.findFirst({ where: { orderId, state: 'ACTIVE' } })
       if (row) await settleRow(row, row.linkId, undefined, undefined, actor)
-    } catch {
+    } catch (error) {
+      // A database outage is the usual 503, not "Razorpay couldn't be reached" (I-5).
+      if (isDependencyUnavailable(error)) throw error
       return refusal('PAYMENT_UNCONFIRMED', 502)
     }
     const order = await db.commerceOrder.findUniqueOrThrow({ where: { id: orderId }, select: { paymentState: true, quoteState: true } })

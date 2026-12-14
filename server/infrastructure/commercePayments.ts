@@ -319,6 +319,8 @@ export function commercePaymentRoutes(
     const later = async (orderId?: string) => {
       if (now() < createdAt * 1000 + retryWindow) return fail(res, 503, 'PAYMENT_UNCONFIRMED', 'The payment is not confirmed yet.')
       if (orderId && payment.success) await recordUnverified(orderId, payment.data)
+      // Nothing recorded: one line, so the owner can find the payment in the Razorpay dashboard (R16-2b).
+      else console.info(JSON.stringify({ event: 'payment_webhook_unresolved', kind, paymentId: payment.success ? payment.data.id : null }))
       res.sendStatus(204)
     }
     const notOurs = () => {
@@ -339,8 +341,9 @@ export function commercePaymentRoutes(
           if (fetched.order_id !== gateway.order_id) throw new Error('The payment does not match its order.')
           outcome = fetched.status === 'captured' ? await applyCapture(fetched, event) : 'waiting'
         } else {
-          // A Payment Link's capture reaches us through its link; anything else is not ours (L3), never a 503.
-          const found = await links.byPayment(gateway.id, deadline).catch(() => undefined)
+          // A Payment Link's capture reaches us through its link. Only a lookup that answers with no link of ours is "not
+          // ours" (L3); a lookup that fails goes to later() through the catch below, as any unconfirmed payment (R16-2).
+          const found = await links.byPayment(gateway.id, deadline)
           const row = found && await db.deliveryQuote.findUnique({ where: { referenceId: found.reference_id } })
           if (!found || !row) return notOurs()
           orderId = row.orderId

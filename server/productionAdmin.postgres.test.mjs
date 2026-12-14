@@ -839,3 +839,97 @@ test('the delivery zones migration seeds five closed zones and leaves earlier or
     }
   }
 })
+
+// docs/delivery-quotes-spec.md §12 and §14 "Migration": the repair-line rehearsal is a separate scripted proof; this is the data part.
+test('the delivery quotes migration backfills zone modes, keeps R15 orders and refunds, and its CHECKs refuse bad rows', async t => {
+  const { default: pg } = await import('pg')
+  const { readdir, readFile } = await import('node:fs/promises')
+  const url = new URL(process.env.SKS_ORDER_TEST_DATABASE_URL)
+  assert.equal(url.hostname, '127.0.0.1')
+  const folder = new URL('./prisma/migrations/', import.meta.url)
+  const change = '20261211000200_delivery_quotes'
+  const revisions = (await readdir(folder, { withFileTypes: true }))
+    .filter(entry => entry.isDirectory() && entry.name <= change).map(entry => entry.name).sort()
+  assert.equal(revisions.at(-1), change)
+  const sql = revision => readFile(new URL(revision + '/migration.sql', folder), 'utf8')
+  for (const previous of [false, true]) {
+    const schema = 'delivery_quotes_' + randomUUID().replaceAll('-', '')
+    const client = new pg.Client({ connectionString: url.href, options: '-c search_path=' + schema })
+    await client.connect()
+    t.after(async () => { await client.query('DROP SCHEMA "' + schema + '" CASCADE'); await client.end() })
+    await client.query('CREATE SCHEMA "' + schema + '"')
+    for (const revision of revisions.slice(0, -1)) await client.query(await sql(revision))
+    // R15's shape: a charged local zone, and a paid order with its payment and two refunds (one not yet confirmed).
+    const orderId = randomUUID()
+    const seed = async () => {
+      const { rows: [customer] } = await client.query(`INSERT INTO "Customer" ("id", "firebaseUid", "updatedAt")
+        VALUES (gen_random_uuid(), 'fixture-before-quotes', CURRENT_TIMESTAMP) RETURNING "id"`)
+      await client.query(`INSERT INTO "CommerceOrder" ("id", "customerId", "idempotencyKey", "intentHash", "dispatchDate", "deliverySlot",
+        "deliveryAddress", "subtotalPaise", "deliveryPaise", "totalPaise", "createdAt", "heldUntil", "expiresAt", "paymentState", "paidAt")
+        VALUES ($1, $2, gen_random_uuid(), repeat('0', 64), '2026-12-01', 'morning', '{}', 20000, 4000, 24000,
+          now() - interval '1 hour', now() - interval '45 minutes', now() - interval '30 minutes', 'PAID', now())`, [orderId, customer.id])
+      await client.query(`INSERT INTO "CommercePayment" ("orderId", "state", "providerOrderId", "providerPaymentId", "verifiedAt")
+        VALUES ($1, 'CAPTURED', 'order_fixture1', 'pay_fixture1', now())`, [orderId])
+      await client.query(`INSERT INTO "CommerceRefund" ("id", "idempotencyKey", "orderId", "amountPaise", "reason", "requestedBy", "updatedAt",
+        "state", "providerRefundId") VALUES (gen_random_uuid(), gen_random_uuid(), $1, 5000, 'OTHER', 'fixture-admin', now(), 'UNCONFIRMED', NULL),
+        (gen_random_uuid(), gen_random_uuid(), $1, 3000, 'OTHER', 'fixture-admin', now(), 'PROCESSED', 'rfnd_fixture1')`, [orderId])
+    }
+    if (previous) {
+      await client.query(`UPDATE "DeliveryZone" SET "chargePaise" = 4000 WHERE "id" = 'local'`)
+      await seed()
+    }
+    await client.query(await sql(change))
+    if (!previous) await seed()
+    // Only a zone with a charge is FIXED; every other zone stays closed (§1).
+    assert.deepEqual((await client.query('SELECT "id", "mode" FROM "DeliveryZone" ORDER BY "id"')).rows.map(row => row.id + '=' + row.mode),
+      ['far', 'india', previous ? 'local=FIXED' : 'local', 'south', 'tamil-nadu'].map(zone => zone.includes('=') ? zone : zone + '=CLOSED'))
+    assert.deepEqual((await client.query(`SELECT "quoteState", "quoteVersion", "quoteEndReason", "subtotalPaise", "deliveryPaise", "totalPaise",
+      "paymentState"::text AS "paymentState" FROM "CommerceOrder" WHERE "id" = $1`, [orderId])).rows,
+      [{ quoteState: null, quoteVersion: 0, quoteEndReason: null, subtotalPaise: 20000, deliveryPaise: 4000, totalPaise: 24000, paymentState: 'PAID' }])
+    assert.deepEqual((await client.query(`SELECT confrelid::regclass::text AS "target", convalidated, (SELECT count(*)::int FROM "CommerceRefund") AS "refunds"
+      FROM pg_constraint WHERE conname = 'CommerceRefund_orderId_fkey' AND connamespace = $1::regnamespace`, [schema])).rows,
+      [{ target: '"CommerceOrder"', convalidated: true, refunds: 2 }])
+    // Each probe in its own rolled-back transaction: good rows go in, and each bad row is refused by the constraint named.
+    const attempt = async statement => {
+      await client.query('BEGIN')
+      try { return await client.query(statement) } finally { await client.query('ROLLBACK') }
+    }
+    const quote = (version, total, kind, state, link, url, lease, notify) => `INSERT INTO "DeliveryQuote" ("id", "orderId", "version",
+      "idempotencyKey", "intentHash", "deliveryPaise", "totalPaise", "sendKind", "sendAt", "referenceId", "expireBy", "state", "linkId", "shortUrl",
+      "leaseUntil", "leaseToken", "notifyCount", "createdBy") VALUES (gen_random_uuid(), '${orderId}', ${version}, gen_random_uuid(),
+      repeat('0', 64), 100, ${total}, '${kind}', now(), 'p' || replace(gen_random_uuid()::text, '-', ''), now(), '${state}', ${link}, ${url},
+      ${lease}, gen_random_uuid(), ${notify}, 'fixture-admin')`
+    const captureRow = (amount, reason) => `INSERT INTO "CommerceCapture" ("providerPaymentId", "orderId", "amountPaise", "currency",
+      "providerCreatedAt", "reason") VALUES ('pay_fixture9', '${orderId}', ${amount}, 'INR', now(), '${reason}')`
+    const notice = channel => `INSERT INTO "CommerceNotification" ("id", "orderId", "channel", "nextAttemptAt")
+      VALUES (gen_random_uuid(), '${orderId}', '${channel}', now())`
+    const order = `UPDATE "CommerceOrder" SET`
+    for (const statement of [quote(1, 20100, 'DATE', 'CREATING', 'NULL', 'NULL', 'now()', 0),
+      quote(1, 20100, 'DATE', 'ACTIVE', "'plink_fixture'", "'https://rzp.io/i/f'", 'NULL', 3), captureRow(100, 'APPLIED'),
+      notice('WA_QUOTE_20'), notice('WA_SHOP_NEW')]) await attempt(statement)
+    for (const [name, statement] of [
+      ['DeliveryZone_known_mode', `UPDATE "DeliveryZone" SET "mode" = 'OTHER', "chargePaise" = NULL WHERE "id" = 'local'`],
+      ['DeliveryZone_fixed_has_charge', `UPDATE "DeliveryZone" SET "mode" = 'FIXED', "chargePaise" = NULL WHERE "id" = 'south'`],
+      ['CommerceOrder_quote_state', `${order} "quoteState" = 'OTHER' WHERE "id" = '${orderId}'`],
+      ['CommerceOrder_quote_end_reason', `${order} "quoteState" = 'EXPIRED' WHERE "id" = '${orderId}'`],
+      ['CommerceOrder_quote_version_range', `${order} "quoteVersion" = 21 WHERE "id" = '${orderId}'`],
+      ['CommerceOrder_quote_version_range', `${order} "quoteVersion" = -1 WHERE "id" = '${orderId}'`],
+      ['CommerceOrder_awaiting_quote_has_no_delivery', `${order} "quoteState" = 'AWAITING_QUOTE' WHERE "id" = '${orderId}'`],
+      ['CommerceOrder_dispatched_when_paid', `${order} "dispatchedAt" = now(), "paymentState" = 'UNPAID', "paidAt" = NULL WHERE "id" = '${orderId}'`],
+      ['DeliveryQuote_version_range', quote(0, 20100, 'DATE', 'CREATING', 'NULL', 'NULL', 'now()', 0)],
+      ['DeliveryQuote_amounts', quote(1, 0, 'DATE', 'CREATING', 'NULL', 'NULL', 'now()', 0)],
+      ['DeliveryQuote_send_kind', quote(1, 20100, 'LATER', 'CREATING', 'NULL', 'NULL', 'now()', 0)],
+      ['DeliveryQuote_state', quote(1, 20100, 'DATE', 'OTHER', "'plink_fixture'", "'https://rzp.io/i/f'", 'NULL', 0)],
+      ['DeliveryQuote_link_when_live', quote(1, 20100, 'DATE', 'ACTIVE', 'NULL', 'NULL', 'NULL', 0)],
+      ['DeliveryQuote_creating_has_lease', quote(1, 20100, 'DATE', 'CREATING', 'NULL', 'NULL', 'NULL', 0)],
+      ['DeliveryQuote_notify_count_range', quote(1, 20100, 'DATE', 'CREATING', 'NULL', 'NULL', 'now()', 4)],
+      ['DeliveryQuote_one_creating', quote(1, 20100, 'DATE', 'CREATING', 'NULL', 'NULL', 'now()', 0) + ';'
+        + quote(2, 20100, 'DATE', 'CREATING', 'NULL', 'NULL', 'now()', 0)],
+      ['DeliveryQuote_one_open', quote(1, 20100, 'DATE', 'ACTIVE', "'plink_a'", "'https://rzp.io/i/a'", 'NULL', 0) + ';'
+        + quote(2, 20100, 'DATE', 'CANCELLING', "'plink_b'", "'https://rzp.io/i/b'", 'NULL', 0)],
+      ...['WA_QUOTE_21', 'WA_QUOTE_0', 'wa_quote_1', 'WA_OTHER'].map(channel => ['CommerceNotification_channel', notice(channel)]),
+      ['CommerceCapture_amount', captureRow(0, 'APPLIED')],
+      ['CommerceCapture_reason', captureRow(100, 'OTHER')],
+    ]) await assert.rejects(attempt(statement), error => error.constraint === name, name)
+  }
+})

@@ -12,6 +12,7 @@ import { AdminMediaError, adminMedia } from './adminMedia.js'
 import { announcementAdminRoutes, announcementStore } from './announcements.js'
 import { deliveryZoneAdminRoutes, deliveryZoneStore } from './deliveryZoneStore.js'
 import { deliveryZoneNames, type DeliveryZoneId } from '../deliveryZones.js'
+import { chargeSelect, endedCharge } from '../deliveryQuotes.js'
 import { unqueuedWhatsApp } from './whatsapp.js'
 
 const day = z.iso.date()
@@ -23,6 +24,7 @@ const orderData = {
   payment: { select: { providerOrderId: true, providerPaymentId: true, state: true } },
   customer: { select: { name: true, email: true, phone: true } },
   notifications: { where: { channel: 'WHATSAPP' }, select: { state: true, lastError: true } },
+  captures: chargeSelect,
 } satisfies Prisma.CommerceOrderInclude
 const addressInput = z.object({
   recipient: z.string().optional(), contact: z.string().optional(), email: z.string().optional(),
@@ -42,7 +44,7 @@ function asOrder(row: Prisma.CommerceOrderGetPayload<{ include: typeof orderData
     providerOrderId: row.payment?.providerOrderId, providerPaymentId: row.payment?.providerPaymentId,
     adminNote: row.adminNote, paymentState: row.paymentState, gatewayState: row.payment?.state ?? null,
     // R16: null on FIXED orders; dispatch is set once by "Mark as sent" (docs/delivery-quotes-spec.md §6, §10).
-    quoteState: row.quoteState, dispatch: row.dispatchedAt ? { at: row.dispatchedAt, courier: row.courierName, tracking: row.trackingNumber } : null,
+    quoteState: row.quoteState, endedCharge: endedCharge(row.paymentState, row.captures), dispatch: row.dispatchedAt ? { at: row.dispatchedAt, courier: row.courierName, tracking: row.trackingNumber } : null,
     // null means only "not opted in". Opted in with no row reads QUEUED (Waiting) only while a message can still come.
     // Never the phone number or provider text.
     whatsapp: !row.whatsappOptInAt ? null : row.notifications[0]
