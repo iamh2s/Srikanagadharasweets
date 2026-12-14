@@ -9,6 +9,22 @@ export const CODE_PROBLEM = 'Enter 3 to 20 letters or numbers, with no spaces.'
 export const couponCode = (text: string) => /^[A-Z0-9]{3,20}$/.test(text.trim().toUpperCase()) ? text.trim().toUpperCase() : null
 
 export type OrderCoupon = { code: string; percentOff: number } | null | undefined
+
+/**
+ * One Idempotency-Key for one request: the same body keeps it (a lost answer retries safely) and any change gets a new one,
+ * because the server answers the same key with another body, such as another coupon code, with 409 ORDER_CHANGED.
+ */
+export function intentKey(slot: { current: { text: string; key: string } | null }, request: unknown) {
+  const text = JSON.stringify(request)
+  if (slot.current?.text !== text) slot.current = { text, key: crypto.randomUUID() }
+  return slot.current.key
+}
+
+/** The coupon of an admin order: on the order, or inside its quote where the contract first put it. */
+export function orderCoupon(order: { coupon?: OrderCoupon; discountPaise?: number; quote?: { coupon?: OrderCoupon; discountPaise?: number } | null }) {
+  const from = order.coupon !== undefined || order.discountPaise !== undefined ? order : order.quote ?? {}
+  return { coupon: from.coupon ?? null, discountPaise: from.discountPaise ?? 0 }
+}
 /** The server's refusals that belong to the coupon box: a code that doesn't work, or too many tries. */
 export const COUPON_REFUSALS = ['COUPON_INVALID', 'COUPON_TRIES']
 

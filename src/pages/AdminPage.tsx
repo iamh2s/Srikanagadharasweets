@@ -23,6 +23,7 @@ import { AnnouncementsAdmin } from './AdminAnnouncements'
 import { DeliveryZonesAdmin } from './AdminDeliveryZones'
 import { DeliveryQuotesAdmin } from './AdminDeliveryQuotes'
 import { CouponsAdmin } from './AdminCoupons'
+import { orderCoupon } from './CouponCheckout'
 import { arrivalWindow } from '../data/deliveryText'
 import { AdminAnalytics, AdminAudit } from './AdminReporting'
 import GlassyDashboard, { GlassySurface } from '../components/ui/glassy-dashboard'
@@ -66,6 +67,8 @@ type StoreOrder = {
   // R17: the coupon snapshot (docs/coupon-codes-spec.md, asOrder).
   discountPaise?: number; coupon?: { code: string; percentOff: number } | null
   quote: {
+    // The contract at 5a010f3 first put the coupon here; orderCoupon reads either place.
+    discountPaise?: number; coupon?: { code: string; percentOff: number } | null
     pincode: string
     slot: { startsAt: string; endsAt: string }
     subtotalPaise: number
@@ -1052,7 +1055,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
           <dt>{order.quote.expectedFrom ? 'Dispatch date' : 'Delivery slot'}</dt><dd>{deliverySlotText(order.quote.slot)}</dd>
           {order.quote.expectedFrom && order.quote.expectedTo && <><dt>Expected delivery</dt><dd>{arrivalWindow(order.quote.expectedFrom, order.quote.expectedTo)}</dd></>}
           <dt>Items subtotal</dt><dd>{formatPrice(order.quote.subtotalPaise / 100)}</dd>
-          {order.coupon && <><dt>Coupon {order.coupon.code} ({order.coupon.percentOff}% off sweets)</dt><dd>−{formatPrice((order.discountPaise ?? 0) / 100)}</dd></>}
+          {orderCoupon(order).coupon && <><dt>Coupon {orderCoupon(order).coupon!.code} ({orderCoupon(order).coupon!.percentOff}% off sweets)</dt><dd>−{formatPrice(orderCoupon(order).discountPaise / 100)}</dd></>}
           <dt>Delivery fee</dt><dd>{formatPrice(order.quote.deliveryPaise / 100)}</dd>
           {order.quote.customer?.giftMessage !== undefined && <><dt>Gift message</dt><dd>{order.quote.customer.giftMessage || 'Gift packaging requested'}</dd></>}
           {order.providerOrderId && <><dt>Razorpay order</dt><dd>{order.providerOrderId}</dd></>}

@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom'
 import { formatPrice } from '../data/storefront'
 import { storePhone, storePhoneHref } from '../data/storeContact'
 import { loadCheckout, readCheckout } from './TestPayment'
-import { COUPON_REFUSALS, CouponLine, type OrderCoupon } from './CouponCheckout'
+import { COUPON_REFUSALS, CouponLine, intentKey, type OrderCoupon } from './CouponCheckout'
 
 export const postgresCheckoutEnabled = import.meta.env.VITE_POSTGRES_CHECKOUT === '1'
 export type OrderInput = {
@@ -32,7 +32,7 @@ export function PostgresCheckoutPayment({ input, reserve, csrfToken, couponProbl
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const [closed, setClosed] = useState(false)
-  const key = useRef<string | null>(null)
+  const key = useRef<{ text: string; key: string } | null>(null)
   const orderStatus = order ? '/payment/status?order=' + encodeURIComponent(order.id) : ''
 
   async function reserveOrder() {
@@ -42,17 +42,15 @@ export function PostgresCheckoutPayment({ input, reserve, csrfToken, couponProbl
     reserve(true)
     setError('')
     try {
-      key.current ??= crypto.randomUUID()
       const saved = await readCheckout<Order>('/orders', {
-        method: 'POST', headers: authWrite(csrfToken, { 'Idempotency-Key': key.current }), body: JSON.stringify(input),
+        method: 'POST', headers: authWrite(csrfToken, { 'Idempotency-Key': intentKey(key, input) }), body: JSON.stringify(input),
       })
       setOrder(saved)
     } catch (err) {
       reserve(false)
       const { code } = err as { code?: string }
-      // A refused code reserved nothing: it shows by the box, and a new code gets a new key.
+      // A refused code reserved nothing: it shows by the box (a new code gets a new key).
       if (code && COUPON_REFUSALS.includes(code) && couponRefused) {
-        key.current = null
         couponRefused(err instanceof Error ? err.message : 'This coupon code doesn’t work for this order.')
         return
       }

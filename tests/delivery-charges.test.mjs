@@ -477,3 +477,24 @@ test('an ended order says what happened to any late payment, for the buyer and t
   assert.equal(panel.cancelledLine('abcdef12-3456-4789-8abc-def012345678', { endedCharge: null }), 'Order ABCDEF12 cancelled. Nothing was charged.')
   assert.equal(panel.cancelledLine('abcdef12-3456-4789-8abc-def012345678', {}), 'Order ABCDEF12 cancelled.')
 })
+
+// R17 contract check (docs/api-contracts.md at 5a010f3, Coupon codes).
+test('an order keeps its Idempotency-Key for the same request and gets a new one when anything changes, such as the code (ORDER_CHANGED otherwise)', async () => {
+  const { intentKey } = await couponCheckout()
+  const slot = { current: null }
+  const first = intentKey(slot, { couponCode: 'TEST10', items: [1] })
+  assert.match(first, /^[0-9a-f-]{36}$/)
+  assert.equal(intentKey(slot, { couponCode: 'TEST10', items: [1] }), first, 'a lost answer retries with the same key')
+  const changed = intentKey(slot, { couponCode: 'TEST20', items: [1] })
+  assert.notEqual(changed, first, 'the same key with another code would be 409 ORDER_CHANGED')
+  assert.equal(intentKey(slot, { items: [1] }) === changed, false, 'removing the code is a new request too')
+})
+
+test('the admin order’s coupon is read from the order, or from its quote where the contract first put it', async () => {
+  const { orderCoupon } = await couponCheckout()
+  const coupon = { code: 'TEST10', percentOff: 10 }
+  assert.deepEqual(orderCoupon({ coupon, discountPaise: 3100, quote: { subtotalPaise: 1 } }), { coupon, discountPaise: 3100 })
+  assert.deepEqual(orderCoupon({ quote: { coupon, discountPaise: 3100 } }), { coupon, discountPaise: 3100 })
+  assert.deepEqual(orderCoupon({ coupon: null, discountPaise: 0, quote: null }), { coupon: null, discountPaise: 0 })
+  assert.deepEqual(orderCoupon({}), { coupon: null, discountPaise: 0 })
+})

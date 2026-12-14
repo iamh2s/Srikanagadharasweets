@@ -13,7 +13,7 @@ import { PhoneField } from '../components/PhoneField'
 import { Field, RequiredNote } from '../components/Field'
 import StoreLoading from '../components/StoreLoading'
 import { reportFieldError, validFormEmail } from '../data/formValidation'
-import { COUPON_REFUSALS, CouponBox, couponProblem } from './CouponCheckout'
+import { COUPON_REFUSALS, CouponBox, couponProblem, intentKey } from './CouponCheckout'
 import { QuoteCheckout, QuoteOrderStatus, QuotePlaced, QUOTE_WHATSAPP_LABEL, type PlacedQuote, type QuoteFields } from './QuoteOrders'
 import './CustomerCommerce.css'
 
@@ -204,7 +204,7 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
   const [detailsSaved, setDetailsSaved] = useState(false)
   const errorLine = useRef<HTMLParagraphElement>(null)
   // One Idempotency-Key per quote order, reused if the first answer is lost.
-  const quoteKey = useRef<string | null>(null)
+  const quoteKey = useRef<{ text: string; key: string } | null>(null)
   // The button was disabled while checking; the message takes focus once it is on the page, so it is read.
   // review() clears the error first, so the same message again still moves focus.
   useEffect(() => { if (error) errorLine.current?.focus() }, [error])
@@ -252,18 +252,16 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
   // A "Shop confirms" zone: the order is placed without paying, and the shop sends the total (R16 §2, §9).
   async function placeQuote() {
     if (couponIssue) return setCouponError(couponIssue)
-    quoteKey.current ??= crypto.randomUUID()
+    const input = orderInput(customer, address.pin, { date: delivery!.date, slotId }, cart, offerWhatsApp && whatsApp, coupon)
     let order: PlacedQuote
     try {
       order = await readCheckout<PlacedQuote>('/orders', {
-        method: 'POST', headers: authWrite(profile.csrfToken, { 'Idempotency-Key': quoteKey.current }),
-        body: JSON.stringify(orderInput(customer, address.pin, { date: delivery!.date, slotId }, cart, offerWhatsApp && whatsApp, coupon)),
+        method: 'POST', headers: authWrite(profile.csrfToken, { 'Idempotency-Key': intentKey(quoteKey, input) }), body: JSON.stringify(input),
       })
     } catch (err) {
       const { code } = err as { code?: string }
       if (!code || !COUPON_REFUSALS.includes(code)) throw err
-      // A refused code placed nothing: it shows by the box, and a new code gets a new key.
-      quoteKey.current = null
+      // A refused code placed nothing: it shows by the box (a new code gets a new key).
       return setCouponError(err instanceof Error ? err.message : 'This coupon code doesn’t work for this order.')
     }
     placed?.(order)
