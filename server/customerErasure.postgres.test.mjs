@@ -762,11 +762,13 @@ test('19. body limits: 4 KB on erase, 1 KB on preview and retry, refused before 
   assert.ok(JSON.stringify(full).length < 4096)
   const accepted = await h.call('', { headers: staff, key: randomUUID(), body: full })
   assert.equal((await accepted.json()).error.code, 'SELECTION_INVALID')
+  // The padded bodies are valid JSON that would pass every other check, so only the size limit refuses them.
   const refusals = [['', { ...full, identifier: 'x'.repeat(4096) }], ['', { ...full, orderIds: [...full.orderIds, randomUUID()] }],
-    ['/preview', { identifier: 'y'.repeat(1100) }], ['/' + randomUUID() + '/retry', { padding: 'z'.repeat(1100) }]]
-  for (const [path, body] of refusals) {
+    ['', undefined, JSON.stringify(full).padEnd(4200)], ['/preview', { identifier: 'y'.repeat(1100) }],
+    ['/preview', undefined, JSON.stringify({ identifier: 'nobody@example.com' }).padEnd(1100)], ['/' + randomUUID() + '/retry', { padding: 'z'.repeat(1100) }]]
+  for (const [path, body, raw] of refusals) {
     h.watch.touched = false
-    const r = await h.call(path, { headers: staff, key: randomUUID(), body })
+    const r = await h.call(path, { headers: staff, key: randomUUID(), body, raw })
     assert.equal(r.status, 400, path)
     assert.equal((await r.json()).error.code, 'INVALID_INPUT')
     assert.equal(h.watch.touched, false, path)
