@@ -134,7 +134,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
     activeCustomer: async uid => uid === 'fixture-buyer',
     checkoutProfile: profileService.checkoutProfile, saveCheckoutDetails: profileService.saveCheckoutDetails,
     registerCustomer: async uid => uid === 'fixture-buyer',
-    recordAdminLogin: async () => {}, allowSignIn: async () => true, revokeFirebase: async () => {},
+    recordAdminLogin: async () => {}, allowSignIn: async () => true, recordFailedSignIn: async () => {}, revokeFirebase: async () => {},
     sessions: {
       issue: async (key, payload) => { sessions.set(key, payload) }, read: async key => sessions.get(key) ?? null,
       remove: async key => { sessions.delete(key) }, revokeAll: async () => {},
