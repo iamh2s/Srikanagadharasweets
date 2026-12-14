@@ -101,7 +101,8 @@ Lines keep their full prices. The line CHECK (`lineTotalPaise = quantity * unitP
   - then `to_regclass('public."Coupon"')` decides: if the table is there, mark the attempt finished; if not, mark it
     rolled back.
 - Rehearse the repair line in three cases: committed but not recorded, failed before COMMIT, and a healthy no-op.
-- The line, rehearsed on 12 Dec on throwaway Postgres 17 databases at R16's migrations, each holding a paid order and an
+- The line, rehearsed on 12 Dec and again on 14 Dec (copied out of this file; the one-`$` line it replaced is a syntax
+  error and changes nothing) on throwaway Postgres 17 databases at R16's migrations, each holding a paid order and an
   order waiting for its delivery charge:
 
   ```
