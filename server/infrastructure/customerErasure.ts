@@ -326,6 +326,12 @@ async function reapply(db: PrismaClient, members: string[]) {
   return changed
 }
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
+// The error's code, else its class name (auditor L-a); never its message, which can carry ids.
+const errorLabel = (error: unknown) => {
+  const { code, name } = Object(error) as { code?: unknown, name?: unknown }
+  const label = typeof code === 'string' ? code : typeof name === 'string' ? name : ''
+  return label.replace(/[^\w./-]/g, '').slice(0, 40) || 'unknown'
+}
 
 // Retried with backoff until Redis (and the database) answer; there is no give-up, so the API never opens with
 // erased data back. Customers sort before orders, so a buyer's orders keep the buyer's invoice details.
@@ -340,10 +346,10 @@ export async function syncErasureLedger(db: PrismaClient, redis: Redis, log = (l
       const changed = await reapply(db, [...new Set([...members, ...ids])].sort())
       log('erasure_ledger reapplied=' + changed)
       return changed
-    } catch {
+    } catch (error) {
       if (Date.now() - logged >= 60_000) {
         logged = Date.now()
-        log('erasure_ledger waiting')
+        log('erasure_ledger waiting ' + errorLabel(error))
       }
       await pause(delay)
       delay = Math.min(delay * 2, 10_000)
@@ -377,7 +383,7 @@ const answer = (row: Stored, followUp = row.followUpState === 'DONE' ? 'done' : 
 
 // Mounted inside postgresAdminRoutes, after its noStore and adminOnly (session, origin, X-SKS-Auth and CSRF checks).
 export function customerErasureRoutes(db: PrismaClient, redis: Redis, auth: FirebaseAccounts, adminOnly: RequestHandler,
-  store?: (prefix: string) => Store | undefined) {
+  store?: (prefix: string) => Store | undefined, followUpMs = 10_000) {
   const router = Router()
   const base = '/customer-erasures'
   // Per admin uid, whatever address the proxy reports.
@@ -388,6 +394,15 @@ export function customerErasureRoutes(db: PrismaClient, redis: Redis, auth: Fire
   const writes = limiter(5, 'sks:rate:erasure-writes:')
   const small = json({ limit: '1kb', inflate: false })
   const fail = (res: Response, [status, code, message]: Failure) => adminFailure(res, status, code, message)
+  // After the commit nothing answers 5xx, and an answer waits at most followUpMs (auditor L-b): a follow-up that fails
+  // or is still running stays PENDING, and the sweep finishes it.
+  const boundedFollowUp = async (id: string) => {
+    let timer: NodeJS.Timeout | undefined
+    const followUp = await Promise.race([erasureFollowUp(db, redis, auth, id).catch(() => 'pending' as const),
+      new Promise<'pending'>(resolve => { timer = setTimeout(() => resolve('pending'), followUpMs) })])
+    clearTimeout(timer)
+    return followUp
+  }
   router.use(base, ((_req, res, next) => recentAdminAuth(res.locals.adminAuthTime) ? next()
     : adminFailure(res, 403, 'REAUTH_REQUIRED', 'Sign in again to continue.')) as RequestHandler)
 
@@ -475,12 +490,7 @@ export function customerErasureRoutes(db: PrismaClient, redis: Redis, auth: Fire
     }, { isolationLevel: 'ReadCommitted' })
     if ('failure' in outcome) return fail(res, outcome.failure)
     if (!outcome.fresh) return res.json({ data: answer(outcome.stored) })
-    // After the commit nothing answers 5xx: a follow-up that fails stays PENDING for the sweep.
-    let followUp: 'done' | 'pending' = 'pending'
-    try {
-      followUp = await erasureFollowUp(db, redis, auth, outcome.stored.id)
-    } catch { /* the sweep finishes it */ }
-    res.json({ data: answer(outcome.stored, followUp) })
+    res.json({ data: answer(outcome.stored, await boundedFollowUp(outcome.stored.id)) })
   })
 
   router.post(base + '/:id/retry', writes, small, async (req, res) => {
@@ -490,13 +500,7 @@ export function customerErasureRoutes(db: PrismaClient, redis: Redis, auth: Fire
     if (!await recheckAdmin(adminOnly, req, res)) return
     const erasure = await db.customerErasure.findUnique({ where: { id: id.data }, select: { followUpState: true } })
     if (!erasure) return missing()
-    let followUp: 'done' | 'pending' = erasure.followUpState === 'DONE' ? 'done' : 'pending'
-    if (followUp === 'pending') {
-      try {
-        followUp = await erasureFollowUp(db, redis, auth, id.data)
-      } catch { /* stays pending */ }
-    }
-    res.json({ data: { followUp } })
+    res.json({ data: { followUp: erasure.followUpState === 'DONE' ? 'done' : await boundedFollowUp(id.data) } })
   })
 
   // L4: an oversized or malformed body is refused before any lookup.
