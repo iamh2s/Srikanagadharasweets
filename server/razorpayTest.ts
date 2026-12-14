@@ -43,15 +43,17 @@ export function verifiesRazorpaySignature(secret: string, message: string | Buff
     timingSafeEqual(createHmac('sha256', secret).update(message).digest(), Buffer.from(signature, 'hex'))
 }
 
-export async function requestRazorpay(request: typeof fetch, key: string, secret: string, path: string, body?: object, extraHeaders?: Record<string, string>) {
+// The thrown error carries Razorpay's HTTP status, so a caller can tell a refusal (400) from an outage.
+export async function requestRazorpay(request: typeof fetch, key: string, secret: string, path: string, body?: object,
+  extraHeaders?: Record<string, string>, timeoutMs = 8000) {
   const response = await request('https://api.razorpay.com/v1/' + path, {
     method: body ? 'POST' : 'GET',
     headers: { Authorization: 'Basic ' + Buffer.from(key + ':' + secret).toString('base64'), 'Content-Type': 'application/json', ...extraHeaders },
     body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(8000),
+    signal: AbortSignal.timeout(timeoutMs),
     redirect: 'error',
   })
-  if (!response.ok) throw new Error('Provider request failed')
+  if (!response.ok) throw Object.assign(new Error('Provider request failed'), { status: response.status })
   return response.json()
 }
 

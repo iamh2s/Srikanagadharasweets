@@ -137,3 +137,25 @@
 .ks-admin-erasure-item p { margin: 0 0 4px 30px; }
 .ks-admin-erasure-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .ks-admin-erasure-list button, .ks-admin-zones form button { min-height: 44px; }
+/* A radio group in an admin form: each choice is a 44 px target, one column on phones. */
+.ks-admin-choices { display: flex; flex-wrap: wrap; gap: 4px 16px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.ks-admin-choices legend { width: 100%; padding: 0; margin-bottom: 2px; font-weight: 600; }
+.ks-admin-choices label { display: inline-flex; align-items: center; gap: 0; min-height: 44px; cursor: pointer; }
+/* The radio itself is the 44 px target (the browser tests measure the input); a 20 px circle is drawn in its middle. */
+.ks-admin-choices input { appearance: none; flex: none; width: 44px; height: 44px; margin: 0; border-radius: 50%; cursor: inherit;
+  background: radial-gradient(circle at 50% 50%, #fff 0 8px, #174a39 8px 10px, transparent 10.5px); }
+.ks-admin-choices input:checked { background: radial-gradient(circle at 50% 50%, #174a39 0 5px, #fff 5px 8px, #174a39 8px 10px, transparent 10.5px); }
+.ks-admin-choices input:focus-visible { outline: 2px solid #174a39; outline-offset: -2px; }
+.ks-admin-choices:disabled input { opacity: .5; }
+@media (forced-colors: active) { .ks-admin-choices input { appearance: auto; } }
+@media (max-width: 480px) { .ks-admin-choices { flex-direction: column; } }
+/* R16 Delivery quotes: one card per order; one column, and the long payment link wraps, at 320 px. */
+.ks-admin-zones > ol { display: grid; gap: 16px; margin: 0; padding: 0; list-style: none; }
+.ks-admin-quote { display: grid; gap: 10px; min-width: 0; padding: 14px; border: 1px solid var(--admin-line); border-radius: 8px; overflow-wrap: anywhere; }
+.ks-admin-quote ul { margin: 0; padding-inline-start: 18px; }
+.ks-admin-quote p { margin: 0; }
+.ks-admin-quote input[readonly] { width: 100%; min-width: 0; }
+.ks-admin-quote :is(button, input, select) { min-height: 44px; }
+.ks-admin-quote-sent { display: grid; gap: 8px; min-width: 0; }
+.ks-admin-quote-refund a { font-weight: 700; }
+.ks-admin-status:focus { outline: 2px solid #174a39; outline-offset: 2px; }

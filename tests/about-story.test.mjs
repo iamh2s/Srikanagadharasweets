@@ -101,3 +101,14 @@ test('each story clip is exactly 24 fps, starts on a keyframe with one at least 
     assert.ok(jpegWidth(poster) <= width, `${name} poster is no wider than its clip`)
   }
 })
+
+test('the nav drops its blur only while the footage plays pinned, so the last chapter is blurred as the stage leaves (R15.2-1)', () => {
+  const nav = readFileSync('src/components/Navbar.css', 'utf8')
+  const timeline = readFileSync('src/pages/about/kitchen/storyTimeline.ts', 'utf8')
+  const unblurred = nav.split('\n').filter(line => /backdrop-filter:\s*none/.test(line))
+  assert.ok(unblurred.length > 0)
+  for (const line of unblurred) assert.match(line, /^\.ks-story-playing \.ks-header--over-footage/, 'only while the story plays')
+  assert.match(timeline, /className: 'ks-story-playing'/)
+  assert.match(timeline, /end: 'bottom bottom', toggleClass/, 'the class goes when the stage unpins')
+  assert.match(timeline, /classList\.remove\('ks-story-playing'\)/, 'and when the story is undone')
+})

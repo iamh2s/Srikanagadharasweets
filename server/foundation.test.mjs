@@ -2,14 +2,16 @@ import { createHmac, randomUUID } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { test } from 'node:test'
-import { Router } from 'express'
+import express, { Router } from 'express'
 import { TimeoutError } from 'redis'
 import { adminManagement } from './dist/server/adminSession.js'
 import { createApp } from './dist/server/app.js'
 import { catalogDatabase } from './dist/server/catalogDatabase.js'
 import { readEnvironment } from './dist/server/config/environment.js'
 import { customerOrderRoutes } from './dist/server/infrastructure/customerOrders.js'
+import { commercePaymentRoutes } from './dist/server/infrastructure/commercePayments.js'
 import { identityRoutes } from './dist/server/security/identity.js'
+import { originLock } from './dist/server/security/originLock.js'
 import { canonicalGmail, normaliseAdminEmail } from './dist/server/infrastructure/superAdminManagement.js'
 import { turnstile } from './dist/server/security/turnstile.js'
 import { isDependencyUnavailable } from './dist/server/infrastructure/dependencyUnavailable.js'
@@ -85,6 +87,7 @@ test('verified Google administrators can sign in with CAPTCHA alone while custom
   })
   const { router } = identityRoutes({
     allowSignIn: async () => true,
+    recordFailedSignIn: async () => {},
     verify: async token => ({ uid: token, provider: 'google.com', emailVerified: true,
       authTime: Math.floor(Date.now() / 1000), mfa: false }),
     activeAdmin: async uid => uid === 'fixture-admin-identity',
@@ -148,7 +151,77 @@ test('foundation readiness fails closed and the preview admin and payments stay 
   assert.equal((await fetch(origin + '/health/ready')).status, 200)
   assert.equal((await fetch(origin + '/api/v1/admin/session/status')).status, 404)
   assert.equal((await fetch(origin + '/api/v1/payments/test/status')).status, 404)
+  // The delivery-quote routes and webhook mount only with the test payments (§13): 404 here, before any guard.
+  const order = '00000000-0000-4000-8000-000000000001'
+  for (const [method, path] of [['GET', '/admin/delivery-quotes'], ['POST', '/admin/delivery-quotes/' + order],
+    ['POST', '/admin/delivery-quotes/' + order + '/notify'], ['POST', '/admin/delivery-quotes/' + order + '/check'],
+    ['POST', '/admin/delivery-quotes/' + order + '/cancel'], ['POST', '/admin/orders/' + order + '/dispatch'],
+    ['POST', '/orders/' + order + '/cancel'], ['POST', '/webhooks/razorpay'], ['GET', '/admin/payment-review']]) {
+    assert.equal((await fetch(origin + '/api/v1' + path, { method })).status, 404, method + ' ' + path)
+  }
   assert.equal((await fetch(origin + '/api/v1/products')).status, 200)
+})
+
+// The delivery-quote routes and their 5-minute sweep exist only with the test payments (index.ts), which need the local order pilot.
+test('test payments, and with them the delivery-quote routes and sweep, need ORDER_TEST_DATA', () => {
+  const local = { APP_MODE: 'foundation', CATALOG_SOURCE: 'postgres', DATABASE_URL: 'postgresql://localhost/sks', REDIS_URL: 'redis://localhost',
+    FIREBASE_PROJECT_ID: 'fixture-project', SUPER_ADMIN_UID: 'fixture-owner', AUTH_ORIGIN: 'http://127.0.0.1:5173', PAYMENT_TEST_DATA: '1',
+    RAZORPAY_KEY_ID: 'rzp_test_fixture', RAZORPAY_KEY_SECRET: 'fixture-secret' }
+  assert.equal(readEnvironment({ ...local, ORDER_TEST_DATA: '1' }).PAYMENT_TEST_DATA, '1')
+  assert.throws(() => readEnvironment(local), /PAYMENT_TEST_DATA/)
+  assert.throws(() => readEnvironment({ ...local, ORDER_TEST_DATA: '0' }), /PAYMENT_TEST_DATA/)
+})
+
+// docs/delivery-quotes-spec.md §14 Ownership: the new admin writes sit behind the real session guard.
+test('the delivery-quote admin writes refuse a foreign origin, a missing X-SKS-Auth and a bad CSRF token before any read', async t => {
+  const sessions = new Map()
+  const signedAt = Math.floor(Date.now() / 1000)
+  const services = {
+    verify: async token => token === 'fixture-owner-token-valid'
+      ? { uid: 'owner', provider: 'google.com', emailVerified: true, authTime: signedAt, mfa: true } : null,
+    account: async () => ({ disabled: false, validAfter: 0 }),
+    activeAdmin: async uid => uid === 'owner',
+    activeCustomer: async () => true, registerCustomer: async () => true, recordAdminLogin: async () => {}, revokeFirebase: async () => {},
+    allowSignIn: async () => true, recordFailedSignIn: async () => {}, checkoutProfile: async () => ({}), saveCheckoutDetails: async () => {},
+    sessions: { issue: async (digest, session) => { sessions.set(digest, session) }, read: async digest => sessions.get(digest) ?? null,
+      remove: async digest => { sessions.delete(digest) }, revokeAll: async () => { sessions.clear() } },
+  }
+  const origin = 'https://store.example.invalid'
+  const { router, customerOnly, adminOnly } = identityRoutes(services, { authOrigin: origin, secure: true, requireMfa: true,
+    captcha: { siteKey: 'fixture', verify: async token => token === 'fixture-captcha' } }, () => {})
+  // Any database or Razorpay use fails the test: the guard must answer first.
+  const touched = []
+  const db = new Proxy({}, { get: (_target, key) => { touched.push(String(key)); throw new Error('database read') } })
+  const payments = commercePaymentRoutes(db, customerOnly, { keyId: 'rzp_test_fixture', keySecret: randomUUID(), webhookSecret: randomUUID() },
+    async () => { touched.push('razorpay'); throw new Error('Razorpay called') }, Date.now, adminOnly)
+  const catalog = catalogDatabase(':memory:')
+  const server = createApp(undefined, catalog, false, undefined, async () => true, router, undefined, undefined, payments).listen(0, '127.0.0.1')
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve))
+    catalog.close()
+  })
+  await once(server, 'listening')
+  const api = 'http://127.0.0.1:' + server.address().port + '/api/v1'
+  const headers = { Origin: origin, 'X-SKS-Auth': '1', 'Content-Type': 'application/json' }
+  const signedIn = await fetch(api + '/auth/session', { method: 'POST', headers,
+    body: JSON.stringify({ idToken: 'fixture-owner-token-valid', intent: 'admin', captchaToken: 'fixture-captcha' }) })
+  assert.equal(signedIn.status, 200)
+  const session = { ...headers, Cookie: signedIn.headers.get('set-cookie').split(';')[0], 'X-CSRF-Token': (await signedIn.json()).data.csrfToken }
+  const order = '00000000-0000-4000-8000-000000000001'
+  for (const path of ['/delivery-quotes/' + order, '/delivery-quotes/' + order + '/notify', '/delivery-quotes/' + order + '/check',
+    '/delivery-quotes/' + order + '/cancel', '/orders/' + order + '/dispatch']) {
+    const { 'X-SKS-Auth': _, ...withoutAuth } = session
+    for (const [label, sent] of [['foreign origin', { ...session, Origin: 'https://foreign.invalid' }], ['no X-SKS-Auth', withoutAuth],
+      ['bad CSRF token', { ...session, 'X-CSRF-Token': '0'.repeat(64) }], ['no CSRF token', { ...session, 'X-CSRF-Token': undefined }]]) {
+      const response = await fetch(api + '/admin' + path, { method: 'POST', body: '{}',
+        headers: Object.fromEntries(Object.entries({ ...sent, 'Idempotency-Key': randomUUID() }).filter(([, value]) => value !== undefined)) })
+      assert.equal(response.status, 403, label + ' ' + path)
+    }
+  }
+  assert.deepEqual(touched, [])
+  // The same session with all three passes the guard: a malformed order ID then gets the route's own 400, still before any read.
+  assert.equal((await fetch(api + '/admin/delivery-quotes/not-an-order/check', { method: 'POST', headers: session })).status, 400)
+  assert.deepEqual(touched, [])
 })
 
 test('Firebase session boundary checks origins, account status, verified Google admin identity and revocation', async t => {
@@ -187,6 +260,7 @@ test('Firebase session boundary checks origins, account status, verified Google 
     recordAdminLogin: async () => {},
     revokeFirebase: async uid => { revoked.add(uid) },
     allowSignIn: async () => true,
+    recordFailedSignIn: async () => {},
     sessions: {
       // Same rule as the Redis store: one live session per UID and role.
       issue: async (digest, session) => {
@@ -455,6 +529,36 @@ test('API limiter waits for Redis, fails closed, and retries initialization', as
   assert.equal((await request('192.0.2.2')).status, 429)
 })
 
+test('only refused sign-ins count toward the sign-in limit, never successes, 429s or 503s', async t => {
+  let failures = 0
+  const { router } = identityRoutes({
+    allowSignIn: async () => failures < 10,
+    recordFailedSignIn: async () => { failures++ },
+    verify: async token => token === 'fixture-valid-identity' ? { uid: 'fixture-customer', email: 'fixture@example.invalid',
+      provider: 'google.com', emailVerified: true, authTime: Math.floor(Date.now() / 1000), mfa: false } : null,
+    activeAdmin: async () => false,
+    registerCustomer: async () => true,
+    recordAdminLogin: async () => {},
+    sessions: { issue: async () => {}, read: async () => null, remove: async () => {}, revokeAll: async () => {} },
+  }, { authOrigin: 'https://foundation.example.invalid', secure: true,
+    captcha: { siteKey: 'fixture', async verify() { throw new Error('Provider unavailable') } } })
+  const catalog = catalogDatabase(':memory:')
+  const server = createApp(undefined, catalog, false, undefined, undefined, router).listen(0, '127.0.0.1')
+  t.after(async () => { await new Promise(resolve => server.close(resolve)); catalog.close() })
+  await once(server, 'listening')
+  const signIn = async (idToken, intent = 'customer') => (await fetch('http://127.0.0.1:' + server.address().port + '/api/v1/auth/session', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'https://foundation.example.invalid', 'X-SKS-Auth': '1' },
+    body: JSON.stringify({ idToken, intent, captchaToken: 'fixture' }),
+  })).status
+  for (let i = 0; i < 12; i++) assert.equal(await signIn('fixture-valid-identity'), 200)
+  for (let i = 0; i < 3; i++) assert.equal(await signIn('fixture-other-identity', 'admin'), 503)
+  assert.equal(failures, 0)
+  for (let i = 0; i < 10; i++) assert.equal(await signIn('fixture-other-identity'), 401)
+  assert.equal(await signIn('fixture-other-identity'), 429)
+  assert.equal(await signIn('fixture-valid-identity'), 429)
+  assert.equal(failures, 10)
+})
+
 test('sign-in failures log a safe stage and request ID without exposing credentials', async t => {
   const consoleErrors = t.mock.method(console, 'error', () => {})
   const sensitive = 'fixture private credential should never be reported'
@@ -465,6 +569,7 @@ test('sign-in failures log a safe stage and request ID without exposing credenti
   }
   const { router } = identityRoutes({
     async allowSignIn() { failAt('sign_in_rate_limit', 'untrusted-' + sensitive); return true },
+    async recordFailedSignIn() {},
     async verify() {
       failAt('firebase_verify_token', 'app/invalid-credential')
       return { uid: 'fixture', email: 'fixture@example.invalid', emailVerified: true,
@@ -516,4 +621,118 @@ test('sign-in failures log a safe stage and request ID without exposing credenti
     assert.ok(!entry.includes(sensitive))
   }
   assert.equal(consoleErrors.mock.calls.length, scenarios.length)
+})
+
+test('coupon orders: the code shape, and 10 failed coupon tries per customer through the mounted order route', async t => {
+  let outcome = { error: 'COUPON_INVALID' }
+  let transactions = 0
+  const prisma = { $transaction: async () => { transactions++; return outcome } }
+  const customerOnly = (req, res, next) => { res.locals.customerUid = req.get('X-Fixture-Customer'); next() }
+  const failing = { increment: async () => { throw new Error('fixture store down') }, decrement: async () => {}, resetKey: async () => {} }
+  const app = express()
+  app.use((_req, res, next) => { res.locals.requestId = 'fixture-request'; next() })
+  app.use('/orders', customerOrderRoutes(prisma, customerOnly))
+  app.use('/broken', customerOrderRoutes(prisma, customerOnly, Date.now, true, undefined, false, false, failing))
+  app.use((_error, _req, res, _next) => res.status(500).json({ error: { code: 'INTERNAL_ERROR' } }))
+  const server = app.listen(0, '127.0.0.1')
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  await once(server, 'listening')
+  const order = extra => ({ address: { recipient: 'Fixture Buyer', contact: '+919000000001', street: '1 Fixture Street', city: 'Chennai',
+    state: 'Tamil Nadu', pincode: '600001' }, date: '2026-12-20', slotId: 'morning', items: [{ sku: 'KS-1-250g', quantity: 1 }], ...extra })
+  const post = async (customer, extra, path = '/orders') => {
+    const response = await fetch('http://127.0.0.1:' + server.address().port + path, { method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': randomUUID(), 'X-Fixture-Customer': customer },
+      body: JSON.stringify(order(extra)) })
+    return { status: response.status, body: await response.json().catch(() => null) }
+  }
+
+  // Wrong shapes are 400 before any database work, and they count as tries.
+  const before = transactions
+  for (const extra of [{ couponCode: 'AB' }, { couponCode: 'A'.repeat(21) }, { couponCode: 'DIWALI-10' }, { couponCode: ' DIWALI10' },
+    { couponCode: 10 }, { couponCode: null }, { couponCode: 'TEST10', discountPaise: 100 }, { couponCode: 'TEST10', couponPercent: 10 },
+    { couponCode: 'TEST10', subtotalPaise: 100 }, { couponCode: 'TEST10', totalPaise: 100 }]) {
+    const { status, body } = await post('shape-customer', extra)
+    assert.equal(status, 400, JSON.stringify(extra))
+    assert.equal(body.error.code, 'INVALID_INPUT')
+  }
+  assert.equal(transactions, before)
+  assert.equal((await post('shape-customer', { couponCode: 'TEST10' })).status, 429)
+  // A body with an amount and no code is still refused.
+  for (const extra of [{ discountPaise: 100 }, { couponPercent: 10 }]) assert.equal((await post('no-code', extra)).status, 400)
+
+  for (let i = 0; i < 10; i++) {
+    const { status, body } = await post('customer-a', { couponCode: 'nope10' })
+    assert.equal(status, 409)
+    assert.deepEqual(body.error, { code: 'COUPON_INVALID', message: "This coupon code doesn't work for this order." })
+  }
+  const blocked = await post('customer-a', { couponCode: 'TEST10' })
+  assert.equal(blocked.status, 429)
+  assert.deepEqual(blocked.body.error, { code: 'COUPON_TRIES', message: 'Too many tries. Please wait a few minutes.' })
+  // Another customer on the same address is not affected, and orders without a code never count.
+  assert.equal((await post('customer-b', { couponCode: 'NOPE10' })).status, 409)
+  outcome = { error: 'STOCK_UNAVAILABLE' }
+  for (let i = 0; i < 12; i++) assert.equal((await post('customer-a')).body.error.code, 'STOCK_UNAVAILABLE')
+
+  // Good coupon orders don't count.
+  const instant = new Date('2026-12-12T10:00:00Z')
+  outcome = { created: true, order: { id: randomUUID(), paymentState: 'UNPAID', quoteState: null, quotes: [], lines: [], captures: [], createdAt: instant,
+    paidAt: null, heldUntil: new Date(instant.getTime() + 15 * 60_000), expiresAt: new Date(instant.getTime() + 30 * 60_000),
+    dispatchDate: new Date('2026-12-20T00:00:00Z'), deliverySlot: 'morning', deliveryAddress: order().address, deliveryZone: 'local',
+    deliveryMinDays: null, deliveryMaxDays: null, subtotalPaise: 31000, deliveryPaise: 4000, discountPaise: 3100, totalPaise: 31900,
+    couponCode: 'TEST10', couponPercent: 10, quoteEndReason: null, dispatchedAt: null } }
+  for (let i = 0; i < 12; i++) {
+    const { status, body } = await post('customer-c', { couponCode: 'test10' })
+    assert.equal(status, 201)
+    assert.equal(body.data.discountPaise, 3100)
+    assert.deepEqual(body.data.coupon, { code: 'TEST10', percentOff: 10 })
+  }
+  outcome = { error: 'COUPON_INVALID' }
+  for (let i = 0; i < 10; i++) assert.equal((await post('customer-c', { couponCode: 'NOPE10' })).status, 409)
+  assert.equal((await post('customer-c', { couponCode: 'NOPE10' })).status, 429)
+
+  // A limit store that fails refuses coupon orders rather than letting them through; orders without a code don't use it.
+  const reached = transactions
+  assert.equal((await post('customer-d', { couponCode: 'TEST10' }, '/broken')).status, 500)
+  assert.equal(transactions, reached)
+  assert.equal((await post('customer-d', undefined, '/broken')).status, 409)
+})
+
+test('start-up refuses a malformed origin lock secret or report-only flag and never prints the value', () => {
+  const secret = 'A1' + 'b'.repeat(38)
+  assert.equal(readEnvironment({ ORIGIN_LOCK_SECRET: secret }).ORIGIN_LOCK_SECRET, secret)
+  assert.equal(readEnvironment({ ORIGIN_LOCK_SECRET: secret, ORIGIN_LOCK_REPORT_ONLY: '1' }).ORIGIN_LOCK_REPORT_ONLY, '1')
+  for (const flag of ['true', '0', 'yes', '']) {
+    assert.throws(() => readEnvironment({ ORIGIN_LOCK_SECRET: secret, ORIGIN_LOCK_REPORT_ONLY: flag }), /ORIGIN_LOCK_REPORT_ONLY/, JSON.stringify(flag))
+  }
+  for (const value of [secret.slice(0, 39), secret.slice(0, 39) + '!', secret + '-', ' ' + secret, '']) {
+    assert.throws(() => readEnvironment({ ORIGIN_LOCK_SECRET: value }),
+      error => error.message.includes('ORIGIN_LOCK_SECRET') && (!value || !error.message.includes(value.trim())), JSON.stringify(value.length))
+  }
+})
+
+test('with the origin lock, each signed client has its own Google sign-in limit', async t => {
+  const failures = new Map()
+  const { router } = identityRoutes({
+    allowSignIn: async network => (failures.get(network) ?? 0) < 10,
+    recordFailedSignIn: async network => { failures.set(network, (failures.get(network) ?? 0) + 1) },
+    verify: async () => null,
+    activeAdmin: async () => false,
+    registerCustomer: async () => true,
+    recordAdminLogin: async () => {},
+    sessions: { issue: async () => {}, read: async () => null, remove: async () => {}, revokeAll: async () => {} },
+  }, { authOrigin: 'https://foundation.example.invalid', secure: true })
+  const secret = 'FixtureOriginLock' + 'a'.repeat(32)
+  const server = createApp(undefined, undefined, false, undefined, undefined, router, undefined, undefined, undefined, undefined, false,
+    undefined, { originLock: originLock({ secret, edge: 'vercel' }, () => {}) }).listen(0, '127.0.0.1')
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  await once(server, 'listening')
+  const signIn = async address => (await fetch('http://127.0.0.1:' + server.address().port + '/api/v1/auth/session', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'https://foundation.example.invalid', 'X-SKS-Auth': '1',
+      'X-SKS-Origin-Lock': secret, 'X-Forwarded-For': address + ', 10.0.0.1' },
+    body: JSON.stringify({ idToken: 'fixture-rejected-identity', intent: 'customer' }),
+  })).status
+  for (let i = 0; i < 10; i++) assert.equal(await signIn('192.0.2.1'), 401)
+  assert.equal(await signIn('192.0.2.1'), 429)
+  assert.equal(await signIn('192.0.2.2'), 401)
+  assert.equal(failures.size, 2)
 })

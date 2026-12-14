@@ -38,6 +38,7 @@ export type IdentityServices = {
   recordAdminActivity?: (uid: string, requestId: string, action: AdminActivity) => Promise<void>
   revokeFirebase: (uid: string) => Promise<void>
   allowSignIn: (network: string) => Promise<boolean>
+  recordFailedSignIn: (network: string) => Promise<void>
   sessions: {
     issue: (digest: string, session: Session) => Promise<void>
     read: (digest: string, renewIdle?: boolean) => Promise<Session | null>
@@ -147,16 +148,24 @@ export function identityRoutes(
     res.locals.authSessionStage = stage
   }
 
+  // Only refused sign-ins count toward an address's limit: mobile networks put many customers behind one address.
+  // Successes, 429s and 503s never count.
+  const signInNetwork = (req: Request) => ipKeyGenerator(req.ip ?? req.socket.remoteAddress ?? 'unknown')
+  async function refuse(req: Request, res: Response, status: 400 | 401 | 403, code: string, message: string) {
+    markSessionStage(res, 'sign_in_rate_limit')
+    await services.recordFailedSignIn(signInNetwork(req))
+    return fail(res, status, code, message)
+  }
   router.post('/session', async (req, res, next) => {
     markSessionStage(res, 'sign_in_rate_limit')
-    if (!await services.allowSignIn(ipKeyGenerator(req.ip ?? req.socket.remoteAddress ?? 'unknown'))) {
+    if (!await services.allowSignIn(signInNetwork(req))) {
       return fail(res, 429, 'RATE_LIMITED', 'Too many sign-in requests. Try again later.')
     }
     markSessionStage(res, 'parse_request')
     next()
   }, json({ limit: '16kb', inflate: false }), async (req, res) => {
     const input = signIn.safeParse(req.body)
-    if (!input.success) return fail(res, 400, 'INVALID_INPUT', 'Provide a Firebase ID token and sign-in type.')
+    if (!input.success) return refuse(req, res, 400, 'INVALID_INPUT', 'Provide a Firebase ID token and sign-in type.')
     markSessionStage(res, 'firebase_verify_token')
     const identity = await services.verify(input.data.idToken)
     const intent = input.data.intent
@@ -177,11 +186,11 @@ export function identityRoutes(
         logAuthSessionFailure(res.locals.requestId, 'captcha_verify', 503, error)
         return fail(res, 503, 'CAPTCHA_UNAVAILABLE', 'The security check is temporarily unavailable. Please try again.')
       }
-      if (!verified) return fail(res, 403, 'CAPTCHA_REQUIRED', 'Please complete a new security check and try again.')
+      if (!verified) return refuse(req, res, 403, 'CAPTCHA_REQUIRED', 'Please complete a new security check and try again.')
     }
     if (!identity || !verifiedCustomerIdentity(identity)) {
       if (input.data.intent === 'admin') audit('admin_sign_in_denied', res.locals.requestId, 'identity_rejected')
-      return fail(res, 401, 'IDENTITY_REJECTED', 'Sign in using a supported, verified Firebase account.')
+      return refuse(req, res, 401, 'IDENTITY_REJECTED', 'Sign in using a supported, verified Firebase account.')
     }
     if (admin) {
       let reason: AdminSignInDenial | undefined
@@ -199,12 +208,12 @@ export function identityRoutes(
       }
       if (reason) {
         audit('admin_sign_in_denied', res.locals.requestId, reason)
-        return fail(res, 403, 'ADMIN_ACCESS_DENIED', 'Administrator access is unavailable.')
+        return refuse(req, res, 403, 'ADMIN_ACCESS_DENIED', 'Administrator access is unavailable.')
       }
     }
     markSessionStage(res, 'postgres_customer_sync')
     if (!admin && !await services.registerCustomer(identity.uid, identity.emailVerified ? identity.email : undefined, identity.provider === 'phone' ? identity.phone : undefined)) {
-      return fail(res, 403, 'ACCOUNT_DISABLED', 'Customer access is unavailable.')
+      return refuse(req, res, 403, 'ACCOUNT_DISABLED', 'Customer access is unavailable.')
     }
     const previous = tokenHash(req, scope)
     if (previous) {
@@ -218,7 +227,7 @@ export function identityRoutes(
     if (admin) {
       markSessionStage(res, 'postgres_admin_login')
       const version = await services.recordAdminLogin(identity.uid, identity.authTime)
-      if (version === null) return fail(res, 403, 'ADMIN_ACCESS_DENIED', 'Administrator access is unavailable.')
+      if (version === null) return refuse(req, res, 403, 'ADMIN_ACCESS_DENIED', 'Administrator access is unavailable.')
       session.adminVersion = version ?? 0
     }
     const hash = digest(token)

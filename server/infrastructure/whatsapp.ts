@@ -1,5 +1,6 @@
-import type { PrismaClient } from '../generated/prisma/client.js'
+import type { Prisma, PrismaClient } from '../generated/prisma/client.js'
 import { deliverySlotLabel } from '../delivery.js'
+import { storedSend } from '../deliveryQuotes.js'
 import type { WhatsAppError } from '../../shared/whatsapp.js'
 
 // WhatsApp order confirmation (docs/whatsapp-order-messages-spec.md, revision 2): one Utility template per paid,
@@ -23,6 +24,29 @@ export function readWhatsAppConfig(env: Record<string, string | undefined> = pro
     && /^[a-z]{2}(?:_[A-Z]{2})?$/.test(config.language) && /^[A-Za-z0-9._~+/=-]{20,1024}$/.test(config.token)) return config
   console.warn(JSON.stringify({ event: 'whatsapp_config_invalid', code: 'WHATSAPP_CONFIG_INVALID' }))
   return undefined
+}
+
+// R16 quote orders (docs/delivery-quotes-spec.md §7): the label a quote order's buyer ticked, and the templates of its
+// messages. They ride on R8's switch and credentials; a bad value turns off only what it names.
+export const QUOTE_OPT_IN_LABEL = 'wa-v2'
+export type QuoteMessageConfig = { quote: string, dispatch: string, closed: string, shopAlert?: { to: string, template: string } }
+const templateName = /^[a-z0-9_]{1,512}$/
+const mobile = /^\+91[6-9]\d{9}$/
+
+export function readQuoteMessages(env: Record<string, string | undefined> = process.env): QuoteMessageConfig | undefined {
+  const config = {
+    quote: env.WHATSAPP_QUOTE_TEMPLATE || 'delivery_quote',
+    dispatch: env.WHATSAPP_DISPATCH_TEMPLATE || 'order_on_the_way',
+    closed: env.WHATSAPP_CLOSED_TEMPLATE || 'order_not_completed',
+  }
+  if (!Object.values(config).every(name => templateName.test(name))) {
+    console.warn(JSON.stringify({ event: 'whatsapp_config_invalid', code: 'WHATSAPP_CONFIG_INVALID' }))
+    return undefined
+  }
+  const to = env.SHOP_ALERT_WHATSAPP_TO, template = env.WHATSAPP_SHOP_ALERT_TEMPLATE
+  if (to && template && mobile.test(to) && templateName.test(template)) return { ...config, shopAlert: { to, template } }
+  if (to || template) console.warn(JSON.stringify({ event: 'whatsapp_shop_alert_invalid', code: 'WHATSAPP_SHOP_ALERT_INVALID' }))
+  return config
 }
 
 // Meta refuses newlines, tabs and long runs of spaces in template parameters.
@@ -52,19 +76,56 @@ function arrivalWindow(dispatch: Date, minDays: number, maxDays: number) {
   return (sameYear ? from.toLocaleDateString('en-IN', { day: 'numeric', month: 'long', timeZone: 'UTC' }) : longDate(from)) + ' – ' + longDate(to)
 }
 
+const rupees = (paise: number) => (paise / 100).toLocaleString('en-IN', { minimumFractionDigits: paise % 100 ? 2 : 0, maximumFractionDigits: 2 })
+
 // The template's {{1}}..{{5}}: buyer's first name, order id, amount in rupees, delivery date and slot as the checkout shows them.
 export function orderParameters(order: MessageOrder) {
-  const rupees = (order.totalPaise / 100).toLocaleString('en-IN', { minimumFractionDigits: order.totalPaise % 100 ? 2 : 0, maximumFractionDigits: 2 })
+  const amount = rupees(order.totalPaise)
   // dispatchDate is a DATE column, so format it in UTC to avoid a day shift, as the checkout's "Delivery slot on" label does.
   const date = longDate(order.dispatchDate)
   // "We will deliver it on {{4}}, {{5}}.": a dispatched order names its window and dispatch date; the wording stays approved.
   if (order.deliverySlot === 'dispatch' && order.deliveryMinDays != null && order.deliveryMaxDays != null) {
-    return [buyerFirstName(order.buyerName), order.id, rupees, arrivalWindow(order.dispatchDate, order.deliveryMinDays, order.deliveryMaxDays),
+    return [buyerFirstName(order.buyerName), order.id, amount, arrivalWindow(order.dispatchDate, order.deliveryMinDays, order.deliveryMaxDays),
       'after dispatch on ' + date].map(text => sanitize(text, 60))
   }
   const slot = deliverySlotLabel(order.deliverySlot) ?? order.deliverySlot
-  return [buyerFirstName(order.buyerName), order.id, rupees, date, slot].map(text => sanitize(text, 60))
+  return [buyerFirstName(order.buyerName), order.id, amount, date, slot].map(text => sanitize(text, 60))
 }
+
+// "12 December 2026, 3:40 pm IST", put together by hand so the text doesn't change with the ICU version.
+export function istTime(instant: Date) {
+  const ist = new Date(instant.getTime() + 330 * 60_000)
+  const hours = ist.getUTCHours()
+  return longDate(ist) + ', ' + (hours % 12 || 12) + ':' + String(ist.getUTCMinutes()).padStart(2, '0') + (hours < 12 ? ' am' : ' pm') + ' IST'
+}
+
+type QuoteOrder = { id: string, subtotalPaise: number, discountPaise: number, buyerName: string | null }
+type SentQuote = { deliveryPaise: number, totalPaise: number, shortUrl: string, sendKind: string, sendAt: Date, expireBy: Date }
+// delivery_quote's {{1}}..{{8}} (§7). The link ({{6}}) goes whole: it was checked when it was stored, and a cut link is useless.
+export function quoteParameters(order: QuoteOrder, quote: SentQuote) {
+  // {{3}} is the sweets after any coupon, so {{3}} + {{4}} = {{5}} (docs/coupon-codes-spec.md).
+  return [buyerFirstName(order.buyerName), order.id, rupees(order.subtotalPaise - order.discountPaise), rupees(quote.deliveryPaise), rupees(quote.totalPaise),
+    quote.shortUrl, storedSend(quote).sendText, istTime(quote.expireBy)].map((text, index) => index === 5 ? text : sanitize(text, 60))
+}
+
+// order_on_the_way's {{1}}..{{4}}: a blank courier or tracking number reads as the template's fallback text.
+export const dispatchParameters = (order: { id: string, buyerName: string | null, courierName: string | null, trackingNumber: string | null }) =>
+  [buyerFirstName(order.buyerName), order.id, sanitize(order.courierName ?? '', 60) || "the shop's delivery",
+    sanitize(order.trackingNumber ?? '', 60) || 'not available'].map(text => sanitize(text, 60))
+
+export const endTexts: Record<string, string> = {
+  LINK_EXPIRED: 'the payment link expired', NOT_CONFIRMED: 'the shop could not confirm delivery in time',
+  NOT_DELIVERABLE: 'the shop cannot deliver to this address', CUSTOMER_CANCELLED: 'you asked us to cancel it',
+}
+// order_not_completed's {{1}}..{{3}}.
+export const closedParameters = (order: { id: string, buyerName: string | null, quoteEndReason: string }) =>
+  [buyerFirstName(order.buyerName), order.id, endTexts[order.quoteEndReason]].map(text => sanitize(text, 60))
+
+// shop_new_quote_order's {{1}}..{{4}}: the order, never the customer's name or phone (§7). {{2}} is the sweets after any
+// coupon, so the shop never expects more than the customer pays (docs/coupon-codes-spec.md).
+export const shopAlertParameters = (order: { id: string, subtotalPaise: number, discountPaise: number, deliveryAddress: unknown, heldUntil: Date }) =>
+  [order.id, rupees(order.subtotalPaise - order.discountPaise), String((order.deliveryAddress as { pincode?: unknown } | null)?.pincode ?? ''),
+    istTime(order.heldUntil)].map(text => sanitize(text, 60))
 
 export type FailureCode = WhatsAppError
 export type Outcome = { kind: 'sent', id: string } | { kind: 'retry' | 'auth' | 'fail', code: FailureCode }
@@ -99,13 +160,28 @@ export function unqueuedWhatsApp(order: { paymentState: string, paidAt: Date | n
   if (order.paymentState === 'UNPAID' && order.expiresAt.getTime() <= now) return { state: 'FAILED' as const, lastError: 'NOT_ELIGIBLE' as const }
   return { state: 'QUEUED' as const, lastError: null }
 }
+export type QuoteChannel = `WA_QUOTE_${number}` | 'WA_DISPATCH' | 'WA_CLOSED' | 'WA_SHOP_NEW'
+// One row per order and channel, written in the transaction that makes the change (§7). The buyer rows only for a quote
+// order whose buyer ticked the wa-v2 box; the sender checks each row again before it sends.
+export function enqueueMessage(tx: Prisma.TransactionClient, orderId: string, channel: QuoteChannel) {
+  return tx.$executeRaw`INSERT INTO "CommerceNotification" ("id", "orderId", "channel", "state", "attempts", "nextAttemptAt", "createdAt")
+    SELECT gen_random_uuid(), "id", ${channel}::varchar, 'QUEUED', 0, now(), now() FROM "CommerceOrder"
+    WHERE "id" = ${orderId}::uuid AND (${channel === 'WA_SHOP_NEW'} OR "whatsappOptInLabel" = ${QUOTE_OPT_IN_LABEL})
+    ON CONFLICT ("orderId", "channel") DO NOTHING`
+}
+
 const maxRowsPerRun = 10
-type Claimed = { id: string, orderId: string, attempts: number, claimToken: string }
+type Claimed = { id: string, orderId: string, channel: string, attempts: number, claimToken: string }
 type Recheck = { id: string, totalPaise: number, dispatchDate: Date, deliverySlot: string, deliveryAddress: unknown,
   deliveryMinDays: number | null, deliveryMaxDays: number | null,
   buyerName: string | null, eligible: boolean, inWindow: boolean }
+type QuoteRecheck = { id: string, subtotalPaise: number, discountPaise: number, paymentState: string, quoteState: string | null, quoteEndReason: string | null,
+  heldUntil: Date, dispatchedAt: Date | null, courierName: string | null, trackingNumber: string | null, deliveryAddress: unknown,
+  whatsappOptInLabel: string | null, buyerName: string | null, captured: boolean }
 
-export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request: typeof fetch = fetch) {
+// `messages` adds the quote-order rows (§7); without it the sender claims R8's confirmations only, as before.
+export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request: typeof fetch = fetch, messages?: QuoteMessageConfig,
+  now = Date.now) {
   const endpoint = `${GRAPH_API}/${config.phoneNumberId}/messages`
 
   // Paid, opted-in orders paid within 24 h get one QUEUED row. Orders made while the feature was off have no opt-in.
@@ -122,21 +198,21 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
     const [row] = await db.$queryRaw<Claimed[]>`
       WITH due AS (
         SELECT "id" FROM "CommerceNotification"
-        WHERE "channel" = 'WHATSAPP' AND (("state" = 'QUEUED' AND "nextAttemptAt" <= now()) OR ("state" = 'SENDING' AND "leaseUntil" < now()))
+        WHERE (${Boolean(messages)} OR "channel" = 'WHATSAPP') AND (("state" = 'QUEUED' AND "nextAttemptAt" <= now()) OR ("state" = 'SENDING' AND "leaseUntil" < now()))
         ORDER BY "nextAttemptAt", "id" LIMIT 1 FOR UPDATE SKIP LOCKED
       )
       UPDATE "CommerceNotification" AS n
       SET "state" = 'SENDING', "leaseUntil" = now() + interval '2 minutes', "claimToken" = gen_random_uuid(), "attempts" = n."attempts" + 1
       FROM due WHERE n."id" = due."id"
-      RETURNING n."id", n."orderId", n."attempts", n."claimToken"::text AS "claimToken"`
+      RETURNING n."id", n."orderId", n."channel", n."attempts", n."claimToken"::text AS "claimToken"`
     return row
   }
 
-  async function post(order: Recheck, contact: string): Promise<Outcome> {
+  async function post(contact: string, template: string, parameters: string[]): Promise<Outcome> {
     const body = {
       messaging_product: 'whatsapp', to: contact.slice(1), type: 'template',
-      template: { name: config.templateName, language: { code: config.language }, components: [{ type: 'body',
-        parameters: orderParameters(order).map(text => ({ type: 'text', text })) }] },
+      template: { name: template, language: { code: config.language }, components: [{ type: 'body',
+        parameters: parameters.map(text => ({ type: 'text', text })) }] },
     }
     try {
       const response = await request(endpoint, {
@@ -151,6 +227,7 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
 
   // Re-read the order, then send unless it no longer qualifies.
   async function attempt(row: Claimed): Promise<Outcome> {
+    if (row.channel !== 'WHATSAPP') return quoteAttempt(row)
     const [order] = await db.$queryRaw<Recheck[]>`
       SELECT o."id", o."totalPaise", o."dispatchDate", o."deliverySlot", o."deliveryAddress", c."name" AS "buyerName",
         o."deliveryMinDays", o."deliveryMaxDays",
@@ -159,8 +236,47 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
     if (!order?.eligible) return { kind: 'fail', code: 'NOT_ELIGIBLE' }
     if (!order.inWindow) return { kind: 'fail', code: 'GAVE_UP' }
     const contact = (order.deliveryAddress as { contact?: unknown } | null)?.contact
-    if (typeof contact !== 'string' || !/^\+91[6-9]\d{9}$/.test(contact)) return { kind: 'fail', code: 'INVALID_NUMBER' }
-    return post(order, contact)
+    if (typeof contact !== 'string' || !mobile.test(contact)) return { kind: 'fail', code: 'INVALID_NUMBER' }
+    return post(contact, config.templateName, orderParameters(order))
+  }
+
+  // §7: re-read the order, then send unless the message no longer fits. Times on the injected clock, as holds are.
+  async function quoteAttempt(row: Claimed): Promise<Outcome> {
+    const fail = (code: FailureCode): Outcome => ({ kind: 'fail', code })
+    const [order] = await db.$queryRaw<QuoteRecheck[]>`
+      SELECT o."id", o."subtotalPaise", o."discountPaise", o."paymentState"::text AS "paymentState", o."quoteState", o."quoteEndReason", o."heldUntil",
+        o."dispatchedAt", o."courierName", o."trackingNumber", o."deliveryAddress", o."whatsappOptInLabel", c."name" AS "buyerName",
+        EXISTS (SELECT 1 FROM "CommerceCapture" k WHERE k."orderId" = o."id") AS "captured"
+      FROM "CommerceOrder" o JOIN "Customer" c ON c."id" = o."customerId" WHERE o."id" = ${row.orderId}::uuid`
+    if (!messages || !order) return fail('NOT_ELIGIBLE')
+    const instant = now()
+    const sendWindow = SEND_WINDOW_HOURS * 3_600_000
+    if (row.channel === 'WA_SHOP_NEW') {
+      if (!messages.shopAlert || order.quoteState !== 'AWAITING_QUOTE') return fail('NOT_ELIGIBLE')
+      if (order.heldUntil.getTime() <= instant) return fail('GAVE_UP')
+      return post(messages.shopAlert.to, messages.shopAlert.template, shopAlertParameters(order))
+    }
+    if (order.whatsappOptInLabel !== QUOTE_OPT_IN_LABEL) return fail('NOT_ELIGIBLE')
+    const contact = (order.deliveryAddress as { contact?: unknown } | null)?.contact
+    if (typeof contact !== 'string' || !mobile.test(contact)) return fail('INVALID_NUMBER')
+    const version = /^WA_QUOTE_(\d+)$/.exec(row.channel)?.[1]
+    if (version) {
+      const quote = await db.deliveryQuote.findUnique({ where: { orderId_version: { orderId: order.id, version: Number(version) } } })
+      if (quote?.state !== 'ACTIVE' || !quote.shortUrl || order.paymentState !== 'UNPAID') return fail('NOT_ELIGIBLE')
+      if (quote.expireBy.getTime() <= instant) return fail('GAVE_UP')
+      return post(contact, messages.quote, quoteParameters(order, { ...quote, shortUrl: quote.shortUrl }))
+    }
+    if (row.channel === 'WA_DISPATCH') {
+      if (order.paymentState !== 'PAID' || !order.dispatchedAt) return fail('NOT_ELIGIBLE')
+      if (order.dispatchedAt.getTime() <= instant - sendWindow) return fail('GAVE_UP')
+      return post(contact, messages.dispatch, dispatchParameters(order))
+    }
+    // "Nothing was charged" must be true, so a recorded capture, even one to refund, stops the message.
+    if (row.channel === 'WA_CLOSED' && order.paymentState === 'UNPAID' && !order.captured && order.quoteEndReason && endTexts[order.quoteEndReason]) {
+      if (order.heldUntil.getTime() <= instant - sendWindow) return fail('GAVE_UP')
+      return post(contact, messages.closed, closedParameters({ ...order, quoteEndReason: order.quoteEndReason }))
+    }
+    return fail('NOT_ELIGIBLE')
   }
 
   // Every result write is fenced by the claim token, so a late worker can't overwrite a newer claim.
@@ -174,13 +290,16 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
       return db.$queryRaw<{ state: string }[]>`UPDATE "CommerceNotification" SET "state" = 'FAILED', "lastError" = ${outcome.code},
         "leaseUntil" = NULL WHERE "id" = ${row.id}::uuid AND "claimToken" = ${row.claimToken}::uuid RETURNING "state"`
     }
-    // An auth error undoes the claim's attempt, so fixing the token sends the row. Every row gives up 24 h after payment.
+    // An auth error undoes the claim's attempt, so fixing the token sends the row. A confirmation gives up 24 h after
+    // payment; a quote-order row gives up at its own check (§7).
     const counted = outcome.kind === 'retry'
     const minutes = counted ? backoffMinutes[Math.min(row.attempts, backoffMinutes.length) - 1] : authBackoffMinutes
     const exhausted = counted && row.attempts >= maxAttempts
     return db.$queryRaw<{ state: string }[]>`UPDATE "CommerceNotification" AS n SET
-      "state" = CASE WHEN ${exhausted} OR o."paidAt" <= now() - ${SEND_WINDOW_HOURS}::int * interval '1 hour' THEN 'FAILED' ELSE 'QUEUED' END,
-      "lastError" = CASE WHEN ${exhausted} OR o."paidAt" <= now() - ${SEND_WINDOW_HOURS}::int * interval '1 hour' THEN 'GAVE_UP' ELSE ${outcome.code} END,
+      "state" = CASE WHEN ${exhausted} OR (n."channel" = 'WHATSAPP' AND o."paidAt" <= now() - ${SEND_WINDOW_HOURS}::int * interval '1 hour')
+        THEN 'FAILED' ELSE 'QUEUED' END,
+      "lastError" = CASE WHEN ${exhausted} OR (n."channel" = 'WHATSAPP' AND o."paidAt" <= now() - ${SEND_WINDOW_HOURS}::int * interval '1 hour')
+        THEN 'GAVE_UP' ELSE ${outcome.code} END,
       "attempts" = n."attempts" - ${counted ? 0 : 1}, "nextAttemptAt" = now() + ${minutes}::int * interval '1 minute', "leaseUntil" = NULL
       FROM "CommerceOrder" o
       WHERE o."id" = n."orderId" AND n."id" = ${row.id}::uuid AND n."claimToken" = ${row.claimToken}::uuid RETURNING n."state"`
@@ -216,14 +335,14 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
 // Render: in process and non-reentrant; the next run starts 30 s after the current one finishes. Hostinger runs the same
 // run() from its cron instead; the claim token and lease make overlapping runs safe. The returned function stops the
 // loop and waits for a run in progress.
-export function startWhatsAppLoop(run: () => Promise<unknown>, everyMs = 30_000) {
+export function startWhatsAppLoop(run: () => Promise<unknown>, everyMs = 30_000, failure = 'whatsapp_send_unavailable') {
   let stopped = false
   let timer: NodeJS.Timeout | undefined
   let current: Promise<void> | undefined
   const schedule = () => {
     if (stopped) return
     timer = setTimeout(() => {
-      current = run().then(() => {}, () => { console.warn(JSON.stringify({ event: 'whatsapp_send_unavailable' })) })
+      current = run().then(() => {}, () => { console.warn(JSON.stringify({ event: failure })) })
         .finally(() => { current = undefined; schedule() })
     }, everyMs)
     timer.unref()

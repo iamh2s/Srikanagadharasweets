@@ -2,7 +2,9 @@
 // so they never change. Charges and days are data in the DeliveryZone table, set by admins; no amount lives in code.
 export const deliveryZoneIds = ['local', 'tamil-nadu', 'south', 'india', 'far'] as const
 export type DeliveryZoneId = typeof deliveryZoneIds[number]
-export type DeliveryZoneRow = { id: string, chargePaise: number | null, minDays: number | null, maxDays: number | null }
+// mode is FIXED (preset charge), QUOTE (the shop confirms each order's charge) or CLOSED (docs/delivery-quotes-spec.md §1).
+export type DeliveryZoneRow = { id: string, mode: string, chargePaise: number | null, minDays: number | null, maxDays: number | null }
+export const deliveryZoneModes = ['FIXED', 'QUOTE', 'CLOSED'] as const
 
 // The admin form's names. The checkout shows the charge and the window instead.
 export const deliveryZoneNames: Record<DeliveryZoneId, string> = {
@@ -35,7 +37,7 @@ export function zoneFor(pincode: string): DeliveryZoneId | undefined {
   }
 }
 
-// Open for paid orders: a charge is set and, outside local delivery, both day counts too.
-export function zoneOpen(zone: DeliveryZoneRow) {
+// Open at a preset charge: FIXED (only FIXED stores a charge) and, outside local delivery, both day counts set too.
+export function zoneOpen(zone: Pick<DeliveryZoneRow, 'id' | 'chargePaise' | 'minDays' | 'maxDays'>) {
   return zone.chargePaise !== null && (zone.id === 'local' || (zone.minDays !== null && zone.maxDays !== null))
 }

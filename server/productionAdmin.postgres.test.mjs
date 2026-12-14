@@ -348,7 +348,7 @@ test('admins edit the announcement bar with a version check; the public list nev
   await db.announcementBar.deleteMany() // the disposable database may hold an earlier run's row
   const origin = 'https://store.example.invalid'
   const session = identityRoutes({ ...firebaseIdentity(db, redis, 'fixture-admin', undefined, true),
-    async allowSignIn() { return true }, // this test covers the announcement guards, not the sign-in limit
+    async allowSignIn() { return true }, recordFailedSignIn: async () => {}, // this test covers the announcement guards, not the sign-in limit
     async verify(token) {
       const uid = token === 'known-admin-token-fixture' ? owner : token === 'known-customer-token-fixture' ? shopper : null
       return uid && { uid, provider: 'google.com', authTime: Math.floor(Date.now() / 1000), emailVerified: true, mfa: false }
@@ -687,14 +687,14 @@ test('admins open, change and close delivery zones with a version check and one 
   const shopper = 'customer-fixture-' + randomUUID()
   const store = foundationSpecialOfferStore(db)
   const catalog = catalogDatabase(':memory:', store)
-  const reset = () => db.deliveryZone.updateMany({ data: { chargePaise: null, minDays: null, maxDays: null, version: 0, updatedAt: null, updatedBy: null } })
+  const reset = () => db.deliveryZone.updateMany({ data: { mode: 'CLOSED', chargePaise: null, minDays: null, maxDays: null, version: 0, updatedAt: null, updatedBy: null } })
   t.after(async () => { if (redis.isOpen) redis.destroy(); await reset(); await db.$disconnect(); catalog.close() })
   await redis.connect()
   await db.administrator.create({ data: { firebaseUid: owner } })
   await reset() // the disposable database may hold an earlier run's zones
   const origin = 'https://store.example.invalid'
   const session = identityRoutes({ ...firebaseIdentity(db, redis, 'fixture-zones', undefined, true),
-    async allowSignIn() { return true }, // this test covers the zone guards, not the sign-in limit
+    async allowSignIn() { return true }, recordFailedSignIn: async () => {}, // this test covers the zone guards, not the sign-in limit
     async verify(token) {
       const uid = token === 'known-admin-token-fixture' ? owner : token === 'known-customer-token-fixture' ? shopper : null
       return uid && { uid, provider: 'google.com', authTime: Math.floor(Date.now() / 1000), emailVerified: true, mfa: false }
@@ -723,45 +723,48 @@ test('admins open, change and close delivery zones with a version check and one 
     return [r.status, r.headers.get('cache-control'), r.status === 200 ? (await r.json()).data : (await r.json()).error.code]
   }
   const changes = () => db.adminAuditEvent.count({ where: { action: 'Delivery zone changed', actor: owner } })
-  const bare = zone => [zone.id, zone.name, zone.chargePaise, zone.minDays, zone.maxDays, zone.open, zone.version]
+  const bare = zone => [zone.id, zone.name, zone.mode, zone.chargePaise, zone.minDays, zone.maxDays, zone.open, zone.version]
 
   // Seeded closed, in band order.
   const [status, cache, seeded] = await zones()
   assert.deepEqual([status, cache], [200, 'no-store'])
   assert.deepEqual(seeded.map(bare), [
-    ['local', 'Ambur and nearby', null, null, null, false, 0], ['tamil-nadu', 'Tamil Nadu and Puducherry', null, null, null, false, 0],
-    ['south', 'South India', null, null, null, false, 0], ['india', 'Rest of India', null, null, null, false, 0],
-    ['far', 'North-East, J&K, Ladakh, Sikkim and islands', null, null, null, false, 0]])
+    ['local', 'Ambur and nearby', 'CLOSED', null, null, null, false, 0], ['tamil-nadu', 'Tamil Nadu and Puducherry', 'CLOSED', null, null, null, false, 0],
+    ['south', 'South India', 'CLOSED', null, null, null, false, 0], ['india', 'Rest of India', 'CLOSED', null, null, null, false, 0],
+    ['far', 'North-East, J&K, Ladakh, Sikkim and islands', 'CLOSED', null, null, null, false, 0]])
   assert.ok(seeded.every(zone => zone.updatedAt === null && !('updatedBy' in zone)))
 
   // Opening a zone: version 1, one audit row naming the zone only.
-  const [openedStatus, south] = await read(await patch('south', { chargePaise: 12000, minDays: 2, maxDays: 4, version: 0 }))
-  assert.deepEqual([openedStatus, bare(south)], [200, ['south', 'South India', 12000, 2, 4, true, 1]])
+  const [openedStatus, south] = await read(await patch('south', { mode: 'FIXED', chargePaise: 12000, minDays: 2, maxDays: 4, version: 0 }))
+  assert.deepEqual([openedStatus, bare(south)], [200, ['south', 'South India', 'FIXED', 12000, 2, 4, true, 1]])
   assert.ok(!Number.isNaN(Date.parse(south.updatedAt)))
   const audit = await db.adminAuditEvent.findFirstOrThrow({ where: { action: 'Delivery zone changed', actor: owner } })
   assert.deepEqual([audit.reference, audit.detail], ['south', '12000 paise, 2-4 days'])
   assert.equal((await db.deliveryZone.findUniqueOrThrow({ where: { id: 'south' } })).updatedBy, owner)
   // Local delivery opens with a charge alone; 0 is allowed.
-  assert.deepEqual(bare((await read(await patch('local', { chargePaise: 0, minDays: null, maxDays: null, version: 0 })))[1]),
-    ['local', 'Ambur and nearby', 0, null, null, true, 1])
+  assert.deepEqual(bare((await read(await patch('local', { mode: 'FIXED', chargePaise: 0, minDays: null, maxDays: null, version: 0 })))[1]),
+    ['local', 'Ambur and nearby', 'FIXED', 0, null, null, true, 1])
   assert.equal(await changes(), 2)
 
   // Refused input changes nothing.
-  const valid = { chargePaise: 9000, minDays: 3, maxDays: 6, version: 1 }
+  const valid = { mode: 'FIXED', chargePaise: 9000, minDays: 3, maxDays: 6, version: 1 }
+  const { mode: _mode, ...modeless } = valid
   for (const [id, body] of [['south', { ...valid, chargePaise: 500_001 }], ['south', { ...valid, chargePaise: -1 }],
     ['south', { ...valid, chargePaise: 90.5 }], ['south', { ...valid, chargePaise: '9000' }], ['south', { ...valid, minDays: 7 }],
     ['south', { ...valid, maxDays: null }], ['south', { ...valid, maxDays: 31 }], ['south', { ...valid, minDays: -1 }],
     ['local', { ...valid, minDays: 0, maxDays: 0 }], ['south', { chargePaise: 9000, minDays: 3, maxDays: 6 }],
-    ['south', { ...valid, extra: true }], ['south', { ...valid, version: 2_147_483_647 }], ['tamil_nadu', valid], ['South', valid]]) {
+    ['south', { ...valid, extra: true }], ['south', modeless], ['south', { ...valid, mode: 'fixed' }],
+    // Only FIXED stores a charge, and FIXED needs one (docs/delivery-quotes-spec.md §1).
+    ['south', { ...valid, mode: 'QUOTE' }], ['south', { ...valid, mode: 'CLOSED' }], ['south', { ...valid, chargePaise: null }], ['south', { ...valid, version: 2_147_483_647 }], ['tamil_nadu', valid], ['South', valid]]) {
     assert.deepEqual(await read(await patch(id, body)), [400, 'INVALID_INPUT'], id + ' ' + JSON.stringify(body))
   }
   for (const body of ['not json', '[]', 'null']) assert.deepEqual(await read(await patch('south', body)), [400, 'INVALID_INPUT'], body)
   assert.equal((await patch('south', JSON.stringify({ ...valid, pad: 'x'.repeat(1024) }))).status, 413)
   assert.deepEqual(await read(await patch('mars', valid)), [404, 'NOT_FOUND'])
   // A zone outside local cannot open without its days; it may hold days while closed.
-  assert.deepEqual(await read(await patch('india', { chargePaise: 9000, minDays: null, maxDays: null, version: 0 })), [409, 'ZONE_INCOMPLETE'])
-  assert.deepEqual(bare((await read(await patch('india', { chargePaise: null, minDays: 3, maxDays: 6, version: 0 })))[1]),
-    ['india', 'Rest of India', null, 3, 6, false, 1])
+  assert.deepEqual(await read(await patch('india', { mode: 'FIXED', chargePaise: 9000, minDays: null, maxDays: null, version: 0 })), [409, 'ZONE_INCOMPLETE'])
+  assert.deepEqual(bare((await read(await patch('india', { mode: 'CLOSED', chargePaise: null, minDays: 3, maxDays: 6, version: 0 })))[1]),
+    ['india', 'Rest of India', 'CLOSED', null, 3, 6, false, 1])
   // A stale version is refused.
   assert.deepEqual(await read(await patch('south', { ...valid, version: 0 })), [409, 'VERSION_CONFLICT'])
 
@@ -770,18 +773,24 @@ test('admins open, change and close delivery zones with a version check and one 
     assert.equal((await patch('south', valid, headers)).status, 403)
   }
   for (const headers of [{}, customer]) assert.equal((await zones(headers))[0], 403)
-  assert.deepEqual(bare((await zones())[2][2]), ['south', 'South India', 12000, 2, 4, true, 1])
+  assert.deepEqual(bare((await zones())[2][2]), ['south', 'South India', 'FIXED', 12000, 2, 4, true, 1])
   assert.equal(await changes(), 3)
 
   // Two racing saves of one version: one wins. Closing keeps the days.
   const racing = await Promise.all([patch('south', valid), patch('south', { ...valid, chargePaise: 9500 })])
   assert.deepEqual(racing.map(r => r.status).sort(), [200, 409])
-  const [, closed] = await read(await patch('south', { chargePaise: null, minDays: 3, maxDays: 6, version: 2 }))
-  assert.deepEqual(bare(closed), ['south', 'South India', null, 3, 6, false, 3])
+  const [, closed] = await read(await patch('south', { mode: 'CLOSED', chargePaise: null, minDays: 3, maxDays: 6, version: 2 }))
+  assert.deepEqual(bare(closed), ['south', 'South India', 'CLOSED', null, 3, 6, false, 3])
   // Audit ids are random UUIDs, so compare south's rows as a set: opened, the race winner, closed.
   const southAudit = await db.adminAuditEvent.findMany({ where: { action: 'Delivery zone changed', actor: owner, reference: 'south' } })
   assert.deepEqual(southAudit.map(row => row.detail).sort(), ['12000 paise, 2-4 days', 'closed', racing[0].status === 200 ? '9000 paise, 3-6 days' : '9500 paise, 3-6 days'].sort())
   assert.equal(await changes(), 5)
+
+  // A QUOTE zone takes orders with no preset charge; its audit row says so.
+  assert.deepEqual(bare((await read(await patch('tamil-nadu', { mode: 'QUOTE', chargePaise: null, minDays: null, maxDays: null, version: 0 })))[1]),
+    ['tamil-nadu', 'Tamil Nadu and Puducherry', 'QUOTE', null, null, null, true, 1])
+  assert.equal((await db.adminAuditEvent.findFirstOrThrow({ where: { action: 'Delivery zone changed', actor: owner, reference: 'tamil-nadu' } })).detail, 'quote')
+  assert.equal(await changes(), 6)
 })
 
 // The delivery zones migration is additive: five closed zones, three nullable order columns, and the rules as CHECKs.
@@ -828,5 +837,223 @@ test('the delivery zones migration seeds five closed zones and leaves earlier or
       `INSERT INTO "DeliveryZone" ("id") VALUES ('mars')`]) {
       await assert.rejects(client.query(statement), /check constraint/, statement)
     }
+  }
+})
+
+test('admins add, list, change, turn off and delete coupon codes with a version check and one audit row per change', async t => {
+  const connectionString = new URL(process.env.SKS_ORDER_TEST_DATABASE_URL)
+  assert.equal(connectionString.hostname, '127.0.0.1')
+  assert.match(connectionString.pathname, /^\/sks_order_test_[a-z0-9]+$/)
+  const redisUrl = new URL(process.env.SKS_RATE_LIMIT_TEST_REDIS_URL)
+  assert.equal(redisUrl.hostname, '127.0.0.1')
+  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: connectionString.href }) })
+  const redis = createClient({ url: redisUrl.href })
+  const owner = 'admin-fixture-' + randomUUID()
+  const shopper = 'customer-fixture-' + randomUUID()
+  const store = foundationSpecialOfferStore(db)
+  const catalog = catalogDatabase(':memory:', store)
+  t.after(async () => { if (redis.isOpen) redis.destroy(); await db.coupon.deleteMany({}); await db.$disconnect(); catalog.close() })
+  await redis.connect()
+  await db.administrator.create({ data: { firebaseUid: owner } })
+  await db.coupon.deleteMany({}) // the disposable database may hold an earlier run's codes
+  const origin = 'https://store.example.invalid'
+  const session = identityRoutes({ ...firebaseIdentity(db, redis, 'fixture-coupons', undefined, true),
+    async allowSignIn() { return true }, // this test covers the coupon guards, not the sign-in limit
+    async verify(token) {
+      const uid = token === 'known-admin-token-fixture' ? owner : token === 'known-customer-token-fixture' ? shopper : null
+      return uid && { uid, provider: 'google.com', authTime: Math.floor(Date.now() / 1000), emailVerified: true, mfa: false }
+    },
+    async account() { return { disabled: false, validAfter: 0 } },
+  }, { authOrigin: origin, secure: true, captcha: { siteKey: 'fixture', async verify(token) { return token === 'fixture' } } })
+  // The second admin check of a request is the write's re-check: revokeOnRecheck removes the admin between the two.
+  let revokeOnRecheck = false
+  const adminOnly = async (req, res, next) => {
+    res.locals.adminChecks = (res.locals.adminChecks ?? 0) + 1
+    if (revokeOnRecheck && res.locals.adminChecks === 2) {
+      await db.administrator.update({ where: { firebaseUid: owner }, data: { revokedAt: new Date() } })
+    }
+    return session.adminOnly(req, res, next)
+  }
+  const server = createApp(240, catalog, false, undefined, async () => true, session.router, postgresCatalog(db),
+    undefined, undefined, undefined, false, session.customerOnly, undefined, false, undefined,
+    { admin: postgresAdminRoutes(db, store, adminOnly), enquiries: postgresEnquiries(db), origin }).listen(0, '127.0.0.1')
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  await once(server, 'listening')
+  const base = 'http://127.0.0.1:' + server.address().port + '/api/v1'
+  async function signIn(intent) {
+    const r = await fetch(base + '/auth/session', { method: 'POST', headers: { Origin: origin, 'X-SKS-Auth': '1', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ intent, idToken: 'known-' + intent + '-token-fixture', captchaToken: 'fixture' }) })
+    assert.equal(r.status, 200)
+    return { Cookie: r.headers.get('set-cookie').split(';')[0], 'X-CSRF-Token': (await r.json()).data.csrfToken, Origin: origin, 'X-SKS-Auth': '1' }
+  }
+  const staff = await signIn('admin')
+  const customer = await signIn('customer')
+  const send = (method, path, body, headers = staff) => fetch(base + '/admin/coupons' + path, { method,
+    headers: { ...headers, ...(body !== undefined && { 'Content-Type': 'application/json' }) },
+    body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body) })
+  const read = async response => [response.status, response.status === 204 ? null
+    : response.status < 300 ? (await response.json()).data : (await response.json()).error.code]
+  const list = async (headers = staff) => {
+    const r = await fetch(base + '/admin/coupons', { headers })
+    return [r.status, r.headers.get('cache-control'), r.status === 200 ? (await r.json()).data : null]
+  }
+  const audits = async action => (await db.adminAuditEvent.findMany({ where: { action, actor: owner } }))
+    .map(row => [row.reference, row.detail]).sort()
+  const bare = coupon => [coupon.code, coupon.percentOff, coupon.active, coupon.version]
+
+  assert.deepEqual(await list(), [200, 'no-store', []])
+  // Added in capitals at version 1; who saved it stays in the database.
+  const [addedStatus, added] = await read(await send('POST', '', { code: 'diwali10', percentOff: 10 }))
+  assert.deepEqual([addedStatus, bare(added)], [201, ['DIWALI10', 10, true, 1]])
+  assert.ok(!('updatedBy' in added) && !Number.isNaN(Date.parse(added.updatedAt)))
+  assert.equal((await db.coupon.findUniqueOrThrow({ where: { code: 'DIWALI10' } })).updatedBy, owner)
+  assert.deepEqual(await read(await send('POST', '', { code: 'Diwali10', percentOff: 20 })), [409, 'COUPON_EXISTS'])
+  // Refused input writes nothing.
+  for (const body of [{ code: 'DI', percentOff: 10 }, { code: 'A'.repeat(21), percentOff: 10 }, { code: 'DIWALI-5', percentOff: 10 },
+    { code: 'NEW5', percentOff: 0 }, { code: 'NEW5', percentOff: 91 }, { code: 'NEW5', percentOff: 1.5 }, { code: 'NEW5', percentOff: '5' },
+    { code: 'NEW5' }, { percentOff: 5 }, { code: 'NEW5', percentOff: 5, extra: true }, { code: 'NEW5', percentOff: 5, active: false }]) {
+    assert.deepEqual(await read(await send('POST', '', body)), [400, 'INVALID_INPUT'], JSON.stringify(body))
+  }
+  for (const body of ['not json', '[]', 'null']) assert.deepEqual(await read(await send('POST', '', body)), [400, 'INVALID_INPUT'], body)
+  assert.equal((await send('POST', '', JSON.stringify({ code: 'NEW5', percentOff: 5, pad: 'x'.repeat(1024) }))).status, 413)
+  assert.deepEqual(await audits('Coupon added'), [['DIWALI10', '10%']])
+
+  // Change the percent, then turn it off: version + 1 each time. A stale version and a missing code are refused.
+  assert.deepEqual(bare((await read(await send('PATCH', '/diwali10', { percentOff: 15, version: 1 })))[1]), ['DIWALI10', 15, true, 2])
+  assert.deepEqual(bare((await read(await send('PATCH', '/DIWALI10', { active: false, version: 2 })))[1]), ['DIWALI10', 15, false, 3])
+  assert.deepEqual(await read(await send('PATCH', '/DIWALI10', { active: true, version: 2 })), [409, 'VERSION_CONFLICT'])
+  assert.deepEqual(await read(await send('PATCH', '/NOPE10', { active: true, version: 1 })), [404, 'NOT_FOUND'])
+  for (const [path, body] of [['/DIWALI10', { version: 3 }], ['/DIWALI10', { percentOff: 0, version: 3 }],
+    ['/DIWALI10', { percentOff: 91, version: 3 }], ['/DIWALI10', { percentOff: 1.5, version: 3 }], ['/DIWALI10', { active: 'yes', version: 3 }],
+    ['/DIWALI10', { active: true }], ['/DIWALI10', { active: true, version: 3, code: 'OTHER10' }], ['/DI', { active: true, version: 3 }],
+    ['/DIWALI-10', { active: true, version: 3 }]]) {
+    assert.deepEqual(await read(await send('PATCH', path, body)), [400, 'INVALID_INPUT'], path + ' ' + JSON.stringify(body))
+  }
+  assert.deepEqual(await audits('Coupon changed'), [['DIWALI10', '15%, off'], ['DIWALI10', '15%, on']])
+
+  // At most 100 codes, listed by code.
+  await db.coupon.createMany({ data: Array.from({ length: 99 }, (_, index) => ({ code: 'BULK' + String(index).padStart(3, '0'),
+    percentOff: 5, updatedBy: owner })) })
+  assert.deepEqual(await read(await send('POST', '', { code: 'ONEMORE', percentOff: 5 })), [409, 'COUPON_LIMIT'])
+  const codes = (await list())[2].map(coupon => coupon.code)
+  assert.deepEqual([codes.length, codes[0], codes.at(-1)], [100, 'BULK000', 'DIWALI10'])
+  await db.coupon.deleteMany({ where: { code: { startsWith: 'BULK' } } })
+
+  // A real delete, once.
+  assert.deepEqual(await read(await send('DELETE', '/diwali10')), [204, null])
+  assert.deepEqual(await read(await send('DELETE', '/DIWALI10')), [404, 'NOT_FOUND'])
+  assert.deepEqual(await read(await send('DELETE', '/DI')), [400, 'INVALID_INPUT'])
+  assert.deepEqual(await audits('Coupon deleted'), [['DIWALI10', '15%']])
+
+  // Without an admin session, from another origin, without the CSRF token, or by an admin removed mid-request: refused.
+  assert.equal((await send('POST', '', { code: 'GUARD10', percentOff: 10 })).status, 201)
+  const writes = [['POST', '', { code: 'NEW10', percentOff: 10 }], ['PATCH', '/GUARD10', { active: false, version: 1 }], ['DELETE', '/GUARD10']]
+  for (const headers of [{}, customer, { ...staff, Origin: 'https://other.example.invalid' }, { ...staff, 'X-CSRF-Token': 'invalid' }]) {
+    for (const [method, path, body] of writes) assert.equal((await send(method, path, body, headers)).status, 403, method + ' ' + JSON.stringify(headers))
+  }
+  for (const headers of [{}, customer]) assert.equal((await list(headers))[0], 403)
+  for (const [method, path, body] of writes) {
+    revokeOnRecheck = true
+    assert.equal((await send(method, path, body)).status, 403, method + ' by a removed admin')
+    revokeOnRecheck = false
+    await db.administrator.update({ where: { firebaseUid: owner }, data: { revokedAt: null } })
+    Object.assign(staff, await signIn('admin'))
+  }
+  assert.deepEqual(bare(await db.coupon.findUniqueOrThrow({ where: { code: 'GUARD10' } })), ['GUARD10', 10, true, 1])
+  assert.equal(await db.coupon.count(), 1)
+  assert.deepEqual([(await audits('Coupon added')).length, (await audits('Coupon changed')).length, (await audits('Coupon deleted')).length], [2, 2, 1])
+})
+
+// docs/delivery-quotes-spec.md §12 and §14 "Migration": the repair-line rehearsal is a separate scripted proof; this is the data part.
+test('the delivery quotes migration backfills zone modes, keeps R15 orders and refunds, and its CHECKs refuse bad rows', async t => {
+  const { default: pg } = await import('pg')
+  const { readdir, readFile } = await import('node:fs/promises')
+  const url = new URL(process.env.SKS_ORDER_TEST_DATABASE_URL)
+  assert.equal(url.hostname, '127.0.0.1')
+  const folder = new URL('./prisma/migrations/', import.meta.url)
+  const change = '20261211000200_delivery_quotes'
+  const revisions = (await readdir(folder, { withFileTypes: true }))
+    .filter(entry => entry.isDirectory() && entry.name <= change).map(entry => entry.name).sort()
+  assert.equal(revisions.at(-1), change)
+  const sql = revision => readFile(new URL(revision + '/migration.sql', folder), 'utf8')
+  for (const previous of [false, true]) {
+    const schema = 'delivery_quotes_' + randomUUID().replaceAll('-', '')
+    const client = new pg.Client({ connectionString: url.href, options: '-c search_path=' + schema })
+    await client.connect()
+    t.after(async () => { await client.query('DROP SCHEMA "' + schema + '" CASCADE'); await client.end() })
+    await client.query('CREATE SCHEMA "' + schema + '"')
+    for (const revision of revisions.slice(0, -1)) await client.query(await sql(revision))
+    // R15's shape: a charged local zone, and a paid order with its payment and two refunds (one not yet confirmed).
+    const orderId = randomUUID()
+    const seed = async () => {
+      const { rows: [customer] } = await client.query(`INSERT INTO "Customer" ("id", "firebaseUid", "updatedAt")
+        VALUES (gen_random_uuid(), 'fixture-before-quotes', CURRENT_TIMESTAMP) RETURNING "id"`)
+      await client.query(`INSERT INTO "CommerceOrder" ("id", "customerId", "idempotencyKey", "intentHash", "dispatchDate", "deliverySlot",
+        "deliveryAddress", "subtotalPaise", "deliveryPaise", "totalPaise", "createdAt", "heldUntil", "expiresAt", "paymentState", "paidAt")
+        VALUES ($1, $2, gen_random_uuid(), repeat('0', 64), '2026-12-01', 'morning', '{}', 20000, 4000, 24000,
+          now() - interval '1 hour', now() - interval '45 minutes', now() - interval '30 minutes', 'PAID', now())`, [orderId, customer.id])
+      await client.query(`INSERT INTO "CommercePayment" ("orderId", "state", "providerOrderId", "providerPaymentId", "verifiedAt")
+        VALUES ($1, 'CAPTURED', 'order_fixture1', 'pay_fixture1', now())`, [orderId])
+      await client.query(`INSERT INTO "CommerceRefund" ("id", "idempotencyKey", "orderId", "amountPaise", "reason", "requestedBy", "updatedAt",
+        "state", "providerRefundId") VALUES (gen_random_uuid(), gen_random_uuid(), $1, 5000, 'OTHER', 'fixture-admin', now(), 'UNCONFIRMED', NULL),
+        (gen_random_uuid(), gen_random_uuid(), $1, 3000, 'OTHER', 'fixture-admin', now(), 'PROCESSED', 'rfnd_fixture1')`, [orderId])
+    }
+    if (previous) {
+      await client.query(`UPDATE "DeliveryZone" SET "chargePaise" = 4000 WHERE "id" = 'local'`)
+      await seed()
+    }
+    await client.query(await sql(change))
+    if (!previous) await seed()
+    // Only a zone with a charge is FIXED; every other zone stays closed (§1).
+    assert.deepEqual((await client.query('SELECT "id", "mode" FROM "DeliveryZone" ORDER BY "id"')).rows.map(row => row.id + '=' + row.mode),
+      ['far', 'india', previous ? 'local=FIXED' : 'local', 'south', 'tamil-nadu'].map(zone => zone.includes('=') ? zone : zone + '=CLOSED'))
+    assert.deepEqual((await client.query(`SELECT "quoteState", "quoteVersion", "quoteEndReason", "subtotalPaise", "deliveryPaise", "totalPaise",
+      "paymentState"::text AS "paymentState" FROM "CommerceOrder" WHERE "id" = $1`, [orderId])).rows,
+      [{ quoteState: null, quoteVersion: 0, quoteEndReason: null, subtotalPaise: 20000, deliveryPaise: 4000, totalPaise: 24000, paymentState: 'PAID' }])
+    assert.deepEqual((await client.query(`SELECT confrelid::regclass::text AS "target", convalidated, (SELECT count(*)::int FROM "CommerceRefund") AS "refunds"
+      FROM pg_constraint WHERE conname = 'CommerceRefund_orderId_fkey' AND connamespace = $1::regnamespace`, [schema])).rows,
+      [{ target: '"CommerceOrder"', convalidated: true, refunds: 2 }])
+    // Each probe in its own rolled-back transaction: good rows go in, and each bad row is refused by the constraint named.
+    const attempt = async statement => {
+      await client.query('BEGIN')
+      try { return await client.query(statement) } finally { await client.query('ROLLBACK') }
+    }
+    const quote = (version, total, kind, state, link, url, lease, notify) => `INSERT INTO "DeliveryQuote" ("id", "orderId", "version",
+      "idempotencyKey", "intentHash", "deliveryPaise", "totalPaise", "sendKind", "sendAt", "referenceId", "expireBy", "state", "linkId", "shortUrl",
+      "leaseUntil", "leaseToken", "notifyCount", "createdBy") VALUES (gen_random_uuid(), '${orderId}', ${version}, gen_random_uuid(),
+      repeat('0', 64), 100, ${total}, '${kind}', now(), 'p' || replace(gen_random_uuid()::text, '-', ''), now(), '${state}', ${link}, ${url},
+      ${lease}, gen_random_uuid(), ${notify}, 'fixture-admin')`
+    const captureRow = (amount, reason) => `INSERT INTO "CommerceCapture" ("providerPaymentId", "orderId", "amountPaise", "currency",
+      "providerCreatedAt", "reason") VALUES ('pay_fixture9', '${orderId}', ${amount}, 'INR', now(), '${reason}')`
+    const notice = channel => `INSERT INTO "CommerceNotification" ("id", "orderId", "channel", "nextAttemptAt")
+      VALUES (gen_random_uuid(), '${orderId}', '${channel}', now())`
+    const order = `UPDATE "CommerceOrder" SET`
+    for (const statement of [quote(1, 20100, 'DATE', 'CREATING', 'NULL', 'NULL', 'now()', 0),
+      quote(1, 20100, 'DATE', 'ACTIVE', "'plink_fixture'", "'https://rzp.io/i/f'", 'NULL', 3), captureRow(100, 'APPLIED'),
+      notice('WA_QUOTE_20'), notice('WA_SHOP_NEW')]) await attempt(statement)
+    for (const [name, statement] of [
+      ['DeliveryZone_known_mode', `UPDATE "DeliveryZone" SET "mode" = 'OTHER', "chargePaise" = NULL WHERE "id" = 'local'`],
+      ['DeliveryZone_fixed_has_charge', `UPDATE "DeliveryZone" SET "mode" = 'FIXED', "chargePaise" = NULL WHERE "id" = 'south'`],
+      ['CommerceOrder_quote_state', `${order} "quoteState" = 'OTHER' WHERE "id" = '${orderId}'`],
+      ['CommerceOrder_quote_end_reason', `${order} "quoteState" = 'EXPIRED' WHERE "id" = '${orderId}'`],
+      ['CommerceOrder_quote_version_range', `${order} "quoteVersion" = 21 WHERE "id" = '${orderId}'`],
+      ['CommerceOrder_quote_version_range', `${order} "quoteVersion" = -1 WHERE "id" = '${orderId}'`],
+      ['CommerceOrder_awaiting_quote_has_no_delivery', `${order} "quoteState" = 'AWAITING_QUOTE' WHERE "id" = '${orderId}'`],
+      ['CommerceOrder_dispatched_when_paid', `${order} "dispatchedAt" = now(), "paymentState" = 'UNPAID', "paidAt" = NULL WHERE "id" = '${orderId}'`],
+      ['DeliveryQuote_version_range', quote(0, 20100, 'DATE', 'CREATING', 'NULL', 'NULL', 'now()', 0)],
+      ['DeliveryQuote_amounts', quote(1, 0, 'DATE', 'CREATING', 'NULL', 'NULL', 'now()', 0)],
+      ['DeliveryQuote_send_kind', quote(1, 20100, 'LATER', 'CREATING', 'NULL', 'NULL', 'now()', 0)],
+      ['DeliveryQuote_state', quote(1, 20100, 'DATE', 'OTHER', "'plink_fixture'", "'https://rzp.io/i/f'", 'NULL', 0)],
+      ['DeliveryQuote_link_when_live', quote(1, 20100, 'DATE', 'ACTIVE', 'NULL', 'NULL', 'NULL', 0)],
+      ['DeliveryQuote_creating_has_lease', quote(1, 20100, 'DATE', 'CREATING', 'NULL', 'NULL', 'NULL', 0)],
+      ['DeliveryQuote_notify_count_range', quote(1, 20100, 'DATE', 'CREATING', 'NULL', 'NULL', 'now()', 4)],
+      ['DeliveryQuote_one_creating', quote(1, 20100, 'DATE', 'CREATING', 'NULL', 'NULL', 'now()', 0) + ';'
+        + quote(2, 20100, 'DATE', 'CREATING', 'NULL', 'NULL', 'now()', 0)],
+      ['DeliveryQuote_one_open', quote(1, 20100, 'DATE', 'ACTIVE', "'plink_a'", "'https://rzp.io/i/a'", 'NULL', 0) + ';'
+        + quote(2, 20100, 'DATE', 'CANCELLING', "'plink_b'", "'https://rzp.io/i/b'", 'NULL', 0)],
+      ...['WA_QUOTE_21', 'WA_QUOTE_0', 'wa_quote_1', 'WA_OTHER'].map(channel => ['CommerceNotification_channel', notice(channel)]),
+      ['CommerceCapture_amount', captureRow(0, 'APPLIED')],
+      ['CommerceCapture_reason', captureRow(100, 'OTHER')],
+    ]) await assert.rejects(attempt(statement), error => error.constraint === name, name)
   }
 })

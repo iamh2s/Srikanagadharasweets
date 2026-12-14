@@ -141,3 +141,5 @@
 @media (forced-colors: active) {
   .gd-dock [aria-current='page'], .gd-dock [data-current='true'] { border: 2px solid Highlight; }
 }
+/* A count on a nav entry (R16: orders waiting for a delivery charge, payments to refund). */
+.gd-badge { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; margin-inline-start: auto; border-radius: 999px; background: #8a2b1d; color: #fff; font-size: .75rem; font-weight: 700; }

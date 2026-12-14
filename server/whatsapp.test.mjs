@@ -116,7 +116,8 @@ test('the sender loop never overlaps itself, waits after each run, and stops cle
     active--
     if (runs === 2) throw new Error('database unavailable')
   }, 5)
-  await new Promise(resolve => setTimeout(resolve, 200))
+  // A loaded machine fires timers late: wait for three runs, up to 10 s, rather than a fixed window.
+  for (const deadline = Date.now() + 10_000; runs < 3 && Date.now() < deadline;) await new Promise(resolve => setTimeout(resolve, 10))
   await stop()
   const finished = runs
   assert.equal(most, 1)

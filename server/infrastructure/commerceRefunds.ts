@@ -9,6 +9,8 @@ const requestBody = z.strictObject({
   orderId: identifier,
   amountPaise: z.number().int().min(1).max(2_147_483_647),
   reason: z.enum(['CUSTOMER_REQUEST', 'DUPLICATE_CHARGE', 'ORDER_ISSUE', 'OTHER']),
+  // An extra capture to refund on its own (docs/delivery-quotes-spec.md §4, §12); absent, R15's refund of the order's payment.
+  providerPaymentId: z.string().regex(/^pay_[A-Za-z0-9]{1,64}$/).optional(),
 })
 const refundResult = z.object({
   id: z.string().regex(/^rfnd_[A-Za-z0-9]{1,64}$/),
@@ -85,17 +87,18 @@ export function commerceRefundRoutes(db: PrismaClient, adminOnly: RequestHandler
   routes.get('/', async (_req, res) => {
     const rows = await db.commercePayment.findMany({
       where: { state: 'CAPTURED' }, orderBy: [{ verifiedAt: 'desc' }, { orderId: 'desc' }], take: 30,
-      select: { orderId: true, order: { select: { totalPaise: true } },
-        refunds: { orderBy: { createdAt: 'desc' }, take: 20 } },
+      // Refunds of extra captures (providerPaymentId set) belong to those payments, not to the order's own (R16).
+      select: { orderId: true, order: { select: { totalPaise: true,
+        refunds: { where: { providerPaymentId: null }, orderBy: { createdAt: 'desc' }, take: 20 } } } },
     })
     const sums = await db.commerceRefund.groupBy({
-      by: ['orderId'], where: { orderId: { in: rows.map(row => row.orderId) }, state: { not: 'FAILED' } },
+      by: ['orderId'], where: { orderId: { in: rows.map(row => row.orderId) }, providerPaymentId: null, state: { not: 'FAILED' } },
       _sum: { amountPaise: true },
     })
     res.json({ data: rows.map(row => ({
       orderId: row.orderId, capturedPaise: row.order.totalPaise,
       remainingPaise: row.order.totalPaise - (sums.find(sum => sum.orderId === row.orderId)?._sum.amountPaise ?? 0),
-      refunds: row.refunds.map(refundData),
+      refunds: row.order.refunds.map(refundData),
     })) })
   })
 
@@ -107,29 +110,47 @@ export function commerceRefundRoutes(db: PrismaClient, adminOnly: RequestHandler
       return fail(res, 400, 'INVALID_INPUT', 'Provide a valid order, refund amount, reason and request key.')
     }
     const { orderId, amountPaise, reason } = input.data
+    const capturePaymentId = input.data.providerPaymentId ?? null
     const result = await db.$transaction(async tx => {
-      await tx.$queryRaw`SELECT "orderId" FROM "CommercePayment" WHERE "orderId" = ${orderId}::uuid FOR UPDATE`
-      const payment = await tx.commercePayment.findUnique({
-        where: { orderId }, select: { state: true, providerPaymentId: true, order: { select: { totalPaise: true } } },
-      })
-      if (payment?.state !== 'CAPTURED' || !payment.providerPaymentId) return { error: 'PAYMENT_UNAVAILABLE' } as const
+      let providerId: string
+      let limitPaise: number
+      if (capturePaymentId) {
+        // Never APPLIED (the order's own payment, refunded as in R15) and never UNVERIFIED (not checked yet).
+        const [capture] = await tx.$queryRaw<{ orderId: string; reason: string; amountPaise: number }[]>`
+          SELECT "orderId", "reason", "amountPaise" FROM "CommerceCapture" WHERE "providerPaymentId" = ${capturePaymentId} FOR UPDATE`
+        if (!capture || capture.orderId !== orderId || capture.reason === 'APPLIED' || capture.reason === 'UNVERIFIED') {
+          return { error: 'PAYMENT_UNAVAILABLE' } as const
+        }
+        providerId = capturePaymentId
+        limitPaise = capture.amountPaise
+      } else {
+        await tx.$queryRaw`SELECT "orderId" FROM "CommercePayment" WHERE "orderId" = ${orderId}::uuid FOR UPDATE`
+        const payment = await tx.commercePayment.findUnique({
+          where: { orderId }, select: { state: true, providerPaymentId: true, order: { select: { totalPaise: true } } },
+        })
+        if (payment?.state !== 'CAPTURED' || !payment.providerPaymentId) return { error: 'PAYMENT_UNAVAILABLE' } as const
+        providerId = payment.providerPaymentId
+        limitPaise = payment.order.totalPaise
+      }
       const existing = await tx.commerceRefund.findUnique({ where: { idempotencyKey: key.data } })
       if (existing) return existing.orderId === orderId && existing.amountPaise === amountPaise && existing.reason === reason
-        ? { refund: existing, created: false, providerId: payment.providerPaymentId } as const
+        && existing.providerPaymentId === capturePaymentId
+        ? { refund: existing, created: false, providerId } as const
         : { error: 'REFUND_CHANGED' } as const
       const reserved = await tx.commerceRefund.aggregate({
-        where: { orderId, state: { not: 'FAILED' } }, _sum: { amountPaise: true },
+        where: { orderId, providerPaymentId: capturePaymentId, state: { not: 'FAILED' } }, _sum: { amountPaise: true },
       })
-      if (amountPaise > payment.order.totalPaise - (reserved._sum.amountPaise ?? 0)) {
+      if (amountPaise > limitPaise - (reserved._sum.amountPaise ?? 0)) {
         return { error: 'REFUND_LIMIT' } as const
       }
       const inserted = await tx.commerceRefund.createMany({
-        data: { orderId, idempotencyKey: key.data, amountPaise, reason, requestedBy: actor, createdAt: new Date(now()) },
+        data: { orderId, idempotencyKey: key.data, amountPaise, reason, requestedBy: actor, createdAt: new Date(now()),
+          providerPaymentId: capturePaymentId },
         skipDuplicates: true,
       })
       if (!inserted.count) return { error: 'REFUND_CHANGED' } as const
       const refund = await tx.commerceRefund.findUniqueOrThrow({ where: { idempotencyKey: key.data } })
-      return { refund, created: true, providerId: payment.providerPaymentId } as const
+      return { refund, created: true, providerId } as const
     }, { isolationLevel: 'ReadCommitted' })
     if (result.error) {
       const messages = { PAYMENT_UNAVAILABLE: 'Only captured orders can be refunded.', REFUND_CHANGED: 'This request key is already in use.',
@@ -150,12 +171,12 @@ export function commerceRefundRoutes(db: PrismaClient, adminOnly: RequestHandler
   routes.post('/:id/check', async (req, res) => {
     const id = identifier.safeParse(req.params.id)
     if (!id.success) return fail(res, 400, 'INVALID_INPUT', 'Provide a refund reference.')
-    const refund = await db.commerceRefund.findUnique({ where: { id: id.data }, include: { payment: {
-      select: { providerPaymentId: true },
-    } } })
-    if (!refund?.payment.providerPaymentId) return fail(res, 404, 'REFUND_NOT_FOUND', 'Refund unavailable.')
+    const refund = await db.commerceRefund.findUnique({ where: { id: id.data } })
+    const paymentId = refund && (refund.providerPaymentId ?? (await db.commercePayment.findUnique({
+      where: { orderId: refund.orderId }, select: { providerPaymentId: true } }))?.providerPaymentId)
+    if (!refund || !paymentId) return fail(res, 404, 'REFUND_NOT_FOUND', 'Refund unavailable.')
     try {
-      res.json({ data: refundData(await refresh(refund, refund.payment.providerPaymentId)) })
+      res.json({ data: refundData(await refresh(refund, paymentId)) })
     } catch (error) {
       if (isDependencyUnavailable(error)) throw error
       if (error instanceof RefundBusy) fail(res, 409, 'REFUND_CHECK_IN_PROGRESS', 'This refund is being checked. Try again shortly.')

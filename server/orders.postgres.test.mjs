@@ -28,8 +28,8 @@ test('PostgreSQL serializes stock holds and applies verified Razorpay captures o
   const db = new PrismaClient({ adapter: new PrismaPg({ connectionString }) })
   assert.equal(await db.commerceOrder.count(), 0, 'Provide a fresh disposable database.')
   // Every zone starts closed; this test delivers locally at a fixture charge of 5000 paise, and closes it again.
-  await db.deliveryZone.update({ where: { id: 'local' }, data: { chargePaise: 5000 } })
-  t.after(async () => { await db.deliveryZone.update({ where: { id: 'local' }, data: { chargePaise: null } }); await db.$disconnect() })
+  await db.deliveryZone.update({ where: { id: 'local' }, data: { mode: 'FIXED', chargePaise: 5000 } })
+  t.after(async () => { await db.deliveryZone.update({ where: { id: 'local' }, data: { mode: 'CLOSED', chargePaise: null } }); await db.$disconnect() })
   await db.customer.createMany({ data: [{ firebaseUid: 'fixture-a' }, { firebaseUid: 'fixture-b' }] })
   const day = new Date('2026-11-26T00:00:00Z')
   await db.product.create({ data: {
@@ -164,7 +164,9 @@ test('PostgreSQL serializes stock holds and applies verified Razorpay captures o
   assert.equal(attempt.amountPaise, 23000)
   assert.equal((await pay('attempts', owner.uid, { orderId: selected.id })).status, 200)
   assert.equal(attemptsCreated, 1)
-  const captured = { id: 'pay_fixture1', order_id: attempt.providerOrderId, amount: attempt.amountPaise, currency: 'INR', status: 'captured' }
+  // created_at (Unix seconds) judges the hold; the webhook always fetches the payment again (docs/delivery-quotes-spec.md §4).
+  const captured = { id: 'pay_fixture1', order_id: attempt.providerOrderId, amount: attempt.amountPaise, currency: 'INR', status: 'captured',
+    created_at: Math.floor(now / 1000) }
   gatewayPayments.set(captured.id, { ...captured, status: 'authorized' })
   const verification = { orderId: selected.id, razorpay_order_id: captured.order_id, razorpay_payment_id: captured.id,
     razorpay_signature: createHmac('sha256', secret).update(captured.order_id + '|' + captured.id).digest('hex') }
@@ -184,12 +186,15 @@ test('PostgreSQL serializes stock holds and applies verified Razorpay captures o
   const wrong = await createOrder()
   const wrongAttempt = await createPayment(wrong.id)
   const wrongCapture = { ...captured, id: 'pay_fixture2', order_id: wrongAttempt.providerOrderId, amount: 1 }
+  gatewayPayments.set(wrongCapture.id, wrongCapture)
   assert.equal((await webhook(wrongCapture, 'test_event_2')).status, 204)
   assert.equal((await db.commerceOrder.findUnique({ where: { id: wrong.id } })).paymentState, 'PAYMENT_REVIEW')
   const late = await createOrder()
   const lateAttempt = await createPayment(late.id)
   now += 16 * 60_000
-  assert.equal((await webhook({ ...captured, id: 'pay_fixture3', order_id: lateAttempt.providerOrderId }, 'test_event_3')).status, 204)
+  const lateCapture = { ...captured, id: 'pay_fixture3', order_id: lateAttempt.providerOrderId, created_at: Math.floor(now / 1000) }
+  gatewayPayments.set(lateCapture.id, lateCapture)
+  assert.equal((await webhook(lateCapture, 'test_event_3')).status, 204)
   assert.equal((await db.commercePayment.findUnique({ where: { orderId: late.id } })).reviewReason, 'HOLD_EXPIRED')
   assert.equal((await db.inventoryDay.findFirst()).stock, 2)
   const reviewUrl = api + '/admin/payment-review'
@@ -243,10 +248,45 @@ test('PostgreSQL serializes stock holds and applies verified Razorpay captures o
   assert.equal((await schedule.reconcileDue()).failed, 1)
   assert.equal((await schedule.reconcileDue()).checked, 0)
   failingProvider.delete(retryAttempt.providerOrderId)
-  gatewayPayments.set('pay_fixture6', { ...captured, id: 'pay_fixture6', order_id: retryAttempt.providerOrderId })
   now += 15 * 60_000
+  gatewayPayments.set('pay_fixture6', { ...captured, id: 'pay_fixture6', order_id: retryAttempt.providerOrderId, created_at: Math.floor(now / 1000) })
   assert.equal((await schedule.reconcileDue()).review, 1)
   assert.equal((await db.commercePayment.findUnique({ where: { orderId: retry.id } })).reviewReason, 'HOLD_EXPIRED')
+  assert.equal((await db.inventoryDay.findFirst()).stock, 1)
+
+  // The shared applyCapture for FIXED orders (docs/delivery-quotes-spec.md §4 rules 3, 5, 6). A payment Razorpay made before
+  // heldUntil, applied after it: PAID while the unit is still free...
+  const capturedRow = async id => (await db.commerceCapture.findUnique({ where: { providerPaymentId: id } }))?.reason
+  const stillFree = await createOrder()
+  const stillFreeAttempt = await createPayment(stillFree.id)
+  const onTime = { ...captured, id: 'pay_fixture7', order_id: stillFreeAttempt.providerOrderId, created_at: Math.floor(now / 1000) }
+  gatewayPayments.set(onTime.id, onTime)
+  now += 16 * 60_000
+  assert.equal((await webhook(onTime, 'test_event_7')).status, 204)
+  assert.deepEqual([(await db.commerceOrder.findUnique({ where: { id: stillFree.id } })).paymentState, (await db.inventoryDay.findFirst()).stock,
+    await capturedRow('pay_fixture7')], ['PAID', 0, 'APPLIED'])
+  // ...and REVIEW STOCK_UNAVAILABLE when another order's open hold took it meanwhile.
+  await db.inventoryDay.update({ where: { variantId_dispatchDate: { variantId: inventory.variantId, dispatchDate: day } }, data: { stock: 1 } })
+  const released = await createOrder()
+  const releasedAttempt = await createPayment(released.id)
+  const beforeRelease = { ...captured, id: 'pay_fixture8', order_id: releasedAttempt.providerOrderId, created_at: Math.floor(now / 1000) }
+  gatewayPayments.set(beforeRelease.id, beforeRelease)
+  now += 16 * 60_000
+  await createOrder()
+  assert.equal((await webhook(beforeRelease, 'test_event_8')).status, 204)
+  assert.deepEqual([(await db.commerceOrder.findUnique({ where: { id: released.id } })).paymentState,
+    (await db.commercePayment.findUnique({ where: { orderId: released.id } })).reviewReason, (await db.inventoryDay.findFirst()).stock,
+    await capturedRow('pay_fixture8')], ['PAYMENT_REVIEW', 'STOCK_UNAVAILABLE', 1, 'APPLIED'])
+  // A second payment id is DUPLICATE_CAPTURE, kept with its id for a refund, on a PAID order and on a REVIEW order alike.
+  for (const [placed, attempt, id, state, reviewReason] of [[stillFree, stillFreeAttempt, 'pay_fixture9', 'PAID', 'DUPLICATE_CAPTURE'],
+    [released, releasedAttempt, 'pay_fixture10', 'PAYMENT_REVIEW', 'STOCK_UNAVAILABLE']]) {
+    const second = { ...captured, id, order_id: attempt.providerOrderId, created_at: Math.floor(now / 1000) }
+    gatewayPayments.set(id, second)
+    assert.equal((await webhook(second, 'test_event_' + id)).status, 204)
+    const payment = await db.commercePayment.findUnique({ where: { orderId: placed.id } })
+    assert.deepEqual([(await db.commerceOrder.findUnique({ where: { id: placed.id } })).paymentState, payment.reviewReason,
+      payment.providerPaymentId === id, await capturedRow(id)], [state, reviewReason, false, 'DUPLICATE_CAPTURE'], id)
+  }
   assert.equal((await db.inventoryDay.findFirst()).stock, 1)
 })
 
@@ -621,7 +661,12 @@ test('identity adapter synchronizes customer records and stores sessions with ex
   const next = randomUUID()
   const session = { uid, role: 'customer', authTime: Math.floor(Date.now() / 1000),
     expiresAt: Date.now() + 60_000, mfa: false }
+  // Reading the count never adds to it; the tenth recorded refusal closes the window.
+  for (let i = 0; i < 12; i++) assert.equal(await identity.allowSignIn(uid), true)
+  for (let i = 0; i < 9; i++) await identity.recordFailedSignIn(uid)
   assert.equal(await identity.allowSignIn(uid), true)
+  await identity.recordFailedSignIn(uid)
+  assert.equal(await identity.allowSignIn(uid), false)
   assert.equal(await identity.registerCustomer(uid, 'fixture@example.invalid'), true)
   assert.equal(await identity.registerCustomer(uid, 'fixture@example.invalid'), true)
   assert.equal(await db.customer.count({ where: { firebaseUid: uid } }), 1)
@@ -654,7 +699,8 @@ test('one UID keeps an admin and a storefront session in Redis, and a revoke end
   const network = randomUUID()
   const services = firebaseIdentity(db, redis, 'fixture-session-scope')
   const auth = identityRoutes({
-    ...services, allowSignIn: ip => services.allowSignIn(network + ':' + ip), revokeFirebase: async () => {},
+    ...services, allowSignIn: ip => services.allowSignIn(network + ':' + ip),
+    recordFailedSignIn: ip => services.recordFailedSignIn(network + ':' + ip), revokeFirebase: async () => {},
     verify: async () => ({ uid, email: 'fixture.scope@gmail.com', provider: 'google.com', emailVerified: true, mfa: false,
       authTime: Math.floor(Date.now() / 1000) }),
     account: async () => ({ disabled: false, validAfter: 0 }),
@@ -1041,7 +1087,8 @@ test('administrator invitations require verified Google sign-in and revocation i
   const services = firebaseIdentity(db, redis, 'fixture-management-suite', directory)
   let network = randomUUID()
   const auth = identityRoutes({
-    ...services, allowSignIn: ip => services.allowSignIn(network + ':' + ip), verify: async token => claims.get(token) ?? null,
+    ...services, allowSignIn: ip => services.allowSignIn(network + ':' + ip),
+    recordFailedSignIn: ip => services.recordFailedSignIn(network + ':' + ip), verify: async token => claims.get(token) ?? null,
     account: async uid => ({ disabled: accountMap.get(uid) === 'ineligible', validAfter: 0 }),
   }, { authOrigin: origin, secure: true, captcha: { siteKey: 'fixture', verify: async token => token === 'fixture-proof' } })
   const admin = postgresAdminRoutes(db, catalog.specialOffers(), auth.adminOnly, undefined, directory)
@@ -1097,6 +1144,8 @@ test('administrator invitations require verified Google sign-in and revocation i
   const adminSession = credentials[valid.findIndex(value => value.status === 200)]
   assert(adminSession)
   assert.equal((await signIn(createToken(secondUid))).status, 403)
+  // Six refusals so far; the four successful sign-ins never count. Four more reach ten, then the window is closed.
+  for (let i = 0; i < 4; i++) assert.equal((await signIn(createToken(secondUid))).status, 403)
   assert.equal((await signIn(createToken(secondUid))).status, 429)
   network = randomUUID()
 
@@ -1193,7 +1242,7 @@ test('delivery zones price orders on the server, refuse closed zones and snapsho
   const connectionString = process.env.SKS_ORDER_TEST_DATABASE_URL ?? ''
   assert.match(new URL(connectionString).pathname, /^\/sks_order_test_[a-z0-9]+$/)
   const db = new PrismaClient({ adapter: new PrismaPg({ connectionString }) })
-  const closeAll = () => db.deliveryZone.updateMany({ data: { chargePaise: null, minDays: null, maxDays: null } })
+  const closeAll = () => db.deliveryZone.updateMany({ data: { mode: 'CLOSED', chargePaise: null, minDays: null, maxDays: null } })
   t.after(async () => { await closeAll(); await db.$disconnect() })
   assert.deepEqual((await db.deliveryZone.findMany({ orderBy: { id: 'asc' } })).map(zone => [zone.id, zone.chargePaise, zone.minDays]),
     [['far', null, null], ['india', null, null], ['local', null, null], ['south', null, null], ['tamil-nadu', null, null]], 'seeded closed')
@@ -1221,7 +1270,7 @@ test('delivery zones price orders on the server, refuse closed zones and snapsho
 
   // Closed and unknown: nothing to pay for, no order and no hold.
   assert.deepEqual(await lookup('/pincodes/635802'), { pincode: '635802', serviceable: false, zone: 'local', zoneName: 'Ambur and nearby',
-    chargePaise: null, minDays: null, maxDays: null, slots: 'timed', earliestDate: null, reason: 'ZONE_CLOSED' })
+    mode: 'CLOSED', chargePaise: null, minDays: null, maxDays: null, slots: 'timed', earliestDate: null, reason: 'ZONE_CLOSED' })
   assert.equal((await lookup('/pincodes/999999')).reason, 'NO_ZONE')
   assert.deepEqual((await lookup('/delivery/slots?pincode=635802&date=' + addDays(new Date().toISOString(), 2))).slots, [])
   for (const [pincode, slot] of [['635802', 'morning'], ['999999', 'morning'], ['560001', 'dispatch']]) {
@@ -1229,7 +1278,7 @@ test('delivery zones price orders on the server, refuse closed zones and snapsho
     assert.deepEqual([refused.status, (await refused.json()).error.code], [409, 'DELIVERY_UNAVAILABLE'], pincode)
   }
   // South with a charge but no days stays closed.
-  await db.deliveryZone.update({ where: { id: 'south' }, data: { chargePaise: 12000 } })
+  await db.deliveryZone.update({ where: { id: 'south' }, data: { mode: 'FIXED', chargePaise: 12000 } })
   assert.equal((await order('560001', 'dispatch')).status, 409)
   assert.equal(await db.commerceOrder.count(), ordersBefore)
 
@@ -1238,7 +1287,7 @@ test('delivery zones price orders on the server, refuse closed zones and snapsho
   const open = await lookup('/pincodes/560001')
   date = open.earliestDate
   assert.match(date, /^\d{4}-\d{2}-\d{2}$/)
-  assert.deepEqual(open, { pincode: '560001', serviceable: true, zone: 'south', zoneName: 'South India',
+  assert.deepEqual(open, { pincode: '560001', serviceable: true, zone: 'south', zoneName: 'South India', mode: 'FIXED',
     chargePaise: 12000, minDays: 2, maxDays: 4, slots: 'dispatch', earliestDate: date })
   assert.deepEqual((await lookup('/delivery/slots?pincode=560001&date=' + date)).slots,
     [{ id: 'dispatch', date, expectedFrom: addDays(date, 2), expectedTo: addDays(date, 4) }])
@@ -1272,9 +1321,242 @@ test('delivery zones price orders on the server, refuse closed zones and snapsho
   assert.deepEqual([waited.deliveryPaise, waited.totalPaise], [17000, 27000])
 
   // Local delivery keeps the timed slots; a charge of 0 is the admin's choice.
-  await db.deliveryZone.update({ where: { id: 'local' }, data: { chargePaise: 0 } })
+  await db.deliveryZone.update({ where: { id: 'local' }, data: { mode: 'FIXED', chargePaise: 0 } })
   assert.deepEqual((await lookup('/delivery/slots?pincode=635802&date=' + date)).slots.map(slot => slot.id), ['morning', 'afternoon'])
   assert.equal((await order('635802', 'dispatch')).status, 409)
   const { data: local } = await (await order('635802', 'afternoon')).json()
   assert.deepEqual([local.deliveryPaise, local.totalPaise, local.deliveryZone, local.expectedFrom, local.expectedTo], [0, 10000, 'local', null, null])
+})
+
+// docs/delivery-quotes-spec.md §1, §2: a QUOTE zone takes orders at delivery 0 that wait for the shop's charge.
+test('a QUOTE zone places orders that wait for the shop\'s charge, at most two open per customer', async t => {
+  const connectionString = process.env.SKS_ORDER_TEST_DATABASE_URL ?? ''
+  assert.match(new URL(connectionString).pathname, /^\/sks_order_test_[a-z0-9]+$/)
+  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString }) })
+  const closeAll = () => db.deliveryZone.updateMany({ data: { mode: 'CLOSED', chargePaise: null, minDays: null, maxDays: null } })
+  t.after(async () => { await closeAll(); await db.$disconnect() })
+  await closeAll()
+  await db.deliveryZone.update({ where: { id: 'tamil-nadu' }, data: { mode: 'QUOTE', minDays: 1, maxDays: 2 } })
+  await db.deliveryZone.update({ where: { id: 'south' }, data: { mode: 'FIXED', chargePaise: 12000, minDays: 2, maxDays: 4 } })
+  const uid = 'fixture-quotes-' + randomUUID()
+  const { id: customerId } = await db.customer.create({ data: { firebaseUid: uid } })
+  await db.product.create({ data: { name: 'Quote fixture sweet', slug: 'quote-fixture-sweet', description: 'Delivery quotes',
+    category: { create: { name: 'Quote fixture', slug: 'quote-fixture' } },
+    variants: { create: [{ sku: 'KS-78-250g', weightGrams: 250, pricePaise: 10000 }] } } })
+  const actor = (req, res, next) => { res.locals.customerUid = uid; next() }
+  const catalog = catalogDatabase(':memory:')
+  // A quote order never reaches Razorpay from the pay-attempt route.
+  const payments = commercePaymentRoutes(db, actor, { keyId: 'rzp_test_fixture', keySecret: 'fixture-secret' },
+    async () => { throw new Error('unexpected Razorpay call') })
+  const server = createApp(undefined, catalog, false, undefined, async () => true, undefined, undefined,
+    customerOrderRoutes(db, actor), payments, undefined, false, undefined, undefined, true, undefined, undefined, undefined,
+    deliveryZoneStore(db).find).listen(0, '127.0.0.1')
+  t.after(() => { catalog.close(); return new Promise(resolve => server.close(resolve)) })
+  await once(server, 'listening')
+  const api = 'http://127.0.0.1:' + server.address().port + '/api/v1'
+  const lookup = async path => (await (await fetch(api + path)).json()).data
+  const quoteZone = await lookup('/pincodes/600001')
+  const date = quoteZone.earliestDate
+  // A QUOTE zone shows no charge or days, even when it keeps days from an earlier FIXED setting.
+  assert.deepEqual(quoteZone, { pincode: '600001', serviceable: true, zone: 'tamil-nadu', zoneName: 'Tamil Nadu and Puducherry',
+    mode: 'QUOTE', chargePaise: null, minDays: null, maxDays: null, slots: 'quote', earliestDate: date })
+  assert.deepEqual((await lookup('/delivery/slots?pincode=600001&date=' + date)).slots, [{ id: 'quote', date }])
+  const variant = await db.productVariant.findUniqueOrThrow({ where: { sku: 'KS-78-250g' } })
+  await db.inventoryDay.create({ data: { variantId: variant.id, dispatchDate: new Date(date + 'T00:00:00Z'), stock: 20 } })
+  const order = (pincode, slotId) => fetch(api + '/orders', { method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': randomUUID() },
+    body: JSON.stringify({ address: { recipient: 'Quote Guest', contact: '+919000000078', street: 'Example Street', city: 'Example',
+      state: 'Example', pincode }, date, slotId, items: [{ sku: 'KS-78-250g', quantity: 1 }] }) })
+  const code = async response => [response.status, (await response.json()).error?.code]
+
+  // "quote" is the only slot of a QUOTE zone and never a slot of a FIXED one.
+  for (const [pincode, slot] of [['600001', 'dispatch'], ['600001', 'morning'], ['560001', 'quote']]) {
+    assert.deepEqual(await code(await order(pincode, slot)), [409, 'SLOT_UNAVAILABLE'], pincode + ' ' + slot)
+  }
+  const placed = await order('600001', 'quote')
+  assert.equal(placed.status, 201)
+  const { data: first } = await placed.json()
+  assert.deepEqual([first.status, first.quoteState, first.deliveryPaise, first.subtotalPaise, first.totalPaise, first.deliveryZone,
+    first.expectedFrom, first.quote, first.quoteEndReason, first.dispatch], ['AWAITING_QUOTE', 'AWAITING_QUOTE', 0, 10000, 10000,
+    'tamil-nadu', null, null, null, null])
+  const created = Date.parse(first.createdAt)
+  // The shop has 24 hours to quote; the order's deadline is its stock hold.
+  assert.deepEqual([first.quoteDeadline, Date.parse(first.heldUntil) - created, Date.parse(first.expiresAt) - created],
+    [first.heldUntil, 24 * 3_600_000, 24.5 * 3_600_000])
+
+  // Two open quote orders at most, counted under the customer lock: of two racing orders for the last place, one wins.
+  const racing = await Promise.all([order('600001', 'quote'), order('600001', 'quote')])
+  assert.deepEqual((await Promise.all(racing.map(code))).map(([status, error]) => status + (error ?? '')).sort(), ['201', '409QUOTE_LIMIT'])
+  assert.deepEqual(await code(await order('600001', 'quote')), [409, 'QUOTE_LIMIT'])
+  assert.equal((await order('560001', 'dispatch')).status, 201, 'the limit counts quote orders only')
+  // An order whose hold has ended no longer counts.
+  await db.commerceOrder.update({ where: { id: first.id }, data: { heldUntil: new Date(created + 1) } })
+  assert.equal((await order('600001', 'quote')).status, 201)
+  assert.equal(await db.commerceOrder.count({ where: { customerId, quoteState: 'AWAITING_QUOTE' } }), 3)
+
+  // A quote order is paid only through its link.
+  const attempt = await fetch(api + '/payments/attempts', { method: 'POST',
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ orderId: first.id }) })
+  assert.deepEqual(await code(attempt), [409, 'QUOTE_ORDER'])
+
+  // The database refuses a charge on an order still waiting for its quote, a sent unpaid order and an end without its reason.
+  const raw = new pg.Client({ connectionString })
+  await raw.connect()
+  t.after(() => raw.end())
+  for (const statement of [
+    `UPDATE "CommerceOrder" SET "deliveryPaise" = 500, "totalPaise" = "totalPaise" + 500 WHERE "id" = $1`,
+    `UPDATE "CommerceOrder" SET "dispatchedAt" = now() WHERE "id" = $1`,
+    `UPDATE "CommerceOrder" SET "quoteState" = 'EXPIRED' WHERE "id" = $1`,
+    `UPDATE "CommerceOrder" SET "quoteState" = 'EXPIRED', "quoteEndReason" = 'NOT_DELIVERABLE' WHERE "id" = $1`,
+    `UPDATE "CommerceOrder" SET "quoteEndReason" = 'LINK_EXPIRED' WHERE "id" = $1`,
+    `UPDATE "CommerceOrder" SET "quoteVersion" = 21 WHERE "id" = $1`,
+    `UPDATE "DeliveryZone" SET "chargePaise" = 100 WHERE "id" = 'tamil-nadu'`,
+    `UPDATE "DeliveryZone" SET "mode" = 'OPEN' WHERE "id" = 'tamil-nadu'`,
+  ]) await assert.rejects(raw.query(statement, statement.includes('$1') ? [first.id] : []), /check constraint/, statement)
+  await raw.query(`UPDATE "CommerceOrder" SET "quoteState" = 'EXPIRED', "quoteEndReason" = 'NOT_CONFIRMED' WHERE "id" = $1`, [first.id])
+})
+
+// docs/coupon-codes-spec.md: the server reads the coupon inside the order, keeps a copy, and Razorpay is asked for that total.
+test('coupon codes: the server prices the discount, keeps a copy on the order and refuses bad codes alike', async t => {
+  const connectionString = process.env.SKS_ORDER_TEST_DATABASE_URL ?? ''
+  assert.match(new URL(connectionString).pathname, /^\/sks_order_test_[a-z0-9]+$/)
+  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString }) })
+  await db.deliveryZone.update({ where: { id: 'local' }, data: { mode: 'FIXED', chargePaise: 5000 } })
+  t.after(async () => { await db.deliveryZone.update({ where: { id: 'local' }, data: { mode: 'CLOSED', chargePaise: null } }); await db.$disconnect() })
+  const day = new Date('2026-11-26T00:00:00Z')
+  await db.customer.createMany({ data: [{ firebaseUid: 'fixture-coupon-a' }, { firebaseUid: 'fixture-coupon-b' }] })
+  const stock = { create: { dispatchDate: day, stock: 50 } }
+  await db.product.create({ data: { name: 'Coupon fixture sweet', slug: 'coupon-fixture-sweet', description: 'Coupon codes',
+    category: { create: { name: 'Coupon fixture', slug: 'coupon-fixture' } },
+    variants: { create: [{ sku: 'KS-79-250g', weightGrams: 250, pricePaise: 10000, inventory: stock },
+      { sku: 'KS-79-500g', weightGrams: 500, pricePaise: 500, inventory: stock },
+      { sku: 'KS-79-1kg', weightGrams: 1000, pricePaise: 1000, inventory: stock }] } } })
+  await db.coupon.createMany({ data: [['TEST10', 10, true], ['OFF10', 10, false], ['MAX90', 90, true], ['GONE10', 10, true]]
+    .map(([code, percentOff, active]) => ({ code, percentOff, active, updatedBy: 'fixture-admin' })) })
+  const now = Date.parse('2026-11-25T05:00:00Z')
+  const fixtureCustomer = (req, res, next) => { res.locals.customerUid = req.get('X-Order-Test-Actor'); next() }
+  const webhookSecret = randomUUID()
+  const gatewayPayments = new Map()
+  let attempts = 0
+  let pendingRefund
+  const provider = async (target, init) => {
+    if (target.endsWith('/refunds?count=100')) return Response.json({ entity: 'collection', items: pendingRefund ? [pendingRefund] : [] })
+    if (target.endsWith('/refund')) {
+      const { amount, receipt } = JSON.parse(init.body)
+      pendingRefund = { id: 'rfnd_coupon1', payment_id: 'pay_coupon1', amount, receipt, currency: 'INR', status: 'pending' }
+      return Response.json(pendingRefund)
+    }
+    if (target.endsWith('/orders')) return Response.json({ ...JSON.parse(init.body), id: 'order_coupon' + ++attempts })
+    if (target.endsWith('/payments')) {
+      return Response.json({ items: [...gatewayPayments.values()].filter(payment => payment.order_id === target.split('/').at(-2)) })
+    }
+    return Response.json(gatewayPayments.get(target.split('/').at(-1)))
+  }
+  const payments = commercePaymentRoutes(db, fixtureCustomer, { keyId: 'rzp_test_fixture', keySecret: randomUUID(), webhookSecret },
+    provider, () => now, (req, res, next) => {
+      if (req.get('X-Order-Test-Admin') !== 'fixture-admin') return res.sendStatus(403)
+      res.locals.adminUid = 'fixture-admin'
+      next()
+    })
+  const catalog = catalogDatabase(':memory:')
+  const server = createApp(undefined, catalog, false, undefined, async () => true, undefined, undefined,
+    customerOrderRoutes(db, fixtureCustomer, () => now), payments).listen(0, '127.0.0.1')
+  t.after(() => { catalog.close(); return new Promise(resolve => server.close(resolve)) })
+  await once(server, 'listening')
+  const api = 'http://127.0.0.1:' + server.address().port + '/api/v1'
+  const body = (extra = {}, items = [{ sku: 'KS-79-250g', quantity: 3 }]) => ({ address: { recipient: 'Coupon Guest',
+    contact: '+919000000078', street: 'Example Street', city: 'Ambur', state: 'Tamil Nadu', pincode: '635802' },
+    date: '2026-11-26', slotId: 'morning', items, ...extra })
+  const post = async (input, key = randomUUID(), uid = 'fixture-coupon-a') => {
+    const response = await fetch(api + '/orders', { method: 'POST', body: JSON.stringify(input),
+      headers: { 'Content-Type': 'application/json', 'X-Order-Test-Actor': uid, 'Idempotency-Key': key } })
+    return { status: response.status, body: await response.json() }
+  }
+
+  // A good code in any case: 10% off ₹300 of sweets, never off the ₹50 delivery.
+  const key = randomUUID()
+  const placed = await post(body({ couponCode: 'test10' }), key)
+  assert.equal(placed.status, 201, JSON.stringify(placed.body))
+  const first = placed.body.data
+  assert.deepEqual([first.subtotalPaise, first.discountPaise, first.deliveryPaise, first.totalPaise, first.coupon],
+    [30000, 3000, 5000, 32000, { code: 'TEST10', percentOff: 10 }])
+  const stored = await db.commerceOrder.findUniqueOrThrow({ where: { id: first.id } })
+  assert.deepEqual([stored.couponCode, stored.couponPercent, stored.discountPaise, stored.totalPaise], ['TEST10', 10, 3000, 32000])
+  // The same key replays it, also with the code typed in another case; another code, or none, is a changed order.
+  const replay = await post(body({ couponCode: 'Test10' }), key)
+  assert.deepEqual([replay.status, replay.body.data.id], [200, first.id])
+  assert.deepEqual([(await post(body({ couponCode: 'MAX90' }), key)).body.error.code, (await post(body(), key)).body.error.code],
+    ['ORDER_CHANGED', 'ORDER_CHANGED'])
+  // The browser never sends a percent or a discount: either one is refused before anything is read.
+  for (const extra of [{ couponCode: 'TEST10', percentOff: 90 }, { discountPaise: 30000 }]) {
+    assert.equal((await post(body(extra))).status, 400, JSON.stringify(extra))
+  }
+  // An order without a code keeps the hash it had before coupons existed.
+  const plain = (await post(body())).body.data
+  assert.deepEqual([plain.discountPaise, plain.coupon, plain.totalPaise], [0, null, 35000])
+  assert.equal((await db.commerceOrder.findUniqueOrThrow({ where: { id: plain.id } })).intentHash,
+    '5899d16715cd78fb698eff6a0fd7c1d8a14e794b21dc9cab38ae0176daf0d730')
+
+  // Unknown, turned off, deleted, and a discount that would leave under ₹1 of sweets: one answer, and nothing is written.
+  await db.coupon.delete({ where: { code: 'GONE10' } })
+  const rows = async () => [await db.commerceOrder.count(), await db.commerceOrderLine.count(), await db.commercePayment.count()]
+  const before = await rows()
+  const refusals = []
+  for (const input of [body({ couponCode: 'NOPE10' }), body({ couponCode: 'off10' }), body({ couponCode: 'GONE10' }),
+    body({ couponCode: 'MAX90' }, [{ sku: 'KS-79-500g', quantity: 1 }])]) {
+    const refused = await post(input, randomUUID(), 'fixture-coupon-b')
+    refusals.push([refused.status, refused.body.error])
+  }
+  assert.deepEqual(refusals, Array(4).fill([409, { code: 'COUPON_INVALID', message: "This coupon code doesn't work for this order." }]))
+  assert.deepEqual(await rows(), before)
+  // Exactly ₹1 left is allowed: 90% off ₹10.
+  const floor = (await post(body({ couponCode: 'MAX90' }, [{ sku: 'KS-79-1kg', quantity: 1 }]))).body.data
+  assert.deepEqual([floor.subtotalPaise, floor.discountPaise, floor.totalPaise], [1000, 900, 5100])
+
+  // An admin change still in its transaction holds the coupon row: the order waits for it (FOR SHARE) and uses the saved percent.
+  const admin = new pg.Client({ connectionString })
+  await admin.connect()
+  t.after(() => admin.end())
+  await admin.query('BEGIN')
+  await admin.query(`UPDATE "Coupon" SET "percentOff" = 25, "version" = "version" + 1 WHERE "code" = 'TEST10'`)
+  const waiting = post(body({ couponCode: 'TEST10' }))
+  await new Promise(resolve => setTimeout(resolve, 500))
+  await admin.query('COMMIT')
+  const second = (await waiting).body.data
+  assert.deepEqual([second.discountPaise, second.totalPaise, second.coupon], [7500, 27500, { code: 'TEST10', percentOff: 25 }])
+  // The first order keeps its own copy after the code changes and after it is deleted.
+  await db.coupon.delete({ where: { code: 'TEST10' } })
+  const kept = await db.commerceOrder.findUniqueOrThrow({ where: { id: first.id } })
+  assert.deepEqual([kept.couponCode, kept.couponPercent, kept.discountPaise, kept.totalPaise], ['TEST10', 10, 3000, 32000])
+
+  // The table refuses a coupon copy that doesn't add up, whatever writes it.
+  const refusedBy = async (constraint, sql, values) => assert.rejects(admin.query(sql, values),
+    error => error.code === '23514' && error.constraint === constraint, sql)
+  const update = set => `UPDATE "CommerceOrder" SET ${set} WHERE "id" = $1`
+  await refusedBy('CommerceOrder_coupon_snapshot', update(`"discountPaise" = 100, "totalPaise" = "totalPaise" - 100`), [plain.id])
+  await refusedBy('CommerceOrder_coupon_snapshot', update(`"couponCode" = 'TEST10'`), [plain.id])
+  await refusedBy('CommerceOrder_coupon_snapshot', update(`"couponPercent" = 10`), [plain.id])
+  await refusedBy('CommerceOrder_coupon_snapshot', update(`"couponCode" = 'test10'`), [first.id])
+  await refusedBy('CommerceOrder_coupon_snapshot', update(`"discountPaise" = "discountPaise" + 1, "totalPaise" = "totalPaise" - 1`), [first.id])
+  await refusedBy('CommerceOrder_valid_totals_v2', update(`"totalPaise" = "totalPaise" + 1`), [first.id])
+  const insertCoupon = `INSERT INTO "Coupon" ("code", "percentOff", "updatedAt", "updatedBy") VALUES ($1, $2, now(), 'fixture-admin')`
+  await refusedBy('Coupon_code_shape', insertCoupon, ['lower10', 10])
+  for (const percent of [0, 91]) await refusedBy('Coupon_percent_range', insertCoupon, ['PCT' + percent, percent])
+
+  // Razorpay is asked for the discounted total, the capture checks pass against it, and a refund never exceeds it.
+  const attempt = await fetch(api + '/payments/attempts', { method: 'POST', body: JSON.stringify({ orderId: first.id }),
+    headers: { 'Content-Type': 'application/json', 'X-Order-Test-Actor': 'fixture-coupon-a' } })
+  const { data: started } = await attempt.json()
+  assert.deepEqual([attempt.status, started.amountPaise], [201, 32000])
+  const captured = { id: 'pay_coupon1', order_id: started.providerOrderId, amount: 32000, currency: 'INR', status: 'captured',
+    created_at: Math.floor(now / 1000) }
+  gatewayPayments.set(captured.id, captured)
+  const event = JSON.stringify({ event: 'payment.captured', payload: { payment: { entity: captured } } })
+  assert.equal((await fetch(api + '/webhooks/razorpay', { method: 'POST', body: event, headers: { 'Content-Type': 'application/json',
+    'X-Razorpay-Event-Id': 'coupon_event_1', 'X-Razorpay-Signature': createHmac('sha256', webhookSecret).update(event).digest('hex') } })).status, 204)
+  assert.equal((await db.commerceOrder.findUniqueOrThrow({ where: { id: first.id } })).paymentState, 'PAID')
+  const refund = amountPaise => fetch(api + '/admin/refunds', { method: 'POST', body: JSON.stringify({ orderId: first.id, amountPaise,
+    reason: 'CUSTOMER_REQUEST' }), headers: { 'Content-Type': 'application/json', 'X-Order-Test-Admin': 'fixture-admin', 'Idempotency-Key': randomUUID() } })
+  assert.equal((await refund(32001)).status, 409)
+  assert.equal((await refund(32000)).status, 201)
 })

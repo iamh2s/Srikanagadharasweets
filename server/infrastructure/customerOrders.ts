@@ -1,11 +1,14 @@
 import { createHash } from 'node:crypto'
 import { json, Router, type ErrorRequestHandler, type RequestHandler, type Response } from 'express'
+import { rateLimit, type Store } from 'express-rate-limit'
 import { z } from 'zod'
 import { Prisma, type PrismaClient } from '../generated/prisma/client.js'
 import { deliveryQuote } from '../delivery.js'
 import { zoneFor, type DeliveryZoneRow } from '../deliveryZones.js'
+import { chargeSelect, endedCharge, ORDER_TAIL, orderAmounts, PAY_GRACE, QUOTE_HOLD, QUOTE_LIMIT, storedSend } from '../deliveryQuotes.js'
 import type { testPaymentStore } from '../razorpayTest.js'
-import { WHATSAPP_OPT_IN_LABEL } from './whatsapp.js'
+import { orderCoupon } from './couponStore.js'
+import { enqueueMessage, QUOTE_OPT_IN_LABEL, WHATSAPP_OPT_IN_LABEL } from './whatsapp.js'
 
 const requiredText = (limit: number) => z.string().trim().min(1).max(limit)
 const orderInput = z.strictObject({
@@ -16,14 +19,16 @@ const orderInput = z.strictObject({
     pincode: z.string().regex(/^[1-9]\d{5}$/), giftMessage: z.string().trim().max(240).optional(),
   }),
   date: z.iso.date(),
-  slotId: z.enum(['morning', 'afternoon', 'dispatch']),
+  slotId: z.enum(['morning', 'afternoon', 'dispatch', 'quote']),
   items: z.array(z.strictObject({
     sku: z.string().regex(/^KS-[1-9]\d{0,15}-(?:250g|500g|1kg)$/), quantity: z.number().int().min(1).max(100),
   })).min(1).max(30).refine(items => new Set(items.map(item => item.sku)).size === items.length),
   whatsappOptIn: z.boolean().optional(),
+  // Codes are stored and compared in capitals (docs/coupon-codes-spec.md).
+  couponCode: z.string().regex(/^[A-Za-z0-9]{3,20}$/).transform(code => code.toUpperCase()).optional(),
 })
 const reference = z.uuid()
-const orderLines = { lines: { orderBy: { variantId: 'asc' } } } satisfies Prisma.CommerceOrderInclude
+const orderLines = { lines: { orderBy: { variantId: 'asc' } }, quotes: { where: { state: 'ACTIVE' }, take: 1 }, captures: chargeSelect } satisfies Prisma.CommerceOrderInclude
 type Order = Prisma.CommerceOrderGetPayload<{ include: typeof orderLines }>
 const hold = 15 * 60_000
 const unpaidWindow = 30 * 60_000
@@ -31,8 +36,19 @@ const unpaidWindow = 30 * 60_000
 const addDays = (date: Date, days: number) => new Date(date.getTime() + days * 86_400_000).toISOString().slice(0, 10)
 
 function publicOrder(order: Order, now: number) {
-  const status = order.paymentState !== 'UNPAID' ? order.paymentState : order.expiresAt.getTime() <= now ? 'EXPIRED'
-    : order.heldUntil.getTime() <= now ? 'HOLD_EXPIRED' : 'AWAITING_PAYMENT'
+  // Only a live link is shown; an ACTIVE row past expireBy waits for the sweep. Never a dead Pay link (docs/delivery-quotes-spec.md §9, §11).
+  const active = order.paymentState === 'UNPAID' ? order.quotes.find(quote => quote.expireBy.getTime() > now) : undefined
+  // From a quoted order's expireBy (its heldUntil less PAY_GRACE) the buyer reads "The payment link expired", though a
+  // payment started before then still counts until heldUntil (audit N1).
+  const linkExpired = order.quoteState === 'QUOTED' && order.paymentState === 'UNPAID' && !active
+    && now >= order.heldUntil.getTime() - PAY_GRACE
+  // An open quote order with no live link waits for the shop's charge until heldUntil.
+  const waiting = (order.quoteState === 'AWAITING_QUOTE' || order.quoteState === 'QUOTED') && order.paymentState === 'UNPAID'
+    && !active && !linkExpired && order.heldUntil.getTime() > now
+  const status = order.paymentState !== 'UNPAID' ? order.paymentState
+    : order.quoteState === 'CANCELLED' || order.quoteState === 'EXPIRED' ? order.quoteState
+    : order.quoteState ? (active ? 'AWAITING_PAYMENT' : waiting ? 'AWAITING_QUOTE' : 'EXPIRED')
+    : order.expiresAt.getTime() <= now ? 'EXPIRED' : order.heldUntil.getTime() <= now ? 'HOLD_EXPIRED' : 'AWAITING_PAYMENT'
   return {
     id: order.id, status, mode: 'test', currency: 'INR', createdAt: order.createdAt, paidAt: order.paidAt,
     heldUntil: order.heldUntil, expiresAt: order.expiresAt, dispatchDate: order.dispatchDate.toISOString().slice(0, 10),
@@ -41,30 +57,46 @@ function publicOrder(order: Order, now: number) {
     expectedFrom: order.deliveryMinDays === null ? null : addDays(order.dispatchDate, order.deliveryMinDays),
     expectedTo: order.deliveryMaxDays === null ? null : addDays(order.dispatchDate, order.deliveryMaxDays),
     subtotalPaise: order.subtotalPaise, deliveryPaise: order.deliveryPaise, totalPaise: order.totalPaise,
+    discountPaise: order.discountPaise, coupon: orderCoupon(order),
     items: order.lines.map(({ sku, productName, weightGrams, quantity, unitPricePaise, lineTotalPaise }) =>
       ({ sku, productName, weightGrams, quantity, unitPricePaise, lineTotalPaise })),
+    quoteState: order.quoteState, quoteDeadline: waiting ? order.heldUntil : null,
+    quote: active ? { deliveryPaise: active.deliveryPaise, totalPaise: active.totalPaise, payUrl: active.shortUrl,
+      expireBy: active.expireBy, ...storedSend(active), sendAt: active.sendAt } : null,
+    quoteEndReason: linkExpired ? 'LINK_EXPIRED' : order.quoteEndReason, endedCharge: endedCharge(order.paymentState, order.captures),
+    dispatch: order.dispatchedAt ? { at: order.dispatchedAt, courier: order.courierName, tracking: order.trackingNumber } : null,
   }
 }
 
 export function customerOrderRoutes(
   prisma: PrismaClient, customerOnly: RequestHandler, now = Date.now, allowTestCheckout = true,
-  localHistory?: ReturnType<typeof testPaymentStore>['customerHistory'], whatsapp = false,
+  localHistory?: ReturnType<typeof testPaymentStore>['customerHistory'], whatsapp = false, shopAlert = false, couponStore?: Store,
 ) {
   const router = Router()
   const fail = (res: Response, status: number, code: string, message: string) =>
     res.status(status).json({ error: { code, message }, requestId: res.locals.requestId })
   router.use(customerOnly)
-  if (allowTestCheckout) router.post('/', json({ limit: '8kb', inflate: false }), async (req, res) => {
+  // 10 failed coupon orders per customer in 15 minutes. It runs after customerOnly and json(), because it reads the
+  // customer and the body's code (C2); orders without a code never count.
+  const couponTries = rateLimit({
+    windowMs: 15 * 60_000, limit: 10, store: couponStore, passOnStoreError: false, skipSuccessfulRequests: true,
+    standardHeaders: 'draft-8', legacyHeaders: false,
+    skip: req => req.body?.couponCode === undefined,
+    keyGenerator: (_req, res) => String(res.locals.customerUid),
+    handler: (_req, res) => fail(res, 429, 'COUPON_TRIES', 'Too many tries. Please wait a few minutes.'),
+  })
+  if (allowTestCheckout) router.post('/', json({ limit: '8kb', inflate: false }), couponTries, async (req, res) => {
     const key = reference.safeParse(req.get('Idempotency-Key'))
     const request = orderInput.safeParse(req.body)
     if (!key.success || !request.success || Object.keys(req.query).length) {
       return fail(res, 400, 'INVALID_INPUT', 'Provide valid order details and an Idempotency-Key UUID.')
     }
-    const { address, date, slotId } = request.data
+    const { address, date, slotId, couponCode } = request.data
     const items = [...request.data.items].sort((a, b) => a.sku.localeCompare(b.sku))
-    // A WhatsApp choice is part of the intent; left out when false, so earlier orders keep their hash.
+    // A WhatsApp choice and a coupon are part of the intent; left out when absent, so earlier orders keep their hash.
     const optIn = request.data.whatsappOptIn === true
-    const hash = createHash('sha256').update(JSON.stringify({ address, date, slotId, items, ...(optIn && { whatsappOptIn: true }) })).digest('hex')
+    const hash = createHash('sha256').update(JSON.stringify({ address, date, slotId, items, ...(optIn && { whatsappOptIn: true }),
+      ...(couponCode && { couponCode }) })).digest('hex')
     const uid: string = res.locals.customerUid
     const result = await prisma.$transaction(async tx => {
       const [owner] = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "Customer"
@@ -90,9 +122,18 @@ export function customerOrderRoutes(
       // The charge comes only from the zone row read here; FOR SHARE holds an admin edit until this order commits.
       const zoneId = zoneFor(address.pincode)
       const [zone] = zoneId ? await tx.$queryRaw<DeliveryZoneRow[]>`
-        SELECT "id", "chargePaise", "minDays", "maxDays" FROM "DeliveryZone" WHERE "id" = ${zoneId} FOR SHARE` : []
+        SELECT "id", "mode", "chargePaise", "minDays", "maxDays" FROM "DeliveryZone" WHERE "id" = ${zoneId} FOR SHARE` : []
       const delivery = deliveryQuote(zone, date, slotId, instant)
       if ('error' in delivery) return { error: delivery.error } as const
+      // The percent comes only from the coupon row read here; FOR SHARE holds an admin change until this order commits.
+      const [coupon] = couponCode === undefined ? [] : await tx.$queryRaw<{ percentOff: number }[]>`
+        SELECT "percentOff" FROM "Coupon" WHERE "code" = ${couponCode} AND "active" FOR SHARE`
+      if (couponCode !== undefined && !coupon) return { error: 'COUPON_INVALID' } as const
+      // Counted after the customer lock above, so two concurrent orders can't both pass (docs/delivery-quotes-spec.md §2).
+      if (delivery.awaitsQuote && await tx.commerceOrder.count({ where: { customerId: owner.id,
+        quoteState: { in: ['AWAITING_QUOTE', 'QUOTED'] }, paymentState: 'UNPAID', heldUntil: { gt: new Date(instant) } } }) >= QUOTE_LIMIT) {
+        return { error: 'QUOTE_LIMIT' } as const
+      }
       if (stock.length !== items.length) return { error: 'STOCK_UNAVAILABLE' } as const
       const held = await tx.commerceOrderLine.groupBy({
         by: ['variantId'], where: { variantId: { in: variantIds }, order: {
@@ -112,18 +153,27 @@ export function customerOrderRoutes(
         return { error: 'STOCK_UNAVAILABLE' } as const
       }
       const subtotalPaise = lines.reduce((sum, line) => sum + line.lineTotalPaise, 0)
-      const totalPaise = subtotalPaise + delivery.chargePaise
+      const { discountPaise, totalPaise } = orderAmounts(subtotalPaise, coupon?.percentOff ?? null, delivery.chargePaise)
+      // Razorpay's minimum is ₹1, so a coupon must leave at least 100 paise of sweets.
+      if (coupon && subtotalPaise - discountPaise < 100) return { error: 'COUPON_INVALID' } as const
       if (totalPaise > 2_147_483_647) return { error: 'ORDER_LIMIT' } as const
       const order = await tx.commerceOrder.create({
         data: { customerId: owner.id, idempotencyKey: key.data, intentHash: hash, dispatchDate,
           deliverySlot: slotId, deliveryAddress: address, subtotalPaise, deliveryPaise: delivery.chargePaise, totalPaise,
           deliveryZone: delivery.zone, deliveryMinDays: delivery.minDays, deliveryMaxDays: delivery.maxDays,
-          heldUntil: new Date(instant + hold), expiresAt: new Date(instant + unpaidWindow),
+          // A quote order holds stock while the shop sets its charge; the quote then moves both times (§2).
+          ...(delivery.awaitsQuote
+            ? { quoteState: 'AWAITING_QUOTE', heldUntil: new Date(instant + QUOTE_HOLD), expiresAt: new Date(instant + QUOTE_HOLD + ORDER_TAIL) }
+            : { heldUntil: new Date(instant + hold), expiresAt: new Date(instant + unpaidWindow) }),
           createdAt: new Date(instant), lines: { create: lines },
+          ...(coupon && { couponCode, couponPercent: coupon.percentOff, discountPaise }),
           // The WhatsApp opt-in counts only while the feature is on, and never for a gift (the contact may be the receiver).
-          ...(optIn && whatsapp && address.giftMessage === undefined && { whatsappOptInAt: new Date(instant), whatsappOptInLabel: WHATSAPP_OPT_IN_LABEL }) },
+          // A quote order's box has its own text, which covers the charge, the link and dispatch updates (§7).
+          ...(optIn && whatsapp && address.giftMessage === undefined && { whatsappOptInAt: new Date(instant),
+            whatsappOptInLabel: delivery.awaitsQuote ? QUOTE_OPT_IN_LABEL : WHATSAPP_OPT_IN_LABEL }) },
         include: orderLines,
       })
+      if (delivery.awaitsQuote && shopAlert) await enqueueMessage(tx, order.id, 'WA_SHOP_NEW')
       return { order, created: true } as const
     }, { isolationLevel: 'ReadCommitted' })
     if ('error' in result && result.error) {
@@ -132,6 +182,8 @@ export function customerOrderRoutes(
         STOCK_UNAVAILABLE: 'One or more items are unavailable in the requested quantity.',
         SLOT_UNAVAILABLE: 'Choose an available delivery date and slot.', ORDER_LIMIT: 'Order total exceeds the allowed limit.',
         DELIVERY_UNAVAILABLE: 'Delivery to this PIN code is not open yet. Please call the shop to order.',
+        QUOTE_LIMIT: "You already have 2 orders waiting for the shop's delivery charge. Pay or cancel one first.",
+        COUPON_INVALID: "This coupon code doesn't work for this order.",
       } as const
       return fail(res, result.error === 'ACCOUNT_UNAVAILABLE' ? 403 : 409, result.error, descriptions[result.error])
     }

@@ -13,13 +13,15 @@ import { PhoneField } from '../components/PhoneField'
 import { Field, RequiredNote } from '../components/Field'
 import StoreLoading from '../components/StoreLoading'
 import { reportFieldError, validFormEmail } from '../data/formValidation'
+import { COUPON_REFUSALS, CouponBox, couponProblem, intentKey } from './CouponCheckout'
+import { QuoteCheckout, QuoteOrderStatus, QuotePlaced, QUOTE_WHATSAPP_LABEL, type PlacedQuote, type QuoteFields } from './QuoteOrders'
 import './CustomerCommerce.css'
 
 const FirebaseAccount = lazy(() => import('./FirebaseAccount'))
 type Props = { page: string; cart: CartLine[]; cartTotal: number }
 // Local delivery has timed slots (startsAt, endsAt); every other zone has one dispatch slot with its expected window.
 type DeliverySlot = { id: string; startsAt?: string; endsAt?: string; expectedFrom?: string; expectedTo?: string }
-export type DeliveryOptions = { date: string; chargePaise: number | null; slots: DeliverySlot[] }
+export type DeliveryOptions = { date: string; chargePaise: number | null; slots: DeliverySlot[]; mode?: 'FIXED' | 'QUOTE' | 'CLOSED' }
 type Address = { name: string; street: string; city: string; state: string; pin: string }
 type OrderItem = { name: string; weight: string; quantity: number; total: number }
 type Order = { ref: string; date: string; items: OrderItem[]; subtotal: number; gift: boolean }
@@ -93,17 +95,21 @@ type CheckoutProfile = { details: Partial<Address & { contact: string; email: st
 // The order the PostgreSQL checkout reserves. The WhatsApp choice is always sent, false unless the customer ticked the box,
 // and false for a gift (a gift message, even an empty one), which goes to someone else's number.
 export const orderInput = (customer: Omit<OrderInput['address'], 'pincode'>, pincode: string, delivery: { date: string; slotId: string },
-  cart: Bag['cart'], whatsappOptIn: boolean): OrderInput => ({
+  cart: Bag['cart'], whatsappOptIn: boolean, couponCode = ''): OrderInput => ({
   address: { ...customer, pincode }, date: delivery.date, slotId: delivery.slotId,
   items: cart.map(({ product, weight, quantity }) => ({ sku: `KS-${product.id}-${weight}`, quantity })),
   whatsappOptIn: whatsappOptIn && customer.giftMessage === undefined,
+  // Only the code, in capitals; the server reads its percent and computes every amount (R17).
+  ...(couponCode.trim() ? { couponCode: couponCode.trim().toUpperCase() } : {}),
 })
 // Shown only while the server offers WhatsApp confirmations and the order is not a gift.
-export function WhatsAppOptIn({ offered, gift, checked, change }: { offered: boolean; gift: boolean; checked: boolean; change: (checked: boolean) => void }) {
+export function WhatsAppOptIn({ offered, gift, checked, change, label = 'This is my WhatsApp number. Send my order confirmation here.' }: {
+  offered: boolean; gift: boolean; checked: boolean; change: (checked: boolean) => void; label?: string
+}) {
   if (!offered || gift) return null
   return <div className="cc-whatsapp">
     <label className="cc-check"><input name="whatsapp-opt-in" type="checkbox" checked={checked} aria-describedby="whatsapp-opt-in-hint"
-      onChange={e => change(e.target.checked)} />This is my WhatsApp number. Send my order confirmation here.</label>
+      onChange={e => change(e.target.checked)} />{label}</label>
     <p id="whatsapp-opt-in-hint" className="ks-field-hint">Only messages about this order, from Sri Kanagadhara Sweets.</p>
   </div>
 }
@@ -123,6 +129,7 @@ function Checkout(bag: Bag) {
   const [profile, setProfile] = useState<CheckoutProfile | null>()
   const [failed, setFailed] = useState(false)
   const [retry, setRetry] = useState(0)
+  const [placed, setPlaced] = useState<PlacedQuote | null>(null)
   useEffect(() => {
     let request: AbortController
     async function refresh() {
@@ -153,6 +160,8 @@ function Checkout(bag: Bag) {
       window.removeEventListener('sks-refresh-checkout', refresh)
     }
   }, [retry])
+  // A quote order empties the bag: its confirmation stays on screen.
+  if (placed) return <QuotePlaced order={placed} />
   if (!bag.cart.length) return <Panel title="Your bag is empty"><Link className="cc-link" to="/shop-all#catalog">Browse the shop</Link></Panel>
   if (bag.cart.some(line => line.product.inStock === false)) return <Panel title="Some items are out of stock">
     <p>Remove out-of-stock items from your bag to continue.</p>
@@ -167,10 +176,13 @@ function Checkout(bag: Bag) {
   if (profile === undefined) return <Panel title="Checkout"><p role="status">Checking your account…</p></Panel>
   if (!profile) return <Panel title="Sign in before payment"><p>Sign in with a customer account to continue. Your bag will be here when you return.</p>
     <Link className="button button-primary" to="/account?next=checkout">Sign in to check out</Link></Panel>
-  return <CustomerCheckout key={profile.csrfToken} {...bag} profile={profile} />
+  return <CustomerCheckout key={profile.csrfToken} {...bag} profile={profile} placed={order => {
+    setPlaced(order)
+    window.dispatchEvent(new Event('sks-order-placed'))
+  }} />
 }
 
-export function CustomerCheckout({ cart, cartTotal, profile }: Bag & { profile: CheckoutProfile }) {
+export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { profile: CheckoutProfile; placed?: (order: PlacedQuote) => void }) {
   const [address, setAddress] = useState<Address>({ ...blankAddress, ...profile.details })
   const [contact, setContact] = useState(profile.details.contact || '')
   const [email, setEmail] = useState(profile.details.email || '')
@@ -184,10 +196,15 @@ export function CustomerCheckout({ cart, cartTotal, profile }: Bag & { profile: 
   const [closed, setClosed] = useState(false)
   const [slotId, setSlotId] = useState('')
   const [reserved, setReserved] = useState(false)
+  const [coupon, setCoupon] = useState('')
+  const [couponError, setCouponError] = useState('')
+  const couponIssue = couponProblem(coupon)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [detailsSaved, setDetailsSaved] = useState(false)
   const errorLine = useRef<HTMLParagraphElement>(null)
+  // One Idempotency-Key per quote order, reused if the first answer is lost.
+  const quoteKey = useRef<{ text: string; key: string } | null>(null)
   // The button was disabled while checking; the message takes focus once it is on the page, so it is read.
   // review() clears the error first, so the same message again still moves focus.
   useEffect(() => { if (error) errorLine.current?.focus() }, [error])
@@ -207,7 +224,7 @@ export function CustomerCheckout({ cart, cartTotal, profile }: Bag & { profile: 
     setClosed(false)
     setDetailsSaved(false)
     try {
-      const result = await readCheckout<{ serviceable: boolean; earliestDate?: string | null; chargePaise?: number | null }>('/pincodes/' + encodeURIComponent(address.pin))
+      const result = await readCheckout<{ serviceable: boolean; earliestDate?: string | null; chargePaise?: number | null; mode?: DeliveryOptions['mode'] }>('/pincodes/' + encodeURIComponent(address.pin))
       if (!result.serviceable || !result.earliestDate) {
         setClosed(true)
         throw new Error('Delivery to this PIN code isn’t open yet.')
@@ -223,7 +240,7 @@ export function CustomerCheckout({ cart, cartTotal, profile }: Bag & { profile: 
         if (!response.ok) throw new Error(response.status === 401 ? 'Sign in again to continue.' : 'Your details could not be saved. Retry or continue without saving.')
         setDetailsSaved(true)
       }
-      setDelivery({ ...options, chargePaise: result.chargePaise ?? null })
+      setDelivery({ ...options, chargePaise: result.chargePaise ?? null, mode: result.mode })
       setSlotId(options.slots[0].id)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Delivery could not be checked.')
@@ -232,17 +249,44 @@ export function CustomerCheckout({ cart, cartTotal, profile }: Bag & { profile: 
     }
   }
 
+  // A "Shop confirms" zone: the order is placed without paying, and the shop sends the total (R16 §2, §9).
+  async function placeQuote() {
+    if (couponIssue) return setCouponError(couponIssue)
+    const input = orderInput(customer, address.pin, { date: delivery!.date, slotId }, cart, offerWhatsApp && whatsApp, coupon)
+    let order: PlacedQuote
+    try {
+      order = await readCheckout<PlacedQuote>('/orders', {
+        method: 'POST', headers: authWrite(profile.csrfToken, { 'Idempotency-Key': intentKey(quoteKey, input) }), body: JSON.stringify(input),
+      })
+    } catch (err) {
+      const { code } = err as { code?: string }
+      if (!code || !COUPON_REFUSALS.includes(code)) throw err
+      // A refused code placed nothing: it shows by the box (a new code gets a new key).
+      return setCouponError(err instanceof Error ? err.message : 'This coupon code doesn’t work for this order.')
+    }
+    placed?.(order)
+  }
+  const couponBox = postgresCheckoutEnabled && <CouponBox value={coupon} error={couponError} locked={reserved}
+    change={value => { setCoupon(value); setCouponError('') }} />
+  const quote = postgresCheckoutEnabled && delivery?.mode === 'QUOTE'
+
   return <div className="cc-grid"><div className="cc-stack">
     <p className="cc-notice">Test checkout. Use sample details and Razorpay test payment methods.</p>
-    {delivery ? <Panel title="Review and pay" focus>
+    {delivery ? <Panel title={quote ? 'Review and place your order' : 'Review and pay'} focus>
       {detailsSaved && <p role="status">Contact and delivery details saved to your account.</p>}
       <h3>Delivery address</h3><p>{addressText(address)}</p><h3>Contact number</h3><p>+91 {contact}</p>
       {customer.email && <><h3>Email</h3><p>{customer.email}</p></>}
       {gift && <><h3>Gift message</h3><p>{message.trim() || 'Gift packaging requested'}</p></>}
       {!reserved && <button type="button" className="cc-link" onClick={() => setDelivery(null)}>Edit details</button>}
+      {quote ? <QuoteCheckout subtotalPaise={Math.round(cartTotal * 100)} email={Boolean(customer.email)} whatsApp={offerWhatsApp && whatsApp && !gift}
+        whatsAppBox={<WhatsAppOptIn offered={offerWhatsApp} gift={gift} checked={whatsApp} change={setWhatsApp} label={QUOTE_WHATSAPP_LABEL} />}
+        couponBox={couponBox} place={placeQuote} /> : <>
       <DeliveryChoice delivery={delivery} slotId={slotId} reserved={reserved} choose={setSlotId} />
+      {couponBox}
       {postgresCheckoutEnabled ? <PostgresCheckoutPayment key={slotId} csrfToken={profile.csrfToken} reserve={setReserved}
-        input={orderInput(customer, address.pin, { date: delivery.date, slotId }, cart, offerWhatsApp && whatsApp)} /> : <TestPayment key={slotId} csrfToken={profile.csrfToken} pincode={address.pin} cart={cart} date={delivery.date} slotId={slotId} customer={customer} />}
+        couponProblem={couponIssue} couponRefused={setCouponError}
+        input={orderInput(customer, address.pin, { date: delivery.date, slotId }, cart, offerWhatsApp && whatsApp, coupon)} /> : <TestPayment key={slotId} csrfToken={profile.csrfToken} pincode={address.pin} cart={cart} date={delivery.date} slotId={slotId} customer={customer} />}
+      </>}
     </Panel> : <form className="ks-form" onSubmit={review}><Panel title="Contact and delivery">
       <fieldset className="cc-checkout-fields" disabled={busy}>
       <RequiredNote />
@@ -334,7 +378,7 @@ function History() {
     <Link className="cc-link" to={'/account/orders/' + order.ref}>{order.ref}</Link><p>{new Date(order.date).toLocaleDateString('en-IN')} · {formatPrice(order.subtotal)} · Demo order</p>
   </li>)}</ul> : <><p>Your demo order history is empty.</p><Link className="cc-link" to="/shop-all#catalog">Browse the shop</Link></>}</Panel>
 }
-type AccountOrder = {
+type AccountOrder = QuoteFields & {
   id: string; status: string; totalPaise: number; createdAt: string
   subtotalPaise?: number; deliveryPaise?: number; dispatchDate?: string; deliverySlot?: string
   deliveryAddress?: { recipient?: string; contact?: string; email?: string; street?: string; city?: string; state?: string; pincode?: string }
@@ -342,14 +386,26 @@ type AccountOrder = {
 }
 const orderDate = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeZone: 'Asia/Kolkata' })
 
-export function AccountOrderDetails({ order }: { order: AccountOrder }) {
+/** The buyer cancels their own quote order (R16 §5): the CSRF token comes from the checkout profile. */
+async function cancelQuoteOrder(id: string) {
+  const profile = await fetch('/api/v1/auth/checkout-profile', { cache: 'no-store' }).then(response => response.ok ? response.json() : null).catch(() => null)
+  if (!profile?.data?.csrfToken) throw new Error('Sign in again to cancel this order.')
+  await readCheckout('/orders/' + encodeURIComponent(id) + '/cancel', { method: 'POST', headers: authWrite(profile.data.csrfToken), body: '{}' })
+}
+
+export function AccountOrderDetails({ order, changed }: { order: AccountOrder; changed?: () => void }) {
   const address = order.deliveryAddress
+  // Before the shop's charge, a quote order's delivery is not ₹0: it isn't known yet.
+  const chargeKnown = !order.quoteState || order.status === 'PAID' || order.status === 'PAYMENT_REVIEW'
   return <>
     <ul>{order.items.map(item => <li key={item.sku}>
       {item.productName} · {item.weightLabel ?? (item.weightGrams ? item.weightGrams + ' g' : 'Quantity')} × {item.quantity} · {formatPrice(item.lineTotalPaise / 100)}
     </li>)}</ul>
     {order.subtotalPaise !== undefined && <p>Items subtotal {formatPrice(order.subtotalPaise / 100)}</p>}
-    {order.deliveryPaise !== undefined && <p>Delivery charge {formatPrice(order.deliveryPaise / 100)}</p>}
+    {order.coupon && <p>Coupon {order.coupon.code} ({order.coupon.percentOff}% off sweets) −{formatPrice((order.discountPaise ?? 0) / 100)}</p>}
+    {order.quoteState && <QuoteOrderStatus order={order} cancel={async () => { await cancelQuoteOrder(order.id); changed?.() }} />}
+    {!order.quoteState && order.dispatch && <QuoteOrderStatus order={order} cancel={async () => {}} />}
+    {order.deliveryPaise !== undefined && chargeKnown && <p>Delivery charge {formatPrice(order.deliveryPaise / 100)}</p>}
     {/* A courier order has no time slot: its dispatch date only, never the slot id "dispatch". */}
     {order.dispatchDate && <p>Dispatch date {order.deliverySlot === 'dispatch' ? deliveryDate(order.dispatchDate.slice(0, 10)) : orderDate.format(new Date(order.dispatchDate))}</p>}
     {order.deliverySlot && order.deliverySlot !== 'dispatch' && <p>Delivery slot {order.deliverySlot}</p>}
@@ -399,7 +455,7 @@ function AccountOrders({ orderId }: { orderId?: string }) {
     {failure !== 401 && orders.length > 0 && <ul className="cc-list">{orders.map(order => <li key={order.id}>
       {orderId ? <strong>{order.id}</strong> : <Link className="cc-link" to={'/account/orders/' + order.id}>{order.id}</Link>}
       <p>{orderDate.format(new Date(order.createdAt))} · {formatPrice(order.totalPaise / 100)} · {order.status.replace(/_/g, ' ').toLowerCase()}</p>
-      {orderId && <AccountOrderDetails order={order} />}
+      {orderId && <AccountOrderDetails order={order} changed={() => setRetry(value => value + 1)} />}
     </li>)}</ul>}
     {orderId && <Link className="cc-link" to="/account/orders">View order history</Link>}
     {!orderId && nextCursor && !failure && <button className="cc-link" type="button" disabled={loading}

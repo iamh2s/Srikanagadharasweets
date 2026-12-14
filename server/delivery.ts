@@ -58,14 +58,26 @@ export function zoneSlots(zone: DeliveryZoneRow, date: string, instant: number) 
   return { ...options, slots: [{ id: 'dispatch', date, expectedFrom: addDays(date, zone.minDays!), expectedTo: addDays(date, zone.maxDays!) }] }
 }
 
-export type DeliveryQuote = { zone: string, chargePaise: number, minDays: number | null, maxDays: number | null, slotId: string }
+// A QUOTE zone has one slot, "quote", on any date a dispatch could take: the shop sets the charge and send time later.
+export function quoteSlots(date: string, instant: number) {
+  const options = slotOptions(date, preparationDays, instant)
+  return { ...options, slots: options.slots.length ? [{ id: 'quote', date }] : [] }
+}
 
-// The one place a delivery charge comes from: the zone row the caller read. Closed or missing zones never quote.
+export type DeliveryQuote = { zone: string, chargePaise: number, minDays: number | null, maxDays: number | null, slotId: string,
+  awaitsQuote: boolean }
+
+// The one place a delivery charge comes from: the zone row the caller read. Closed or missing zones never price an order;
+// a QUOTE zone prices it at 0 until the shop's quote (docs/delivery-quotes-spec.md §2).
 export function deliveryQuote(zone: DeliveryZoneRow | undefined, date: string, slotId: string, instant: number)
   : DeliveryQuote | { error: 'DELIVERY_UNAVAILABLE' | 'SLOT_UNAVAILABLE' } {
+  if (zone?.mode === 'QUOTE') {
+    if (!quoteSlots(date, instant).slots.some(slot => slot.id === slotId)) return { error: 'SLOT_UNAVAILABLE' }
+    return { zone: zone.id, chargePaise: 0, minDays: null, maxDays: null, slotId, awaitsQuote: true }
+  }
   if (!zone || !zoneOpen(zone)) return { error: 'DELIVERY_UNAVAILABLE' }
   if (!zoneSlots(zone, date, instant).slots.some(slot => slot.id === slotId)) return { error: 'SLOT_UNAVAILABLE' }
-  return { zone: zone.id, chargePaise: zone.chargePaise!, minDays: zone.minDays, maxDays: zone.maxDays, slotId }
+  return { zone: zone.id, chargePaise: zone.chargePaise!, minDays: zone.minDays, maxDays: zone.maxDays, slotId, awaitsQuote: false }
 }
 
 export type ZoneSource = (id: DeliveryZoneId) => Promise<DeliveryZoneRow | null | undefined>
@@ -80,8 +92,9 @@ export function deliveryLookupRoutes(
   const router = Router()
   const openZone = async (pincode: string) => {
     const id = zoneFor(pincode)
-    const row = id ? await zones(id) : undefined
-    return { id, row: row && zoneOpen(row) ? row : undefined }
+    const found = id ? await zones(id) : undefined
+    const row = found && (found.mode === 'QUOTE' || zoneOpen(found)) ? found : undefined
+    return { id, row, quote: row?.mode === 'QUOTE' }
   }
   router.get('/pincodes/:pincode', async (req, res) => {
     res.set('Cache-Control', 'no-store')
@@ -89,10 +102,13 @@ export function deliveryLookupRoutes(
     if (!validQuery(req, []) || !pincodePattern.test(pincode)) {
       return error(res, 400, 'INVALID_PINCODE', 'Use a six-digit pincode.')
     }
-    const { id, row } = await openZone(pincode)
+    const { id, row, quote } = await openZone(pincode)
+    // A QUOTE zone shows no charge or days: the shop confirms them for each order.
+    const fixed = quote ? undefined : row
     res.json({ data: { pincode, serviceable: Boolean(row), zone: id ?? null, zoneName: id ? deliveryZoneNames[id] : null,
-      chargePaise: row?.chargePaise ?? null, minDays: row?.minDays ?? null, maxDays: row?.maxDays ?? null,
-      slots: id ? (id === 'local' ? 'timed' : 'dispatch') : null,
+      mode: id ? (row?.mode ?? 'CLOSED') : null,
+      chargePaise: fixed?.chargePaise ?? null, minDays: fixed?.minDays ?? null, maxDays: fixed?.maxDays ?? null,
+      slots: id ? (quote ? 'quote' : id === 'local' ? 'timed' : 'dispatch') : null,
       earliestDate: row ? nextDeliveryDate(now(), preparationDays) : null, ...(!row && { reason: id ? 'ZONE_CLOSED' : 'NO_ZONE' }) } })
   })
   router.get('/delivery/slots', async (req, res) => {
@@ -104,9 +120,10 @@ export function deliveryLookupRoutes(
     if (typeof date !== 'string' || calendarDate(date) === undefined) {
       return error(res, 400, 'INVALID_DATE', 'Use a valid delivery date in YYYY-MM-DD format.')
     }
-    const { row } = await openZone(pincode)
+    const { row, quote } = await openZone(pincode)
     const instant = now()
-    res.json({ data: row ? zoneSlots(row, date, instant) : { ...slotOptions(date, preparationDays, instant), slots: [] } })
+    res.json({ data: quote ? quoteSlots(date, instant) : row ? zoneSlots(row, date, instant)
+      : { ...slotOptions(date, preparationDays, instant), slots: [] } })
   })
   return router
 }
