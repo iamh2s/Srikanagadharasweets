@@ -501,6 +501,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
     assert.equal(await run('document.documentElement.scrollWidth <= innerWidth'), true, width + ' px')
   }
   // Open South by keyboard alone: the charge in rupees, Tab to the days, Enter saves; the server stores paise.
+  await run("document.querySelector('input[name=zone-south-mode][value=FIXED]').click()")
   await run("document.querySelector('input[name=zone-south-charge]').focus()")
   await send('Input.insertText', { text: '120' })
   await press('Tab')
@@ -514,6 +515,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   assert.deepEqual([south.chargePaise, south.minDays, south.maxDays], [12000, 3, 5])
   assert.equal(await run("document.querySelector('form[aria-labelledby=zone-south-title] .ks-admin-pill').textContent"), 'Open')
   // Opening a zone without its days is stopped in the browser, with the reason on the field.
+  await run("document.querySelector('input[name=zone-far-mode][value=FIXED]').click()")
   await run("document.querySelector('input[name=zone-far-charge]').focus()")
   await send('Input.insertText', { text: '300' })
   await press('Enter')
@@ -521,6 +523,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   assert.equal((await db.deliveryZone.findUniqueOrThrow({ where: { id: 'far' } })).chargePaise, null)
   // Another admin saves South meanwhile: this save is refused, South shows their values and why, and other rows keep their edits.
   await db.deliveryZone.update({ where: { id: 'south' }, data: { chargePaise: 15000, version: { increment: 1 } } })
+  await run("document.querySelector('input[name=zone-india-mode][value=FIXED]').click()")
   await run("document.querySelector('input[name=zone-india-charge]').focus()")
   await send('Input.insertText', { text: '200' })
   await run("(field => { field.focus(); field.select() })(document.querySelector('input[name=zone-south-charge]'))")
