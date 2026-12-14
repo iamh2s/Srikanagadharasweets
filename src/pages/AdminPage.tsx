@@ -67,8 +67,6 @@ type StoreOrder = {
   // R17: the coupon snapshot (docs/coupon-codes-spec.md, asOrder).
   discountPaise?: number; coupon?: { code: string; percentOff: number } | null
   quote: {
-    // The contract at 5a010f3 first put the coupon here; orderCoupon reads either place.
-    discountPaise?: number; coupon?: { code: string; percentOff: number } | null
     pincode: string
     slot: { startsAt: string; endsAt: string }
     subtotalPaise: number

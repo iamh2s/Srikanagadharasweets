@@ -490,11 +490,11 @@ test('an order keeps its Idempotency-Key for the same request and gets a new one
   assert.equal(intentKey(slot, { items: [1] }) === changed, false, 'removing the code is a new request too')
 })
 
-test('the admin order’s coupon is read from the order, or from its quote where the contract first put it', async () => {
+test('the admin order’s coupon is read from the top level of the order, as the final contract has it', async () => {
   const { orderCoupon } = await couponCheckout()
   const coupon = { code: 'TEST10', percentOff: 10 }
   assert.deepEqual(orderCoupon({ coupon, discountPaise: 3100, quote: { subtotalPaise: 1 } }), { coupon, discountPaise: 3100 })
-  assert.deepEqual(orderCoupon({ quote: { coupon, discountPaise: 3100 } }), { coupon, discountPaise: 3100 })
+  assert.deepEqual(orderCoupon({ quote: { coupon, discountPaise: 3100 } }), { coupon: null, discountPaise: 0 }, 'the first draft’s place inside the quote is not read any more')
   assert.deepEqual(orderCoupon({ coupon: null, discountPaise: 0, quote: null }), { coupon: null, discountPaise: 0 })
   assert.deepEqual(orderCoupon({}), { coupon: null, discountPaise: 0 })
 })

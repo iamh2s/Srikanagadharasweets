@@ -20,10 +20,9 @@ export function intentKey(slot: { current: { text: string; key: string } | null 
   return slot.current.key
 }
 
-/** The coupon of an admin order: on the order, or inside its quote where the contract first put it. */
-export function orderCoupon(order: { coupon?: OrderCoupon; discountPaise?: number; quote?: { coupon?: OrderCoupon; discountPaise?: number } | null }) {
-  const from = order.coupon !== undefined || order.discountPaise !== undefined ? order : order.quote ?? {}
-  return { coupon: from.coupon ?? null, discountPaise: from.discountPaise ?? 0 }
+/** The coupon of an admin order, at the top level of the order (contract c7c5512 and later); an older answer shows none. */
+export function orderCoupon(order: { coupon?: OrderCoupon; discountPaise?: number }) {
+  return { coupon: order.coupon ?? null, discountPaise: order.discountPaise ?? 0 }
 }
 /** The server's refusals that belong to the coupon box: a code that doesn't work, or too many tries. */
 export const COUPON_REFUSALS = ['COUPON_INVALID', 'COUPON_TRIES']
