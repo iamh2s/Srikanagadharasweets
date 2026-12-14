@@ -28,6 +28,8 @@ export function startGtm() {
   // Everything starts denied; only analytics storage is then granted. The queued commands run before the container does.
   gtag('consent', 'default', { ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied', analytics_storage: 'denied' })
   gtag('consent', 'update', { analytics_storage: 'granted' })
+  // Before the container starts: no custom, third-party or sandboxed tag may run in it, whatever the container holds.
+  window.dataLayer.push({ 'gtm.blocklist': ['customScripts', 'customPixels', 'nonGooglePixels', 'nonGoogleScripts', 'nonGoogleIframes', 'sandboxedScripts', 'd', 'j', 'jsm'] })
   window.dataLayer.push({ 'gtm.start': Date.now(), event: 'gtm.js' })
   const script = document.createElement('script')
   script.async = true
