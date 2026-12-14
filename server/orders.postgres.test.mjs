@@ -253,6 +253,41 @@ test('PostgreSQL serializes stock holds and applies verified Razorpay captures o
   assert.equal((await schedule.reconcileDue()).review, 1)
   assert.equal((await db.commercePayment.findUnique({ where: { orderId: retry.id } })).reviewReason, 'HOLD_EXPIRED')
   assert.equal((await db.inventoryDay.findFirst()).stock, 1)
+
+  // The shared applyCapture for FIXED orders (docs/delivery-quotes-spec.md §4 rules 3, 5, 6). A payment Razorpay made before
+  // heldUntil, applied after it: PAID while the unit is still free...
+  const capturedRow = async id => (await db.commerceCapture.findUnique({ where: { providerPaymentId: id } }))?.reason
+  const stillFree = await createOrder()
+  const stillFreeAttempt = await createPayment(stillFree.id)
+  const onTime = { ...captured, id: 'pay_fixture7', order_id: stillFreeAttempt.providerOrderId, created_at: Math.floor(now / 1000) }
+  gatewayPayments.set(onTime.id, onTime)
+  now += 16 * 60_000
+  assert.equal((await webhook(onTime, 'test_event_7')).status, 204)
+  assert.deepEqual([(await db.commerceOrder.findUnique({ where: { id: stillFree.id } })).paymentState, (await db.inventoryDay.findFirst()).stock,
+    await capturedRow('pay_fixture7')], ['PAID', 0, 'APPLIED'])
+  // ...and REVIEW STOCK_UNAVAILABLE when another order's open hold took it meanwhile.
+  await db.inventoryDay.update({ where: { variantId_dispatchDate: { variantId: inventory.variantId, dispatchDate: day } }, data: { stock: 1 } })
+  const released = await createOrder()
+  const releasedAttempt = await createPayment(released.id)
+  const beforeRelease = { ...captured, id: 'pay_fixture8', order_id: releasedAttempt.providerOrderId, created_at: Math.floor(now / 1000) }
+  gatewayPayments.set(beforeRelease.id, beforeRelease)
+  now += 16 * 60_000
+  await createOrder()
+  assert.equal((await webhook(beforeRelease, 'test_event_8')).status, 204)
+  assert.deepEqual([(await db.commerceOrder.findUnique({ where: { id: released.id } })).paymentState,
+    (await db.commercePayment.findUnique({ where: { orderId: released.id } })).reviewReason, (await db.inventoryDay.findFirst()).stock,
+    await capturedRow('pay_fixture8')], ['PAYMENT_REVIEW', 'STOCK_UNAVAILABLE', 1, 'APPLIED'])
+  // A second payment id is DUPLICATE_CAPTURE, kept with its id for a refund, on a PAID order and on a REVIEW order alike.
+  for (const [placed, attempt, id, state, reviewReason] of [[stillFree, stillFreeAttempt, 'pay_fixture9', 'PAID', 'DUPLICATE_CAPTURE'],
+    [released, releasedAttempt, 'pay_fixture10', 'PAYMENT_REVIEW', 'STOCK_UNAVAILABLE']]) {
+    const second = { ...captured, id, order_id: attempt.providerOrderId, created_at: Math.floor(now / 1000) }
+    gatewayPayments.set(id, second)
+    assert.equal((await webhook(second, 'test_event_' + id)).status, 204)
+    const payment = await db.commercePayment.findUnique({ where: { orderId: placed.id } })
+    assert.deepEqual([(await db.commerceOrder.findUnique({ where: { id: placed.id } })).paymentState, payment.reviewReason,
+      payment.providerPaymentId === id, await capturedRow(id)], [state, reviewReason, false, 'DUPLICATE_CAPTURE'], id)
+  }
+  assert.equal((await db.inventoryDay.findFirst()).stock, 1)
 })
 
 // On a slow machine the first retry after a lock holder commits can still hit these tests' 300 ms statement timeout:

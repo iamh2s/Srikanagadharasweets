@@ -1,7 +1,7 @@
 import { json, Router, type RequestHandler, type Response } from 'express'
 import { z } from 'zod'
 import type { Prisma, PrismaClient } from '../generated/prisma/client.js'
-import { quoteInput, storedSend } from '../deliveryQuotes.js'
+import { chargeSelect, endedCharge, quoteInput, storedSend } from '../deliveryQuotes.js'
 import { checkoutDetails } from '../security/identity.js'
 import { recheckAdmin, recordAction } from './adminCatalog.js'
 import type { DeliveryQuoteService, Refusal } from './deliveryQuoteService.js'
@@ -76,6 +76,11 @@ export function deliveryQuoteAdminRoutes(db: PrismaClient, quotes: DeliveryQuote
   const answer = (res: Response, result: Refusal | { status: 200, data: unknown }) =>
     'code' in result ? fail(res, result.status, result.code) : res.json({ data: result.data })
   const actor = (res: Response) => ({ uid: String(res.locals.adminUid), requestId: String(res.locals.requestId) })
+  // Read after the cancel or check, so the admin's text says whether money was taken (§5).
+  const charged = async (id: string) => {
+    const order = await db.commerceOrder.findUnique({ where: { id }, select: { paymentState: true, captures: chargeSelect } })
+    return order ? endedCharge(order.paymentState, order.captures) : null
+  }
   const describe = (order: Listed) => {
     const address = order.deliveryAddress as { city?: string, pincode?: string }
     const saved = checkoutDetails.safeParse(order.customer.checkoutDetails)
@@ -131,7 +136,9 @@ export function deliveryQuoteAdminRoutes(db: PrismaClient, quotes: DeliveryQuote
   routes.post('/delivery-quotes/:orderId/check', adminOnly, async (req, res) => {
     const id = orderId.safeParse(req.params.orderId)
     if (!id.success) return fail(res, 400, 'INVALID_INPUT')
-    answer(res, await quotes.check(id.data, actor(res)))
+    if (!await recheckAdmin(adminOnly, req, res)) return
+    const result = await quotes.check(id.data, actor(res))
+    answer(res, 'code' in result ? result : { status: 200, data: { ...result.data, endedCharge: await charged(id.data) } })
   })
 
   routes.post('/delivery-quotes/:orderId/cancel', adminOnly, parser, async (req, res) => {
@@ -141,7 +148,8 @@ export function deliveryQuoteAdminRoutes(db: PrismaClient, quotes: DeliveryQuote
     if (!await recheckAdmin(adminOnly, req, res)) return
     const reason = input.data.reason === 'CUSTOMER_ASKED' ? 'CUSTOMER_CANCELLED' : 'NOT_DELIVERABLE'
     const result = await quotes.cancelOrder(id.data, reason, { actor: actor(res), version: input.data.version })
-    answer(res, 'code' in result ? result : { status: 200, data: { orderId: id.data, quoteState: 'CANCELLED', quoteEndReason: reason } })
+    answer(res, 'code' in result ? result
+      : { status: 200, data: { orderId: id.data, quoteState: 'CANCELLED', quoteEndReason: reason, endedCharge: await charged(id.data) } })
   })
 
   // "Mark as sent" for every PAID order, FIXED and QUOTE alike (§6). It can't be undone in V1.

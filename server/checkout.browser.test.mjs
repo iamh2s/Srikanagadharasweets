@@ -35,7 +35,13 @@ async function openChrome(t, { limit = 5000 } = {}) {
   // Chrome holds its profile until it exits; delete it then, or every test leaves about 20 MB in the temp folder.
   t.after(async () => {
     chrome.kill()
-    if (chrome.pid !== undefined) await exited // a Chrome that never started has no exit to wait for
+    if (chrome.pid !== undefined) { // a Chrome that never started has no exit to wait for
+      // A Chrome that ignores the kill must not hang the job: force it after 10 s, and stop waiting after 20 s.
+      const force = setTimeout(() => chrome.kill('SIGKILL'), 10_000)
+      const giveUp = new Promise(resolve => setTimeout(resolve, 20_000).unref())
+      await Promise.race([exited, giveUp])
+      clearTimeout(force)
+    }
     // shortcut: a profile still locked after the retries stays behind; make this throw if leftovers come back.
     await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => {})
   })
@@ -495,6 +501,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
     assert.equal(await run('document.documentElement.scrollWidth <= innerWidth'), true, width + ' px')
   }
   // Open South by keyboard alone: the charge in rupees, Tab to the days, Enter saves; the server stores paise.
+  await run("document.querySelector('input[name=zone-south-mode][value=FIXED]').click()")
   await run("document.querySelector('input[name=zone-south-charge]').focus()")
   await send('Input.insertText', { text: '120' })
   await press('Tab')
@@ -508,6 +515,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   assert.deepEqual([south.chargePaise, south.minDays, south.maxDays], [12000, 3, 5])
   assert.equal(await run("document.querySelector('form[aria-labelledby=zone-south-title] .ks-admin-pill').textContent"), 'Open')
   // Opening a zone without its days is stopped in the browser, with the reason on the field.
+  await run("document.querySelector('input[name=zone-far-mode][value=FIXED]').click()")
   await run("document.querySelector('input[name=zone-far-charge]').focus()")
   await send('Input.insertText', { text: '300' })
   await press('Enter')
@@ -515,6 +523,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   assert.equal((await db.deliveryZone.findUniqueOrThrow({ where: { id: 'far' } })).chargePaise, null)
   // Another admin saves South meanwhile: this save is refused, South shows their values and why, and other rows keep their edits.
   await db.deliveryZone.update({ where: { id: 'south' }, data: { chargePaise: 15000, version: { increment: 1 } } })
+  await run("document.querySelector('input[name=zone-india-mode][value=FIXED]').click()")
   await run("document.querySelector('input[name=zone-india-charge]').focus()")
   await send('Input.insertText', { text: '200' })
   await run("(field => { field.focus(); field.select() })(document.querySelector('input[name=zone-south-charge]'))")
@@ -826,7 +835,7 @@ test('the click chime builds no audio while idle, builds it after the first clic
       createGain() { return { gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {} } }
     }` })
   await send('Page.navigate', { url: origin + '/no-such-page' })
-  await wait("document.body.classList.contains('feather-cursor-enabled') && Boolean(document.querySelector('#not-found-title'))")
+  await wait("document.body?.classList.contains('feather-cursor-enabled') && Boolean(document.querySelector('#not-found-title'))")
   // Added after the cursor's own listener, so it runs after it: the click's synchronous dispatch ends here.
   await run("window.addEventListener('pointerdown', () => { window.inClick = false }); true")
   const log = async () => JSON.parse(await run('JSON.stringify(chimeLog)'))
