@@ -128,8 +128,9 @@ Extra guards on all four:
   transaction, **after** the shop-wide lock, so two requests can never both count 9. The 11th is 429
   ERASURE_DAILY_LIMIT, "10 erasures in the last 24 hours. Try again later." A stolen or careless admin session can't
   wipe the customer list. The preview shows how many are left today (a plain read, no lock).
-- **Admin name:** the server turns `createdBy` into the administrator's display name (the name the Super Admin
-  management page shows, or "Former administrator" if the account is gone). A uid or an email is never sent to the page.
+- **Admin name:** the server turns `createdBy` into the administrator's display name: `Administrator.displayName` if
+  set, else "Store owner" for the owner and "Super Admin" for anyone else, or "Former administrator" if the account is
+  gone. It never falls back to an email or a uid.
 
 ### Preview answer
 
@@ -408,7 +409,8 @@ The `server/*.test.mjs` integration style is used, on a disposable Postgres plus
     4 KB is 400 INVALID_INPUT before any database read; preview and retry refuse a body over 1 KB.
 20. Contract shapes: the preview, list and retry answers have exactly the fields in §5. Per-item `blocked` is `null` or
     `{code, orders?}`, with `largeOrders`, `large` and `adminNote` present. The list's `admin` is a display name, never a
-    uid, and `followUpState` is one of the three values. Retry answers `{followUp}`.
+    uid or an email; an admin with no display name shows "Super Admin". `followUpState` is one of the three values.
+    Retry answers `{followUp}`.
 
 ## 11. Decided (master, 12 Dec)
 
@@ -491,3 +493,5 @@ sign-in account is gone from Firebase.
     the retry answer (§5, §8, test 20).
   - Nits: "four routes" with the guards on all four; the "no match" example has `giftOrders: []` (and `enquiries: []`); the
     429 text drops "or ask the owner"; three stale §11 references now point at the decided items.
+- Rev 2.1, auditor PASS with L5 (14 Dec): the admin name is `Administrator.displayName`, else "Store owner" or
+  "Super Admin", never the Super Admin page's label, which falls back to the Gmail address (§5, test 20).
