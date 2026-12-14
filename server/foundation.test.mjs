@@ -9,6 +9,7 @@ import { createApp } from './dist/server/app.js'
 import { catalogDatabase } from './dist/server/catalogDatabase.js'
 import { readEnvironment } from './dist/server/config/environment.js'
 import { customerOrderRoutes } from './dist/server/infrastructure/customerOrders.js'
+import { commercePaymentRoutes } from './dist/server/infrastructure/commercePayments.js'
 import { identityRoutes } from './dist/server/security/identity.js'
 import { originLock } from './dist/server/security/originLock.js'
 import { canonicalGmail, normaliseAdminEmail } from './dist/server/infrastructure/superAdminManagement.js'
@@ -150,7 +151,77 @@ test('foundation readiness fails closed and the preview admin and payments stay 
   assert.equal((await fetch(origin + '/health/ready')).status, 200)
   assert.equal((await fetch(origin + '/api/v1/admin/session/status')).status, 404)
   assert.equal((await fetch(origin + '/api/v1/payments/test/status')).status, 404)
+  // The delivery-quote routes and webhook mount only with the test payments (§13): 404 here, before any guard.
+  const order = '00000000-0000-4000-8000-000000000001'
+  for (const [method, path] of [['GET', '/admin/delivery-quotes'], ['POST', '/admin/delivery-quotes/' + order],
+    ['POST', '/admin/delivery-quotes/' + order + '/notify'], ['POST', '/admin/delivery-quotes/' + order + '/check'],
+    ['POST', '/admin/delivery-quotes/' + order + '/cancel'], ['POST', '/admin/orders/' + order + '/dispatch'],
+    ['POST', '/orders/' + order + '/cancel'], ['POST', '/webhooks/razorpay'], ['GET', '/admin/payment-review']]) {
+    assert.equal((await fetch(origin + '/api/v1' + path, { method })).status, 404, method + ' ' + path)
+  }
   assert.equal((await fetch(origin + '/api/v1/products')).status, 200)
+})
+
+// The delivery-quote routes and their 5-minute sweep exist only with the test payments (index.ts), which need the local order pilot.
+test('test payments, and with them the delivery-quote routes and sweep, need ORDER_TEST_DATA', () => {
+  const local = { APP_MODE: 'foundation', CATALOG_SOURCE: 'postgres', DATABASE_URL: 'postgresql://localhost/sks', REDIS_URL: 'redis://localhost',
+    FIREBASE_PROJECT_ID: 'fixture-project', SUPER_ADMIN_UID: 'fixture-owner', AUTH_ORIGIN: 'http://127.0.0.1:5173', PAYMENT_TEST_DATA: '1',
+    RAZORPAY_KEY_ID: 'rzp_test_fixture', RAZORPAY_KEY_SECRET: 'fixture-secret' }
+  assert.equal(readEnvironment({ ...local, ORDER_TEST_DATA: '1' }).PAYMENT_TEST_DATA, '1')
+  assert.throws(() => readEnvironment(local), /PAYMENT_TEST_DATA/)
+  assert.throws(() => readEnvironment({ ...local, ORDER_TEST_DATA: '0' }), /PAYMENT_TEST_DATA/)
+})
+
+// docs/delivery-quotes-spec.md §14 Ownership: the new admin writes sit behind the real session guard.
+test('the delivery-quote admin writes refuse a foreign origin, a missing X-SKS-Auth and a bad CSRF token before any read', async t => {
+  const sessions = new Map()
+  const signedAt = Math.floor(Date.now() / 1000)
+  const services = {
+    verify: async token => token === 'fixture-owner-token-valid'
+      ? { uid: 'owner', provider: 'google.com', emailVerified: true, authTime: signedAt, mfa: true } : null,
+    account: async () => ({ disabled: false, validAfter: 0 }),
+    activeAdmin: async uid => uid === 'owner',
+    activeCustomer: async () => true, registerCustomer: async () => true, recordAdminLogin: async () => {}, revokeFirebase: async () => {},
+    allowSignIn: async () => true, recordFailedSignIn: async () => {}, checkoutProfile: async () => ({}), saveCheckoutDetails: async () => {},
+    sessions: { issue: async (digest, session) => { sessions.set(digest, session) }, read: async digest => sessions.get(digest) ?? null,
+      remove: async digest => { sessions.delete(digest) }, revokeAll: async () => { sessions.clear() } },
+  }
+  const origin = 'https://store.example.invalid'
+  const { router, customerOnly, adminOnly } = identityRoutes(services, { authOrigin: origin, secure: true, requireMfa: true,
+    captcha: { siteKey: 'fixture', verify: async token => token === 'fixture-captcha' } }, () => {})
+  // Any database or Razorpay use fails the test: the guard must answer first.
+  const touched = []
+  const db = new Proxy({}, { get: (_target, key) => { touched.push(String(key)); throw new Error('database read') } })
+  const payments = commercePaymentRoutes(db, customerOnly, { keyId: 'rzp_test_fixture', keySecret: randomUUID(), webhookSecret: randomUUID() },
+    async () => { touched.push('razorpay'); throw new Error('Razorpay called') }, Date.now, adminOnly)
+  const catalog = catalogDatabase(':memory:')
+  const server = createApp(undefined, catalog, false, undefined, async () => true, router, undefined, undefined, payments).listen(0, '127.0.0.1')
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve))
+    catalog.close()
+  })
+  await once(server, 'listening')
+  const api = 'http://127.0.0.1:' + server.address().port + '/api/v1'
+  const headers = { Origin: origin, 'X-SKS-Auth': '1', 'Content-Type': 'application/json' }
+  const signedIn = await fetch(api + '/auth/session', { method: 'POST', headers,
+    body: JSON.stringify({ idToken: 'fixture-owner-token-valid', intent: 'admin', captchaToken: 'fixture-captcha' }) })
+  assert.equal(signedIn.status, 200)
+  const session = { ...headers, Cookie: signedIn.headers.get('set-cookie').split(';')[0], 'X-CSRF-Token': (await signedIn.json()).data.csrfToken }
+  const order = '00000000-0000-4000-8000-000000000001'
+  for (const path of ['/delivery-quotes/' + order, '/delivery-quotes/' + order + '/notify', '/delivery-quotes/' + order + '/check',
+    '/delivery-quotes/' + order + '/cancel', '/orders/' + order + '/dispatch']) {
+    const { 'X-SKS-Auth': _, ...withoutAuth } = session
+    for (const [label, sent] of [['foreign origin', { ...session, Origin: 'https://foreign.invalid' }], ['no X-SKS-Auth', withoutAuth],
+      ['bad CSRF token', { ...session, 'X-CSRF-Token': '0'.repeat(64) }], ['no CSRF token', { ...session, 'X-CSRF-Token': undefined }]]) {
+      const response = await fetch(api + '/admin' + path, { method: 'POST', body: '{}',
+        headers: Object.fromEntries(Object.entries({ ...sent, 'Idempotency-Key': randomUUID() }).filter(([, value]) => value !== undefined)) })
+      assert.equal(response.status, 403, label + ' ' + path)
+    }
+  }
+  assert.deepEqual(touched, [])
+  // The same session with all three passes the guard: a malformed order ID then gets the route's own 400, still before any read.
+  assert.equal((await fetch(api + '/admin/delivery-quotes/not-an-order/check', { method: 'POST', headers: session })).status, 400)
+  assert.deepEqual(touched, [])
 })
 
 test('Firebase session boundary checks origins, account status, verified Google admin identity and revocation', async t => {
