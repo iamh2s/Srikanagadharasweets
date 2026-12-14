@@ -81,6 +81,8 @@ export function inquiryRoutes(store: { create: (id: string, fields: z.infer<type
   captcha?: ReturnType<typeof turnstile>, rateStore?: Store, exactOrigin?: string) {
   const router = Router()
   router.get('/captcha', (_req, res) => res.set('Cache-Control', 'no-store').json({ data: { siteKey: captcha?.siteKey ?? null } }))
+  // Origin, body, input and security check come before the limiter, so only checked enquiries count: mobile networks
+  // put many customers behind one address.
   router.post('/', (req, res, next) => {
     res.set('Cache-Control', 'no-store')
     const origin = req.get('Origin')
@@ -89,9 +91,7 @@ export function inquiryRoutes(store: { create: (id: string, fields: z.infer<type
       return fail(res, 403, 'ORIGIN_DENIED', 'Request unavailable.')
     }
     next()
-  }, rateLimit({ windowMs: 15 * 60_000, limit: 10, store: rateStore, standardHeaders: 'draft-8', legacyHeaders: false,
-    handler: (_req, res) => fail(res, 429, 'RATE_LIMITED', 'Please wait before sending another enquiry.'),
-  }), json({ limit: '8kb', inflate: false }), async (req, res) => {
+  }, json({ limit: '8kb', inflate: false }), async (req, res, next) => {
     const fields = enquiryInput.safeParse(req.body)
     const id = z.uuid().safeParse(req.get('Idempotency-Key'))
     if (!fields.success || !id.success) return fail(res, 400, 'INVALID_INPUT', 'Provide your name, email, topic and message.')
@@ -103,9 +103,15 @@ export function inquiryRoutes(store: { create: (id: string, fields: z.infer<type
       catch { return fail(res, 503, 'CAPTCHA_UNAVAILABLE', 'The security check is unavailable. Please try again.') }
       if (!valid) return fail(res, 403, 'CAPTCHA_REQUIRED', 'Please complete a new security check.')
     }
-    const result = await store.create(id.data, fields.data)
+    res.locals.enquiry = { id: id.data, fields: fields.data }
+    next()
+  }, rateLimit({ windowMs: 15 * 60_000, limit: 10, store: rateStore, standardHeaders: 'draft-8', legacyHeaders: false,
+    handler: (_req, res) => fail(res, 429, 'RATE_LIMITED', 'Please wait before sending another enquiry.'),
+  }), async (_req, res) => {
+    const { id, fields } = res.locals.enquiry as { id: string, fields: z.infer<typeof enquiryInput> }
+    const result = await store.create(id, fields)
     if (result === 'conflict') return fail(res, 409, 'INQUIRY_CHANGED', 'The enquiry changed. Please try again.')
-    res.status(result === 'created' ? 201 : 200).json({ data: { reference: id.data } })
+    res.status(result === 'created' ? 201 : 200).json({ data: { reference: id } })
   })
   const bodyError: ErrorRequestHandler = (error, _req, res, next) => {
     if ([400, 413, 415].includes(error.status)) fail(res, error.status, 'INVALID_INPUT', 'Invalid enquiry details.')
