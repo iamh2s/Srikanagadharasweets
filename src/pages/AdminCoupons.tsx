@@ -73,7 +73,7 @@ export function AddCoupon({ csrfToken, added }: { csrfToken: string; added: (cou
 }
 
 /** One code: change its percent, turn it off or on, or delete it after one question. */
-export function CouponRow({ coupon, csrfToken, changed }: { coupon: Coupon; csrfToken: string; changed: (text: string, gone?: boolean) => void }) {
+export function CouponRow({ coupon, csrfToken, changed }: { coupon: Coupon; csrfToken: string; changed: (text: string) => void }) {
   const { code } = coupon
   const [percent, setPercent] = useState(String(coupon.percentOff))
   const [busy, setBusy] = useState(false)
@@ -84,11 +84,11 @@ export function CouponRow({ coupon, csrfToken, changed }: { coupon: Coupon; csrf
   useEffect(() => { if (asking) question.current?.focus() }, [asking])
   useEffect(() => { if (error) alert.current?.focus() }, [error])
 
-  async function write(run: () => Promise<unknown>, done: string, gone = false) {
+  async function write(run: () => Promise<unknown>, done: string) {
     if (busy) return
     setBusy(true)
     setError('')
-    try { await run(); changed(done, gone) } catch (err) {
+    try { await run(); changed(done) } catch (err) {
       const { code: reason, message } = err as Error & { code?: string }
       setError(message)
       // Someone else changed or deleted it: the list reloads with the newest values; the message stays on the panel.
@@ -103,7 +103,7 @@ export function CouponRow({ coupon, csrfToken, changed }: { coupon: Coupon; csrf
   }
   const toggle = () => write(() => couponRequest('PATCH', '/' + code, { active: !coupon.active, version: coupon.version }, csrfToken),
     `${code} is ${coupon.active ? 'off' : 'on'}.`)
-  const remove = () => write(() => couponRequest('DELETE', '/' + code, undefined, csrfToken), `${code} deleted.`, true)
+  const remove = () => write(() => couponRequest('DELETE', '/' + code, undefined, csrfToken), `${code} deleted.`)
 
   return <article className="ks-admin-quote" aria-labelledby={`coupon-${code}-title`}>
     <div className="ks-admin-zone-head">
@@ -148,10 +148,10 @@ export function CouponsAdmin({ csrfToken }: { csrfToken: string }) {
     }).catch(failed => { if (!request.signal.aborted) setError(failed instanceof Error ? failed.message : 'The coupons could not be loaded.') })
     return () => request.abort()
   }, [reload])
-  // After a change the list reloads; a deleted row is gone, so focus moves to the panel's status line.
-  const changed = (text: string, gone = false) => {
+  // After any change the list reloads and the row that was used is replaced, so focus moves to the panel's status line.
+  const changed = (text: string) => {
     setStatus(text)
-    if (gone) setAnnounce(value => value + 1)
+    setAnnounce(value => value + 1)
     setReload(value => value + 1)
   }
 
