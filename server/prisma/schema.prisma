@@ -24,8 +24,11 @@ model Customer {
   createdAt   DateTime          @default(now()) @db.Timestamptz(3)
   updatedAt   DateTime          @updatedAt @db.Timestamptz(3)
   checkoutDetails Json?
+  // Set when the customer's data is erased (docs/customer-data-deletion-spec.md §3.1); the row stays, pseudonymous.
+  erasedAt    DateTime?         @db.Timestamptz(3)
   addresses   CustomerAddress[]
   orders      CommerceOrder[]
+  erasures    CustomerErasureAccount[]
 }
 
 model Administrator {
@@ -446,4 +449,45 @@ model AdminPasskey {
   revokedAt    DateTime? @db.Timestamptz(3)
   createdAt    DateTime @default(now()) @db.Timestamptz(3)
   @@index([adminUid, revokedAt])
+}
+
+// Customer data deletion (docs/customer-data-deletion-spec.md §5, §9). No identifier, contact detail or hash of one.
+model CustomerErasure {
+  id             String                   @id @db.Uuid
+  idempotencyKey String                   @unique @db.Uuid
+  requestHash    String                   @db.Char(64)
+  createdBy      String                   @db.VarChar(128)
+  createdAt      DateTime                 @default(now()) @db.Timestamptz(3)
+  customers      Int
+  enquiries      Int
+  orders         Int
+  // {"customers":[],"enquiries":[],"orders":[]}: row ids for the Redis ledger.
+  erasedIds      Json
+  followUpState  String                   @default("PENDING") @db.VarChar(8)
+  attempts       Int                      @default(0)
+  nextAttemptAt  DateTime                 @default(now()) @db.Timestamptz(3)
+  completedAt    DateTime?                @db.Timestamptz(3)
+  accounts       CustomerErasureAccount[]
+
+  @@index([followUpState, nextAttemptAt])
+  @@index([createdAt])
+}
+
+model CustomerErasureAccount {
+  erasureId       String          @db.Uuid
+  erasure         CustomerErasure @relation(fields: [erasureId], references: [id], onDelete: Restrict)
+  customerId      String          @db.Uuid
+  customer        Customer        @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  // Kept only until the follow-up is DONE.
+  firebaseUid     String?         @db.VarChar(128)
+  sessionsCleared Boolean         @default(false)
+  authDeleted     Boolean         @default(false)
+
+  @@id([erasureId, customerId])
+  @@index([firebaseUid])
+}
+
+// One row (id 1), locked FOR UPDATE first in every erasure.
+model CustomerErasureGate {
+  id Int @id
 }
