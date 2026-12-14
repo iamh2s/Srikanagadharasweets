@@ -35,7 +35,13 @@ async function openChrome(t, { limit = 5000 } = {}) {
   // Chrome holds its profile until it exits; delete it then, or every test leaves about 20 MB in the temp folder.
   t.after(async () => {
     chrome.kill()
-    if (chrome.pid !== undefined) await exited // a Chrome that never started has no exit to wait for
+    if (chrome.pid !== undefined) { // a Chrome that never started has no exit to wait for
+      // A Chrome that ignores the kill must not hang the job: force it after 10 s, and stop waiting after 20 s.
+      const force = setTimeout(() => chrome.kill('SIGKILL'), 10_000)
+      const giveUp = new Promise(resolve => setTimeout(resolve, 20_000).unref())
+      await Promise.race([exited, giveUp])
+      clearTimeout(force)
+    }
     // shortcut: a profile still locked after the retries stays behind; make this throw if leftovers come back.
     await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => {})
   })
