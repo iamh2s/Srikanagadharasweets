@@ -826,7 +826,7 @@ test('the click chime builds no audio while idle, builds it after the first clic
       createGain() { return { gain: { setValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {} } }
     }` })
   await send('Page.navigate', { url: origin + '/no-such-page' })
-  await wait("document.body.classList.contains('feather-cursor-enabled') && Boolean(document.querySelector('#not-found-title'))")
+  await wait("document.body?.classList.contains('feather-cursor-enabled') && Boolean(document.querySelector('#not-found-title'))")
   // Added after the cursor's own listener, so it runs after it: the click's synchronous dispatch ends here.
   await run("window.addEventListener('pointerdown', () => { window.inClick = false }); true")
   const log = async () => JSON.parse(await run('JSON.stringify(chimeLog)'))
