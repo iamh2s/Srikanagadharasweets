@@ -243,6 +243,16 @@ export const starterComboOffers = [
    SIGNATURE SWEETS OFFER — ₹375
    ===================================================== */
 
+// The one live offer (owner, 14 Dec 2026). The database row comes from migration 20261214000200_assorted_sweets_offer;
+// this copy feeds the pages built before JavaScript runs.
+export const assortedSweetsOffer = {
+  title: 'ASSORTED SWEETS',
+  description: '1 kg box of sweets of your choice for ₹750. Kaju Katli and Kaju Roll are not included.',
+  details: 'Make your own 1 kg box with any of our sweets, mixed as you like. Kaju Katli and Kaju Roll are not included. '
+    + 'After you order, call or WhatsApp us with your choice of sweets.',
+  price: 750,
+}
+
 export const signatureSweetsOffer = {
   title: 'Our Signature Sweets',
 

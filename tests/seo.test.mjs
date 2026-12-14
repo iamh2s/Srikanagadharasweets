@@ -55,13 +55,17 @@ test('the privacy page explains data deletion under a stable anchor before JavaS
   assert.ok(!section.slice(0, 2000).includes('your choice to get WhatsApp messages'))
 })
 
-test('special offers page includes the signature selection and custom combo details before JavaScript', async () => {
+// The owner, 14 Dec 2026: one offer, ASSORTED SWEETS; the signature offer and the combos are gone.
+test('special offers and gift boxes pages name the one assorted sweets offer before JavaScript', async () => {
   const html = await htmlFor('/special-offers')
-  assert.match(html, /Combo and Special Offers/)
-  assert.match(html, /Our Signature Sweets/)
-  assert.match(html, /Chandrakala/)
-  assert.match(html, /₹375/)
-  assert.match(html, /Ask about a custom combo/)
+  assert.match(html, /<title>Special Offers/)
+  for (const words of ['ASSORTED SWEETS', '1 kg box of sweets of your choice for ₹750.', 'Kaju Katli and Kaju Roll are not included.',
+    'call or WhatsApp us with your choice of sweets']) assert.ok(html.includes(words), words)
+  const gifts = await htmlFor('/gift-boxes')
+  assert.ok(gifts.includes('ASSORTED SWEETS') && gifts.includes('₹750'))
+  for (const page of [html, gifts]) {
+    for (const old of [/Signature Sweets/i, /signature sweets/i, /custom combo/i, /Combo and Special/, /Chandrakala/]) assert.doesNotMatch(page, old)
+  }
 })
 
 // The owner, 11 Dec 2026: the shop sells only sweets, with no savouries, snacks or mixtures.

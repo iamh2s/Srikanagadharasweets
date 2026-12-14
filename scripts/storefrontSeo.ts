@@ -1,7 +1,7 @@
 ﻿import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { loadEnv, type Plugin } from 'vite'
-import { catalogProducts, categories, signatureSweetsOffer } from '../shared/catalog'
+import { assortedSweetsOffer, catalogProducts, categories } from '../shared/catalog'
 import { catalogSlug } from '../shared/catalogSlug'
 import { getSeoPage, publicPages, seoAliases } from '../shared/seo'
 import { defaultSiteOrigin, getHeadFields } from '../shared/seoHead'
@@ -44,13 +44,11 @@ function renderBody(page: Page) {
       `<li>${escape(weight)} — ₹${price}</li>`).join('')
     details = `<h2>Pack sizes and indicative prices</h2><ul>${packs}</ul>`
   } else if (page.path === '/gift-boxes') {
-    details = `<h2>${escape(signatureSweetsOffer.title)}</h2><ol>${
-      signatureSweetsOffer.products.map(name => `<li>${escape(name)}</li>`).join('')
-    }</ol><p>₹${signatureSweetsOffer.price} · ${link('tel:+91' + signatureSweetsOffer.contact, 'Pre-book ' + signatureSweetsOffer.contact)}</p>`
+    details = `<h2>${escape(assortedSweetsOffer.title)}</h2><p>${escape(assortedSweetsOffer.description)}</p><p>₹${
+      assortedSweetsOffer.price} · ${link('/special-offers', 'See the offer')} · ${link('tel:' + internationalPhone, 'Call ' + storePhone)}</p>`
   } else if (page.path === '/special-offers') {
-    details = `<h2>${escape(signatureSweetsOffer.title)}</h2><p>${escape(signatureSweetsOffer.subtitle)}</p><ol>${
-      signatureSweetsOffer.products.map(name => `<li>${escape(name)}</li>`).join('')
-    }</ol><p>₹${signatureSweetsOffer.price} · ${link('tel:+91' + signatureSweetsOffer.contact, 'Call to confirm contents and availability')}</p><h2>Plan a combo for your occasion</h2><p>Tell us the occasion, number of boxes and sweets you have in mind. We will confirm current selection, quantities and pricing.</p>${link('/contact', 'Ask about a custom combo')}`
+    details = `<h2>${escape(assortedSweetsOffer.title)}</h2><p>${escape(assortedSweetsOffer.description)}</p><p>${
+      escape(assortedSweetsOffer.details)}</p><p>₹${assortedSweetsOffer.price} · ${link('tel:' + internationalPhone, 'Call ' + storePhone)}</p>`
   } else if (category || ['/shop-all', '/sweets'].includes(page.path)) {
     const rows = catalogProducts.filter(item => category ? item.category === category.name :
       page.path === '/shop-all' || item.category.includes('Sweet'))
