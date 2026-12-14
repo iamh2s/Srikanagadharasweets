@@ -44,7 +44,7 @@ async function freshSchema() {
   await client.connect()
   await client.query('CREATE SCHEMA "' + schema + '"')
   for (const revision of revisions) await client.query(await readFile(new URL(revision + '/migration.sql', migrations), 'utf8'))
-  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: url.href }, { schema }) })
+  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: url.href, options: '-c search_path=' + schema }, { schema }) })
   cleanup.push(async () => {
     await db.$disconnect()
     await client.query('DROP SCHEMA "' + schema + '" CASCADE')
@@ -139,8 +139,8 @@ async function harness({ ledger = redis, firebase = fakeAuth(), starting } = {})
         "quoteEndReason", "dispatchedAt", "courierName", "trackingNumber", "adminNote", "whatsappOptInAt", "whatsappOptInLabel")
       VALUES (gen_random_uuid(), $1, gen_random_uuid(), repeat('a', 64), current_date, 'morning', $2, $3, 0, $3, now() + $4::int * interval '1 day',
         now() + $4::int * interval '1 day' + interval '1 hour', now() - interval '3 days', $5::"OrderPaymentState", CASE WHEN $5 = 'PAID' THEN now() - interval '2 days' END,
-        $6, CASE WHEN $6 = 'CANCELLED' THEN 'CUSTOMER_CANCELLED' END, CASE WHEN $7 THEN now() - interval '1 day' END, $8, $9, $10,
-        CASE WHEN $11::text IS NOT NULL THEN now() - interval '3 days' END, $11)
+        $6::text, CASE WHEN $6::text = 'CANCELLED' THEN 'CUSTOMER_CANCELLED' END, CASE WHEN $7 THEN now() - interval '1 day' END, $8, $9, $10,
+        CASE WHEN $11::text IS NOT NULL THEN now() - interval '3 days' END, $11::text)
       RETURNING "id"`, [customerId, JSON.stringify(deliveryAddress), total, held, paymentState, quoteState, dispatched, courier, tracking, adminNote, optIn])
     return row.id
   }
@@ -155,12 +155,12 @@ async function harness({ ledger = redis, firebase = fakeAuth(), starting } = {})
     .then(result => result.rows[0].providerPaymentId)
   h.refund = (orderId, state, amount = 50_000, paymentId = null) => client.query(`INSERT INTO "CommerceRefund" ("id", "idempotencyKey", "orderId",
     "providerPaymentId", "providerRefundId", "amountPaise", "reason", "requestedBy", "state", "updatedAt")
-    VALUES (gen_random_uuid(), gen_random_uuid(), $1, $2, CASE WHEN $3 = 'UNCONFIRMED' THEN NULL ELSE 'rfnd_' || substr(md5(random()::text), 1, 12) END,
-      $4, 'fixture', 'admin-fixture', $3::"CommerceRefundState", now())`, [orderId, paymentId, state, amount])
+    VALUES (gen_random_uuid(), gen_random_uuid(), $1, $2, CASE WHEN $3::text = 'UNCONFIRMED' THEN NULL ELSE 'rfnd_' || substr(md5(random()::text), 1, 12) END,
+      $4, 'fixture', 'admin-fixture', $3::text::"CommerceRefundState", now())`, [orderId, paymentId, state, amount])
   h.notification = (orderId, channel, state, lease = null) => client.query(`INSERT INTO "CommerceNotification" ("id", "orderId", "channel", "state",
     "attempts", "nextAttemptAt", "leaseUntil", "claimToken", "providerMessageId", "sentAt")
-    VALUES (gen_random_uuid(), $1, $2, $3, 1, now(), CASE WHEN $3 = 'SENDING' THEN now() + $4::int * interval '1 minute' END,
-      CASE WHEN $3 = 'SENDING' THEN gen_random_uuid() END, CASE WHEN $3 = 'SENT' THEN 'wamid.fixture' END, CASE WHEN $3 = 'SENT' THEN now() END)`,
+    VALUES (gen_random_uuid(), $1, $2, $3::text, 1, now(), CASE WHEN $3::text = 'SENDING' THEN now() + $4::int * interval '1 minute' END,
+      CASE WHEN $3::text = 'SENDING' THEN gen_random_uuid() END, CASE WHEN $3::text = 'SENT' THEN 'wamid.fixture' END, CASE WHEN $3::text = 'SENT' THEN now() END)`,
   [orderId, channel, state, lease])
   h.quote = (orderId, state = 'PAID') => client.query(`INSERT INTO "DeliveryQuote" ("id", "orderId", "version", "idempotencyKey", "intentHash", "deliveryPaise",
     "totalPaise", "sendKind", "sendAt", "referenceId", "linkId", "shortUrl", "expireBy", "state", "createdBy")
@@ -389,7 +389,8 @@ test('6. open orders, payments in review and admin accounts block; the cases jus
   await h.customer({ email: 'ownershop@gmail.com' })
   await h.db.adminInvitation.create({ data: { email: 'invited@gmail.com', invitedBy: staff.uid, expiresAt: new Date(Date.now() + 86_400_000) } })
   await h.customer({ email: 'invited@gmail.com' })
-  await h.db.adminInvitation.create({ data: { email: 'lapsed@gmail.com', invitedBy: staff.uid, expiresAt: new Date(Date.now() - 1000) } })
+  await h.db.adminInvitation.create({ data: { email: 'lapsed@gmail.com', invitedBy: staff.uid, createdAt: new Date(Date.now() - 86_400_000),
+    expiresAt: new Date(Date.now() - 1000) } })
   await h.customer({ email: 'lapsed@gmail.com' })
   for (const identifier of ['self@example.com', 'owner.shop+x@googlemail.com', 'invited@gmail.com']) {
     const preview = await erasurePreview(h.db, identifier)
@@ -793,7 +794,7 @@ test('20. answers have exactly the contract fields, and the list names admins by
   assert.match(full.previewHash, /^[a-f0-9]{64}$/)
   assert.ok(full.erase.every(line => typeof line === 'string') && full.keep.every(line => typeof line === 'string'))
   const other = await h.customer({ email: 'arun@example.com' })
-  await h.order(other.id, { address: { contact: '+919000000009' } })
+  await h.order(other.id, { address: { contact: '+919000000009', email: 'kavya@example.com', recipient: 'Kavya' } })
   const giftPreview = await h.preview(named, '9000000009')
   assert.deepEqual(Object.keys(giftPreview.giftOrders[0]).sort(), ['adminNote', 'blocked', 'createdAt', 'id', 'large', 'maskedPhone', 'open', 'orderNumber'])
   for (const [headers, identifier] of [[owner, 'priya.r@gmail.com'], [named, '9000000009']]) {
