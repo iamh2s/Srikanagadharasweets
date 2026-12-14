@@ -91,15 +91,21 @@ test('the identifier is an email or a 10-digit Indian mobile number; anything el
 })
 
 test('the erase and keep lists follow the ticks, and nothing is erased until something is ticked and DELETE is typed', async () => {
-  const { eraseSummary, canErase, erasureBody } = await erasure()
+  const { eraseSummary, canErase, erasureBody, tooManyTicked } = await erasure()
   const ticks = { customers: [], enquiries: [], giftOrders: [] }
   assert.deepEqual(eraseSummary(preview(), ticks), { erase: [], keep: [] })
   const all = { customers: ['c1'], enquiries: ['e1'], giftOrders: ['g1'] }
   assert.deepEqual(eraseSummary(preview(), all), {
     erase: ['name, email and phone on 1 account', '2 saved addresses', '1 enquiry', 'contact details on 5 orders', 'sign-in account'],
     keep: ['5 orders: items, amounts, dates, state and PIN, for tax records', 'payments and refunds',
-      'on 1 order of ₹50,000 or more: the name and address on the invoice, until the tax retention ends'],
+      'on 1 order of ₹50,000 or more: the buyer’s name and address, until the tax retention ends'],
   })
+  const gifts = { customers: [], enquiries: [], giftOrders: ['g1'] }
+  const large = preview({ giftOrders: [{ ...preview().giftOrders[0], large: true }] })
+  assert.deepEqual(eraseSummary(large, gifts).keep, ['1 order: items, amounts, dates, state and PIN, for tax records', 'payments and refunds',
+    'on 1 gift order of ₹50,000 or more: the delivery address, until the tax retention ends'], 'a receiver’s erasure keeps only the delivery address')
+  assert.equal(tooManyTicked({ customers: Array(21).fill('c'), enquiries: [], giftOrders: [] }), true, 'the server takes at most 20 in each list')
+  assert.equal(tooManyTicked({ customers: Array(20).fill('c'), enquiries: Array(20).fill('e'), giftOrders: Array(20).fill('g') }), false)
   assert.equal(canErase(ticks, 'DELETE'), false, 'nothing ticked')
   assert.equal(canErase(all, 'delete'), false, 'the text must match exactly')
   assert.equal(canErase(all, ' DELETE'), false)
@@ -117,6 +123,12 @@ test('the preview lists every match masked and unticked, says why a blocked item
   assert.ok(html.includes('Open order ABCDEF12: finish or cancel it first.'))
   assert.match(html, /<input[^>]*type="checkbox"[^>]*disabled=""[^>]*name="erase-customer-c2"|name="erase-customer-c2"[^>]*disabled=""/)
   assert.ok(html.includes('Has an admin note: check it by hand.'))
+  const review = plain(renderToString(createElement(ErasurePreview, { ticks: { customers: [], enquiries: [], giftOrders: [] }, toggle: () => {},
+    preview: preview({ customers: [{ ...preview().customers[0], blocked: { code: 'PAYMENT_IN_REVIEW', orders: ['ABCDEF12', '1234ABCD'] } }] }) })))
+  assert.ok(review.includes('Payment or refund still being checked on order ABCDEF12, 1234ABCD: wait until it is settled.'))
+  const guard = plain(renderToString(createElement(ErasurePreview, { ticks: { customers: [], enquiries: [], giftOrders: [] }, toggle: () => {},
+    preview: preview({ customers: [{ ...preview().customers[0], blocked: { code: 'ADMIN_ACCOUNT' } }] }) })))
+  assert.ok(guard.includes('This is an admin account: remove it in Super Admin management first.'))
   assert.ok(html.includes('Tick only what the confirmed requester owns.'))
   const empty = plain(renderToString(createElement(ErasurePreview, { preview: preview(none), ticks: { customers: [], enquiries: [], giftOrders: [] }, toggle: () => {} })))
   assert.ok(empty.includes('Nothing matches. Tell the person we hold no data we could confirm as theirs.'))
@@ -158,6 +170,9 @@ test('erasure requests post with the admin headers and an Idempotency-Key; a ref
     assert.equal(calls[0].init.headers['X-SKS-Auth'], '1')
     assert.equal(calls[0].init.headers['Idempotency-Key'], 'key-1')
     assert.ok(!calls[0].url.includes('asha'), 'never in the URL')
+    await erasureRequest('/r1/retry', undefined, 'csrf-fixture')
+    assert.equal(calls[1].url, '/api/v1/admin/customer-erasures/r1/retry')
+    assert.equal(calls[1].init.body, undefined, 'retry takes no body')
     globalThis.fetch = async () => new Response(JSON.stringify({ error: { code: 'PREVIEW_CHANGED', message: 'Something changed. Find again.' } }), { status: 409 })
     const refused = await erasureRequest('', {}, 'c', 'key-1').then(() => null, error => error)
     assert.equal(refused.code, 'PREVIEW_CHANGED')

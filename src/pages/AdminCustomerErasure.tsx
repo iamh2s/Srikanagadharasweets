@@ -43,7 +43,9 @@ export function eraseSummary(preview: ErasurePreviewData, ticks: Ticks) {
   const enquiries = ticks.enquiries.length
   const addresses = customers.reduce((sum, item) => sum + item.addresses, 0)
   const orders = customers.reduce((sum, item) => sum + item.orders, 0) + gifts.length
-  const large = customers.reduce((sum, item) => sum + (item.largeOrders ?? 0), 0) + gifts.filter(item => item.large).length
+  // Rev 2.1: a buyer's erasure keeps the buyer's name and address on an order of ₹50,000 or more; a gift receiver's keeps only the delivery address.
+  const large = customers.reduce((sum, item) => sum + (item.largeOrders ?? 0), 0)
+  const largeGifts = gifts.filter(item => item.large).length
   const erase = [
     customers.length && `name, email and phone on ${count(customers.length, 'account')}`,
     addresses && count(addresses, 'saved address', 'saved addresses'),
@@ -54,14 +56,17 @@ export function eraseSummary(preview: ErasurePreviewData, ticks: Ticks) {
   const keep = [
     orders && `${count(orders, 'order')}: items, amounts, dates, state and PIN, for tax records`,
     orders && 'payments and refunds',
-    large && `on ${count(large, 'order')} of ₹50,000 or more: the name and address on the invoice, until the tax retention ends`,
+    large && `on ${count(large, 'order')} of ₹50,000 or more: the buyer’s name and address, until the tax retention ends`,
+    largeGifts && `on ${count(largeGifts, 'gift order')} of ₹50,000 or more: the delivery address, until the tax retention ends`,
   ].filter((line): line is string => Boolean(line))
   return { erase, keep }
 }
 
+/** The server takes at most 20 ids in each list (§5 step 1). */
+export const tooManyTicked = (ticks: Ticks) => Object.values(ticks).some(ids => ids.length > 20)
 const ticked = (ticks: Ticks) => ticks.customers.length + ticks.enquiries.length + ticks.giftOrders.length
 /** The Erase button works only with at least one tick and DELETE typed exactly. */
-export const canErase = (ticks: Ticks, typed: string) => ticked(ticks) > 0 && typed === 'DELETE'
+export const canErase = (ticks: Ticks, typed: string) => ticked(ticks) > 0 && !tooManyTicked(ticks) && typed === 'DELETE'
 
 export const erasureBody = (identifier: string, preview: ErasurePreviewData, ticks: Ticks) => ({
   identifier, previewHash: preview.previewHash, customerRefs: ticks.customers, enquiryIds: ticks.enquiries, orderIds: ticks.giftOrders, confirm: 'DELETE',
@@ -78,13 +83,12 @@ export async function erasureRequest<T = Record<string, unknown>>(path: string, 
   return answer?.data as T
 }
 
-const reasons: Record<string, string> = {
-  PAYMENT_IN_REVIEW: 'A payment or refund is still being checked: wait until it is settled.',
-  ADMIN_ACCOUNT: 'This is an admin account: remove it in Super Admin management first.',
-}
 const reason = (blocked: NonNullable<Blocked>) => blocked.code === 'OPEN_ORDER'
   ? (blocked.orders?.length ? `Open order ${blocked.orders.join(', ')}` : 'An open order') + ': finish or cancel it first.'
-  : reasons[blocked.code] ?? 'This item can’t be erased now.'
+  : blocked.code === 'PAYMENT_IN_REVIEW'
+    ? `Payment or refund still being checked${blocked.orders?.length ? ' on order ' + blocked.orders.join(', ') : ''}: wait until it is settled.`
+    : blocked.code === 'ADMIN_ACCOUNT' ? 'This is an admin account: remove it in Super Admin management first.'
+      : 'This item can’t be erased now.'
 
 function Item({ name, label, detail, blocked, checked, toggle, flag }: {
   name: string; label: string; detail: string; blocked?: Blocked; checked: boolean; toggle: () => void; flag?: string
@@ -235,7 +239,7 @@ export function CustomerErasureAdmin({ csrfToken, signOut }: { csrfToken: string
     setBusy(true)
     setError(null)
     try {
-      const done = await erasureRequest<{ followUp?: string }>(`/${encodeURIComponent(id)}/retry`, {}, csrfToken)
+      const done = await erasureRequest<{ followUp?: string }>(`/${encodeURIComponent(id)}/retry`, undefined, csrfToken)
       report(done?.followUp === 'done' ? 'Follow-up finished.' : 'Follow-up started again.')
       setReload(value => value + 1)
     } catch (err) { refused(err) } finally { setBusy(false) }
@@ -261,6 +265,7 @@ export function CustomerErasureAdmin({ csrfToken, signOut }: { csrfToken: string
           <h4>Erase</h4><ul>{summary.erase.map(line => <li key={line}>{line}</li>)}</ul>
           {summary.keep.length > 0 && <><h4>Keep</h4><ul>{summary.keep.map(line => <li key={line}>{line}</li>)}</ul></>}
         </div>}
+        {tooManyTicked(ticks) && <p role="alert">Tick at most 20 in each group, and erase the rest in a second round.</p>}
         {ticked(ticks) > 0 && <>
           <Field label="Type DELETE to erase the ticked items. This can’t be undone.">
             <input name="erasure-confirm" autoComplete="off" spellCheck={false} autoCapitalize="characters" value={typed} disabled={busy}
