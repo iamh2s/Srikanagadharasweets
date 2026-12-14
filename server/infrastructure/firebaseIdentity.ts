@@ -55,6 +55,8 @@ export function firebaseGoogleDirectory(projectId: string): GoogleDirectory {
   return { byEmail: email => lookup(() => auth.getUserByEmail(email)), byUid: uid => lookup(() => auth.getUser(uid)) }
 }
 
+const signInKey = (network: string) => 'sks:auth:rate:' + createHash('sha256').update(network).digest('hex')
+
 export function firebaseIdentity(prisma: PrismaClient, redis: ReturnType<typeof createFoundation>['redis'], projectId: string, directory = firebaseGoogleDirectory(projectId), persistAdminActivity = false): IdentityServices {
   const auth = getAuth(firebaseAdminApp(projectId))
   return {
@@ -138,13 +140,13 @@ export function firebaseIdentity(prisma: PrismaClient, redis: ReturnType<typeof 
       return row?.sessionVersion ?? null
     },
     revokeFirebase: uid => auth.revokeRefreshTokens(uid),
+    // Refused sign-ins per address in a 15-minute window; the window starts at the first refusal.
     async allowSignIn(network) {
-      const key = 'sks:auth:rate:' + createHash('sha256').update(network).digest('hex')
-      const count = await redis.eval(
-        "local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('PEXPIRE',KEYS[1],ARGV[1]); end; return n",
-        { keys: [key], arguments: ['900000'] },
-      )
-      return typeof count === 'number' && count <= 10
+      return Number(await redis.get(signInKey(network)) ?? 0) < 10
+    },
+    async recordFailedSignIn(network) {
+      await redis.eval("local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('PEXPIRE',KEYS[1],ARGV[1]); end; return n",
+        { keys: [signInKey(network)], arguments: ['900000'] })
     },
     sessions: {
       async issue(digest, session) {
