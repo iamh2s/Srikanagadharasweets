@@ -98,6 +98,10 @@ export function firebaseIdentity(prisma: PrismaClient, redis: ReturnType<typeof 
     async activeCustomer(uid) {
       return (await prisma.customer.findUnique({ where: { firebaseUid: uid }, select: { status: true } }))?.status === 'ACTIVE'
     },
+    // The uid is set to null once the follow-up is DONE, so any row left means not done.
+    async erasurePending(uid) {
+      return Boolean(await prisma.customerErasureAccount.findFirst({ where: { firebaseUid: uid }, select: { erasureId: true } }))
+    },
     async registerCustomer(uid, email, phone) {
       const record = await prisma.customer.upsert({
         where: { firebaseUid: uid }, update: phone ? { phone } : {},
