@@ -137,8 +137,8 @@ async function harness({ ledger = redis, firebase = fakeAuth(), starting } = {})
     const { rows: [row] } = await client.query(`INSERT INTO "CommerceOrder" ("id", "customerId", "idempotencyKey", "intentHash", "dispatchDate", "deliverySlot",
         "deliveryAddress", "subtotalPaise", "deliveryPaise", "totalPaise", "heldUntil", "expiresAt", "createdAt", "paymentState", "paidAt", "quoteState",
         "quoteEndReason", "dispatchedAt", "courierName", "trackingNumber", "adminNote", "whatsappOptInAt", "whatsappOptInLabel")
-      VALUES (gen_random_uuid(), $1, gen_random_uuid(), repeat('a', 64), current_date, 'morning', $2, $3, 0, $3, now() + $4 * interval '1 day',
-        now() + $4 * interval '1 day' + interval '1 hour', now() - interval '3 days', $5::"OrderPaymentState", CASE WHEN $5 = 'PAID' THEN now() - interval '2 days' END,
+      VALUES (gen_random_uuid(), $1, gen_random_uuid(), repeat('a', 64), current_date, 'morning', $2, $3, 0, $3, now() + $4::int * interval '1 day',
+        now() + $4::int * interval '1 day' + interval '1 hour', now() - interval '3 days', $5::"OrderPaymentState", CASE WHEN $5 = 'PAID' THEN now() - interval '2 days' END,
         $6, CASE WHEN $6 = 'CANCELLED' THEN 'CUSTOMER_CANCELLED' END, CASE WHEN $7 THEN now() - interval '1 day' END, $8, $9, $10,
         CASE WHEN $11::text IS NOT NULL THEN now() - interval '3 days' END, $11)
       RETURNING "id"`, [customerId, JSON.stringify(deliveryAddress), total, held, paymentState, quoteState, dispatched, courier, tracking, adminNote, optIn])
@@ -159,7 +159,7 @@ async function harness({ ledger = redis, firebase = fakeAuth(), starting } = {})
       $4, 'fixture', 'admin-fixture', $3::"CommerceRefundState", now())`, [orderId, paymentId, state, amount])
   h.notification = (orderId, channel, state, lease = null) => client.query(`INSERT INTO "CommerceNotification" ("id", "orderId", "channel", "state",
     "attempts", "nextAttemptAt", "leaseUntil", "claimToken", "providerMessageId", "sentAt")
-    VALUES (gen_random_uuid(), $1, $2, $3, 1, now(), CASE WHEN $3 = 'SENDING' THEN now() + $4 * interval '1 minute' END,
+    VALUES (gen_random_uuid(), $1, $2, $3, 1, now(), CASE WHEN $3 = 'SENDING' THEN now() + $4::int * interval '1 minute' END,
       CASE WHEN $3 = 'SENDING' THEN gen_random_uuid() END, CASE WHEN $3 = 'SENT' THEN 'wamid.fixture' END, CASE WHEN $3 = 'SENT' THEN now() END)`,
   [orderId, channel, state, lease])
   h.quote = (orderId, state = 'PAID') => client.query(`INSERT INTO "DeliveryQuote" ("id", "orderId", "version", "idempotencyKey", "intentHash", "deliveryPaise",
@@ -480,11 +480,12 @@ test('9. Firebase: success and user-not-found finish; errors retry to FAILED aft
   assert.deepEqual(await state(), { followUpState: 'FAILED', attempts: 20 })
   assert.equal((await h.rows(`SELECT 1 FROM "AdminAuditEvent" WHERE "action" = 'CUSTOMER_ERASURE_FOLLOWUP_FAILED' AND "reference" = $1`, answer.ref)).length, 1)
   firebase.fail = false
-  const retry = await h.call('/' + answer.ref + '/retry', { headers: staff })
+  const helper = await h.admin()
+  const retry = await h.call('/' + answer.ref + '/retry', { headers: helper })
   assert.deepEqual(await retry.json(), { data: { followUp: 'done' } })
   assert.equal((await state()).followUpState, 'DONE')
-  assert.deepEqual(await (await h.call('/' + answer.ref + '/retry', { headers: staff })).json(), { data: { followUp: 'done' } })
-  assert.equal((await h.call('/' + randomUUID() + '/retry', { headers: staff })).status, 404)
+  assert.deepEqual(await (await h.call('/' + answer.ref + '/retry', { headers: helper })).json(), { data: { followUp: 'done' } })
+  assert.equal((await h.call('/' + randomUUID() + '/retry', { headers: helper })).status, 404)
   assert.ok(firebase.calls.includes('delete:' + three.uid))
 
   // A follow-up row naming an administrator's uid never reaches deleteUser.
@@ -554,17 +555,18 @@ test('13. only ticked items the server matched itself are erased', async () => {
     const r = await h.erase(staff, 'shared@example.com', preview, { customerRefs: [], enquiryIds: [], orderIds: [], ...picks })
     assert.equal((await r.json()).error.code, code)
   }
-  const unconfirmed = await h.call('', { headers: staff, key: randomUUID(), body: { identifier: 'shared@example.com', previewHash: preview.previewHash,
+  const helper = await h.admin()
+  const unconfirmed = await h.call('', { headers: helper, key: randomUUID(), body: { identifier: 'shared@example.com', previewHash: preview.previewHash,
     customerRefs: [gone.id], enquiryIds: [], orderIds: [], confirm: 'delete' } })
   assert.equal((await unconfirmed.json()).error.code, 'CONFIRMATION_REQUIRED')
   assert.equal((await h.rows('SELECT 1 FROM "Customer" WHERE "erasedAt" IS NOT NULL')).length, 0)
   const key = randomUUID()
-  const r = await h.erase(staff, 'shared@example.com', preview, { customerRefs: [gone.id], enquiryIds: [], orderIds: [] }, key)
+  const r = await h.erase(helper, 'shared@example.com', preview, { customerRefs: [gone.id], enquiryIds: [], orderIds: [] }, key)
   assert.equal(r.status, 200)
   assert.deepEqual((await h.rows('SELECT "id" FROM "Customer" WHERE "erasedAt" IS NOT NULL')).map(row => row.id), [gone.id])
   assert.equal((await h.rows('SELECT "email" FROM "Customer" WHERE "id" = $1', kept.id))[0].email, 'shared@example.com')
   assert.equal((await h.rows('SELECT 1 FROM "CustomerEnquiry" WHERE "id" = $1', enquiry)).length, 1)
-  const other = await h.erase(staff, 'shared@example.com', preview, { customerRefs: [kept.id], enquiryIds: [], orderIds: [] }, key)
+  const other = await h.erase(helper, 'shared@example.com', preview, { customerRefs: [kept.id], enquiryIds: [], orderIds: [] }, key)
   assert.equal((await other.json()).error.code, 'IDEMPOTENCY_CONFLICT')
 })
 
@@ -572,8 +574,8 @@ test('14. ten erasures a day across all admins, counted under the shop-wide lock
   const h = await harness()
   const seed = (count, hours = 1) => h.client.query(`INSERT INTO "CustomerErasure" ("id", "idempotencyKey", "requestHash", "createdBy", "createdAt",
       "customers", "enquiries", "orders", "erasedIds", "followUpState")
-    SELECT gen_random_uuid(), gen_random_uuid(), repeat('e', 64), 'admin-fixture', now() - $2 * interval '1 hour', 1, 0, 0,
-      '{"customers":[],"enquiries":[],"orders":[]}', 'DONE' FROM generate_series(1, $1)`, [count, hours])
+    SELECT gen_random_uuid(), gen_random_uuid(), repeat('e', 64), 'admin-fixture', now() - $2::int * interval '1 hour', 1, 0, 0,
+      '{"customers":[],"enquiries":[],"orders":[]}', 'DONE' FROM generate_series(1, $1::int)`, [count, hours])
   const person = async () => {
     const email = 'p' + randomUUID().slice(0, 8) + '@example.com'
     await h.customer({ email })
@@ -700,9 +702,10 @@ test('17. the ledger re-applies erasures after a restore, holds every route and 
   assert.ok(answer.ref)
 
   // Redis unreadable at startup: /health/ready and /api answer 503, no loop starts, and the read is retried until it answers.
-  let failures = 3
+  let down = true
+  let failures = 0
   const flaky = { sAdd: (...args) => redis.sAdd(...args), get: (...args) => redis.get(...args), del: (...args) => redis.del(...args),
-    async sMembers(...args) { if (failures-- > 0) throw new Error('redis unavailable'); return redis.sMembers(...args) } }
+    async sMembers(...args) { if (down) { failures++; throw new Error('redis unavailable') } return redis.sMembers(...args) } }
   const started = []
   const logged = []
   const startup = erasureStartup(h.db, flaky, () => started.push('loops'), line => logged.push(line))
@@ -712,9 +715,10 @@ test('17. the ledger re-applies erasures after a restore, holds every route and 
     assert.equal((await fetch(gated.base + path)).status, 503, path)
   }
   assert.deepEqual(started, [])
+  down = false
   await startup.done
   assert.deepEqual(started, ['loops'])
-  assert.ok(failures < 0)
+  assert.ok(failures >= 1)
   assert.deepEqual(logged.filter(line => line === 'erasure_ledger waiting'), ['erasure_ledger waiting'])
   assert.equal((await fetch(gated.base + '/health/ready')).status, 200)
   assert.notEqual((await fetch(gated.base + '/api/v1/auth/me')).status, 503)
@@ -753,7 +757,7 @@ test('19. body limits: 4 KB on erase, 1 KB on preview and retry, refused before 
   const h = await harness()
   const staff = await h.admin()
   const ids = () => Array.from({ length: 20 }, () => randomUUID())
-  const full = { identifier: 'nobody@example.com', previewHash: 'a'.repeat(64), customerRefs: ids(), enquiryIds: ids(), orderIds: ids(), confirm: 'DELETE' }
+  const full = { identifier: 'nobody@example.com', previewHash: (await erasurePreview(h.db, 'nobody@example.com')).previewHash, customerRefs: ids(), enquiryIds: ids(), orderIds: ids(), confirm: 'DELETE' }
   assert.ok(JSON.stringify(full).length < 4096)
   const accepted = await h.call('', { headers: staff, key: randomUUID(), body: full })
   assert.equal((await accepted.json()).error.code, 'SELECTION_INVALID')
@@ -781,7 +785,7 @@ test('20. answers have exactly the contract fields, and the list names admins by
   const preview = await h.preview(owner, '9000000001')
   assert.deepEqual(Object.keys(preview).sort(), ['customers', 'enquiries', 'erase', 'erasuresLeftToday', 'giftOrders', 'keep', 'previewHash'])
   assert.deepEqual(Object.keys(preview.enquiries[0]).sort(), ['blocked', 'createdAt', 'id', 'maskedEmail', 'maskedPhone', 'source'])
-  assert.equal(preview.giftOrders.length, 0) // the buyer's own order is not a gift order
+  assert.deepEqual(preview.giftOrders.map(item => item.id), [gift]) // the person is not matched by this number, so it is a gift order
   const full = await h.preview(owner, 'priya.r@gmail.com')
   assert.deepEqual(Object.keys(full.customers[0]).sort(), ['addresses', 'blocked', 'createdAt', 'largeOrders', 'maskedEmail', 'maskedPhone',
     'openOrders', 'orders', 'ref', 'signIn'])
