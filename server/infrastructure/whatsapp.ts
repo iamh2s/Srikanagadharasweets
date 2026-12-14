@@ -225,6 +225,9 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
     }
   }
 
+  // An erased order's contact is gone (docs/customer-data-deletion-spec.md §5 step 6): end the row and send nothing.
+  const erased = (order?: { deliveryAddress: unknown }) => (order?.deliveryAddress as { erased?: unknown } | null)?.erased === true
+
   // Re-read the order, then send unless it no longer qualifies.
   async function attempt(row: Claimed): Promise<Outcome> {
     if (row.channel !== 'WHATSAPP') return quoteAttempt(row)
@@ -233,6 +236,7 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
         o."deliveryMinDays", o."deliveryMaxDays",
         (o."paymentState" = 'PAID' AND o."whatsappOptInAt" IS NOT NULL) AS "eligible", (o."paidAt" > now() - ${SEND_WINDOW_HOURS}::int * interval '1 hour') AS "inWindow"
       FROM "CommerceOrder" o JOIN "Customer" c ON c."id" = o."customerId" WHERE o."id" = ${row.orderId}::uuid`
+    if (erased(order)) return { kind: 'fail', code: 'ERASED' }
     if (!order?.eligible) return { kind: 'fail', code: 'NOT_ELIGIBLE' }
     if (!order.inWindow) return { kind: 'fail', code: 'GAVE_UP' }
     const contact = (order.deliveryAddress as { contact?: unknown } | null)?.contact
@@ -248,6 +252,8 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
         o."dispatchedAt", o."courierName", o."trackingNumber", o."deliveryAddress", o."whatsappOptInLabel", c."name" AS "buyerName",
         EXISTS (SELECT 1 FROM "CommerceCapture" k WHERE k."orderId" = o."id") AS "captured"
       FROM "CommerceOrder" o JOIN "Customer" c ON c."id" = o."customerId" WHERE o."id" = ${row.orderId}::uuid`
+    // The shop's own alert has no customer contact in it; every other channel ends for an erased order.
+    if (row.channel !== 'WA_SHOP_NEW' && erased(order)) return fail('ERASED')
     if (!messages || !order) return fail('NOT_ELIGIBLE')
     const instant = now()
     const sendWindow = SEND_WINDOW_HOURS * 3_600_000

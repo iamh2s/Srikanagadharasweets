@@ -124,6 +124,8 @@ export function createApp(
   announcements?: AnnouncementSource,
   // The real checkout's delivery zones (index.ts passes them whenever it has a database, as orders need one too).
   deliveryZones?: ZoneSource,
+  // True until the erasure ledger sync ends (docs/customer-data-deletion-spec.md §9): /api and /health/ready answer 503.
+  starting?: () => boolean,
 ) {
   const app = express()
 
@@ -184,6 +186,11 @@ export function createApp(
   // API RATE LIMITING
   // ====================================================
 
+  if (starting) {
+    app.use('/api', (_req, res, next) => starting()
+      ? respondError(res.set('Retry-After', '5'), 503, 'STARTING', 'The store is starting. Please try again shortly.') : next())
+  }
+
   // Bound concurrent API work before contacting rate-limit storage or reading bodies.
   let activeRequests = 0
   app.use('/api', (_req, res, next) => {
@@ -232,9 +239,9 @@ export function createApp(
   })
 
   app.get('/health/ready', async (_req, res) => {
-    const ready =
+    const ready = !starting?.() && (
       !foundationReadiness ||
-      await foundationReadiness().catch(() => false)
+      await foundationReadiness().catch(() => false))
 
     res
       .status(ready ? 200 : 503)

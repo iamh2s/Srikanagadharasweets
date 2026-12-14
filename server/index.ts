@@ -9,7 +9,9 @@ import { catalogDatabase } from './catalogDatabase.js'
 import { readEnvironment } from './config/environment.js'
 import { createFoundation } from './infrastructure/foundation.js'
 import { foundationSpecialOfferStore } from './infrastructure/foundationSpecialOffers.js'
-import { firebaseGoogleDirectory, firebaseIdentity } from './infrastructure/firebaseIdentity.js'
+import { getAuth } from 'firebase-admin/auth'
+import { firebaseAdminApp, firebaseGoogleDirectory, firebaseIdentity } from './infrastructure/firebaseIdentity.js'
+import { customerErasureRoutes, erasureStartup, erasureSweep } from './infrastructure/customerErasure.js'
 import { identityRoutes } from './security/identity.js'
 import { turnstile } from './security/turnstile.js'
 import { postgresAdminRoutes } from './infrastructure/postgresAdmin.js'
@@ -106,9 +108,8 @@ const ready = foundation
 const whatsapp = foundation ? readWhatsAppConfig() : undefined
 // R16's quote-order messages and shop alert (docs/delivery-quotes-spec.md §7) ride on the same switch and credentials.
 const quoteMessages = whatsapp ? readQuoteMessages() : undefined
-const stopWhatsApp = foundation && whatsapp
-  ? startWhatsAppLoop(whatsAppSender(foundation.prisma, whatsapp, fetch, quoteMessages).run)
-  : undefined
+// Started after the erasure ledger sync (below), like every background loop.
+let stopWhatsApp: ReturnType<typeof startWhatsAppLoop> | undefined
 
 // ======================================================
 // FIREBASE AUTHENTICATION
@@ -200,11 +201,27 @@ const payments =
     : undefined
 
 // The delivery-quote sweep runs every 5 minutes, only where the quote routes mount (docs/delivery-quotes-spec.md §4, §13).
-const stopQuoteSweep = payments
-  ? startWhatsAppLoop(async () => {
-    const counts = await payments.sweep()
-    if (Object.values(counts).some(Boolean)) console.log(JSON.stringify({ event: 'delivery_quote_sweep', ...counts }))
-  }, 5 * 60_000, 'delivery_quote_sweep_unavailable')
+let stopQuoteSweep: ReturnType<typeof startWhatsAppLoop> | undefined
+let stopErasureSweep: ReturnType<typeof startWhatsAppLoop> | undefined
+const firebaseAccounts = env.FIREBASE_PROJECT_ID ? getAuth(firebaseAdminApp(env.FIREBASE_PROJECT_ID)) : undefined
+
+// docs/customer-data-deletion-spec.md §9: the API serves nothing (503) and no loop starts until the erasure ledger and
+// the database are in sync, so a restored database never messages or shows an erased person.
+const startup = foundation
+  ? erasureStartup(foundation.prisma, foundation.redis, () => {
+    if (stopping) return
+    if (whatsapp) stopWhatsApp = startWhatsAppLoop(whatsAppSender(foundation.prisma, whatsapp, fetch, quoteMessages).run)
+    if (payments) {
+      stopQuoteSweep = startWhatsAppLoop(async () => {
+        const counts = await payments.sweep()
+        if (Object.values(counts).some(Boolean)) console.log(JSON.stringify({ event: 'delivery_quote_sweep', ...counts }))
+      }, 5 * 60_000, 'delivery_quote_sweep_unavailable')
+    }
+    if (firebaseAccounts) {
+      stopErasureSweep = startWhatsAppLoop(() => erasureSweep(foundation.prisma, foundation.redis, firebaseAccounts), 15 * 60_000,
+        'customer_erasure_sweep_unavailable')
+    }
+  })
   : undefined
 
 // ======================================================
@@ -246,7 +263,7 @@ if (lock) setInterval(lock.flush, 15 * 60_000).unref()
 const persistentManagement = foundation && identity && env.POSTGRES_ADMIN_ENABLED === '1' && env.AUTH_ORIGIN
   ? { admin: postgresAdminRoutes(foundation.prisma, catalog.specialOffers(), identity.adminOnly, undefined, googleDirectory, {
         catalogSource: env.CATALOG_SOURCE, checkoutMode: enableTestPayments ? 'razorpay_test' : 'disabled',
-      }),
+      }, firebaseAccounts && customerErasureRoutes(foundation.prisma, foundation.redis, firebaseAccounts, identity.adminOnly, rateLimitStore)),
       enquiries: postgresEnquiries(foundation.prisma), origin: env.AUTH_ORIGIN }
   : undefined
 
@@ -269,6 +286,7 @@ const app = createApp(
   persistentManagement,
   foundation ? announcementStore(foundation.prisma) : undefined,
   foundation ? deliveryZoneStore(foundation.prisma).find : undefined,
+  startup?.starting,
 )
 
 // ======================================================
@@ -418,6 +436,7 @@ async function shutdown(signal: string) {
     await stopNotifications?.()
     await stopWhatsApp?.()
     await stopQuoteSweep?.()
+    await stopErasureSweep?.()
   } catch {
     process.exitCode = 1
   }

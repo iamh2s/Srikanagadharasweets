@@ -31,6 +31,8 @@ export type IdentityServices = {
   activeAdmin: (uid: string, onDenied?: (reason: AdminMappingDenial) => void, version?: number) => Promise<boolean>
   acceptAdminInvitation?: (identity: Identity, requestId: string) => Promise<boolean>
   activeCustomer: (uid: string) => Promise<boolean>
+  // True while an erasure of this uid's customer is not finished (docs/customer-data-deletion-spec.md §5 sign-in guard).
+  erasurePending?: (uid: string) => Promise<boolean>
   registerCustomer: (uid: string, email: string | undefined, phone?: string) => Promise<boolean>
   checkoutProfile: (uid: string) => Promise<Partial<CheckoutDetails>>
   saveCheckoutDetails: (uid: string, details: CheckoutDetails) => Promise<void>
@@ -188,7 +190,9 @@ export function identityRoutes(
       }
       if (!verified) return refuse(req, res, 403, 'CAPTCHA_REQUIRED', 'Please complete a new security check and try again.')
     }
-    if (!identity || !verifiedCustomerIdentity(identity)) {
+    // An erased customer's uid can't sign in again until its follow-up has deleted it, or the upsert below would
+    // create a fresh customer for it. Admin uids are never erased (ADMIN_ACCOUNT), so admin sign-in skips the read.
+    if (!identity || !verifiedCustomerIdentity(identity) || (!admin && await services.erasurePending?.(identity.uid))) {
       if (input.data.intent === 'admin') audit('admin_sign_in_denied', res.locals.requestId, 'identity_rejected')
       return refuse(req, res, 401, 'IDENTITY_REJECTED', 'Sign in using a supported, verified Firebase account.')
     }

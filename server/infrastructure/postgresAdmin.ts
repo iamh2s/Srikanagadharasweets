@@ -72,6 +72,7 @@ type WorkspaceStatus = {
 
 export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore, adminOnly: RequestHandler, media = adminMedia(),
   directory?: GoogleDirectory, status: WorkspaceStatus = { catalogSource: 'bundled', checkoutMode: 'disabled' },
+  erasures?: Router,
 ) {
   const router = Router()
   router.use(noStore, adminOnly)
@@ -81,6 +82,7 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
   router.use(announcementAdminRoutes(announcementStore(db), adminOnly))
   router.use(deliveryZoneAdminRoutes(deliveryZoneStore(db), adminOnly))
   router.use(couponAdminRoutes(db, adminOnly))
+  if (erasures) router.use(erasures)
 
   router.get('/offers', async (_req, res) => res.json({ data: await offers.list(true) }))
   router.get('/offer-media/:id', async (req, res) => {

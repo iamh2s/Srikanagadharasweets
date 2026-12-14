@@ -53,3 +53,12 @@ Dry-runs (11 Dec, throwaway Postgres 17 databases holding live R14's migrations;
 - Follow-up for Backend and DevOps:
   - Make new migrations repairable in one step by wrapping their SQL in `BEGIN;` … `COMMIT;`, so a failure leaves only the failed row behind.
   - Replace this hand-typed line with a reviewed `npm run` repair script.
+
+## Customer data deletion (migration `20261214000100_customer_erasure`)
+
+- **Repair line:** use the line in docs/customer-data-deletion-spec.md §9, copied from that file and not retyped. It uses steps 1–6 above, with the line in step 2. The migration is one BEGIN/COMMIT, so the line decides on `CustomerErasureGate` alone. It marks a committed attempt finished, marks a failed one rolled back, and changes nothing otherwise. Rehearsed on 14 Dec on throwaway Postgres 17 databases at R17's migrations, each holding sample customers, orders, WhatsApp rows, a paid delivery quote and an enquiry:
+  - failed before COMMIT: a failed row and no partial schema, then P3009, then the line, then a clean deploy;
+  - committed but not recorded finished: the line waited for a 20-second holder of lock 72707369, then marked the attempt finished, and the next deploy had nothing to apply;
+  - healthy: no change.
+  - The sample rows were byte for byte the same afterwards, every time.
+- **After any database restore** (a provider restore, a point-in-time recovery, or loading a dump): start the API and check the startup line `erasure_ledger reapplied=<n>` before reopening the site. Until that line appears, every `/api` route and `/health/ready` answer 503. `erasure_ledger waiting` means Redis can't be reached yet: the API keeps trying and serves nothing meanwhile. A Redis move must copy the set `sks:erasure:ledger`.
