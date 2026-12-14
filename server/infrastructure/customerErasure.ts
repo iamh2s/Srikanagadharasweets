@@ -26,7 +26,7 @@ const text = (value: unknown) => typeof value === 'string' ? value : undefined
 const sha = (value: string) => createHash('sha256').update(value).digest('hex')
 const record = (value: unknown) => (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
 const count = (n: number, one: string, many = one + 's') => n + ' ' + (n === 1 ? one : many)
-export const orderNumber = (id: string) => id.slice(0, 8).toUpperCase()
+const orderNumber = (id: string) => id.slice(0, 8).toUpperCase()
 
 // §4: Gmail and googlemail fold dots and +tags; every other domain is only lower-cased. Both sides go through this.
 export function normaliseEmail(value: unknown) {
@@ -303,6 +303,8 @@ export async function erasureSweep(db: PrismaClient, redis: Redis, auth: Firebas
 }
 
 // §9 E1/L1: both ways between the database and the ledger. Counts the customer, order and enquiry rows erased again.
+// shortcut: re-reads every ledger id on each start, one transaction each, which is quick for hundreds of ids; batch the
+// reads if the ledger passes a few thousand ids, as every cold start waits for this.
 async function reapply(db: PrismaClient, members: string[]) {
   let changed = 0
   for (const member of members) {
