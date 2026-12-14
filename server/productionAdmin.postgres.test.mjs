@@ -687,7 +687,7 @@ test('admins open, change and close delivery zones with a version check and one 
   const shopper = 'customer-fixture-' + randomUUID()
   const store = foundationSpecialOfferStore(db)
   const catalog = catalogDatabase(':memory:', store)
-  const reset = () => db.deliveryZone.updateMany({ data: { chargePaise: null, minDays: null, maxDays: null, version: 0, updatedAt: null, updatedBy: null } })
+  const reset = () => db.deliveryZone.updateMany({ data: { mode: 'CLOSED', chargePaise: null, minDays: null, maxDays: null, version: 0, updatedAt: null, updatedBy: null } })
   t.after(async () => { if (redis.isOpen) redis.destroy(); await reset(); await db.$disconnect(); catalog.close() })
   await redis.connect()
   await db.administrator.create({ data: { firebaseUid: owner } })
@@ -723,45 +723,48 @@ test('admins open, change and close delivery zones with a version check and one 
     return [r.status, r.headers.get('cache-control'), r.status === 200 ? (await r.json()).data : (await r.json()).error.code]
   }
   const changes = () => db.adminAuditEvent.count({ where: { action: 'Delivery zone changed', actor: owner } })
-  const bare = zone => [zone.id, zone.name, zone.chargePaise, zone.minDays, zone.maxDays, zone.open, zone.version]
+  const bare = zone => [zone.id, zone.name, zone.mode, zone.chargePaise, zone.minDays, zone.maxDays, zone.open, zone.version]
 
   // Seeded closed, in band order.
   const [status, cache, seeded] = await zones()
   assert.deepEqual([status, cache], [200, 'no-store'])
   assert.deepEqual(seeded.map(bare), [
-    ['local', 'Ambur and nearby', null, null, null, false, 0], ['tamil-nadu', 'Tamil Nadu and Puducherry', null, null, null, false, 0],
-    ['south', 'South India', null, null, null, false, 0], ['india', 'Rest of India', null, null, null, false, 0],
-    ['far', 'North-East, J&K, Ladakh, Sikkim and islands', null, null, null, false, 0]])
+    ['local', 'Ambur and nearby', 'CLOSED', null, null, null, false, 0], ['tamil-nadu', 'Tamil Nadu and Puducherry', 'CLOSED', null, null, null, false, 0],
+    ['south', 'South India', 'CLOSED', null, null, null, false, 0], ['india', 'Rest of India', 'CLOSED', null, null, null, false, 0],
+    ['far', 'North-East, J&K, Ladakh, Sikkim and islands', 'CLOSED', null, null, null, false, 0]])
   assert.ok(seeded.every(zone => zone.updatedAt === null && !('updatedBy' in zone)))
 
   // Opening a zone: version 1, one audit row naming the zone only.
-  const [openedStatus, south] = await read(await patch('south', { chargePaise: 12000, minDays: 2, maxDays: 4, version: 0 }))
-  assert.deepEqual([openedStatus, bare(south)], [200, ['south', 'South India', 12000, 2, 4, true, 1]])
+  const [openedStatus, south] = await read(await patch('south', { mode: 'FIXED', chargePaise: 12000, minDays: 2, maxDays: 4, version: 0 }))
+  assert.deepEqual([openedStatus, bare(south)], [200, ['south', 'South India', 'FIXED', 12000, 2, 4, true, 1]])
   assert.ok(!Number.isNaN(Date.parse(south.updatedAt)))
   const audit = await db.adminAuditEvent.findFirstOrThrow({ where: { action: 'Delivery zone changed', actor: owner } })
   assert.deepEqual([audit.reference, audit.detail], ['south', '12000 paise, 2-4 days'])
   assert.equal((await db.deliveryZone.findUniqueOrThrow({ where: { id: 'south' } })).updatedBy, owner)
   // Local delivery opens with a charge alone; 0 is allowed.
-  assert.deepEqual(bare((await read(await patch('local', { chargePaise: 0, minDays: null, maxDays: null, version: 0 })))[1]),
-    ['local', 'Ambur and nearby', 0, null, null, true, 1])
+  assert.deepEqual(bare((await read(await patch('local', { mode: 'FIXED', chargePaise: 0, minDays: null, maxDays: null, version: 0 })))[1]),
+    ['local', 'Ambur and nearby', 'FIXED', 0, null, null, true, 1])
   assert.equal(await changes(), 2)
 
   // Refused input changes nothing.
-  const valid = { chargePaise: 9000, minDays: 3, maxDays: 6, version: 1 }
+  const valid = { mode: 'FIXED', chargePaise: 9000, minDays: 3, maxDays: 6, version: 1 }
+  const { mode: _mode, ...modeless } = valid
   for (const [id, body] of [['south', { ...valid, chargePaise: 500_001 }], ['south', { ...valid, chargePaise: -1 }],
     ['south', { ...valid, chargePaise: 90.5 }], ['south', { ...valid, chargePaise: '9000' }], ['south', { ...valid, minDays: 7 }],
     ['south', { ...valid, maxDays: null }], ['south', { ...valid, maxDays: 31 }], ['south', { ...valid, minDays: -1 }],
     ['local', { ...valid, minDays: 0, maxDays: 0 }], ['south', { chargePaise: 9000, minDays: 3, maxDays: 6 }],
-    ['south', { ...valid, extra: true }], ['south', { ...valid, version: 2_147_483_647 }], ['tamil_nadu', valid], ['South', valid]]) {
+    ['south', { ...valid, extra: true }], ['south', modeless], ['south', { ...valid, mode: 'fixed' }],
+    // Only FIXED stores a charge, and FIXED needs one (docs/delivery-quotes-spec.md §1).
+    ['south', { ...valid, mode: 'QUOTE' }], ['south', { ...valid, mode: 'CLOSED' }], ['south', { ...valid, chargePaise: null }], ['south', { ...valid, version: 2_147_483_647 }], ['tamil_nadu', valid], ['South', valid]]) {
     assert.deepEqual(await read(await patch(id, body)), [400, 'INVALID_INPUT'], id + ' ' + JSON.stringify(body))
   }
   for (const body of ['not json', '[]', 'null']) assert.deepEqual(await read(await patch('south', body)), [400, 'INVALID_INPUT'], body)
   assert.equal((await patch('south', JSON.stringify({ ...valid, pad: 'x'.repeat(1024) }))).status, 413)
   assert.deepEqual(await read(await patch('mars', valid)), [404, 'NOT_FOUND'])
   // A zone outside local cannot open without its days; it may hold days while closed.
-  assert.deepEqual(await read(await patch('india', { chargePaise: 9000, minDays: null, maxDays: null, version: 0 })), [409, 'ZONE_INCOMPLETE'])
-  assert.deepEqual(bare((await read(await patch('india', { chargePaise: null, minDays: 3, maxDays: 6, version: 0 })))[1]),
-    ['india', 'Rest of India', null, 3, 6, false, 1])
+  assert.deepEqual(await read(await patch('india', { mode: 'FIXED', chargePaise: 9000, minDays: null, maxDays: null, version: 0 })), [409, 'ZONE_INCOMPLETE'])
+  assert.deepEqual(bare((await read(await patch('india', { mode: 'CLOSED', chargePaise: null, minDays: 3, maxDays: 6, version: 0 })))[1]),
+    ['india', 'Rest of India', 'CLOSED', null, 3, 6, false, 1])
   // A stale version is refused.
   assert.deepEqual(await read(await patch('south', { ...valid, version: 0 })), [409, 'VERSION_CONFLICT'])
 
@@ -770,18 +773,24 @@ test('admins open, change and close delivery zones with a version check and one 
     assert.equal((await patch('south', valid, headers)).status, 403)
   }
   for (const headers of [{}, customer]) assert.equal((await zones(headers))[0], 403)
-  assert.deepEqual(bare((await zones())[2][2]), ['south', 'South India', 12000, 2, 4, true, 1])
+  assert.deepEqual(bare((await zones())[2][2]), ['south', 'South India', 'FIXED', 12000, 2, 4, true, 1])
   assert.equal(await changes(), 3)
 
   // Two racing saves of one version: one wins. Closing keeps the days.
   const racing = await Promise.all([patch('south', valid), patch('south', { ...valid, chargePaise: 9500 })])
   assert.deepEqual(racing.map(r => r.status).sort(), [200, 409])
-  const [, closed] = await read(await patch('south', { chargePaise: null, minDays: 3, maxDays: 6, version: 2 }))
-  assert.deepEqual(bare(closed), ['south', 'South India', null, 3, 6, false, 3])
+  const [, closed] = await read(await patch('south', { mode: 'CLOSED', chargePaise: null, minDays: 3, maxDays: 6, version: 2 }))
+  assert.deepEqual(bare(closed), ['south', 'South India', 'CLOSED', null, 3, 6, false, 3])
   // Audit ids are random UUIDs, so compare south's rows as a set: opened, the race winner, closed.
   const southAudit = await db.adminAuditEvent.findMany({ where: { action: 'Delivery zone changed', actor: owner, reference: 'south' } })
   assert.deepEqual(southAudit.map(row => row.detail).sort(), ['12000 paise, 2-4 days', 'closed', racing[0].status === 200 ? '9000 paise, 3-6 days' : '9500 paise, 3-6 days'].sort())
   assert.equal(await changes(), 5)
+
+  // A QUOTE zone takes orders with no preset charge; its audit row says so.
+  assert.deepEqual(bare((await read(await patch('tamil-nadu', { mode: 'QUOTE', chargePaise: null, minDays: null, maxDays: null, version: 0 })))[1]),
+    ['tamil-nadu', 'Tamil Nadu and Puducherry', 'QUOTE', null, null, null, true, 1])
+  assert.equal((await db.adminAuditEvent.findFirstOrThrow({ where: { action: 'Delivery zone changed', actor: owner, reference: 'tamil-nadu' } })).detail, 'quote')
+  assert.equal(await changes(), 6)
 })
 
 // The delivery zones migration is additive: five closed zones, three nullable order columns, and the rules as CHECKs.

@@ -1,7 +1,7 @@
 import { adminPath } from '../data/adminRoute'
 import { lazy, Suspense, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { ArrowRight, Boxes, ChartNoAxesColumnIncreasing, ClipboardList, History, LayoutDashboard, Mail, Package, Percent, Pencil, Search, Trash2, Truck, UserRoundCog, X } from 'lucide-react'
+import { ArrowRight, Boxes, ChartNoAxesColumnIncreasing, ClipboardList, History, IndianRupee, LayoutDashboard, Mail, Package, PackageCheck, Percent, Pencil, Search, Trash2, Truck, UserRoundCog, X } from 'lucide-react'
 import { categories, formatPrice } from '../data/storefront'
 import { reportFieldError } from '../data/formValidation'
 import StoreLoading from '../components/StoreLoading'
@@ -21,6 +21,7 @@ import { SuperAdminManagement } from './SuperAdminManagement'
 import { AdminInventory } from './AdminInventory'
 import { AnnouncementsAdmin } from './AdminAnnouncements'
 import { DeliveryZonesAdmin } from './AdminDeliveryZones'
+import { DeliveryQuotesAdmin } from './AdminDeliveryQuotes'
 import { arrivalWindow } from '../data/deliveryText'
 import { AdminAnalytics, AdminAudit } from './AdminReporting'
 import GlassyDashboard, { GlassySurface } from '../components/ui/glassy-dashboard'
@@ -36,6 +37,8 @@ const navigation = [
   { name: 'Super Admin Management', path: adminPath + '/administrators', icon: UserRoundCog },
   { name: 'Inventory', path: adminPath + '/inventory', icon: Boxes },
   { name: 'Delivery charges', path: adminPath + '/delivery', icon: Truck },
+  { name: 'Delivery quotes', path: adminPath + '/delivery-quotes', icon: PackageCheck },
+  { name: 'Payment review', path: adminPath + '/payments', icon: IndianRupee },
   { name: 'Enquiries', path: adminPath + '/inquiries', icon: Mail },
 ]
 const ordersSection = 'Order history'
@@ -791,8 +794,22 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
   persistent: boolean; administratorManagement: boolean; operating: OperatingStatus
 }) {
   const path = useLocation().pathname.replace(/\/+$/, '')
+  // Delivery quotes and Payment review need the PostgreSQL order routes (R16 §13); their badges count what waits there.
+  const orderRoutes = persistent && postgresCheckoutEnabled
+  const [quoteCounts, setQuoteCounts] = useState<{ waiting: number; toRefund: number } | null>(null)
+  useEffect(() => {
+    if (!orderRoutes) return
+    const request = new AbortController()
+    fetch('/api/v1/admin/delivery-quotes', { cache: 'no-store', signal: request.signal })
+      .then(response => response.ok ? response.json() : null).then(body => { if (body?.data?.counts) setQuoteCounts(body.data.counts) })
+      .catch(() => {})
+    return () => request.abort()
+  }, [orderRoutes, path])
   const routes = navigation.filter(item => (persistent || (item.name !== 'Inventory' && item.name !== 'Delivery charges')) &&
+    (orderRoutes || (item.name !== 'Delivery quotes' && item.name !== 'Payment review')) &&
     (administratorManagement || item.name !== 'Super Admin Management'))
+    .map(item => item.name === 'Delivery quotes' ? { ...item, badge: { count: quoteCounts?.waiting ?? 0, label: 'waiting for a delivery charge' } }
+      : item.name === 'Payment review' ? { ...item, badge: { count: quoteCounts?.toRefund ?? 0, label: 'to refund' } } : item)
   const section = routes.find((item) => item.path === path)?.name
   const bundledCatalog = operating.catalogSource === 'bundled'
   const storefront = useStorefrontCatalog(bundledCatalog && (section === 'Overview' || section === 'Products'))
@@ -1098,6 +1115,8 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
       {section === 'Super Admin Management' && <SuperAdminManagement csrfToken={csrfToken} signOut={signOut} />}
       {section === 'Inventory' && persistent && <AdminInventory csrfToken={csrfToken} />}
       {section === 'Delivery charges' && persistent && <DeliveryZonesAdmin csrfToken={csrfToken} />}
+      {section === 'Delivery quotes' && orderRoutes && <DeliveryQuotesAdmin csrfToken={csrfToken} counted={setQuoteCounts} />}
+      {section === 'Payment review' && orderRoutes && <section className="ks-admin-panel"><PaymentReview csrfToken={csrfToken} /></section>}
       {section === 'Audit log' && <AdminAudit />}
       {section === 'Offers' && <><SpecialOffersAdmin csrfToken={csrfToken} /><AnnouncementsAdmin csrfToken={csrfToken} /></>}
       {section === 'Products' && <section className="ks-admin-panel">

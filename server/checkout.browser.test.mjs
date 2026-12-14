@@ -3,9 +3,9 @@ import { spawn } from 'node:child_process'
 import { createHmac, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { readdirSync } from 'node:fs'
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import express from 'express'
@@ -31,7 +31,14 @@ async function openChrome(t, { limit = 5000 } = {}) {
   const profile = await mkdtemp(join(tmpdir(), 'sks-browser-pilot-'))
   const chrome = spawn(process.env.SKS_TEST_CHROME, ['--headless=new', '--remote-debugging-port=0',
     '--user-data-dir=' + profile, 'about:blank'], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true })
-  t.after(() => { chrome.kill() })
+  const exited = new Promise(resolve => chrome.once('exit', resolve))
+  // Chrome holds its profile until it exits; delete it then, or every test leaves about 20 MB in the temp folder.
+  t.after(async () => {
+    chrome.kill()
+    if (chrome.pid !== undefined) await exited // a Chrome that never started has no exit to wait for
+    // shortcut: a profile still locked after the retries stays behind; make this throw if leftovers come back.
+    await rm(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => {})
+  })
   let startupError
   chrome.once('error', error => { startupError = error.code ?? error.name })
   let startupOutput = ''
@@ -144,7 +151,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   const created = new Map()
   function capture(id) {
     return { id: 'pay_fixture' + id.replace('order_fixture', ''), order_id: id,
-      amount: created.get(id).amount, currency: 'INR', status: 'captured' }
+      amount: created.get(id).amount, currency: 'INR', status: 'captured', created_at: Math.floor(Date.now() / 1000) }
   }
   const provider = async (url, init) => {
     if (url.endsWith('/orders')) {
@@ -172,7 +179,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   assert.equal(await db.commerceOrder.count(), 0)
   await db.customer.create({ data: { firebaseUid: 'fixture-buyer', checkoutDetails: savedDetails } })
   // Every delivery zone starts closed; the buyer is local, at a fixture charge.
-  await db.deliveryZone.update({ where: { id: 'local' }, data: { chargePaise: 5000 } })
+  await db.deliveryZone.update({ where: { id: 'local' }, data: { mode: 'FIXED', chargePaise: 5000 } })
   const { data: delivery } = await (await fetch(origin + '/api/v1/pincodes/635802')).json()
   const fixtureProduct = await db.product.create({ data: {
     name: 'Fixture Mysore Pak', slug: 'fixture-mysore-pak', description: 'Browser fixture',
@@ -264,7 +271,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   await wait("document.activeElement === document.querySelector('.customer-commerce [role=alert]')")
   assert.equal(await db.commerceOrder.count(), 0)
   // Once an admin opens Tamil Nadu, the same PIN shows its charge, the dispatch date and when the order should arrive.
-  await db.deliveryZone.update({ where: { id: 'tamil-nadu' }, data: { chargePaise: 9000, minDays: 2, maxDays: 4 } })
+  await db.deliveryZone.update({ where: { id: 'tamil-nadu' }, data: { mode: 'FIXED', chargePaise: 9000, minDays: 2, maxDays: 4 } })
   await reserve()
   const words = date => new Intl.DateTimeFormat('en-IN', { dateStyle: 'long', timeZone: 'UTC' }).format(new Date(date + 'T00:00:00Z'))
   const plusDays = days => new Date(Date.parse(delivery.earliestDate) + days * 86_400_000).toISOString().slice(0, 10)
@@ -349,6 +356,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   // Categories: every picture "upload" is answered on this machine, and Chrome gets the fixture photo for it.
   const photo = await readFile('src/assets/seasonal-fruits.webp')
   const tooBig = join(await mkdtemp(join(tmpdir(), 'sks-category-')), 'too-big.webp')
+  t.after(() => rm(dirname(tooBig), { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => {}))
   await writeFile(tooBig, Buffer.alloc(2 * 1024 * 1024 + 1))
   const stored = url => run(`(async () => { const { data } = await fetch('/api/v1/admin/categories', { cache: 'no-store' }).then(r => r.json());
     return data.find(item => item.slug === 'test-category') ?? null })()`).then(row => url ? row?.image : row)

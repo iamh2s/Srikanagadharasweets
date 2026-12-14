@@ -154,13 +154,24 @@ model CommerceOrder {
   // a gift order, or not ticked). The API's whatsappOptIn boolean is whatsappOptInAt != null.
   whatsappOptInAt    DateTime?       @db.Timestamptz(3)
   whatsappOptInLabel String?         @db.VarChar(16)
+  // Delivery quotes (docs/delivery-quotes-spec.md): null on FIXED orders; the reason is set when a quote order ends.
+  quoteState     String?             @db.VarChar(16)
+  quoteVersion   Int                 @default(0)
+  quoteEndReason String?             @db.VarChar(24)
+  dispatchedAt   DateTime?           @db.Timestamptz(3)
+  courierName    String?             @db.VarChar(60)
+  trackingNumber String?             @db.VarChar(60)
   notifications  CommerceNotification[]
   payment        CommercePayment?
   lines          CommerceOrderLine[]
+  quotes         DeliveryQuote[]
+  captures       CommerceCapture[]
+  refunds        CommerceRefund[]
 
   @@unique([customerId, idempotencyKey])
   @@index([customerId, createdAt, id])
   @@index([dispatchDate, heldUntil])
+  @@index([quoteState, heldUntil])
 }
 
 enum OrderPaymentState {
@@ -191,7 +202,6 @@ model CommercePayment {
   nextReconcileAt    DateTime?            @db.Timestamptz(3)
   reconcileChecks    Int                  @default(0)
   events             CommercePaymentEvent[]
-  refunds            CommerceRefund[]
 
   @@index([state, nextReconcileAt])
 }
@@ -206,8 +216,12 @@ enum CommerceRefundState {
 model CommerceRefund {
   id                 String              @id @default(uuid()) @db.Uuid
   idempotencyKey     String              @unique @db.Uuid
+  // The order, not its CommercePayment row: a quote order whose only capture was superseded has none (R16).
   orderId            String              @db.Uuid
-  payment            CommercePayment     @relation(fields: [orderId], references: [orderId], onDelete: Restrict)
+  order              CommerceOrder       @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  // Null refunds the order's own payment (R15); set, it refunds that extra capture (docs/delivery-quotes-spec.md §4).
+  providerPaymentId  String?             @db.VarChar(80)
+  capture            CommerceCapture?    @relation(fields: [providerPaymentId], references: [providerPaymentId], onDelete: Restrict)
   providerRefundId   String?             @unique @db.VarChar(80)
   amountPaise        Int
   reason             String              @db.VarChar(32)
@@ -218,6 +232,7 @@ model CommerceRefund {
   updatedAt          DateTime            @updatedAt @db.Timestamptz(3)
 
   @@index([orderId, createdAt])
+  @@index([providerPaymentId])
 }
 
 model CommercePaymentEvent {
@@ -331,6 +346,54 @@ model DeliveryZone {
   version     Int       @default(0)
   updatedAt   DateTime? @db.Timestamptz(3)
   updatedBy   String?   @db.VarChar(128)
+  // FIXED, QUOTE or CLOSED; only FIXED stores a charge (docs/delivery-quotes-spec.md §1).
+  mode        String    @db.VarChar(8)
+}
+
+// One row per quote version of an order (docs/delivery-quotes-spec.md §3, §12). The migration also creates the
+// partial unique indexes "one CREATING" and "one CANCELLING or ACTIVE" per order, which Prisma can't express.
+model DeliveryQuote {
+  id             String        @id @default(uuid()) @db.Uuid
+  orderId        String        @db.Uuid
+  order          CommerceOrder @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  version        Int
+  idempotencyKey String        @unique @db.Uuid
+  intentHash     String        @db.Char(64)
+  deliveryPaise  Int
+  totalPaise     Int
+  sendKind       String        @db.VarChar(8)
+  sendAt         DateTime      @db.Timestamptz(3)
+  referenceId    String        @unique @db.VarChar(40)
+  linkId         String?       @unique @db.VarChar(80)
+  shortUrl       String?       @db.VarChar(255)
+  expireBy       DateTime      @db.Timestamptz(3)
+  state          String        @db.VarChar(12)
+  leaseUntil     DateTime?     @db.Timestamptz(3)
+  leaseToken     String?       @db.Uuid
+  lastCheckedAt  DateTime?     @db.Timestamptz(3)
+  notifyCount    Int           @default(0)
+  notifiedAt     DateTime?     @db.Timestamptz(3)
+  createdBy      String        @db.VarChar(128)
+  createdAt      DateTime      @default(now()) @db.Timestamptz(3)
+
+  @@unique([orderId, version])
+  @@index([state, lastCheckedAt])
+}
+
+// Every captured payment id we learn of (H1), insert-only except one guarded UNVERIFIED -> final reason update.
+model CommerceCapture {
+  providerPaymentId String           @id @db.VarChar(80)
+  orderId           String           @db.Uuid
+  order             CommerceOrder    @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  amountPaise       Int
+  currency          String           @db.VarChar(3)
+  providerCreatedAt DateTime         @db.Timestamptz(3)
+  reason            String           @db.VarChar(20)
+  recordedAt        DateTime         @default(now()) @db.Timestamptz(3)
+  refunds           CommerceRefund[]
+
+  @@index([orderId])
+  @@index([reason, recordedAt])
 }
 
 model AnnouncementBar {

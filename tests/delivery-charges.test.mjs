@@ -33,7 +33,7 @@ after(async () => { await vite?.close() })
 
 // React's server render separates adjacent text with comments; the shopper sees one sentence.
 const plain = html => html.replaceAll('<!-- -->', '')
-const zone = (id, fields = {}) => ({ id, name: 'Zone ' + id, chargePaise: null, minDays: null, maxDays: null, open: false, version: 3, updatedAt: null, ...fields })
+const zone = (id, fields = {}) => ({ id, name: 'Zone ' + id, mode: fields.chargePaise == null ? 'CLOSED' : 'FIXED', chargePaise: null, minDays: null, maxDays: null, open: false, version: 3, updatedAt: null, ...fields })
 
 test('a charge typed in rupees is sent in paise; an empty box closes the zone', () => {
   assert.equal(zones.rupeesToPaise('60'), 6000)
@@ -46,14 +46,22 @@ test('a charge typed in rupees is sent in paise; an empty box closes the zone', 
 })
 
 test('the form sends only what the server accepts: days for every zone but local, both or neither, and days before opening', () => {
-  assert.deepEqual(zones.zoneInput('local', { charge: '40', minDays: '3', maxDays: '5' }), { input: { chargePaise: 4000, minDays: null, maxDays: null } })
-  assert.deepEqual(zones.zoneInput('south', { charge: '120', minDays: '3', maxDays: '5' }), { input: { chargePaise: 12000, minDays: 3, maxDays: 5 } })
-  assert.deepEqual(zones.zoneInput('south', { charge: '', minDays: '', maxDays: '' }), { input: { chargePaise: null, minDays: null, maxDays: null } })
-  assert.equal(zones.zoneInput('south', { charge: '120', minDays: '', maxDays: '' }).field, 'minDays', 'a non-local zone needs its days to open')
-  assert.equal(zones.zoneInput('south', { charge: '', minDays: '3', maxDays: '' }).field, 'maxDays')
-  assert.equal(zones.zoneInput('south', { charge: '120', minDays: '6', maxDays: '5' }).field, 'maxDays')
-  assert.equal(zones.zoneInput('south', { charge: '120', minDays: '3', maxDays: '31' }).field, 'maxDays')
-  assert.equal(zones.zoneInput('south', { charge: '12.345', minDays: '3', maxDays: '5' }).field, 'charge')
+  const fixed = fields => ({ mode: 'FIXED', ...fields })
+  assert.deepEqual(zones.zoneInput('local', fixed({ charge: '40', minDays: '3', maxDays: '5' })), { input: { mode: 'FIXED', chargePaise: 4000, minDays: null, maxDays: null } })
+  assert.deepEqual(zones.zoneInput('south', fixed({ charge: '120', minDays: '3', maxDays: '5' })), { input: { mode: 'FIXED', chargePaise: 12000, minDays: 3, maxDays: 5 } })
+  assert.equal(zones.zoneInput('south', fixed({ charge: '', minDays: '3', maxDays: '5' })).field, 'charge', 'a fixed zone needs its charge')
+  assert.equal(zones.zoneInput('south', fixed({ charge: '120', minDays: '', maxDays: '' })).field, 'minDays', 'a non-local zone needs its days to open')
+  assert.equal(zones.zoneInput('south', fixed({ charge: '', minDays: '3', maxDays: '' })).field, 'charge')
+  assert.equal(zones.zoneInput('south', fixed({ charge: '120', minDays: '6', maxDays: '5' })).field, 'maxDays')
+  assert.equal(zones.zoneInput('south', fixed({ charge: '120', minDays: '3', maxDays: '31' })).field, 'maxDays')
+  assert.equal(zones.zoneInput('south', fixed({ charge: '12.345', minDays: '3', maxDays: '5' })).field, 'charge')
+})
+
+test('"Shop confirms" and "Closed" send no charge, whatever the charge box holds, and keep the days rules', () => {
+  assert.deepEqual(zones.zoneInput('south', { mode: 'QUOTE', charge: '120', minDays: '', maxDays: '' }), { input: { mode: 'QUOTE', chargePaise: null, minDays: null, maxDays: null } })
+  assert.deepEqual(zones.zoneInput('local', { mode: 'QUOTE', charge: '', minDays: '', maxDays: '' }), { input: { mode: 'QUOTE', chargePaise: null, minDays: null, maxDays: null } }, 'local may be QUOTE')
+  assert.deepEqual(zones.zoneInput('south', { mode: 'CLOSED', charge: '120', minDays: '3', maxDays: '5' }), { input: { mode: 'CLOSED', chargePaise: null, minDays: 3, maxDays: 5 } })
+  assert.equal(zones.zoneInput('south', { mode: 'CLOSED', charge: '', minDays: '3', maxDays: '' }).field, 'maxDays')
 })
 
 async function withFetch(reply, run) {
@@ -66,12 +74,12 @@ async function withFetch(reply, run) {
 test('saving a zone sends paise and the loaded version with the CSRF token; a stale version is a conflict, not an error', async () => {
   const saved = zone('south', { chargePaise: 12000, minDays: 3, maxDays: 5, open: true, version: 4 })
   const ok = await withFetch({ status: 200, body: { data: saved } },
-    () => zones.saveDeliveryZone('south', { chargePaise: 12000, minDays: 3, maxDays: 5 }, 3, 'csrf-fixture'))
+    () => zones.saveDeliveryZone('south', { mode: 'FIXED', chargePaise: 12000, minDays: 3, maxDays: 5 }, 3, 'csrf-fixture'))
   assert.deepEqual(ok.result, saved)
   assert.equal(ok.calls[0].url, '/api/v1/admin/delivery-zones/south')
   assert.equal(ok.calls[0].init.method, 'PATCH')
   assert.equal(ok.calls[0].init.headers['X-CSRF-Token'], 'csrf-fixture')
-  assert.deepEqual(JSON.parse(ok.calls[0].init.body), { chargePaise: 12000, minDays: 3, maxDays: 5, version: 3 })
+  assert.deepEqual(JSON.parse(ok.calls[0].init.body), { mode: 'FIXED', chargePaise: 12000, minDays: 3, maxDays: 5, version: 3 })
 
   const stale = await withFetch({ status: 409, body: { error: { code: 'VERSION_CONFLICT', message: 'Someone else changed this zone.' } } },
     () => zones.saveDeliveryZone('south', { chargePaise: 12000, minDays: 3, maxDays: 5 }, 3, 'csrf-fixture'))
@@ -94,9 +102,17 @@ test('each zone row shows its name, state and values; local has no day fields; a
   assert.match(south, /name="zone-south-minDays"[^>]*value="3"/)
   assert.match(south, /name="zone-south-maxDays"[^>]*value="5"/)
   assert.match(south, /Save<span class="sr-only">: Zone south<\/span>/, 'each Save names its zone')
+  // The mode is a labelled radio group; the charge box shows only for a fixed charge.
+  assert.match(south, /<legend>[^<]*<\/legend>/)
+  for (const label of ['Fixed charge', 'Shop confirms', 'Closed']) assert.match(south, new RegExp('type="radio"[^>]*name="zone-south-mode"[^<]*/?>' + '(<span>)?' + label))
+  assert.match(south, /checked="" value="FIXED"/)
   const closed = row(zone('far'))
-  assert.match(closed, />Closed</)
-  assert.match(closed, /name="zone-far-charge"[^>]*value=""/)
+  assert.match(closed, /ks-admin-pill">Closed</)
+  assert.match(closed, /checked="" value="CLOSED"/)
+  assert.doesNotMatch(closed, /name="zone-far-charge"/, 'no charge box unless the charge is fixed')
+  const quote = row(zone('far', { mode: 'QUOTE', open: true }))
+  assert.match(quote, /ks-admin-pill">Shop confirms</)
+  assert.doesNotMatch(quote, /name="zone-far-charge"/)
   assert.doesNotMatch(closed, /role="alert"/)
   assert.match(row(zone('far'), true), /role="alert" tabindex="-1">Someone else changed this zone after you opened it, so nothing was saved\. These are the newest values\./)
 })
@@ -142,4 +158,210 @@ test('admin orders show a courier order’s dispatch date without hours, and its
   assert.equal(admin.deliverySlotText({ startsAt: '2026-12-12T09:00', endsAt: '2026-12-12T12:00' }), '2026-12-12 · 09:00–12:00 IST')
   assert.equal(text.arrivalWindow('2026-12-15', '2026-12-18'), 'between 15 December 2026 and 18 December 2026')
   assert.equal(text.arrivalWindow('2026-12-15', '2026-12-15'), 'on 15 December 2026')
+})
+
+// R16 §9: Payment review lists extra captures to refund, and captures not verified yet.
+test('Payment review lists captures to refund in plain words, each with one Refund button, and unverified ones without', async () => {
+  const review = await vite.ssrLoadModule('/src/pages/PaymentReview.tsx')
+  const toRefund = [
+    { providerPaymentId: 'pay_A1', orderId: '11111111-1111-4111-8111-111111111111', reason: 'DUPLICATE_CAPTURE', amountPaise: 45000, refundablePaise: 45000, recordedAt: '2026-12-12T05:00:00.000Z' },
+    { providerPaymentId: 'pay_B2', orderId: '22222222-2222-4222-8222-222222222222', reason: 'QUOTE_SUPERSEDED', amountPaise: 30000, refundablePaise: 10000, recordedAt: '2026-12-12T06:00:00.000Z' },
+    { providerPaymentId: 'pay_C3', orderId: '33333333-3333-4333-8333-333333333333', reason: 'MULTIPLE_CAPTURES', amountPaise: 5000, refundablePaise: 5000, recordedAt: '2026-12-12T07:00:00.000Z' },
+  ]
+  const notVerified = [{ providerPaymentId: 'pay_D4', orderId: '44444444-4444-4444-8444-444444444444', amountPaise: 12000, recordedAt: '2026-12-12T04:00:00.000Z' }]
+  const html = plain(renderToString(createElement(review.CaptureGroups, { toRefund, notVerified, counts: { toRefund: 3, notVerified: 1 }, busy: null, refund: () => {} })))
+  assert.match(html, /<h4[^>]*>To refund \(3\)<\/h4>/)
+  for (const words of ['Paid twice', 'Paid on a replaced or closed link', 'Several payments on one link', 'pay_A1', '11111111']) assert.ok(html.includes(words), words)
+  assert.match(html, /<button type="button"[^>]*>Refund ₹100(\.00)?<span class="sr-only">[^<]*pay_B2/, 'the button names the remaining amount and the payment')
+  assert.equal((html.match(/>Refund ₹/g) ?? []).length, 3)
+  assert.match(html, /<h4[^>]*>Not verified yet \(1\)<\/h4>/)
+  assert.ok(html.includes('pay_D4'))
+  assert.ok(html.indexOf('pay_A1') < html.indexOf('pay_B2'), 'oldest first, as the server sends them')
+  const empty = plain(renderToString(createElement(review.CaptureGroups, { toRefund: [], notVerified: [], counts: { toRefund: 0, notVerified: 0 }, busy: null, refund: () => {} })))
+  assert.ok(empty.includes('Nothing to refund.'))
+  assert.doesNotMatch(empty, /Not verified yet/, 'the group shows only when it has captures')
+})
+
+test('one Refund press refunds the remaining amount of that capture, with one key reused on a retry', async () => {
+  const review = await vite.ssrLoadModule('/src/pages/PaymentReview.tsx')
+  const item = { providerPaymentId: 'pay_B2', orderId: '22222222-2222-4222-8222-222222222222', reason: 'QUOTE_SUPERSEDED', amountPaise: 30000, refundablePaise: 10000, recordedAt: '2026-12-12T06:00:00.000Z' }
+  const ok = await withFetch({ status: 201, body: { data: { id: 'r1', state: 'PENDING' } } }, () => review.refundCapture(item, 'key-1', 'csrf-fixture'))
+  assert.equal(ok.calls[0].url, '/api/v1/admin/refunds')
+  assert.equal(ok.calls[0].init.headers['Idempotency-Key'], 'key-1')
+  assert.equal(ok.calls[0].init.headers['X-CSRF-Token'], 'csrf-fixture')
+  assert.deepEqual(JSON.parse(ok.calls[0].init.body), { orderId: item.orderId, providerPaymentId: 'pay_B2', amountPaise: 10000, reason: 'DUPLICATE_CHARGE' })
+  const refused = await withFetch({ status: 409, body: { error: { code: 'PAYMENT_UNAVAILABLE', message: 'This payment cannot be refunded.' } } }, () => review.refundCapture(item, 'key-1', 'c'))
+  assert.equal(refused.error?.message, 'This payment cannot be refunded.')
+})
+
+// R16 §9: checkout in a "Shop confirms" zone, and the buyer's order page.
+const quoteModule = () => vite.ssrLoadModule('/src/pages/QuoteOrders.tsx')
+
+test('a shop-confirmed checkout shows the sweets and "confirmed by the shop", never a total, and places the order with no payment', async () => {
+  const quotes = await quoteModule()
+  const render = props => plain(renderToString(createElement(MemoryRouter, null, createElement(quotes.QuoteCheckout,
+    { subtotalPaise: 45000, email: 'a@example.com', whatsApp: false, whatsAppBox: null, place: async () => {}, ...props }))))
+  const html = render({})
+  assert.ok(html.includes('Sweets'), 'the sweets line')
+  assert.ok(html.includes('₹450'))
+  assert.ok(html.includes('Delivery: confirmed by the shop'))
+  assert.doesNotMatch(html, /Total/, 'no total before the shop confirms the charge')
+  assert.match(html, /<button[^>]*type="button"[^>]*>Place order \(no payment now\)<\/button>/)
+  assert.ok(html.includes('The shop will send you the delivery charge and the total by SMS, by email. You pay once, by a Razorpay link. Nothing is charged now. You can also pay from My orders.'))
+  assert.equal(quotes.quoteCopy({ email: false, whatsApp: true }),
+    'The shop will send you the delivery charge and the total by SMS and on WhatsApp. You pay once, by a Razorpay link. Nothing is charged now. You can also pay from My orders.')
+  assert.equal(quotes.QUOTE_WHATSAPP_LABEL, 'Send me the delivery charge, payment link and order updates on WhatsApp.')
+})
+
+test('after a quote order the page names the order and its deadline in a focusable heading', async () => {
+  const quotes = await quoteModule()
+  const html = plain(renderToString(createElement(MemoryRouter, null, createElement(quotes.QuotePlaced,
+    { order: { id: 'abcdef12-3456-4789-8abc-def012345678', quoteDeadline: '2026-12-13T10:10:00.000Z' } }))))
+  assert.match(html, /<h2[^>]*tabindex="-1"[^>]*>Order ABCDEF12 placed\. Waiting for the shop’s delivery charge \(by 13 Dec, 3:40 pm\)<\/h2>/i)
+  assert.match(html, /href="\/account\/orders\/abcdef12-3456-4789-8abc-def012345678"/)
+})
+
+test('the buyer’s quote order shows waiting, the pay link only when it is https, the end reason, or that it is on its way', async () => {
+  const quotes = await quoteModule()
+  const show = order => plain(renderToString(createElement(MemoryRouter, null, createElement(quotes.QuoteOrderStatus, { order, cancel: async () => {} }))))
+  const base = { id: 'abcdef12-3456-4789-8abc-def012345678', subtotalPaise: 45000, quoteState: 'AWAITING_QUOTE', quote: null, quoteEndReason: null, dispatch: null }
+  const waiting = show({ ...base, status: 'AWAITING_QUOTE', quoteDeadline: '2026-12-13T10:10:00.000Z' })
+  assert.ok(waiting.includes('Waiting for the shop’s delivery charge, by 13 Dec, 3:40 pm'))
+  assert.doesNotMatch(waiting, /Pay ₹/, 'never a dead Pay link')
+  const quote = { deliveryPaise: 6000, totalPaise: 51000, payUrl: 'https://rzp.io/l/abc', expireBy: '2026-12-13T06:30:00.000Z', send: { kind: 'SOON' }, sendAt: '2026-12-12T10:40:00.000Z', sendText: 'today, within 30 minutes' }
+  const quoted = show({ ...base, status: 'AWAITING_PAYMENT', quoteState: 'QUOTED', quoteDeadline: null, quote })
+  for (const words of ['Sweets', '₹450', 'Delivery', '₹60', 'Total', '₹510', 'We will send it today, within 30 minutes', 'Valid until 13 Dec, 12:00 pm']) assert.ok(quoted.includes(words), words)
+  assert.match(quoted, /<a[^>]*href="https:\/\/rzp\.io\/l\/abc"[^>]*>Pay ₹510<\/a>/)
+  assert.doesNotMatch(quoted, /target="_blank"/, 'the link opens in the same tab')
+  assert.match(quoted, /<button[^>]*>Cancel order<\/button>/)
+  const unsafe = show({ ...base, status: 'AWAITING_PAYMENT', quoteState: 'QUOTED', quoteDeadline: null, quote: { ...quote, payUrl: 'javascript:alert(1)' } })
+  assert.doesNotMatch(unsafe, /javascript:|Pay ₹/, 'a link that is not https is never rendered')
+  const lines = {
+    LINK_EXPIRED: 'The payment link expired. Nothing was charged.',
+    NOT_CONFIRMED: 'The shop couldn’t confirm the delivery charge in time. Nothing was charged.',
+    NOT_DELIVERABLE: 'The shop can’t deliver to this address. Nothing was charged.',
+    CUSTOMER_CANCELLED: 'You cancelled this order. Nothing was charged.',
+  }
+  for (const [reason, line] of Object.entries(lines)) {
+    const html = show({ ...base, status: reason === 'LINK_EXPIRED' || reason === 'NOT_CONFIRMED' ? 'EXPIRED' : 'CANCELLED', quoteState: 'EXPIRED', quoteEndReason: reason, endedCharge: null })
+    assert.ok(html.includes(line), reason)
+    assert.doesNotMatch(html, /Cancel order|Pay ₹/)
+  }
+  const sent = show({ ...base, status: 'PAID', quoteState: 'QUOTED', dispatch: { at: '2026-12-14T05:00:00.000Z', courier: 'DTDC', tracking: 'X123' } })
+  assert.ok(sent.includes('On its way'))
+  assert.ok(sent.includes('DTDC') && sent.includes('X123'))
+})
+
+// R16 §9: the admin "Delivery quotes" panel.
+const panelModule = () => vite.ssrLoadModule('/src/pages/AdminDeliveryQuotes.tsx')
+const waitingOrder = (fields = {}) => ({ orderId: 'abcdef12-3456-4789-8abc-def012345678', quoteVersion: 0, quoteState: 'AWAITING_QUOTE',
+  createdAt: '2026-12-12T04:00:00.000Z', deadline: '2026-12-13T04:00:00.000Z', buyerFirstName: 'Asha', city: 'Vellore', pincode: '632001',
+  zoneName: 'south', items: [{ name: 'Mysore Pak', weight: 500, quantity: 2 }], subtotalPaise: 45000, quote: null, ...fields })
+
+test('the quote form sends the charge in paise, the send choice in IST and the version; a bad charge or date names its field', async () => {
+  const panel = await panelModule()
+  const today = '2026-12-12'
+  assert.deepEqual(panel.quoteBody(waitingOrder(), { charge: '60', send: 'TOMORROW', date: '' }, today),
+    { body: { deliveryPaise: 6000, send: { kind: 'DATE', date: '2026-12-13' }, version: 0 } })
+  assert.deepEqual(panel.quoteBody(waitingOrder({ quoteVersion: 2 }), { charge: '0', send: 'SOON', date: '' }, today).body,
+    { deliveryPaise: 0, send: { kind: 'SOON' }, version: 2 })
+  assert.deepEqual(panel.quoteBody(waitingOrder(), { charge: '75.5', send: 'TWO_DAYS', date: '' }, '2026-12-31').body.send, { kind: 'DATE', date: '2027-01-02' })
+  assert.deepEqual(panel.quoteBody(waitingOrder(), { charge: '60', send: 'PICK', date: '2027-01-11' }, today).body.send, { kind: 'DATE', date: '2027-01-11' })
+  assert.equal(panel.quoteBody(waitingOrder(), { charge: '', send: 'SOON', date: '' }, today).field, 'charge')
+  assert.equal(panel.quoteBody(waitingOrder(), { charge: '5000.01', send: 'SOON', date: '' }, today).field, 'charge')
+  assert.equal(panel.quoteBody(waitingOrder(), { charge: '60', send: 'PICK', date: '' }, today).field, 'date')
+  assert.equal(panel.quoteBody(waitingOrder(), { charge: '60', send: 'PICK', date: '2026-12-12' }, today).field, 'date', 'from tomorrow')
+  assert.equal(panel.quoteBody(waitingOrder(), { charge: '60', send: 'PICK', date: '2027-01-12' }, today).field, 'date', 'up to 30 days ahead')
+})
+
+test('a waiting card shows the order, its urgency, the form with Tomorrow chosen, and after a quote the link, Send again and Check payment', async () => {
+  const panel = await panelModule()
+  const card = (order, now = Date.parse('2026-12-13T02:30:00.000Z')) => plain(renderToString(createElement(panel.WaitingCard,
+    { order, csrfToken: 't', now, today: '2026-12-13', reload: () => {} })))
+  const html = card(waitingOrder())
+  for (const words of ['Asha', 'Vellore', '632001', 'south', 'Mysore Pak', '500 g', '× 2', '₹450', 'Quote by 13 Dec, 9:30 am', 'Soon']) assert.ok(html.includes(words), words)
+  assert.match(html, /<input[^>]*name="quote-abcdef12-3456-4789-8abc-def012345678-charge"[^>]*inputMode="decimal"/)
+  for (const label of ['In 30 minutes', 'Tomorrow', 'In 2 days', 'Pick a date']) assert.ok(html.includes(label), label)
+  assert.match(html, /checked="" value="TOMORROW"/)
+  assert.match(html, /aria-live="polite"/)
+  assert.match(html, /<button type="submit"[^>]*>Send total to customer/)
+  assert.doesNotMatch(card(waitingOrder(), Date.parse('2026-12-12T20:00:00.000Z')), /Soon/, 'not under 2 hours yet')
+  const quote = { deliveryPaise: 6000, totalPaise: 51000, payUrl: 'https://rzp.io/l/abc', expireBy: '2026-12-13T06:30:00.000Z', send: { kind: 'SOON' }, sendAt: '2026-12-13T03:00:00.000Z', sendText: 'today, within 30 minutes', notified: false }
+  const quoted = card(waitingOrder({ quoteState: 'QUOTED', quoteVersion: 1, quote }))
+  assert.match(quoted, /<input[^>]*readonly=""[^>]*value="https:\/\/rzp\.io\/l\/abc"/)
+  for (const words of ['Copy', 'Valid until 13 Dec, 12:00 pm', 'today, within 30 minutes', 'Not sent yet', 'Send again', 'Check payment', 'Change charge', 'Cancel order', '₹510']) assert.ok(quoted.includes(words), words)
+  assert.doesNotMatch(quoted, /Send total to customer/, 'the form waits for Change charge')
+  const reached = card(waitingOrder({ quoteState: 'QUOTED', quoteVersion: 1, quote: { ...quote, notified: true } }))
+  assert.doesNotMatch(reached, /Send again|Not sent yet/)
+  assert.ok(reached.includes('The link reached the customer.'))
+  assert.doesNotMatch(card(waitingOrder({ quoteState: 'QUOTED', quoteVersion: 1, quote: { ...quote, payUrl: 'http://evil.example/x' } })), /evil\.example/, 'https only')
+  const lost = card(waitingOrder({ quoteState: 'QUOTED', quoteVersion: 1, quote: null }))
+  assert.ok(lost.includes('No active payment link. Send the total again.'))
+  assert.match(lost, /Send total to customer/)
+})
+
+test('a paid card offers courier and tracking and one button that names the order; the panel points to payments to refund', async () => {
+  const panel = await panelModule()
+  const html = plain(renderToString(createElement(panel.ReadyCard, { order: { orderId: 'abcdef12-3456-4789-8abc-def012345678', paidAt: '2026-12-12T05:00:00.000Z',
+    buyerFirstName: 'Asha', city: 'Vellore', pincode: '632001', zoneName: 'south', items: [{ name: 'Mysore Pak', weight: 500, quantity: 2 }], totalPaise: 51000, dispatchDate: '2026-12-13' },
+  csrfToken: 't', sent: () => {} })))
+  assert.match(html, /name="courier"[^>]*maxLength="60"|maxLength="60"[^>]*name="courier"/)
+  assert.match(html, /name="tracking"/)
+  assert.match(html, /<button type="submit"[^>]*>Mark as sent and tell the customer<span class="sr-only">: order ABCDEF12<\/span><\/button>/)
+  const line = plain(renderToString(createElement(MemoryRouter, null, createElement(panel.RefundLine, { count: 2 }))))
+  assert.match(line, /<a[^>]*href="\/[^"]*\/payments"[^>]*>2 payments to refund<\/a>/)
+  assert.equal(plain(renderToString(createElement(MemoryRouter, null, createElement(panel.RefundLine, { count: 0 })))), '')
+})
+
+test('sending a quote posts with the admin headers and its Idempotency-Key; a refusal keeps the server’s code and text', async () => {
+  const panel = await panelModule()
+  const body = { deliveryPaise: 6000, send: { kind: 'SOON' }, version: 0 }
+  const ok = await withFetch({ status: 200, body: { data: { version: 1, notified: true } } }, () => panel.adminPost('/admin/delivery-quotes/abc', body, 'csrf-fixture', 'key-1'))
+  assert.equal(ok.calls[0].url, '/api/v1/admin/delivery-quotes/abc')
+  assert.equal(ok.calls[0].init.headers['Idempotency-Key'], 'key-1')
+  assert.equal(ok.calls[0].init.headers['X-CSRF-Token'], 'csrf-fixture')
+  assert.equal(ok.calls[0].init.headers['X-SKS-Auth'], '1')
+  assert.deepEqual(JSON.parse(ok.calls[0].init.body), body)
+  const refused = await withFetch({ status: 409, body: { error: { code: 'STOCK_UNAVAILABLE', message: 'Not enough stock for that day. Pick a later day.' } } },
+    () => panel.adminPost('/admin/delivery-quotes/abc', body, 'c', 'key-1'))
+  assert.equal(refused.error?.code, 'STOCK_UNAVAILABLE')
+  assert.equal(refused.error?.message, 'Not enough stock for that day. Pick a later day.')
+})
+
+test('My orders asks before cancelling: one question, "Cancel this order" and "Keep the order" (auditor U-1)', async () => {
+  const quotes = await quoteModule()
+  const order = { id: 'abcdef12-3456-4789-8abc-def012345678', status: 'AWAITING_QUOTE', subtotalPaise: 45000, quoteState: 'AWAITING_QUOTE',
+    quoteDeadline: '2026-12-13T10:10:00.000Z', quote: null, quoteEndReason: null, dispatch: null }
+  const first = plain(renderToString(createElement(MemoryRouter, null, createElement(quotes.QuoteOrderStatus, { order, cancel: async () => {} }))))
+  assert.match(first, /<button type="button"[^>]*>Cancel order<\/button>/)
+  assert.doesNotMatch(first, /Cancel this order/, 'one tap never ends the order')
+  const ask = plain(renderToString(createElement(quotes.CancelConfirm, { id: order.id, busy: false, confirm: () => {}, keep: () => {} })))
+  assert.match(ask, /role="group"/)
+  assert.match(ask, /<p[^>]*tabindex="-1"[^>]*>Cancel order ABCDEF12\?<\/p>/i)
+  assert.match(ask, /<button type="button"[^>]*>Cancel this order<\/button>/)
+  assert.match(ask, /<button type="button"[^>]*>Keep the order<\/button>/)
+})
+
+test('an ended order says what happened to any late payment, for the buyer and the admin (auditor U-2)', async () => {
+  const quotes = await quoteModule()
+  assert.equal(quotes.chargeLine(null), 'Nothing was charged.')
+  assert.equal(quotes.chargeLine({ amountPaise: 51000, refunded: false }), 'Your payment of ₹510 will be refunded.')
+  assert.equal(quotes.chargeLine({ amountPaise: 51000, refunded: true }), 'Your payment of ₹510 has been refunded.')
+  assert.equal(quotes.chargeLine(undefined), '', 'an older answer makes no claim')
+  assert.equal(quotes.chargeLine(null, 'admin'), 'Nothing was charged.')
+  assert.equal(quotes.chargeLine({ amountPaise: 51000, refunded: false }, 'admin'), 'The customer’s payment of ₹510 will be refunded: it is listed under To refund in Payment review.')
+  assert.equal(quotes.chargeLine({ amountPaise: 51000, refunded: true }, 'admin'), 'The customer’s payment of ₹510 has been refunded.')
+  const show = endedCharge => plain(renderToString(createElement(MemoryRouter, null, createElement(quotes.QuoteOrderStatus, { order: {
+    id: 'abcdef12-3456-4789-8abc-def012345678', status: 'CANCELLED', quoteState: 'CANCELLED', quoteEndReason: 'CUSTOMER_CANCELLED', quote: null, dispatch: null, endedCharge },
+  cancel: async () => {} }))))
+  assert.match(show({ amountPaise: 51000, refunded: false }), /<p>You cancelled this order\. Your payment of ₹510 will be refunded\.<\/p>/)
+  assert.doesNotMatch(show({ amountPaise: 51000, refunded: true }), /Nothing was charged/)
+  assert.match(show(undefined), /<p>You cancelled this order\.<\/p>/)
+  const panel = await panelModule()
+  assert.equal(panel.checkedLine({ outcome: 'expired', endedCharge: null }), 'The payment link expired. Nothing was charged.')
+  assert.equal(panel.checkedLine({ outcome: 'expired', endedCharge: { amountPaise: 51000, refunded: false } }),
+    'The payment link expired. The customer’s payment of ₹510 will be refunded: it is listed under To refund in Payment review.')
+  assert.equal(panel.checkedLine({ outcome: 'paid' }), 'Paid. The order is now under Paid, ready to send.')
+  assert.equal(panel.cancelledLine('abcdef12-3456-4789-8abc-def012345678', { endedCharge: null }), 'Order ABCDEF12 cancelled. Nothing was charged.')
+  assert.equal(panel.cancelledLine('abcdef12-3456-4789-8abc-def012345678', {}), 'Order ABCDEF12 cancelled.')
 })

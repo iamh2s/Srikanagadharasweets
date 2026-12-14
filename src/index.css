@@ -2524,6 +2524,8 @@ body {
 @media (max-width: 700px) {
   .site-shell #collections .collection-grid--single .collection-card { aspect-ratio: 3 / 4; }
   .site-shell #collections .collection-grid--single .collection-shade { background: linear-gradient(to top, rgba(9,34,23,.98), rgba(14,44,30,.92) 30%, rgba(22,61,43,.72) 56%, transparent 85%); }
+  /* The small gold kicker crosses the emblem at 320 px: a dark halo keeps it readable (R15.1-1). */
+  .site-shell #collections .collection-grid--single .collection-kicker { text-shadow: 0 0 6px rgba(9,34,23,.95); }
 }
 @media (max-width: 1024px) {
   .site-shell #collections.collection-section { padding-inline: 28px; }
