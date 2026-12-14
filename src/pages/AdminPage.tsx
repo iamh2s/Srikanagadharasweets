@@ -1,7 +1,7 @@
 import { adminPath } from '../data/adminRoute'
 import { lazy, Suspense, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { ArrowRight, Boxes, ChartNoAxesColumnIncreasing, ClipboardList, History, IndianRupee, LayoutDashboard, Mail, Package, PackageCheck, Percent, Pencil, Search, Trash2, Truck, UserRoundCog, X } from 'lucide-react'
+import { ArrowRight, Boxes, ChartNoAxesColumnIncreasing, ClipboardList, History, IndianRupee, LayoutDashboard, Mail, Package, PackageCheck, Percent, TicketPercent, Pencil, Search, Trash2, Truck, UserRoundCog, X } from 'lucide-react'
 import { categories, formatPrice } from '../data/storefront'
 import { reportFieldError } from '../data/formValidation'
 import StoreLoading from '../components/StoreLoading'
@@ -22,6 +22,8 @@ import { AdminInventory } from './AdminInventory'
 import { AnnouncementsAdmin } from './AdminAnnouncements'
 import { DeliveryZonesAdmin } from './AdminDeliveryZones'
 import { DeliveryQuotesAdmin } from './AdminDeliveryQuotes'
+import { CouponsAdmin } from './AdminCoupons'
+import { orderCoupon } from './CouponCheckout'
 import { arrivalWindow } from '../data/deliveryText'
 import { AdminAnalytics, AdminAudit } from './AdminReporting'
 import GlassyDashboard, { GlassySurface } from '../components/ui/glassy-dashboard'
@@ -32,6 +34,7 @@ const navigation = [
   { name: 'Audit log', path: adminPath + '/audit', icon: History },
   { name: 'Products', path: adminPath + '/products', icon: Package },
   { name: 'Offers', path: adminPath + '/offers', icon: Percent },
+  { name: 'Coupons', path: adminPath + '/coupons', icon: TicketPercent },
   { name: 'Categories', path: adminPath + '/categories', icon: Boxes },
   { name: 'Order history', path: adminPath + '/orders', icon: ClipboardList },
   { name: 'Super Admin Management', path: adminPath + '/administrators', icon: UserRoundCog },
@@ -61,6 +64,8 @@ type StoreOrder = {
   reference: string; amountPaise: number; createdAt: string; orderStatus?: string
   providerOrderId?: string | null; providerPaymentId?: string | null; adminNote?: string | null
   whatsapp?: OrderWhatsApp
+  // R17: the coupon snapshot (docs/coupon-codes-spec.md, asOrder).
+  discountPaise?: number; coupon?: { code: string; percentOff: number } | null
   quote: {
     pincode: string
     slot: { startsAt: string; endsAt: string }
@@ -806,7 +811,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
     return () => request.abort()
   }, [orderRoutes, path])
   const routes = navigation.filter(item => (persistent || (item.name !== 'Inventory' && item.name !== 'Delivery charges')) &&
-    (orderRoutes || (item.name !== 'Delivery quotes' && item.name !== 'Payment review')) &&
+    (orderRoutes || !['Delivery quotes', 'Payment review', 'Coupons'].includes(item.name)) &&
     (administratorManagement || item.name !== 'Super Admin Management'))
     .map(item => item.name === 'Delivery quotes' ? { ...item, badge: { count: quoteCounts?.waiting ?? 0, label: 'waiting for a delivery charge' } }
       : item.name === 'Payment review' ? { ...item, badge: { count: quoteCounts?.toRefund ?? 0, label: 'to refund' } } : item)
@@ -1048,6 +1053,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
           <dt>{order.quote.expectedFrom ? 'Dispatch date' : 'Delivery slot'}</dt><dd>{deliverySlotText(order.quote.slot)}</dd>
           {order.quote.expectedFrom && order.quote.expectedTo && <><dt>Expected delivery</dt><dd>{arrivalWindow(order.quote.expectedFrom, order.quote.expectedTo)}</dd></>}
           <dt>Items subtotal</dt><dd>{formatPrice(order.quote.subtotalPaise / 100)}</dd>
+          {orderCoupon(order).coupon && <><dt>Coupon {orderCoupon(order).coupon!.code} ({orderCoupon(order).coupon!.percentOff}% off sweets)</dt><dd>−{formatPrice(orderCoupon(order).discountPaise / 100)}</dd></>}
           <dt>Delivery fee</dt><dd>{formatPrice(order.quote.deliveryPaise / 100)}</dd>
           {order.quote.customer?.giftMessage !== undefined && <><dt>Gift message</dt><dd>{order.quote.customer.giftMessage || 'Gift packaging requested'}</dd></>}
           {order.providerOrderId && <><dt>Razorpay order</dt><dd>{order.providerOrderId}</dd></>}
@@ -1115,6 +1121,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
       {section === 'Super Admin Management' && <SuperAdminManagement csrfToken={csrfToken} signOut={signOut} />}
       {section === 'Inventory' && persistent && <AdminInventory csrfToken={csrfToken} />}
       {section === 'Delivery charges' && persistent && <DeliveryZonesAdmin csrfToken={csrfToken} />}
+      {section === 'Coupons' && orderRoutes && <CouponsAdmin csrfToken={csrfToken} />}
       {section === 'Delivery quotes' && orderRoutes && <DeliveryQuotesAdmin csrfToken={csrfToken} counted={setQuoteCounts} />}
       {section === 'Payment review' && orderRoutes && <section className="ks-admin-panel"><PaymentReview csrfToken={csrfToken} /></section>}
       {section === 'Audit log' && <AdminAudit />}

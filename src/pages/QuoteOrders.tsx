@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { formatPrice } from '../data/storefront'
+import { CouponLine, type OrderCoupon } from './CouponCheckout'
 
 // R16 (docs/delivery-quotes-spec.md §9): a "Shop confirms" zone's checkout and the buyer's view of a quote order.
 
@@ -24,8 +25,8 @@ export const quoteCopy = ({ email, whatsApp }: { email: boolean; whatsApp: boole
 export type PlacedQuote = { id: string; quoteDeadline: string }
 
 /** The review step in a "Shop confirms" zone: no total yet, and no Razorpay checkout. */
-export function QuoteCheckout({ subtotalPaise, email, whatsApp, whatsAppBox, place }: {
-  subtotalPaise: number; email: boolean; whatsApp: boolean; whatsAppBox: ReactNode; place: () => Promise<void>
+export function QuoteCheckout({ subtotalPaise, email, whatsApp, whatsAppBox, couponBox, place }: {
+  subtotalPaise: number; email: boolean; whatsApp: boolean; whatsAppBox: ReactNode; couponBox?: ReactNode; place: () => Promise<void>
 }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -42,6 +43,7 @@ export function QuoteCheckout({ subtotalPaise, email, whatsApp, whatsAppBox, pla
     <div className="cc-total"><span>Sweets</span><strong>{rupees(subtotalPaise)}</strong></div>
     <p className="cc-total"><span>Delivery: confirmed by the shop</span></p>
     {whatsAppBox}
+    {couponBox}
     <p>{quoteCopy({ email, whatsApp })}</p>
     <button className="button button-primary" type="button" disabled={busy} aria-busy={busy} onClick={() => void submit()}>
       {busy ? 'Placing your order…' : 'Place order (no payment now)'}</button>
@@ -61,7 +63,7 @@ export function QuotePlaced({ order }: { order: PlacedQuote }) {
 }
 
 export type QuoteFields = {
-  id: string; status: string; subtotalPaise?: number
+  id: string; status: string; subtotalPaise?: number; discountPaise?: number; coupon?: OrderCoupon
   quoteState?: string | null; quoteDeadline?: string | null; quoteEndReason?: string | null
   quote?: { deliveryPaise: number; totalPaise: number; payUrl: string; expireBy: string; sendText: string } | null
   dispatch?: { at: string; courier: string | null; tracking: string | null } | null
@@ -125,7 +127,8 @@ export function QuoteOrderStatus({ order, cancel }: { order: QuoteFields; cancel
     {order.status === 'AWAITING_QUOTE' && order.quoteDeadline &&
       <p>Waiting for the shop’s delivery charge, by {quoteTime(order.quoteDeadline)}</p>}
     {order.status === 'AWAITING_PAYMENT' && order.quote && payUrl && <>
-      <div className="cc-total"><span>Sweets</span><strong>{rupees(order.subtotalPaise ?? order.quote.totalPaise - order.quote.deliveryPaise)}</strong></div>
+      <div className="cc-total"><span>Sweets</span><strong>{rupees(order.subtotalPaise ?? order.quote.totalPaise - order.quote.deliveryPaise + (order.discountPaise ?? 0))}</strong></div>
+      <CouponLine coupon={order.coupon} discountPaise={order.discountPaise} />
       <div className="cc-total"><span>Delivery</span><strong>{rupees(order.quote.deliveryPaise)}</strong></div>
       <div className="cc-total"><span>Total</span><strong>{rupees(order.quote.totalPaise)}</strong></div>
       <p>We will send it {order.quote.sendText}.</p>
