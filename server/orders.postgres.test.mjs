@@ -1415,3 +1415,148 @@ test('a QUOTE zone places orders that wait for the shop\'s charge, at most two o
   ]) await assert.rejects(raw.query(statement, statement.includes('$1') ? [first.id] : []), /check constraint/, statement)
   await raw.query(`UPDATE "CommerceOrder" SET "quoteState" = 'EXPIRED', "quoteEndReason" = 'NOT_CONFIRMED' WHERE "id" = $1`, [first.id])
 })
+
+// docs/coupon-codes-spec.md: the server reads the coupon inside the order, keeps a copy, and Razorpay is asked for that total.
+test('coupon codes: the server prices the discount, keeps a copy on the order and refuses bad codes alike', async t => {
+  const connectionString = process.env.SKS_ORDER_TEST_DATABASE_URL ?? ''
+  assert.match(new URL(connectionString).pathname, /^\/sks_order_test_[a-z0-9]+$/)
+  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString }) })
+  await db.deliveryZone.update({ where: { id: 'local' }, data: { mode: 'FIXED', chargePaise: 5000 } })
+  t.after(async () => { await db.deliveryZone.update({ where: { id: 'local' }, data: { mode: 'CLOSED', chargePaise: null } }); await db.$disconnect() })
+  const day = new Date('2026-11-26T00:00:00Z')
+  await db.customer.createMany({ data: [{ firebaseUid: 'fixture-coupon-a' }, { firebaseUid: 'fixture-coupon-b' }] })
+  const stock = { create: { dispatchDate: day, stock: 50 } }
+  await db.product.create({ data: { name: 'Coupon fixture sweet', slug: 'coupon-fixture-sweet', description: 'Coupon codes',
+    category: { create: { name: 'Coupon fixture', slug: 'coupon-fixture' } },
+    variants: { create: [{ sku: 'KS-79-250g', weightGrams: 250, pricePaise: 10000, inventory: stock },
+      { sku: 'KS-79-500g', weightGrams: 500, pricePaise: 500, inventory: stock },
+      { sku: 'KS-79-1kg', weightGrams: 1000, pricePaise: 1000, inventory: stock }] } } })
+  await db.coupon.createMany({ data: [['TEST10', 10, true], ['OFF10', 10, false], ['MAX90', 90, true], ['GONE10', 10, true]]
+    .map(([code, percentOff, active]) => ({ code, percentOff, active, updatedBy: 'fixture-admin' })) })
+  const now = Date.parse('2026-11-25T05:00:00Z')
+  const fixtureCustomer = (req, res, next) => { res.locals.customerUid = req.get('X-Order-Test-Actor'); next() }
+  const webhookSecret = randomUUID()
+  const gatewayPayments = new Map()
+  let attempts = 0
+  let pendingRefund
+  const provider = async (target, init) => {
+    if (target.endsWith('/refunds?count=100')) return Response.json({ entity: 'collection', items: pendingRefund ? [pendingRefund] : [] })
+    if (target.endsWith('/refund')) {
+      const { amount, receipt } = JSON.parse(init.body)
+      pendingRefund = { id: 'rfnd_coupon1', payment_id: 'pay_coupon1', amount, receipt, currency: 'INR', status: 'pending' }
+      return Response.json(pendingRefund)
+    }
+    if (target.endsWith('/orders')) return Response.json({ ...JSON.parse(init.body), id: 'order_coupon' + ++attempts })
+    if (target.endsWith('/payments')) {
+      return Response.json({ items: [...gatewayPayments.values()].filter(payment => payment.order_id === target.split('/').at(-2)) })
+    }
+    return Response.json(gatewayPayments.get(target.split('/').at(-1)))
+  }
+  const payments = commercePaymentRoutes(db, fixtureCustomer, { keyId: 'rzp_test_fixture', keySecret: randomUUID(), webhookSecret },
+    provider, () => now, (req, res, next) => {
+      if (req.get('X-Order-Test-Admin') !== 'fixture-admin') return res.sendStatus(403)
+      res.locals.adminUid = 'fixture-admin'
+      next()
+    })
+  const catalog = catalogDatabase(':memory:')
+  const server = createApp(undefined, catalog, false, undefined, async () => true, undefined, undefined,
+    customerOrderRoutes(db, fixtureCustomer, () => now), payments).listen(0, '127.0.0.1')
+  t.after(() => { catalog.close(); return new Promise(resolve => server.close(resolve)) })
+  await once(server, 'listening')
+  const api = 'http://127.0.0.1:' + server.address().port + '/api/v1'
+  const body = (extra = {}, items = [{ sku: 'KS-79-250g', quantity: 3 }]) => ({ address: { recipient: 'Coupon Guest',
+    contact: '+919000000078', street: 'Example Street', city: 'Ambur', state: 'Tamil Nadu', pincode: '635802' },
+    date: '2026-11-26', slotId: 'morning', items, ...extra })
+  const post = async (input, key = randomUUID(), uid = 'fixture-coupon-a') => {
+    const response = await fetch(api + '/orders', { method: 'POST', body: JSON.stringify(input),
+      headers: { 'Content-Type': 'application/json', 'X-Order-Test-Actor': uid, 'Idempotency-Key': key } })
+    return { status: response.status, body: await response.json() }
+  }
+
+  // A good code in any case: 10% off ₹300 of sweets, never off the ₹50 delivery.
+  const key = randomUUID()
+  const placed = await post(body({ couponCode: 'test10' }), key)
+  assert.equal(placed.status, 201, JSON.stringify(placed.body))
+  const first = placed.body.data
+  assert.deepEqual([first.subtotalPaise, first.discountPaise, first.deliveryPaise, first.totalPaise, first.coupon],
+    [30000, 3000, 5000, 32000, { code: 'TEST10', percentOff: 10 }])
+  const stored = await db.commerceOrder.findUniqueOrThrow({ where: { id: first.id } })
+  assert.deepEqual([stored.couponCode, stored.couponPercent, stored.discountPaise, stored.totalPaise], ['TEST10', 10, 3000, 32000])
+  // The same key replays it, also with the code typed in another case; another code, or none, is a changed order.
+  const replay = await post(body({ couponCode: 'Test10' }), key)
+  assert.deepEqual([replay.status, replay.body.data.id], [200, first.id])
+  assert.deepEqual([(await post(body({ couponCode: 'MAX90' }), key)).body.error.code, (await post(body(), key)).body.error.code],
+    ['ORDER_CHANGED', 'ORDER_CHANGED'])
+  // The browser never sends a percent or a discount: either one is refused before anything is read.
+  for (const extra of [{ couponCode: 'TEST10', percentOff: 90 }, { discountPaise: 30000 }]) {
+    assert.equal((await post(body(extra))).status, 400, JSON.stringify(extra))
+  }
+  // An order without a code keeps the hash it had before coupons existed.
+  const plain = (await post(body())).body.data
+  assert.deepEqual([plain.discountPaise, plain.coupon, plain.totalPaise], [0, null, 35000])
+  assert.equal((await db.commerceOrder.findUniqueOrThrow({ where: { id: plain.id } })).intentHash,
+    '5899d16715cd78fb698eff6a0fd7c1d8a14e794b21dc9cab38ae0176daf0d730')
+
+  // Unknown, turned off, deleted, and a discount that would leave under ₹1 of sweets: one answer, and nothing is written.
+  await db.coupon.delete({ where: { code: 'GONE10' } })
+  const rows = async () => [await db.commerceOrder.count(), await db.commerceOrderLine.count(), await db.commercePayment.count()]
+  const before = await rows()
+  const refusals = []
+  for (const input of [body({ couponCode: 'NOPE10' }), body({ couponCode: 'off10' }), body({ couponCode: 'GONE10' }),
+    body({ couponCode: 'MAX90' }, [{ sku: 'KS-79-500g', quantity: 1 }])]) {
+    const refused = await post(input, randomUUID(), 'fixture-coupon-b')
+    refusals.push([refused.status, refused.body.error])
+  }
+  assert.deepEqual(refusals, Array(4).fill([409, { code: 'COUPON_INVALID', message: "This coupon code doesn't work for this order." }]))
+  assert.deepEqual(await rows(), before)
+  // Exactly ₹1 left is allowed: 90% off ₹10.
+  const floor = (await post(body({ couponCode: 'MAX90' }, [{ sku: 'KS-79-1kg', quantity: 1 }]))).body.data
+  assert.deepEqual([floor.subtotalPaise, floor.discountPaise, floor.totalPaise], [1000, 900, 5100])
+
+  // An admin change still in its transaction holds the coupon row: the order waits for it (FOR SHARE) and uses the saved percent.
+  const admin = new pg.Client({ connectionString })
+  await admin.connect()
+  t.after(() => admin.end())
+  await admin.query('BEGIN')
+  await admin.query(`UPDATE "Coupon" SET "percentOff" = 25, "version" = "version" + 1 WHERE "code" = 'TEST10'`)
+  const waiting = post(body({ couponCode: 'TEST10' }))
+  await new Promise(resolve => setTimeout(resolve, 500))
+  await admin.query('COMMIT')
+  const second = (await waiting).body.data
+  assert.deepEqual([second.discountPaise, second.totalPaise, second.coupon], [7500, 27500, { code: 'TEST10', percentOff: 25 }])
+  // The first order keeps its own copy after the code changes and after it is deleted.
+  await db.coupon.delete({ where: { code: 'TEST10' } })
+  const kept = await db.commerceOrder.findUniqueOrThrow({ where: { id: first.id } })
+  assert.deepEqual([kept.couponCode, kept.couponPercent, kept.discountPaise, kept.totalPaise], ['TEST10', 10, 3000, 32000])
+
+  // The table refuses a coupon copy that doesn't add up, whatever writes it.
+  const refusedBy = async (constraint, sql, values) => assert.rejects(admin.query(sql, values),
+    error => error.code === '23514' && error.constraint === constraint, sql)
+  const update = set => `UPDATE "CommerceOrder" SET ${set} WHERE "id" = $1`
+  await refusedBy('CommerceOrder_coupon_snapshot', update(`"discountPaise" = 100, "totalPaise" = "totalPaise" - 100`), [plain.id])
+  await refusedBy('CommerceOrder_coupon_snapshot', update(`"couponCode" = 'TEST10'`), [plain.id])
+  await refusedBy('CommerceOrder_coupon_snapshot', update(`"couponPercent" = 10`), [plain.id])
+  await refusedBy('CommerceOrder_coupon_snapshot', update(`"couponCode" = 'test10'`), [first.id])
+  await refusedBy('CommerceOrder_coupon_snapshot', update(`"discountPaise" = "discountPaise" + 1, "totalPaise" = "totalPaise" - 1`), [first.id])
+  await refusedBy('CommerceOrder_valid_totals_v2', update(`"totalPaise" = "totalPaise" + 1`), [first.id])
+  const insertCoupon = `INSERT INTO "Coupon" ("code", "percentOff", "updatedAt", "updatedBy") VALUES ($1, $2, now(), 'fixture-admin')`
+  await refusedBy('Coupon_code_shape', insertCoupon, ['lower10', 10])
+  for (const percent of [0, 91]) await refusedBy('Coupon_percent_range', insertCoupon, ['PCT' + percent, percent])
+
+  // Razorpay is asked for the discounted total, the capture checks pass against it, and a refund never exceeds it.
+  const attempt = await fetch(api + '/payments/attempts', { method: 'POST', body: JSON.stringify({ orderId: first.id }),
+    headers: { 'Content-Type': 'application/json', 'X-Order-Test-Actor': 'fixture-coupon-a' } })
+  const { data: started } = await attempt.json()
+  assert.deepEqual([attempt.status, started.amountPaise], [201, 32000])
+  const captured = { id: 'pay_coupon1', order_id: started.providerOrderId, amount: 32000, currency: 'INR', status: 'captured',
+    created_at: Math.floor(now / 1000) }
+  gatewayPayments.set(captured.id, captured)
+  const event = JSON.stringify({ event: 'payment.captured', payload: { payment: { entity: captured } } })
+  assert.equal((await fetch(api + '/webhooks/razorpay', { method: 'POST', body: event, headers: { 'Content-Type': 'application/json',
+    'X-Razorpay-Event-Id': 'coupon_event_1', 'X-Razorpay-Signature': createHmac('sha256', webhookSecret).update(event).digest('hex') } })).status, 204)
+  assert.equal((await db.commerceOrder.findUniqueOrThrow({ where: { id: first.id } })).paymentState, 'PAID')
+  const refund = amountPaise => fetch(api + '/admin/refunds', { method: 'POST', body: JSON.stringify({ orderId: first.id, amountPaise,
+    reason: 'CUSTOMER_REQUEST' }), headers: { 'Content-Type': 'application/json', 'X-Order-Test-Admin': 'fixture-admin', 'Idempotency-Key': randomUUID() } })
+  assert.equal((await refund(32001)).status, 409)
+  assert.equal((await refund(32000)).status, 201)
+})

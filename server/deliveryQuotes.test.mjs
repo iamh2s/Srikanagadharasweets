@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { endedCharge, MAX_QUOTES_PER_ORDER, orderTotalPaise, quoteInput, quoteIntentHash, sendPlan } from './dist/server/deliveryQuotes.js'
+import { endedCharge, MAX_QUOTES_PER_ORDER, orderAmounts, quoteInput, quoteIntentHash, sendPlan } from './dist/server/deliveryQuotes.js'
 import { trustedShortUrl } from './dist/server/infrastructure/paymentLinks.js'
 import { deliveryQuoteService } from './dist/server/infrastructure/deliveryQuoteService.js'
 import { closedParameters, dispatchParameters, istTime, quoteParameters, readQuoteMessages, shopAlertParameters }
@@ -65,9 +65,22 @@ test('a link\'s short_url is trusted only on https at rzp.io or razorpay.com exa
     'https://rzp.io:8443/i/x', 'https://buyer@rzp.io/i/x', 'rzp.io/i/x', '']) assert.equal(trustedShortUrl(url), false, url)
 })
 
-test('an order total is items, then delivery: the one function a checkout and a quote share', () => {
-  assert.equal(orderTotalPaise(20000, 6000), 26000)
-  assert.equal(orderTotalPaise(20000, 0), 20000)
+test('order amounts: a coupon comes off the sweets only, rounded as special offers are, then delivery is added', () => {
+  assert.deepEqual(orderAmounts(20000, null, 6000), { discountPaise: 0, totalPaise: 26000 })
+  assert.deepEqual(orderAmounts(20000, null, null), { discountPaise: 0, totalPaise: 20000 })
+  // Odd subtotals at 1%, 10% and 90%: Math.round of the sweets after the discount, as mapOffer does for offers.
+  assert.deepEqual(orderAmounts(12345, 1, 0), { discountPaise: 123, totalPaise: 12222 })
+  assert.deepEqual(orderAmounts(12345, 10, 5000), { discountPaise: 1234, totalPaise: 16111 })
+  assert.deepEqual(orderAmounts(12345, 90, 5000), { discountPaise: 11110, totalPaise: 6235 })
+  for (const [subtotal, percent] of [[999, 10], [12345, 33], [3333, 15], [101, 50], [5, 10]]) {
+    const sweets = Math.round(subtotal * (100 - percent) / 100)
+    assert.equal(orderAmounts(subtotal, percent, null).discountPaise, subtotal - sweets, subtotal + ' at ' + percent)
+  }
+  // Delivery is never discounted: the same discount with any charge.
+  assert.equal(orderAmounts(20000, 25, 0).discountPaise, orderAmounts(20000, 25, 99900).discountPaise)
+  assert.equal(orderAmounts(20000, 25, 99900).totalPaise, 15000 + 99900)
+  // A quote order before its charge: sweets after the discount only.
+  assert.deepEqual(orderAmounts(20000, 25, null), { discountPaise: 5000, totalPaise: 15000 })
 })
 
 test('quote-order messages: default names, a bad name turns only them off, the shop alert needs both settings (§7)', t => {
@@ -94,11 +107,15 @@ test('quote-order message texts: at most 60 characters each, the link whole, tim
   assert.equal(istTime(new Date('2026-12-13T06:35:00Z')), '13 December 2026, 12:05 pm IST')
   const id = '0f8fad5b-d9cb-469f-a165-70867728950e'
   const link = 'https://rzp.io/i/' + 'A'.repeat(70)
-  const sent = quoteParameters({ id, subtotalPaise: 123450, buyerName: 'Dr. Priya Devi' }, { deliveryPaise: 6000, totalPaise: 129450,
+  const sent = quoteParameters({ id, subtotalPaise: 123450, discountPaise: 0, buyerName: 'Dr. Priya Devi' }, { deliveryPaise: 6000, totalPaise: 129450,
     shortUrl: link, sendKind: 'DATE', sendAt: new Date('2026-12-13T08:30:00Z'), expireBy: new Date('2026-12-13T06:30:00Z') })
   assert.deepEqual(sent, ['Priya', id, '1,234.50', '60', '1,294.50', link, 'on 13 December 2026', '13 December 2026, 12:00 pm IST'])
-  assert.equal(quoteParameters({ id, subtotalPaise: 100, buyerName: null }, { deliveryPaise: 0, totalPaise: 100, shortUrl: link,
+  assert.equal(quoteParameters({ id, subtotalPaise: 100, discountPaise: 0, buyerName: null }, { deliveryPaise: 0, totalPaise: 100, shortUrl: link,
     sendKind: 'SOON', sendAt: new Date(), expireBy: new Date('2026-12-13T06:30:00Z') })[6], 'today, within 30 minutes')
+  // With a coupon, {{3}} is the sweets after the discount, so {{3}} + {{4}} = {{5}} (docs/coupon-codes-spec.md).
+  const discounted = quoteParameters({ id, subtotalPaise: 123450, discountPaise: 12345, buyerName: 'Ravi' }, { deliveryPaise: 6000,
+    totalPaise: 117105, shortUrl: link, sendKind: 'SOON', sendAt: new Date(), expireBy: new Date('2026-12-13T06:30:00Z') })
+  assert.deepEqual(discounted.slice(2, 5), ['1,111.05', '60', '1,171.05'])
   assert.deepEqual(dispatchParameters({ id, buyerName: 'Ravi', courierName: '  ', trackingNumber: null }),
     ['Ravi', id, "the shop's delivery", 'not available'])
   assert.deepEqual(dispatchParameters({ id, buyerName: 'Ravi', courierName: 'Speed\nPost', trackingNumber: 'X'.repeat(80) }),
@@ -106,9 +123,12 @@ test('quote-order message texts: at most 60 characters each, the link whole, tim
   assert.deepEqual(['LINK_EXPIRED', 'NOT_CONFIRMED', 'NOT_DELIVERABLE', 'CUSTOMER_CANCELLED']
     .map(quoteEndReason => closedParameters({ id, buyerName: 'Ravi', quoteEndReason })[2]), ['the payment link expired',
     'the shop could not confirm delivery in time', 'the shop cannot deliver to this address', 'you asked us to cancel it'])
-  const alert = shopAlertParameters({ id, subtotalPaise: 20000, heldUntil: new Date('2026-12-13T10:10:00Z'),
+  const alert = shopAlertParameters({ id, subtotalPaise: 20000, discountPaise: 0, heldUntil: new Date('2026-12-13T10:10:00Z'),
     deliveryAddress: { recipient: 'Gift Receiver', contact: '+919000079999', pincode: '110001' } })
   assert.deepEqual(alert, [id, '200', '110001', '13 December 2026, 3:40 pm IST'])
+  // With a coupon the shop's {{2}} is the sweets after the discount: never more than the customer pays for them (R17).
+  assert.equal(shopAlertParameters({ id, subtotalPaise: 20000, discountPaise: 3000, heldUntil: new Date('2026-12-13T10:10:00Z'),
+    deliveryAddress: { pincode: '110001' } })[1], '170')
   for (const text of [...sent.filter(text => text !== link), ...alert]) assert.ok(text.length <= 60, text)
 })
 

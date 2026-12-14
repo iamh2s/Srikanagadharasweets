@@ -4,6 +4,7 @@ import type { Prisma, PrismaClient } from '../generated/prisma/client.js'
 import { chargeSelect, endedCharge, quoteInput, storedSend } from '../deliveryQuotes.js'
 import { checkoutDetails } from '../security/identity.js'
 import { recheckAdmin, recordAction } from './adminCatalog.js'
+import { orderCoupon } from './couponStore.js'
 import type { DeliveryQuoteService, Refusal } from './deliveryQuoteService.js'
 import { enqueueMessage } from './whatsapp.js'
 
@@ -34,7 +35,7 @@ const dispatchInput = z.strictObject({ courier: sentText, tracking: sentText })
 const parser = json({ limit: '1kb', inflate: false })
 const listed = {
   id: true, quoteVersion: true, quoteState: true, createdAt: true, heldUntil: true, paidAt: true, subtotalPaise: true,
-  totalPaise: true, dispatchDate: true, deliveryAddress: true, deliveryZone: true,
+  totalPaise: true, dispatchDate: true, deliveryAddress: true, deliveryZone: true, discountPaise: true, couponCode: true, couponPercent: true,
   customer: { select: { name: true, checkoutDetails: true } },
   lines: { select: { productName: true, weightGrams: true, quantity: true }, orderBy: { variantId: 'asc' } },
   quotes: { where: { state: 'ACTIVE' }, take: 1 },
@@ -107,7 +108,8 @@ export function deliveryQuoteAdminRoutes(db: PrismaClient, quotes: DeliveryQuote
       waiting: waiting.map(order => {
         const row = order.quotes[0]
         return { ...describe(order), quoteVersion: order.quoteVersion, quoteState: order.quoteState, createdAt: order.createdAt,
-          deadline: order.heldUntil, subtotalPaise: order.subtotalPaise, quote: row ? { deliveryPaise: row.deliveryPaise,
+          deadline: order.heldUntil, subtotalPaise: order.subtotalPaise, discountPaise: order.discountPaise, coupon: orderCoupon(order),
+          quote: row ? { deliveryPaise: row.deliveryPaise,
             totalPaise: row.totalPaise, payUrl: row.shortUrl, expireBy: row.expireBy, ...storedSend(row), sendAt: row.sendAt,
             notified: row.notifiedAt !== null } : null }
       }),

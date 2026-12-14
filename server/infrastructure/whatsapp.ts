@@ -99,11 +99,12 @@ export function istTime(instant: Date) {
   return longDate(ist) + ', ' + (hours % 12 || 12) + ':' + String(ist.getUTCMinutes()).padStart(2, '0') + (hours < 12 ? ' am' : ' pm') + ' IST'
 }
 
-type QuoteOrder = { id: string, subtotalPaise: number, buyerName: string | null }
+type QuoteOrder = { id: string, subtotalPaise: number, discountPaise: number, buyerName: string | null }
 type SentQuote = { deliveryPaise: number, totalPaise: number, shortUrl: string, sendKind: string, sendAt: Date, expireBy: Date }
 // delivery_quote's {{1}}..{{8}} (§7). The link ({{6}}) goes whole: it was checked when it was stored, and a cut link is useless.
 export function quoteParameters(order: QuoteOrder, quote: SentQuote) {
-  return [buyerFirstName(order.buyerName), order.id, rupees(order.subtotalPaise), rupees(quote.deliveryPaise), rupees(quote.totalPaise),
+  // {{3}} is the sweets after any coupon, so {{3}} + {{4}} = {{5}} (docs/coupon-codes-spec.md).
+  return [buyerFirstName(order.buyerName), order.id, rupees(order.subtotalPaise - order.discountPaise), rupees(quote.deliveryPaise), rupees(quote.totalPaise),
     quote.shortUrl, storedSend(quote).sendText, istTime(quote.expireBy)].map((text, index) => index === 5 ? text : sanitize(text, 60))
 }
 
@@ -120,9 +121,10 @@ export const endTexts: Record<string, string> = {
 export const closedParameters = (order: { id: string, buyerName: string | null, quoteEndReason: string }) =>
   [buyerFirstName(order.buyerName), order.id, endTexts[order.quoteEndReason]].map(text => sanitize(text, 60))
 
-// shop_new_quote_order's {{1}}..{{4}}: the order, never the customer's name or phone (§7).
-export const shopAlertParameters = (order: { id: string, subtotalPaise: number, deliveryAddress: unknown, heldUntil: Date }) =>
-  [order.id, rupees(order.subtotalPaise), String((order.deliveryAddress as { pincode?: unknown } | null)?.pincode ?? ''),
+// shop_new_quote_order's {{1}}..{{4}}: the order, never the customer's name or phone (§7). {{2}} is the sweets after any
+// coupon, so the shop never expects more than the customer pays (docs/coupon-codes-spec.md).
+export const shopAlertParameters = (order: { id: string, subtotalPaise: number, discountPaise: number, deliveryAddress: unknown, heldUntil: Date }) =>
+  [order.id, rupees(order.subtotalPaise - order.discountPaise), String((order.deliveryAddress as { pincode?: unknown } | null)?.pincode ?? ''),
     istTime(order.heldUntil)].map(text => sanitize(text, 60))
 
 export type FailureCode = WhatsAppError
@@ -173,7 +175,7 @@ type Claimed = { id: string, orderId: string, channel: string, attempts: number,
 type Recheck = { id: string, totalPaise: number, dispatchDate: Date, deliverySlot: string, deliveryAddress: unknown,
   deliveryMinDays: number | null, deliveryMaxDays: number | null,
   buyerName: string | null, eligible: boolean, inWindow: boolean }
-type QuoteRecheck = { id: string, subtotalPaise: number, paymentState: string, quoteState: string | null, quoteEndReason: string | null,
+type QuoteRecheck = { id: string, subtotalPaise: number, discountPaise: number, paymentState: string, quoteState: string | null, quoteEndReason: string | null,
   heldUntil: Date, dispatchedAt: Date | null, courierName: string | null, trackingNumber: string | null, deliveryAddress: unknown,
   whatsappOptInLabel: string | null, buyerName: string | null, captured: boolean }
 
@@ -242,7 +244,7 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
   async function quoteAttempt(row: Claimed): Promise<Outcome> {
     const fail = (code: FailureCode): Outcome => ({ kind: 'fail', code })
     const [order] = await db.$queryRaw<QuoteRecheck[]>`
-      SELECT o."id", o."subtotalPaise", o."paymentState"::text AS "paymentState", o."quoteState", o."quoteEndReason", o."heldUntil",
+      SELECT o."id", o."subtotalPaise", o."discountPaise", o."paymentState"::text AS "paymentState", o."quoteState", o."quoteEndReason", o."heldUntil",
         o."dispatchedAt", o."courierName", o."trackingNumber", o."deliveryAddress", o."whatsappOptInLabel", c."name" AS "buyerName",
         EXISTS (SELECT 1 FROM "CommerceCapture" k WHERE k."orderId" = o."id") AS "captured"
       FROM "CommerceOrder" o JOIN "Customer" c ON c."id" = o."customerId" WHERE o."id" = ${row.orderId}::uuid`

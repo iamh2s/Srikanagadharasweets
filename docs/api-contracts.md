@@ -105,6 +105,22 @@ Specified in docs/delivery-charges-spec.md; these routes replace the test zones 
 | `GET /api/v1/admin/delivery-zones` | Admin only, `no-store`. 200 `{"data":[{"id","name","chargePaise","minDays","maxDays","open","version","updatedAt"}]}` with five rows, in band order. |
 | `PATCH /api/v1/admin/delivery-zones/:id` with `{"chargePaise","minDays","maxDays","version"}` (JSON, at most 1 KB) | Admin only, with the same guards as offer writes. 200 with the row and `version` n+1, plus one audit row "Delivery zone changed" naming the zone id. `chargePaise` null closes the zone; otherwise an integer 0–500000. Days are integers, 0 ≤ min ≤ max ≤ 30, and null for `local`. 400 `INVALID_INPUT`, 404 `NOT_FOUND`, 409 `VERSION_CONFLICT`, 409 `ZONE_INCOMPLETE` (opening a non-local zone without days). |
 
+### Coupon codes
+
+Specified in docs/coupon-codes-spec.md (R17). An order takes at most one code: a whole percent, 1–90, off the sweets subtotal only. Delivery is never discounted. The server reads the code inside the order transaction and keeps its own copy on the order, so later changes to the code never reach placed orders.
+
+| Route | Statuses and codes |
+| --- | --- |
+| `POST /api/v1/orders` | Takes an optional `couponCode`: 3–20 letters or digits in any case, stored in capitals. The code is part of the idempotency hash; an order without one keeps the hash it had before coupons. The coupon row is read `FOR SHARE` in the order transaction. An unknown, turned-off or deleted code, or a discount that would leave less than ₹1 of sweets, gets 409 `COUPON_INVALID` "This coupon code doesn't work for this order." with the same body, and writes no order, hold or payment row. Per customer, 10 failed orders that carry a code are allowed in 15 minutes (any failure counts; orders without a code never count); the 11th gets 429 `COUPON_TRIES` "Too many tries. Please wait a few minutes.". The response adds `discountPaise` and `coupon` (`{"code","percentOff"}` or null). `totalPaise` is subtotal − discount + delivery, and the Razorpay attempt asks for that total. |
+| `GET /api/v1/orders`, `GET /api/v1/orders/:id` | Each order adds `discountPaise` (0 for older orders) and `coupon`. |
+| `GET /api/v1/admin/orders` | Each order's `quote` adds `discountPaise` and `coupon`. |
+| `GET /api/v1/admin/delivery-quotes` | Each waiting order adds `discountPaise` and `coupon`. A delivery quote's total is the sweets after the order's own discount, plus the charge; the payment link and the WhatsApp quote message use the same amounts. |
+| `GET /api/v1/admin/coupons` | Admin only, `no-store`. 200 `{"data":[{"code","percentOff","active","version","updatedAt"}]}`, sorted by code. `updatedBy` is never returned. |
+| `POST /api/v1/admin/coupons` with `{"code","percentOff"}` (strict JSON, at most 1 KB) | Admin only, with the same guards as other admin writes and the admin checked again before the write. 201 with the coupon at version 1, its code in capitals. 400/413/415 `INVALID_INPUT`; 409 `COUPON_EXISTS` (also for the same code in another case); 409 `COUPON_LIMIT` at 100 codes. One audit row "Coupon added" naming the code and percent. |
+| `PATCH /api/v1/admin/coupons/:code` with `{"percentOff"?,"active"?,"version"}` | At least one of the first two. 200 with the coupon at version n+1; 400 `INVALID_INPUT`; 404 `NOT_FOUND`; 409 `VERSION_CONFLICT`. One audit row "Coupon changed" with the new percent and on or off. |
+| `DELETE /api/v1/admin/coupons/:code` | A real delete, since orders keep their own copy. 204; 400 `INVALID_INPUT`; 404 `NOT_FOUND`. One audit row "Coupon deleted". |
+| `POST /api/v1/admin/refunds` | Unchanged: the cap is the total paid, which is after the discount. |
+
 ### Media and checkout flow
 
 Storefront images and videos bundled in `public/brand`, `public/products` and `public/Video` can be served by the storefront host or a separate HTTPS CDN. Upload those directories to the CDN under their current case-sensitive paths, then set `VITE_MEDIA_ORIGIN` when building the storefront. Put the catalog API on persistent storage. Admin-uploaded WebP images are served by the API with immutable cache headers and can be cached by its production reverse proxy. Existing HTTPS product image URLs work directly. A dedicated CDN origin has yet to be provisioned.

@@ -161,6 +161,10 @@ model CommerceOrder {
   dispatchedAt   DateTime?           @db.Timestamptz(3)
   courierName    String?             @db.VarChar(60)
   trackingNumber String?             @db.VarChar(60)
+  // The coupon at order time (docs/coupon-codes-spec.md): a copy, so later changes to the code never touch the order.
+  couponCode     String?             @db.VarChar(20)
+  couponPercent  Int?                @db.SmallInt
+  discountPaise  Int                 @default(0)
   notifications  CommerceNotification[]
   payment        CommercePayment?
   lines          CommerceOrderLine[]
@@ -348,6 +352,18 @@ model DeliveryZone {
   updatedBy   String?   @db.VarChar(128)
   // FIXED, QUOTE or CLOSED; only FIXED stores a charge (docs/delivery-quotes-spec.md §1).
   mode        String    @db.VarChar(8)
+}
+
+// Admin coupon codes (docs/coupon-codes-spec.md): capital letters and digits, 1-90% off the sweets. version is the
+// edit check; updatedBy is the admin uid and is never returned publicly.
+model Coupon {
+  code       String   @id @db.VarChar(20)
+  percentOff Int      @db.SmallInt
+  active     Boolean  @default(true)
+  version    Int      @default(1)
+  createdAt  DateTime @default(now()) @db.Timestamptz(3)
+  updatedAt  DateTime @updatedAt @db.Timestamptz(3)
+  updatedBy  String   @db.VarChar(128)
 }
 
 // One row per quote version of an order (docs/delivery-quotes-spec.md §3, §12). The migration also creates the

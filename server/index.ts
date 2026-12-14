@@ -157,6 +157,10 @@ const publicCatalog =
 // CUSTOMER ORDERS
 // ======================================================
 
+const rateLimitStore = (prefix: string) => isProduction && foundation
+  ? redisRateLimitStore(foundation.redis, prefix)
+  : undefined
+
 const orders =
   foundation &&
   identity
@@ -168,6 +172,7 @@ const orders =
         enableLocalAdmin ? catalog.testPayments().customerHistory : undefined,
         Boolean(whatsapp),
         Boolean(quoteMessages?.shopAlert),
+        rateLimitStore('sks:rate:coupons:'),
       )
     : undefined
 
@@ -237,9 +242,6 @@ const lock = env.ORIGIN_LOCK_SECRET
   ? originLock({ secret: env.ORIGIN_LOCK_SECRET, reportOnly: env.ORIGIN_LOCK_REPORT_ONLY === '1', edge: 'vercel' })
   : undefined
 if (lock) setInterval(lock.flush, 15 * 60_000).unref()
-const rateLimitStore = (prefix: string) => isProduction && foundation
-  ? redisRateLimitStore(foundation.redis, prefix)
-  : undefined
 
 const persistentManagement = foundation && identity && env.POSTGRES_ADMIN_ENABLED === '1' && env.AUTH_ORIGIN
   ? { admin: postgresAdminRoutes(foundation.prisma, catalog.specialOffers(), identity.adminOnly, undefined, googleDirectory, {
