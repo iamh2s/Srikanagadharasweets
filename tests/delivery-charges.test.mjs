@@ -498,3 +498,73 @@ test('the admin order’s coupon is read from the top level of the order, as the
   assert.deepEqual(orderCoupon({ coupon: null, discountPaise: 0, quote: null }), { coupon: null, discountPaise: 0 })
   assert.deepEqual(orderCoupon({}), { coupon: null, discountPaise: 0 })
 })
+
+// R19 offer checkout (docs/offer-checkout-spec.md §10): an offer box is ordered as OFFER-<id>, and the server prices it.
+const offerCheckout = () => vite.ssrLoadModule('/src/pages/OfferCheckout.tsx')
+const OFFER_NOTE = 'Coupons don\'t apply to offer boxes.'
+
+test('an offer line is ordered as OFFER-<id> with only a quantity; sweets keep KS-<id>-<weight>; no price or title is sent', async () => {
+  const { orderSku, hasOffer } = await offerCheckout()
+  const customer = { recipient: 'Asha', contact: '+919000000000', street: '1 Main Road', country: 'India', city: 'Chennai', state: 'Tamil Nadu' }
+  const delivery = { date: '2026-12-16', slotId: 'slot-1' }
+  const cart = [{ product: { id: 3, name: 'Kaju Katli', prices: { '500g': 310 } }, weight: '500g', quantity: 1 },
+    { product: { id: -7, name: 'ASSORTED SWEETS', prices: { '1kg': 750 } }, weight: '1kg', quantity: 2 }]
+  assert.equal(orderSku(cart[0].product, '500g'), 'KS-3-500g')
+  assert.equal(orderSku(cart[1].product, '1kg'), 'OFFER-7')
+  assert.equal(hasOffer(cart), true)
+  assert.equal(hasOffer([cart[0]]), false)
+  const input = checkout.orderInput(customer, '600001', delivery, cart, false)
+  assert.deepEqual(input.items, [{ sku: 'KS-3-500g', quantity: 1 }, { sku: 'OFFER-7', quantity: 2 }])
+  assert.equal(JSON.stringify(input).includes('750'), false, 'the browser never sends the offer price')
+  assert.equal(JSON.stringify(input).includes('ASSORTED'), false, 'nor its title')
+})
+
+test('more than 10 boxes of one offer is stopped with a clear message before the server is asked', async () => {
+  const { offerQuantityProblem } = await offerCheckout()
+  const offer = quantity => ({ product: { id: -7, name: 'ASSORTED SWEETS' }, weight: '1kg', quantity })
+  assert.equal(offerQuantityProblem([offer(10)]), '')
+  assert.match(offerQuantityProblem([offer(11)]), /up to 10 of ASSORTED SWEETS/)
+  assert.equal(offerQuantityProblem([{ product: { id: 3, name: 'Kaju Katli' }, weight: '500g', quantity: 40 }]), '', 'sweets keep their own limit')
+})
+
+test('the coupon box says coupons do not apply to offer boxes only when the bag holds one', async () => {
+  const { CouponBox } = await couponCheckout()
+  // React's server render writes the apostrophe as &#x27;; the shopper sees one.
+  const box = props => plain(renderToString(createElement(CouponBox, { value: '', change: () => {}, error: '', locked: false, ...props })).replaceAll('&#x27;', "'"))
+  assert.ok(box({ offerBox: true }).includes(OFFER_NOTE))
+  assert.match(box({ offerBox: true }), /aria-describedby="[^"]*-hint/, 'the note is tied to the box for screen readers')
+  assert.ok(!box({}).includes('offer boxes'))
+  assert.ok(box({ offerBox: true }).includes('Coupon checked when you continue.'))
+})
+
+test('amounts in the bag are labelled estimates until the order is reserved; after that the server’s amounts are the only ones shown', () => {
+  const items = [{ name: 'ASSORTED SWEETS', weight: 'Offer', quantity: 2, total: 1500 }]
+  const before = plain(renderToString(createElement(checkout.Items, { items, subtotal: 1500, estimate: true })))
+  assert.ok(before.includes('Estimated item subtotal') && before.includes('₹1,500'))
+  assert.match(before, /estimates/i)
+  const after = plain(renderToString(createElement(checkout.Items, { items, subtotal: 1500, estimate: false })))
+  assert.ok(after.includes('ASSORTED SWEETS') && after.includes('Qty 2'))
+  assert.ok(!after.includes('₹') && !after.includes('Estimated'), 'no browser-made amount once the server has priced the order')
+})
+
+test('an offer that is gone shows the server’s message and a link back to the bag to remove it', async () => {
+  const { OfferUnavailable } = await offerCheckout()
+  const html = plain(renderToString(createElement(MemoryRouter, null, createElement(OfferUnavailable, { message: 'This offer is no longer available. Please remove it from your bag.' }))))
+  assert.match(html, /This offer is no longer available\. Please remove it from your bag\./)
+  assert.match(html, /<a[^>]*href="\/cart"[^>]*>[^<]*remove[^<]*<\/a>/i)
+})
+
+test('an order with an offer box tells the shopper to call or WhatsApp their choice of sweets, once; a sweets-only order does not', () => {
+  const order = items => ({ id: 'O1', status: 'PAID', subtotalPaise: 150000, deliveryPaise: 6000, totalPaise: 156000, createdAt: '2026-12-15T10:00:00Z', items })
+  const offerLine = { sku: 'OFFER-7', productName: 'ASSORTED SWEETS', weightGrams: null, quantity: 2, unitPricePaise: 75000, lineTotalPaise: 150000 }
+  const sweet = { sku: 'KS-3-500g', productName: 'Kaju Katli', weightGrams: 500, quantity: 1, lineTotalPaise: 31000 }
+  const html = plain(renderToString(createElement(MemoryRouter, null, createElement(checkout.AccountOrderDetails, { order: order([sweet, offerLine, { ...offerLine, sku: 'OFFER-8' }]) }))))
+  assert.match(html, /ASSORTED SWEETS · Offer box × 2 · ₹1,500/)
+  assert.doesNotMatch(html, /ASSORTED SWEETS · Quantity/)
+  assert.equal(html.split('Call or WhatsApp us with your choice of sweets.').length, 2, 'one line, not one per box')
+  assert.match(html, /<a href="tel:\+91\d{10}">/)
+  const plainOrder = plain(renderToString(createElement(MemoryRouter, null, createElement(checkout.AccountOrderDetails, { order: order([sweet]) }))))
+  assert.ok(!plainOrder.includes('Call or WhatsApp'))
+  const paid = plain(renderToString(createElement(MemoryRouter, null, createElement(checkout.PaymentSuccessful, { reference: 'R1', amount: 156000, whatsApp: false, offerBox: true }))))
+  assert.ok(paid.includes('Call or WhatsApp us with your choice of sweets.'))
+})

@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { Field } from '../components/Field'
 import { formatPrice } from '../data/storefront'
+import { COUPON_OFFER_NOTE } from './OfferCheckout'
 
 // R17 (docs/coupon-codes-spec.md): the shopper types a code; the server checks it when the order is reserved and says the discount.
 
@@ -30,12 +31,12 @@ export const COUPON_REFUSALS = ['COUPON_INVALID', 'COUPON_TRIES']
 /** Why a typed code can't be sent, or '' (an empty box is fine: the code is optional). */
 export const couponProblem = (text: string) => !text.trim() || couponCode(text) ? '' : CODE_PROBLEM
 
-export function CouponBox({ value, change, error, locked }: { value: string; change: (value: string) => void; error: string; locked: boolean }) {
+export function CouponBox({ value, change, error, locked, offerBox = false }: { value: string; change: (value: string) => void; error: string; locked: boolean; offerBox?: boolean }) {
   const alert = useRef<HTMLParagraphElement>(null)
   // A refusal takes focus, so it is read (the R15-1 pattern).
   useEffect(() => { if (error) alert.current?.focus() }, [error])
   return <div className="cc-stack">
-    <Field label="Coupon code (optional)" hint="Coupon checked when you continue.">
+    <Field label="Coupon code (optional)" hint={offerBox ? 'Coupon checked when you continue. ' + COUPON_OFFER_NOTE : 'Coupon checked when you continue.'}>
       <input name="coupon-code" maxLength={20} autoComplete="off" autoCapitalize="characters" spellCheck={false} value={value} disabled={locked}
         aria-invalid={error ? true : undefined} onChange={event => change(event.target.value.toUpperCase())} />
     </Field>
