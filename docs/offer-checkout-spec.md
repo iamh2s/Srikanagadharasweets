@@ -1,6 +1,7 @@
 # Spec Delta: Offers payable through the live order route (R19) — V1
 
-Status: proposed (15 Dec 2026). The auditor reviews this before any code.
+Status: approved V1 (15 Dec 2026). Security review: PASS (auditor, 68a7033), no blockers. Folded in below: its Lows
+O-1 (the offer id fits int4) and O-2 (no empty `IN ()` lists), and its note to read offers in id order.
 Release 19, the payments go-live prep. It ships dark: the live PostgreSQL checkout stays off until the owner's Razorpay KYC.
 Spec branch: `codex/offer-checkout-spec`, cut from main `0b70d11`. Code branch later: `codex/offer-checkout`, from the same base.
 Builds on: `docs/coupon-codes-spec.md` (R17), `docs/delivery-quotes-spec.md` (R16), `docs/delivery-charges-spec.md` (R15),
@@ -33,7 +34,9 @@ Users: shoppers ordering the offer box, and the shop, which sees the offer line 
 
 ### 1. Order input
 
-- `items[].sku` also accepts `OFFER-<id>`, where `<id>` is the `SpecialOffer.id` (`^OFFER-[1-9]\d{0,9}$`).
+- `items[].sku` also accepts `OFFER-<id>`, where `<id>` is the `SpecialOffer.id` (`^OFFER-[1-9]\d{0,9}$`). The id
+  must also fit PostgreSQL's int4 (at most 2147483647); a larger id is an offer that can't exist, so it is 409
+  `OFFER_UNAVAILABLE`, never a 500 (audit O-1).
   The browser already builds it this way (`src/pages/TestPayment.tsx:61`; the cart id of an offer is `-offer.id`).
 - Quantity: 1 to **10** boxes per offer line. Sweets lines keep 1 to 100. The order still has 1 to 30 lines in all, with
   unique SKUs. A larger offer quantity is 400 `INVALID_INPUT`, the same as any schema failure.
@@ -43,7 +46,7 @@ Users: shoppers ordering the offer box, and the shop, which sees the offer line 
 
 ### 2. Pricing, inside the order transaction
 
-- After the customer lock, the server reads each requested offer row with `FOR SHARE`, by id, and requires
+- After the customer lock, the server reads each requested offer row with `FOR SHARE`, by id in id order, and requires
   `published = true`, `archived = false` and `basePricePaise IS NOT NULL`. `FOR SHARE` holds an admin edit or archive until
   this order commits, as the zone and coupon reads already do.
 - Unit price = the storefront's formula, one shared helper: `round(basePricePaise × (100 − discountPercent) / 100)`
@@ -54,6 +57,9 @@ Users: shoppers ordering the offer box, and the shop, which sees the offer line 
 - Offer lines hold **no stock**: they don't read or lock `InventoryDay`, don't count toward a variant's held quantity, and
   aren't decremented at capture. The box is made from the shop's sweets after the customer calls or WhatsApps their
   choice (the offer's own text). See Open question 1.
+- Every raw query with `IN (${Prisma.join(ids)})` over variant ids runs only when the order has variant lines, since an
+  empty list is invalid SQL (audit O-2): the placement stock read (`customerOrders.ts`), the capture `FOR UPDATE` and
+  `heldByOthers` (`commercePayments.ts`), and the quote recheck (`deliveryQuoteService.ts`).
 
 ### 3. Snapshot on the order
 
@@ -81,6 +87,9 @@ honoured at its snapshot price.
   Both callers pass it: the order route and the quote service (`deliveryQuoteService.ts:153`, from the order row).
 - New CHECKs: `offerPaise BETWEEN 0 AND subtotalPaise`, and `discountPaise <= subtotalPaise − offerPaise`.
   Earlier orders have `offerPaise = 0` and pass both.
+- The coupon copy's CHECK from R17 (`CommerceOrder_coupon_snapshot`) ties the discount to the whole subtotal, so it would
+  refuse a coupon order with an offer box. The migration swaps it, under the same name and in the same statement, for
+  one on `subtotalPaise − offerPaise`. Earlier orders (offerPaise 0) pass both. (Found while building; not in 68a7033.)
 - A coupon must still leave at least ₹1 of sweets: `(subtotalPaise − offerPaise) − discountPaise >= 100`. An order with a
   coupon and **only** offer lines has nothing to discount, so it is refused with the existing 409 `COUPON_INVALID`
   ("This coupon code doesn't work for this order."). An order with a coupon, sweets and offers gets the percent off the
@@ -124,8 +133,9 @@ honoured at its snapshot price.
 
 ### 9. Migration
 
-Needed: one additive Prisma migration, `<date>_offer_order_lines`, in one transaction:
-the new table, its FKs, CHECKs and index; `CommerceOrder.offerPaise` with default 0; the two new order CHECKs.
+Needed: one additive Prisma migration, `20261215000100_offer_order_lines`, in one transaction:
+the new table, its FKs, CHECKs and index; `CommerceOrder.offerPaise` with default 0; the new order CHECK and the
+swapped coupon CHECK (§4).
 No data change and no drop. It gets **its own repair line** in `docs/migration-recovery.md`, written and rehearsed
 (failed, committed-not-recorded, healthy) with the code, and decided by whether the new table exists.
 MySQL twin for `codex/mysql-foundation`: the same table and column, noted for that branch, later.

@@ -52,7 +52,7 @@ export function createCommercePaymentService(db: PrismaClient, { keyId, keySecre
     if (!id) return 'unknown'
     await tx.$queryRaw`SELECT "id" FROM "CommerceOrder" WHERE "id" = ${id}::uuid FOR UPDATE`
     const order = await tx.commerceOrder.findUniqueOrThrow({ where: { id },
-      include: { lines: { orderBy: { variantId: 'asc' } }, payment: true } })
+      include: { lines: { orderBy: { variantId: 'asc' } }, offerLines: { select: { offerId: true } }, payment: true } })
     if (event) {
       const prior = await tx.commercePaymentEvent.findUnique({ where: { eventId: event.eventId } })
       if (prior) return prior.paymentId === order.id && prior.payloadHash === event.payloadHash ? 'duplicate' : 'conflict'
@@ -115,7 +115,9 @@ export function createCommercePaymentService(db: PrismaClient, { keyId, keySecre
     if (gateway.amount !== order.totalPaise || gateway.currency !== 'INR') return settle('REVIEW', 'AMOUNT_OR_CURRENCY')
     if (gateway.created_at * 1000 >= order.heldUntil.getTime()) return settle('REVIEW', 'HOLD_EXPIRED')
     const ids = order.lines.map(line => line.variantId)
-    if (!ids.length) return settle('REVIEW', 'STOCK_UNAVAILABLE')
+    if (!ids.length && !order.offerLines.length) return settle('REVIEW', 'STOCK_UNAVAILABLE')
+    // Offer boxes hold no stock (R19); with no sweets there is no stock to check or take, and no empty IN () (audit O-2).
+    if (!ids.length) return settle('CAPTURED')
     const stock = await tx.$queryRaw<{ variantId: number; stock: number }[]>`
       SELECT "variantId", "stock" FROM "InventoryDay"
       WHERE "dispatchDate" = ${order.dispatchDate}::date AND "variantId" IN (${Prisma.join(ids)})

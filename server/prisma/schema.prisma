@@ -168,9 +168,12 @@ model CommerceOrder {
   couponCode     String?             @db.VarChar(20)
   couponPercent  Int?                @db.SmallInt
   discountPaise  Int                 @default(0)
+  // R19: the offer boxes' part of subtotalPaise, which a coupon never discounts (docs/offer-checkout-spec.md §4).
+  offerPaise     Int                 @default(0)
   notifications  CommerceNotification[]
   payment        CommercePayment?
   lines          CommerceOrderLine[]
+  offerLines     CommerceOrderOfferLine[]
   quotes         DeliveryQuote[]
   captures       CommerceCapture[]
   refunds        CommerceRefund[]
@@ -274,6 +277,21 @@ model CommerceNotification {
   @@index([state, nextAttemptAt])
 }
 
+// R19: one offer line per order and offer, a snapshot of what the customer bought and paid.
+model CommerceOrderOfferLine {
+  orderId        String        @db.Uuid
+  order          CommerceOrder @relation(fields: [orderId], references: [id], onDelete: Restrict)
+  offerId        Int
+  offer          SpecialOffer  @relation(fields: [offerId], references: [id], onDelete: Restrict)
+  title          String        @db.VarChar(100)
+  quantity       Int
+  unitPricePaise Int
+  lineTotalPaise Int
+
+  @@id([orderId, offerId])
+  @@index([offerId, orderId])
+}
+
 model CommerceOrderLine {
   orderId        String         @db.Uuid
   order          CommerceOrder  @relation(fields: [orderId], references: [id], onDelete: Restrict)
@@ -315,6 +333,7 @@ model SpecialOffer {
   published       Boolean  @default(false)
   archived        Boolean  @default(false)
   editedBy        String?  @db.VarChar(128)
+  orderLines      CommerceOrderOfferLine[]
   createdAt       DateTime @default(now()) @db.Timestamptz(3)
   updatedAt       DateTime @updatedAt @db.Timestamptz(3)
 

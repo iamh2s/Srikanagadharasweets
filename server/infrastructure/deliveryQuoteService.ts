@@ -21,7 +21,7 @@ const sweepActor = () => systemActor()
 type Claim = { row: DeliveryQuote, cancelling?: DeliveryQuote, customerId: string }
 type LockedOrder = {
   id: string, customerId: string, quoteState: string | null, quoteVersion: number, paymentState: string,
-  heldUntil: Date, expiresAt: Date, subtotalPaise: number, dispatchDate: Date, couponPercent: number | null,
+  heldUntil: Date, expiresAt: Date, subtotalPaise: number, dispatchDate: Date, couponPercent: number | null, offerPaise: number,
 }
 const refusal = (code: string, status: Refusal['status'] = 409): Refusal => ({ status, code })
 const isUnique = (error: unknown) => (error as { code?: unknown } | null)?.code === 'P2002'
@@ -46,7 +46,7 @@ export async function heldByOthers(tx: Prisma.TransactionClient, orderId: string
 export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient, applyCapture: ApplyCapture, now = Date.now) {
   const lockOrder = async (tx: Prisma.TransactionClient, id: string) => (await tx.$queryRaw<LockedOrder[]>`
     SELECT "id", "customerId", "quoteState", "quoteVersion", "paymentState"::text AS "paymentState", "heldUntil", "expiresAt",
-      "subtotalPaise", "dispatchDate", "couponPercent"
+      "subtotalPaise", "dispatchDate", "couponPercent", "offerPaise"
     FROM "CommerceOrder" WHERE "id" = ${id}::uuid FOR UPDATE`)[0]
   const audit = (tx: Prisma.TransactionClient, actor: Actor, action: string, reference: string, detail: string) =>
     tx.adminAuditEvent.create({ data: { actor: actor.uid, requestId: actor.requestId, action, reference, detail } })
@@ -55,7 +55,8 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
   async function stockFits(tx: Prisma.TransactionClient, orderId: string, day: Date, lock: boolean) {
     const lines = await tx.commerceOrderLine.findMany({ where: { orderId }, select: { variantId: true, quantity: true } })
     const ids = lines.map(line => line.variantId).sort((a, b) => a - b)
-    if (!ids.length) return false
+    // Offer boxes hold no stock (R19): an order of boxes alone fits, and no IN () list is ever empty (audit O-2).
+    if (!ids.length) return await tx.commerceOrderOfferLine.count({ where: { orderId } }) > 0
     const stock = lock
       ? await tx.$queryRaw<{ variantId: number, stock: number }[]>`SELECT "variantId", "stock" FROM "InventoryDay"
           WHERE "dispatchDate" = ${day}::date AND "variantId" IN (${Prisma.join(ids)}) ORDER BY "variantId" FOR UPDATE`
@@ -150,7 +151,7 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
         ? await tx.deliveryQuote.update({ where: { id: prior.id }, data: { leaseToken, leaseUntil: lease } })
         : await tx.deliveryQuote.create({ data: {
           orderId, version, idempotencyKey: key, intentHash: hash, deliveryPaise: input.deliveryPaise,
-          totalPaise: orderAmounts(order.subtotalPaise, order.couponPercent, input.deliveryPaise).totalPaise, sendKind: input.send.kind, sendAt: plan.sendAt,
+          totalPaise: orderAmounts(order.subtotalPaise, order.couponPercent, input.deliveryPaise, order.offerPaise).totalPaise, sendKind: input.send.kind, sendAt: plan.sendAt,
           referenceId: orderId + ':' + version, expireBy: plan.expireBy, state: 'CREATING', leaseUntil: lease, leaseToken,
           createdBy: actor.uid,
         } })

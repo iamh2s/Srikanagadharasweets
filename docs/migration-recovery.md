@@ -78,3 +78,20 @@ Dry-runs (11 Dec, throwaway Postgres 17 databases holding live R14's migrations;
   - If the offer row is there, the migration committed: it marks the attempt finished. If not, it marks the attempt
     rolled back, and the next deploy applies the migration again. Either way, it changes nothing unless this migration is
     recorded as failed.
+
+## Offer order lines (migration `20261215000100_offer_order_lines`)
+
+- **What it does:** schema only, additive. It adds the table `CommerceOrderOfferLine` and the column
+  `CommerceOrder.offerPaise` (default 0) with its CHECK, and swaps the coupon copy's CHECK for one on the sweets part
+  (docs/offer-checkout-spec.md §4, §9). It is one BEGIN/COMMIT, so the
+  table exists only if the migration committed.
+- **Repair line:** use steps 1–6 above, with this line in step 2. Copy it from this file; don't retype it.
+
+  ```
+  echo 'DO $$ BEGIN PERFORM pg_advisory_xact_lock(72707369); IF to_regclass($t$"CommerceOrderOfferLine"$t$) IS NOT NULL THEN UPDATE _prisma_migrations SET finished_at = now(), applied_steps_count = 1 WHERE migration_name = $m$20261215000100_offer_order_lines$m$ AND finished_at IS NULL AND rolled_back_at IS NULL; ELSE UPDATE _prisma_migrations SET rolled_back_at = now() WHERE migration_name = $m$20261215000100_offer_order_lines$m$ AND finished_at IS NULL AND rolled_back_at IS NULL; END IF; END $$;' | npx prisma db execute --stdin
+  ```
+
+  - It takes Prisma's lock (72707369) first.
+  - If the table is there, the migration committed: it marks the attempt finished. If not, it marks the attempt rolled
+    back, and the next deploy applies the migration again. Either way, it changes nothing unless this migration is
+    recorded as failed.

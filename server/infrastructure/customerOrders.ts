@@ -8,6 +8,7 @@ import { zoneFor, type DeliveryZoneRow } from '../deliveryZones.js'
 import { chargeSelect, endedCharge, ORDER_TAIL, orderAmounts, PAY_GRACE, QUOTE_HOLD, QUOTE_LIMIT, storedSend } from '../deliveryQuotes.js'
 import type { testPaymentStore } from '../razorpayTest.js'
 import { orderCoupon } from './couponStore.js'
+import { offerPrice } from './foundationSpecialOffers.js'
 import { enqueueMessage, QUOTE_OPT_IN_LABEL, WHATSAPP_OPT_IN_LABEL } from './whatsapp.js'
 
 const requiredText = (limit: number) => z.string().trim().min(1).max(limit)
@@ -20,15 +21,17 @@ const orderInput = z.strictObject({
   }),
   date: z.iso.date(),
   slotId: z.enum(['morning', 'afternoon', 'dispatch', 'quote']),
+  // An offer box is OFFER-<SpecialOffer.id>, at most 10 per order (docs/offer-checkout-spec.md §1).
   items: z.array(z.strictObject({
-    sku: z.string().regex(/^KS-[1-9]\d{0,15}-(?:250g|500g|1kg)$/), quantity: z.number().int().min(1).max(100),
-  })).min(1).max(30).refine(items => new Set(items.map(item => item.sku)).size === items.length),
+    sku: z.string().regex(/^(?:KS-[1-9]\d{0,15}-(?:250g|500g|1kg)|OFFER-[1-9]\d{0,9})$/), quantity: z.number().int().min(1).max(100),
+  })).min(1).max(30).refine(items => new Set(items.map(item => item.sku)).size === items.length)
+    .refine(items => items.every(item => !item.sku.startsWith('OFFER-') || item.quantity <= 10)),
   whatsappOptIn: z.boolean().optional(),
   // Codes are stored and compared in capitals (docs/coupon-codes-spec.md).
   couponCode: z.string().regex(/^[A-Za-z0-9]{3,20}$/).transform(code => code.toUpperCase()).optional(),
 })
 const reference = z.uuid()
-const orderLines = { lines: { orderBy: { variantId: 'asc' } }, quotes: { where: { state: 'ACTIVE' }, take: 1 }, captures: chargeSelect } satisfies Prisma.CommerceOrderInclude
+const orderLines = { lines: { orderBy: { variantId: 'asc' } }, offerLines: { orderBy: { offerId: 'asc' } }, quotes: { where: { state: 'ACTIVE' }, take: 1 }, captures: chargeSelect } satisfies Prisma.CommerceOrderInclude
 type Order = Prisma.CommerceOrderGetPayload<{ include: typeof orderLines }>
 const hold = 15 * 60_000
 const unpaidWindow = 30 * 60_000
@@ -58,8 +61,10 @@ function publicOrder(order: Order, now: number) {
     expectedTo: order.deliveryMaxDays === null ? null : addDays(order.dispatchDate, order.deliveryMaxDays),
     subtotalPaise: order.subtotalPaise, deliveryPaise: order.deliveryPaise, totalPaise: order.totalPaise,
     discountPaise: order.discountPaise, coupon: orderCoupon(order),
-    items: order.lines.map(({ sku, productName, weightGrams, quantity, unitPricePaise, lineTotalPaise }) =>
-      ({ sku, productName, weightGrams, quantity, unitPricePaise, lineTotalPaise })),
+    items: [...order.lines.map(({ sku, productName, weightGrams, quantity, unitPricePaise, lineTotalPaise }) =>
+      ({ sku, productName, weightGrams: weightGrams as number | null, quantity, unitPricePaise, lineTotalPaise })),
+      ...order.offerLines.map(({ offerId, title, quantity, unitPricePaise, lineTotalPaise }) =>
+        ({ sku: 'OFFER-' + offerId, productName: title, weightGrams: null, quantity, unitPricePaise, lineTotalPaise }))],
     quoteState: order.quoteState, quoteDeadline: waiting ? order.heldUntil : null,
     quote: active ? { deliveryPaise: active.deliveryPaise, totalPaise: active.totalPaise, payUrl: active.shortUrl,
       expireBy: active.expireBy, ...storedSend(active), sendAt: active.sendAt } : null,
@@ -107,14 +112,19 @@ export function customerOrderRoutes(
       })
       if (prior) return prior.intentHash === hash ? { order: prior, created: false } as const : { error: 'ORDER_CHANGED' } as const
 
-      const available = await tx.productVariant.findMany({
-        where: { sku: { in: items.map(item => item.sku) }, active: true, product: { active: true, inStock: true, category: { active: true } } },
+      const sweets = items.filter(item => item.sku.startsWith('KS-'))
+      const boxes = items.filter(item => item.sku.startsWith('OFFER-')).map(item => ({ id: Number(item.sku.slice(6)), quantity: item.quantity }))
+      // An id past int4 names no offer (audit O-1).
+      if (boxes.some(box => box.id > 2_147_483_647)) return { error: 'OFFER_UNAVAILABLE' } as const
+      const available = sweets.length === 0 ? [] : await tx.productVariant.findMany({
+        where: { sku: { in: sweets.map(item => item.sku) }, active: true, product: { active: true, inStock: true, category: { active: true } } },
         include: { product: { select: { name: true } } }, orderBy: { id: 'asc' },
       })
-      if (available.length !== items.length) return { error: 'STOCK_UNAVAILABLE' } as const
+      if (available.length !== sweets.length) return { error: 'STOCK_UNAVAILABLE' } as const
       const dispatchDate = new Date(date + 'T00:00:00.000Z')
       const variantIds = available.map(variant => variant.id)
-      const stock = await tx.$queryRaw<{ variantId: number; stock: number }[]>`
+      // Boxes alone hold no stock, and an IN () list is never empty (audit O-2).
+      const stock = variantIds.length === 0 ? [] : await tx.$queryRaw<{ variantId: number; stock: number }[]>`
         SELECT "variantId", "stock" FROM "InventoryDay"
         WHERE "dispatchDate" = ${dispatchDate}::date AND "variantId" IN (${Prisma.join(variantIds)})
         ORDER BY "variantId" FOR UPDATE`
@@ -129,13 +139,20 @@ export function customerOrderRoutes(
       const [coupon] = couponCode === undefined ? [] : await tx.$queryRaw<{ percentOff: number }[]>`
         SELECT "percentOff" FROM "Coupon" WHERE "code" = ${couponCode} AND "active" FOR SHARE`
       if (couponCode !== undefined && !coupon) return { error: 'COUPON_INVALID' } as const
+      // Each box's price comes only from its row read here, in id order; FOR SHARE holds an admin edit or archive until this
+      // order commits (§2).
+      const offers = boxes.length === 0 ? [] : await tx.$queryRaw<{ id: number; title: string; basePricePaise: number; discountPercent: number }[]>`
+        SELECT "id", "title", "basePricePaise", "discountPercent" FROM "SpecialOffer"
+        WHERE "id" IN (${Prisma.join(boxes.map(box => box.id))}) AND "published" AND NOT "archived" AND "basePricePaise" IS NOT NULL
+        ORDER BY "id" FOR SHARE`
+      if (offers.length !== boxes.length) return { error: 'OFFER_UNAVAILABLE' } as const
       // Counted after the customer lock above, so two concurrent orders can't both pass (docs/delivery-quotes-spec.md §2).
       if (delivery.awaitsQuote && await tx.commerceOrder.count({ where: { customerId: owner.id,
         quoteState: { in: ['AWAITING_QUOTE', 'QUOTED'] }, paymentState: 'UNPAID', heldUntil: { gt: new Date(instant) } } }) >= QUOTE_LIMIT) {
         return { error: 'QUOTE_LIMIT' } as const
       }
-      if (stock.length !== items.length) return { error: 'STOCK_UNAVAILABLE' } as const
-      const held = await tx.commerceOrderLine.groupBy({
+      if (stock.length !== sweets.length) return { error: 'STOCK_UNAVAILABLE' } as const
+      const held = variantIds.length === 0 ? [] : await tx.commerceOrderLine.groupBy({
         by: ['variantId'], where: { variantId: { in: variantIds }, order: {
           dispatchDate, heldUntil: { gt: new Date(instant) }, paymentState: { not: 'PAID' },
         } },
@@ -152,11 +169,18 @@ export function customerOrderRoutes(
           > stock.find(item => item.variantId === line.variantId)!.stock)) {
         return { error: 'STOCK_UNAVAILABLE' } as const
       }
-      const subtotalPaise = lines.reduce((sum, line) => sum + line.lineTotalPaise, 0)
-      const { discountPaise, totalPaise } = orderAmounts(subtotalPaise, coupon?.percentOff ?? null, delivery.chargePaise)
-      // Razorpay's minimum is ₹1, so a coupon must leave at least 100 paise of sweets.
-      if (coupon && subtotalPaise - discountPaise < 100) return { error: 'COUPON_INVALID' } as const
-      if (totalPaise > 2_147_483_647) return { error: 'ORDER_LIMIT' } as const
+      const offerLines = offers.map(offer => {
+        const quantity = boxes.find(box => box.id === offer.id)!.quantity
+        const unitPricePaise = offerPrice(offer.basePricePaise, offer.discountPercent)
+        return { offerId: offer.id, title: offer.title, quantity, unitPricePaise, lineTotalPaise: unitPricePaise * quantity }
+      })
+      const offerPaise = offerLines.reduce((sum, line) => sum + line.lineTotalPaise, 0)
+      const subtotalPaise = lines.reduce((sum, line) => sum + line.lineTotalPaise, 0) + offerPaise
+      // The coupon's percent comes off the sweets only, never the offer boxes (§4).
+      const { discountPaise, totalPaise } = orderAmounts(subtotalPaise, coupon?.percentOff ?? null, delivery.chargePaise, offerPaise)
+      // Razorpay's minimum is ₹1, so a coupon must leave at least 100 paise of sweets; boxes alone leave none.
+      if (coupon && subtotalPaise - offerPaise - discountPaise < 100) return { error: 'COUPON_INVALID' } as const
+      if (subtotalPaise > 2_147_483_647 || totalPaise > 2_147_483_647) return { error: 'ORDER_LIMIT' } as const
       const order = await tx.commerceOrder.create({
         data: { customerId: owner.id, idempotencyKey: key.data, intentHash: hash, dispatchDate,
           deliverySlot: slotId, deliveryAddress: address, subtotalPaise, deliveryPaise: delivery.chargePaise, totalPaise,
@@ -165,7 +189,7 @@ export function customerOrderRoutes(
           ...(delivery.awaitsQuote
             ? { quoteState: 'AWAITING_QUOTE', heldUntil: new Date(instant + QUOTE_HOLD), expiresAt: new Date(instant + QUOTE_HOLD + ORDER_TAIL) }
             : { heldUntil: new Date(instant + hold), expiresAt: new Date(instant + unpaidWindow) }),
-          createdAt: new Date(instant), lines: { create: lines },
+          createdAt: new Date(instant), lines: { create: lines }, offerPaise, offerLines: { create: offerLines },
           ...(coupon && { couponCode, couponPercent: coupon.percentOff, discountPaise }),
           // The WhatsApp opt-in counts only while the feature is on, and never for a gift (the contact may be the receiver).
           // A quote order's box has its own text, which covers the charge, the link and dispatch updates (§7).
@@ -184,6 +208,7 @@ export function customerOrderRoutes(
         DELIVERY_UNAVAILABLE: 'Delivery to this PIN code is not open yet. Please call the shop to order.',
         QUOTE_LIMIT: "You already have 2 orders waiting for the shop's delivery charge. Pay or cancel one first.",
         COUPON_INVALID: "This coupon code doesn't work for this order.",
+        OFFER_UNAVAILABLE: 'This offer is no longer available. Please remove it from your bag.',
       } as const
       return fail(res, result.error === 'ACCOUNT_UNAVAILABLE' ? 403 : 409, result.error, descriptions[result.error])
     }

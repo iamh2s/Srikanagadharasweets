@@ -1560,3 +1560,160 @@ test('coupon codes: the server prices the discount, keeps a copy on the order an
   assert.equal((await refund(32001)).status, 409)
   assert.equal((await refund(32000)).status, 201)
 })
+
+// R19 (docs/offer-checkout-spec.md): a published offer is paid through the same order route, priced from its row only.
+test('special offers: priced from the offer row, kept as a snapshot, never discounted, and paid without stock (R19)', async t => {
+  const connectionString = process.env.SKS_ORDER_TEST_DATABASE_URL ?? ''
+  assert.match(new URL(connectionString).pathname, /^\/sks_order_test_[a-z0-9]+$/)
+  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString }) })
+  await db.deliveryZone.update({ where: { id: 'local' }, data: { mode: 'FIXED', chargePaise: 5000 } })
+  t.after(async () => { await db.deliveryZone.update({ where: { id: 'local' }, data: { mode: 'CLOSED', chargePaise: null } }); await db.$disconnect() })
+  const day = new Date('2026-11-28T00:00:00Z')
+  await db.customer.createMany({ data: [{ firebaseUid: 'fixture-offer-a' }, { firebaseUid: 'fixture-offer-b' }] })
+  const sweet = await db.product.create({ data: { name: 'Offer fixture sweet', slug: 'offer-fixture-sweet', description: 'Offer checkout',
+    category: { create: { name: 'Offer fixture', slug: 'offer-fixture' } },
+    variants: { create: [{ sku: 'KS-81-250g', weightGrams: 250, pricePaise: 10000, inventory: { create: { dispatchDate: day, stock: 50 } } }] } },
+    include: { variants: true } })
+  const variantId = sweet.variants[0].id
+  const offer = data => db.specialOffer.create({ data: { kind: 'special', description: 'd', details: 'x', published: true, ...data } })
+  const box = await offer({ title: 'Fixture assorted box', basePricePaise: 75000 })
+  const discounted = await offer({ title: 'Fixture festival box', basePricePaise: 100000, discountPercent: 10 })
+  const archived = await offer({ title: 'Fixture old box', basePricePaise: 50000, archived: true, published: false })
+  const draft = await offer({ title: 'Fixture draft box', basePricePaise: 50000, published: false })
+  const unpriced = await offer({ kind: 'combo', title: 'Fixture custom combo', basePricePaise: null })
+  await db.coupon.create({ data: { code: 'OFFERS10', percentOff: 10, updatedBy: 'fixture-admin' } })
+  const now = Date.parse('2026-11-27T05:00:00Z')
+  const fixtureCustomer = (req, res, next) => { res.locals.customerUid = req.get('X-Order-Test-Actor'); next() }
+  const webhookSecret = randomUUID()
+  const gatewayPayments = new Map()
+  let attempts = 0
+  const provider = async (target, init) => {
+    if (target.endsWith('/orders')) return Response.json({ ...JSON.parse(init.body), id: 'order_offer' + ++attempts })
+    if (target.endsWith('/payments')) {
+      return Response.json({ items: [...gatewayPayments.values()].filter(payment => payment.order_id === target.split('/').at(-2)) })
+    }
+    return Response.json(gatewayPayments.get(target.split('/').at(-1)))
+  }
+  const payments = commercePaymentRoutes(db, fixtureCustomer, { keyId: 'rzp_test_fixture', keySecret: randomUUID(), webhookSecret },
+    provider, () => now)
+  const catalog = catalogDatabase(':memory:')
+  const server = createApp(undefined, catalog, false, undefined, async () => true, undefined, undefined,
+    customerOrderRoutes(db, fixtureCustomer, () => now), payments).listen(0, '127.0.0.1')
+  t.after(() => { catalog.close(); return new Promise(resolve => server.close(resolve)) })
+  await once(server, 'listening')
+  const api = 'http://127.0.0.1:' + server.address().port + '/api/v1'
+  const sku = row => 'OFFER-' + row.id
+  const body = (items, extra = {}) => ({ address: { recipient: 'Offer Guest', contact: '+919000000081', street: 'Example Street',
+    city: 'Ambur', state: 'Tamil Nadu', pincode: '635802' }, date: '2026-11-28', slotId: 'morning', items, ...extra })
+  const post = async (input, key = randomUUID(), uid = 'fixture-offer-a') => {
+    const response = await fetch(api + '/orders', { method: 'POST', body: JSON.stringify(input),
+      headers: { 'Content-Type': 'application/json', 'X-Order-Test-Actor': uid, 'Idempotency-Key': key } })
+    return { status: response.status, body: await response.json() }
+  }
+  const stock = async () => (await db.inventoryDay.findUniqueOrThrow({ where: { variantId_dispatchDate: { variantId, dispatchDate: day } } })).stock
+  const rows = async () => [await db.commerceOrder.count(), await db.commerceOrderLine.count(), await db.commerceOrderOfferLine.count()]
+
+  // Offer only: the price comes from the row (₹750 × 2), the delivery from the zone; nothing touches the sweets' stock.
+  const key = randomUUID()
+  const alone = await post(body([{ sku: sku(box), quantity: 2 }]), key)
+  assert.equal(alone.status, 201, JSON.stringify(alone.body))
+  const first = alone.body.data
+  assert.deepEqual([first.subtotalPaise, first.discountPaise, first.deliveryPaise, first.totalPaise, first.coupon],
+    [150000, 0, 5000, 155000, null])
+  assert.deepEqual(first.items, [{ sku: sku(box), productName: 'Fixture assorted box', weightGrams: null, quantity: 2,
+    unitPricePaise: 75000, lineTotalPaise: 150000 }])
+  const stored = await db.commerceOrder.findUniqueOrThrow({ where: { id: first.id }, include: { lines: true, offerLines: true } })
+  assert.deepEqual([stored.offerPaise, stored.lines.length], [150000, 0])
+  assert.deepEqual(stored.offerLines.map(({ offerId, title, quantity, unitPricePaise, lineTotalPaise }) =>
+    [offerId, title, quantity, unitPricePaise, lineTotalPaise]), [[box.id, 'Fixture assorted box', 2, 75000, 150000]])
+  assert.equal(await stock(), 50)
+  // The same key replays it; another quantity under that key is a changed order.
+  assert.deepEqual([(await post(body([{ sku: sku(box), quantity: 2 }]), key)).status], [200])
+  assert.equal((await post(body([{ sku: sku(box), quantity: 3 }]), key)).body.error.code, 'ORDER_CHANGED')
+
+  // With sweets and a coupon: 10% off the ₹300 of sweets only, never off the ₹900 box (₹1,000 less 10%) or the delivery.
+  const mixed = await post(body([{ sku: 'KS-81-250g', quantity: 3 }, { sku: sku(discounted), quantity: 1 }], { couponCode: 'offers10' }))
+  assert.equal(mixed.status, 201, JSON.stringify(mixed.body))
+  const second = mixed.body.data
+  assert.deepEqual([second.subtotalPaise, second.discountPaise, second.deliveryPaise, second.totalPaise, second.coupon],
+    [120000, 3000, 5000, 122000, { code: 'OFFERS10', percentOff: 10 }])
+  assert.deepEqual(second.items.map(item => [item.sku, item.weightGrams, item.unitPricePaise, item.lineTotalPaise]),
+    [['KS-81-250g', 250, 10000, 30000], [sku(discounted), null, 90000, 90000]])
+  assert.equal((await db.commerceOrder.findUniqueOrThrow({ where: { id: second.id } })).offerPaise, 90000)
+
+  // The browser never sends a price, title or total; a quantity past 10 boxes, a repeated offer or a zero id is not an order.
+  const before = await rows()
+  const bad = [
+    body([{ sku: sku(box), quantity: 1, unitPricePaise: 1 }]), body([{ sku: sku(box), quantity: 1, title: 'Free' }]),
+    body([{ sku: sku(box), quantity: 1 }], { totalPaise: 100 }), body([{ sku: sku(box), quantity: 11 }]),
+    body([{ sku: sku(box), quantity: 1 }, { sku: sku(box), quantity: 2 }]), body([{ sku: 'OFFER-0', quantity: 1 }]),
+    body([{ sku: 'OFFER-12345678901', quantity: 1 }]),
+  ]
+  for (const input of bad) assert.equal((await post(input)).status, 400, JSON.stringify(input.items))
+  // Archived, unpublished, unpriced, unknown and past int4 (audit O-1): one answer, alone or beside sweets, and nothing is written.
+  const refusals = []
+  for (const items of [[{ sku: sku(archived), quantity: 1 }], [{ sku: sku(draft), quantity: 1 }], [{ sku: sku(unpriced), quantity: 1 }],
+    [{ sku: 'OFFER-99999999', quantity: 1 }], [{ sku: 'OFFER-9999999999', quantity: 1 }],
+    [{ sku: 'KS-81-250g', quantity: 1 }, { sku: sku(archived), quantity: 1 }]]) {
+    const refused = await post(body(items), randomUUID(), 'fixture-offer-b')
+    refusals.push([refused.status, refused.body.error])
+  }
+  assert.deepEqual(refusals, Array(6).fill([409, { code: 'OFFER_UNAVAILABLE',
+    message: 'This offer is no longer available. Please remove it from your bag.' }]))
+  // A coupon with only offer boxes has nothing to take its percent from.
+  const couponOnly = await post(body([{ sku: sku(box), quantity: 1 }], { couponCode: 'OFFERS10' }), randomUUID(), 'fixture-offer-b')
+  assert.deepEqual([couponOnly.status, couponOnly.body.error.code], [409, 'COUPON_INVALID'])
+  assert.deepEqual(await rows(), before)
+  assert.equal(await stock(), 50)
+
+  // An admin edit still in its transaction holds the offer row: the order waits (FOR SHARE) and uses the saved price.
+  const admin = new pg.Client({ connectionString })
+  await admin.connect()
+  t.after(() => admin.end())
+  await admin.query('BEGIN')
+  await admin.query(`UPDATE "SpecialOffer" SET "basePricePaise" = 70000 WHERE "id" = $1`, [box.id])
+  const waiting = post(body([{ sku: sku(box), quantity: 1 }]))
+  await new Promise(resolve => setTimeout(resolve, 500))
+  await admin.query('COMMIT')
+  const third = (await waiting).body.data
+  assert.deepEqual([third.subtotalPaise, third.items[0].unitPricePaise, third.totalPaise], [70000, 70000, 75000])
+  // Archiving the offer later never changes a placed order.
+  await db.specialOffer.update({ where: { id: box.id }, data: { archived: true, published: false } })
+  const kept = await db.commerceOrder.findUniqueOrThrow({ where: { id: first.id }, include: { offerLines: true } })
+  assert.deepEqual([kept.totalPaise, kept.offerPaise, kept.offerLines[0].unitPricePaise], [155000, 150000, 75000])
+
+  // The table refuses an offer part that doesn't add up, whatever writes it.
+  const refusedBy = async (constraint, sql, values) => assert.rejects(admin.query(sql, values),
+    error => error.code === '23514' && error.constraint === constraint, sql)
+  await refusedBy('CommerceOrder_offer_part', `UPDATE "CommerceOrder" SET "offerPaise" = "subtotalPaise" + 1 WHERE "id" = $1`, [first.id])
+  await refusedBy('CommerceOrder_offer_part', `UPDATE "CommerceOrder" SET "offerPaise" = -1 WHERE "id" = $1`, [first.id])
+  // The coupon copy is 10% of the sweets (₹300), never of the whole ₹1,200 subtotal.
+  await refusedBy('CommerceOrder_coupon_snapshot', `UPDATE "CommerceOrder" SET "discountPaise" = 12000, "totalPaise" = 113000 WHERE "id" = $1`, [second.id])
+  await refusedBy('CommerceOrderOfferLine_amounts', `UPDATE "CommerceOrderOfferLine" SET "lineTotalPaise" = 1 WHERE "orderId" = $1`, [first.id])
+  await refusedBy('CommerceOrderOfferLine_quantity_range', `UPDATE "CommerceOrderOfferLine" SET "quantity" = 11, "lineTotalPaise" = 825000 WHERE "orderId" = $1`, [first.id])
+
+  // Paying: Razorpay is asked for the server total; an offer-only capture is PAID with no stock change (it used to go to
+  // review), and a mixed capture takes the sweets' units once.
+  const pay = async (order, n) => {
+    const attempt = await fetch(api + '/payments/attempts', { method: 'POST', body: JSON.stringify({ orderId: order.id }),
+      headers: { 'Content-Type': 'application/json', 'X-Order-Test-Actor': 'fixture-offer-a' } })
+    const { data: started } = await attempt.json()
+    assert.deepEqual([attempt.status, started.amountPaise], [201, order.totalPaise])
+    const captured = { id: 'pay_offer' + n, order_id: started.providerOrderId, amount: order.totalPaise, currency: 'INR', status: 'captured',
+      created_at: Math.floor(now / 1000) }
+    gatewayPayments.set(captured.id, captured)
+    const event = JSON.stringify({ event: 'payment.captured', payload: { payment: { entity: captured } } })
+    assert.equal((await fetch(api + '/webhooks/razorpay', { method: 'POST', body: event, headers: { 'Content-Type': 'application/json',
+      'X-Razorpay-Event-Id': 'offer_event_' + n, 'X-Razorpay-Signature': createHmac('sha256', webhookSecret).update(event).digest('hex') } })).status, 204)
+    return db.commerceOrder.findUniqueOrThrow({ where: { id: order.id }, include: { payment: true } })
+  }
+  const paidAlone = await pay(first, 1)
+  assert.deepEqual([paidAlone.paymentState, paidAlone.payment.state, paidAlone.payment.reviewReason], ['PAID', 'CAPTURED', null])
+  assert.equal(await stock(), 50)
+  const paidMixed = await pay(second, 2)
+  assert.deepEqual([paidMixed.paymentState, paidMixed.payment.state], ['PAID', 'CAPTURED'])
+  assert.equal(await stock(), 47)
+  // The buyer's order list reads the snapshot, after the offer was archived.
+  const listed = await (await fetch(api + '/orders/' + first.id, { headers: { 'X-Order-Test-Actor': 'fixture-offer-a' } })).json()
+  assert.deepEqual([listed.data.status, listed.data.items[0].productName, listed.data.items[0].lineTotalPaise], ['PAID', 'Fixture assorted box', 150000])
+})
