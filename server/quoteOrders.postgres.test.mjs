@@ -1066,3 +1066,54 @@ test('readyToSend lists paid FIXED orders too, at most 100, while its count is t
   assert.deepEqual(readyToSend.map(item => item.orderId), ids.slice(0, 100))
   assert.deepEqual([readyToSend[0].totalPaise, readyToSend[0].city, readyToSend[0].zoneName], [25000, 'Chennai', null])
 })
+
+test('an offer on a quote order: the shop sets the charge, the coupon skips the box, and the link pays it (R19)', async () => {
+  now = start
+  const code = 'BOX' + tag.toUpperCase()
+  await db.coupon.create({ data: { code, percentOff: 10, updatedBy: 'fixture-admin' } })
+  const box = await db.specialOffer.create({ data: { kind: 'special', title: 'Quote fixture box ' + tag, description: 'd', details: 'x',
+    basePricePaise: 75000, published: true } })
+  const buyer = await newBuyer()
+  const place = items => asBuyer(buyer, '/orders', { method: 'POST', headers: { 'Idempotency-Key': randomUUID() },
+    body: { address: { recipient: 'Gift Receiver', contact: '+919000079999', street: 'Example Street', city: 'New Delhi', state: 'Delhi',
+      pincode: '110001' }, date: '2026-12-03', slotId: 'quote', items, couponCode: code } })
+
+  // Sweets ₹200 less 10%, plus the ₹750 box at full price; the delivery waits for the shop.
+  const placed = await place([{ sku, quantity: 1 }, { sku: 'OFFER-' + box.id, quantity: 1 }])
+  assert.equal(placed.status, 201, JSON.stringify(placed.body))
+  const mixed = placed.body.data
+  assert.deepEqual([mixed.status, mixed.subtotalPaise, mixed.discountPaise, mixed.deliveryPaise, mixed.totalPaise],
+    ['AWAITING_QUOTE', 95000, 2000, 0, 93000])
+  // The shop's card and the admin order show the box beside the sweets.
+  const card = (await admin('/delivery-quotes')).body.data.waiting.find(item => item.orderId === mixed.id)
+  assert.deepEqual(card.items, [{ name: 'Quote fixture sweet', weight: 250, quantity: 1 }, { name: 'Quote fixture box ' + tag, weight: null, quantity: 1 }])
+  const adminView = (await (await fetch('http://127.0.0.1:' + adminServer.address().port + '/api/v1/admin/orders/' + mixed.id,
+    { headers: { 'X-Order-Test-Admin': 'fixture-admin' } })).json()).data
+  assert.deepEqual(adminView.quote.lines.at(-1), { sku: 'OFFER-' + box.id, name: 'Quote fixture box ' + tag, weight: 'Offer box', quantity: 1, totalPaise: 75000 })
+  // The quote keeps the coupon off the box: ₹180 + ₹750 + ₹60.
+  const units = await stock(days[1])
+  const sent = await quote(mixed.id, dateQuote(0))
+  assert.equal(sent.status, 200, JSON.stringify(sent.body))
+  const link = linkFor(mixed.id, 1)
+  assert.deepEqual([sent.body.data.totalPaise, link.amount], [99000, 99000])
+  const payment = razorpay.pay(link.id, 'pay_R19M' + tag.slice(0, 4))
+  assert.equal((await webhook('payment_link.paid', { payment_link: razorpay.links.get(link.id), payment })).status, 204)
+  assert.equal((await order(mixed.id)).paymentState, 'PAID')
+  assert.equal(await stock(days[1]), units - 1)
+
+  // A box alone on a quote order has no stock to check: the quote goes through (it used to be STOCK_UNAVAILABLE) and pays.
+  const alone = await asBuyer(buyer, '/orders', { method: 'POST', headers: { 'Idempotency-Key': randomUUID() },
+    body: { address: { recipient: 'Gift Receiver', contact: '+919000079999', street: 'Example Street', city: 'New Delhi', state: 'Delhi',
+      pincode: '110001' }, date: '2026-12-03', slotId: 'quote', items: [{ sku: 'OFFER-' + box.id, quantity: 2 }] } })
+  assert.equal(alone.status, 201, JSON.stringify(alone.body))
+  const boxes = alone.body.data
+  assert.deepEqual([boxes.subtotalPaise, boxes.totalPaise], [150000, 150000])
+  const sentAlone = await quote(boxes.id, dateQuote(0, 8000))
+  assert.equal(sentAlone.status, 200, JSON.stringify(sentAlone.body))
+  const linkAlone = linkFor(boxes.id, 1)
+  assert.equal(linkAlone.amount, 158000)
+  const paid = razorpay.pay(linkAlone.id, 'pay_R19A' + tag.slice(0, 4))
+  assert.equal((await webhook('payment_link.paid', { payment_link: razorpay.links.get(linkAlone.id), payment: paid })).status, 204)
+  assert.deepEqual([(await order(boxes.id)).paymentState, (await order(boxes.id)).payment.state], ['PAID', 'CAPTURED'])
+  assert.equal(await stock(days[1]), units - 1)
+})

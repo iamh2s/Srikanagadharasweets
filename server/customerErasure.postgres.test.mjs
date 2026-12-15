@@ -341,8 +341,11 @@ test('5. money, lines, payments, refunds, opt-ins and dispatch fields stay byte 
   const h = await harness()
   const staff = await h.admin()
   const person = await richCustomer(h)
+  // R19: an offer box on the sent order; its line holds nothing personal and stays as it is.
+  await h.rows(`INSERT INTO "CommerceOrderOfferLine" ("orderId", "offerId", "title", "quantity", "unitPricePaise", "lineTotalPaise")
+    SELECT $1, "id", "title", 1, 75000, 75000 FROM "SpecialOffer" WHERE "seedKey" = 'assorted-sweets'`, person.orders[0])
   const kept = () => h.rows(`SELECT to_jsonb(o) - 'deliveryAddress' - 'adminNote' - 'trackingNumber' AS row FROM "CommerceOrder" o ORDER BY "id"`)
-  const money = () => Promise.all(['CommerceOrderLine', 'CommercePayment', 'CommercePaymentEvent', 'CommerceRefund', 'CommerceCapture']
+  const money = () => Promise.all(['CommerceOrderLine', 'CommerceOrderOfferLine', 'CommercePayment', 'CommercePaymentEvent', 'CommerceRefund', 'CommerceCapture']
     .map(table => h.rows(`SELECT to_jsonb(t) AS row FROM "${table}" t ORDER BY 1`)))
   const before = [await kept(), await money()]
   const r = await h.erase(staff, 'priya.r@gmail.com', await h.preview(staff, 'priya.r@gmail.com'))

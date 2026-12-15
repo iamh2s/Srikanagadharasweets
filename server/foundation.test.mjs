@@ -675,7 +675,7 @@ test('coupon orders: the code shape, and 10 failed coupon tries per customer thr
 
   // Good coupon orders don't count.
   const instant = new Date('2026-12-12T10:00:00Z')
-  outcome = { created: true, order: { id: randomUUID(), paymentState: 'UNPAID', quoteState: null, quotes: [], lines: [], captures: [], createdAt: instant,
+  outcome = { created: true, order: { id: randomUUID(), paymentState: 'UNPAID', quoteState: null, quotes: [], lines: [], offerLines: [], captures: [], createdAt: instant,
     paidAt: null, heldUntil: new Date(instant.getTime() + 15 * 60_000), expiresAt: new Date(instant.getTime() + 30 * 60_000),
     dispatchDate: new Date('2026-12-20T00:00:00Z'), deliverySlot: 'morning', deliveryAddress: order().address, deliveryZone: 'local',
     deliveryMinDays: null, deliveryMaxDays: null, subtotalPaise: 31000, deliveryPaise: 4000, discountPaise: 3100, totalPaise: 31900,

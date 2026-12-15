@@ -22,6 +22,7 @@ const archiveFilter = z.enum(['0', '1']).optional()
 const paymentState = z.enum(['UNPAID', 'PAID', 'PAYMENT_REVIEW'])
 const orderData = {
   lines: { orderBy: { variantId: 'asc' } },
+  offerLines: { orderBy: { offerId: 'asc' } },
   payment: { select: { providerOrderId: true, providerPaymentId: true, state: true } },
   customer: { select: { name: true, email: true, phone: true } },
   notifications: { where: { channel: 'WHATSAPP' }, select: { state: true, lastError: true } },
@@ -59,7 +60,8 @@ function asOrder(row: Prisma.CommerceOrderGetPayload<{ include: typeof orderData
       expectedFrom: row.deliveryMinDays === null ? null : addDays(row.dispatchDate, row.deliveryMinDays),
       expectedTo: row.deliveryMaxDays === null ? null : addDays(row.dispatchDate, row.deliveryMaxDays),
       lines: row.lines.map(line => ({ sku: line.sku, name: line.productName, weight: line.weightGrams === 1000 ? '1kg' : line.weightGrams + 'g',
-        quantity: line.quantity, totalPaise: line.lineTotalPaise })),
+        quantity: line.quantity, totalPaise: line.lineTotalPaise })).concat(row.offerLines.map(line => ({ sku: 'OFFER-' + line.offerId,
+        name: line.title, weight: 'Offer box', quantity: line.quantity, totalPaise: line.lineTotalPaise }))),
       customer: { ...address, recipient: address.recipient ?? row.customer.name,
         contact: address.contact ?? row.customer.phone, email: address.email ?? row.customer.email } },
   }

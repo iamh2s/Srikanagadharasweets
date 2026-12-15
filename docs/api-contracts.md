@@ -121,6 +121,18 @@ Specified in docs/coupon-codes-spec.md (R17). An order takes at most one code: a
 | `DELETE /api/v1/admin/coupons/:code` | A real delete, since orders keep their own copy. 204; 400 `INVALID_INPUT`; 404 `NOT_FOUND`. One audit row "Coupon deleted". |
 | `POST /api/v1/admin/refunds` | Unchanged: the cap is the total paid, which is after the discount. |
 
+### Offers in the order route
+
+Specified in docs/offer-checkout-spec.md (R19). It ships dark with the PostgreSQL checkout. A published, unarchived offer with a price is ordered as `OFFER-<SpecialOffer.id>` and priced on the server from its row. It holds no stock, and a coupon never discounts it.
+
+| Route | Statuses and codes |
+| --- | --- |
+| `POST /api/v1/orders` | `items[].sku` also takes `OFFER-<id>` (`^OFFER-[1-9]\d{0,9}$`), 1–10 boxes per offer line; sweets lines stay 1–100 and the order 1–30 unique lines. Any other item field, a price, title or total is 400 `INVALID_INPUT`. Each offer row is read `FOR SHARE` in id order in the order transaction. An offer that is archived, unpublished, without a price, unknown or past 2147483647 gets 409 `OFFER_UNAVAILABLE` "This offer is no longer available. Please remove it from your bag." and writes no order, hold or payment row. A coupon takes its percent off the sweets only: `discountPaise` is the percent of (subtotal − offer boxes), and an order of offer boxes alone with a code gets 409 `COUPON_INVALID`. `subtotalPaise` includes the boxes, and `totalPaise` is still subtotal − discount + delivery. Offer SKUs are part of the idempotency hash; earlier orders keep theirs. |
+| `GET /api/v1/orders`, `GET /api/v1/orders/:id` | `items` lists offer lines after the sweets as `{"sku":"OFFER-<id>","productName":<title at order time>,"weightGrams":null,"quantity","unitPricePaise","lineTotalPaise"}`. `weightGrams` is null only for offers. A later edit or archive of the offer never changes these. |
+| `GET /api/v1/admin/orders`, `GET /api/v1/admin/orders/:id` | `quote.lines` adds offer lines after the sweets: `{"sku":"OFFER-<id>","name","weight":"Offer box","quantity","totalPaise"}`. |
+| `GET /api/v1/admin/delivery-quotes` | `items` adds offer lines after the sweets: `{"name","weight":null,"quantity"}`. A quote's total keeps the coupon off the boxes. A quote for an order of offer boxes alone has no stock to recheck. |
+| Payments, webhook, refunds | Unchanged. The Razorpay order and each payment link ask for the server's `totalPaise`. A capture of an order of offer boxes alone is `CAPTURED` with no stock change; a mixed order still rechecks and takes the sweets' stock. |
+
 ### Customer data deletion
 
 Specified in docs/customer-data-deletion-spec.md (rev 2.1). All four routes sit under the admin mount: Super Admin session, the same-origin `X-SKS-Auth` header and CSRF token on POSTs, `no-store`, and the admin checked again before any read or write of customer data. Each also needs a sign-in in the last 5 minutes, otherwise 403 `REAUTH_REQUIRED`. Limits count per admin uid, not per IP: 10 previews or list reads, and 5 erasures or retries, per 15 minutes (429 `RATE_LIMITED`). The identifier only travels in a POST body. No answer, log line, audit row or stored row holds it, a hash of it, or a full contact detail.

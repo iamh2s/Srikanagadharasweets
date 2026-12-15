@@ -38,6 +38,7 @@ const listed = {
   totalPaise: true, dispatchDate: true, deliveryAddress: true, deliveryZone: true, discountPaise: true, couponCode: true, couponPercent: true,
   customer: { select: { name: true, checkoutDetails: true } },
   lines: { select: { productName: true, weightGrams: true, quantity: true }, orderBy: { variantId: 'asc' } },
+  offerLines: { select: { title: true, quantity: true }, orderBy: { offerId: 'asc' } },
   quotes: { where: { state: 'ACTIVE' }, take: 1 },
 } as const satisfies Prisma.CommerceOrderSelect
 type Listed = Prisma.CommerceOrderGetPayload<{ select: typeof listed }>
@@ -88,7 +89,8 @@ export function deliveryQuoteAdminRoutes(db: PrismaClient, quotes: DeliveryQuote
     return {
       orderId: order.id, buyerFirstName: (saved.success ? saved.data.name : order.customer.name ?? '').trim().split(/\s+/)[0] || null,
       city: address.city ?? null, pincode: address.pincode ?? null, zoneName: order.deliveryZone,
-      items: order.lines.map(line => ({ name: line.productName, weight: line.weightGrams, quantity: line.quantity })),
+      items: [...order.lines.map(line => ({ name: line.productName, weight: line.weightGrams as number | null, quantity: line.quantity })),
+        ...order.offerLines.map(line => ({ name: line.title, weight: null, quantity: line.quantity }))],
     }
   }
 

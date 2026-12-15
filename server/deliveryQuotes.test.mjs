@@ -72,6 +72,11 @@ test('order amounts: a coupon comes off the sweets only, rounded as special offe
   assert.deepEqual(orderAmounts(12345, 1, 0), { discountPaise: 123, totalPaise: 12222 })
   assert.deepEqual(orderAmounts(12345, 10, 5000), { discountPaise: 1234, totalPaise: 16111 })
   assert.deepEqual(orderAmounts(12345, 90, 5000), { discountPaise: 11110, totalPaise: 6235 })
+  // R19: offer boxes are part of the subtotal but never of the coupon's base.
+  assert.deepEqual(orderAmounts(120000, 10, 5000, 90000), { discountPaise: 3000, totalPaise: 122000 })
+  assert.deepEqual(orderAmounts(150000, null, 5000, 150000), { discountPaise: 0, totalPaise: 155000 })
+  assert.deepEqual(orderAmounts(150000, 10, 0, 150000), { discountPaise: 0, totalPaise: 150000 })
+  assert.deepEqual(orderAmounts(12345, 10, 5000, 0), orderAmounts(12345, 10, 5000))
   for (const [subtotal, percent] of [[999, 10], [12345, 33], [3333, 15], [101, 50], [5, 10]]) {
     const sweets = Math.round(subtotal * (100 - percent) / 100)
     assert.equal(orderAmounts(subtotal, percent, null).discountPaise, subtotal - sweets, subtotal + ' at ' + percent)

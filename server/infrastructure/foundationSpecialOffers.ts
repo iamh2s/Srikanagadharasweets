@@ -38,10 +38,11 @@ const selectOffer = {
   published: true,
 } as const
 
+// The price a shopper pays for an offer: the storefront shows it and the order route charges it (R19).
+export const offerPrice = (basePricePaise: number, discountPercent: number) => Math.round(basePricePaise * (100 - discountPercent) / 100)
+
 function mapOffer(row: OfferRow): SpecialOffer {
-  const offerPricePaise = row.basePricePaise === null
-    ? null
-    : Math.round(row.basePricePaise * (100 - row.discountPercent) / 100)
+  const offerPricePaise = row.basePricePaise === null ? null : offerPrice(row.basePricePaise, row.discountPercent)
   return {
     id: row.id,
     signature: row.seedKey === 'signature-sweets',

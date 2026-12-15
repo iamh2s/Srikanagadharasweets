@@ -26,9 +26,11 @@ export const MAX_NOTIFY_PER_VERSION = 3
 // The one place an order's amounts are worked out (docs/coupon-codes-spec.md): a coupon comes off the sweets only, rounded
 // as special offers are, then delivery is added. A checkout's payment and a quote's link both charge this total; a quote
 // order has no delivery (null) until the shop sets it.
-export function orderAmounts(subtotalPaise: number, percentOff: number | null, deliveryPaise: number | null) {
-  const sweetsPaise = percentOff === null ? subtotalPaise : Math.round(subtotalPaise * (100 - percentOff) / 100)
-  return { discountPaise: subtotalPaise - sweetsPaise, totalPaise: sweetsPaise + (deliveryPaise ?? 0) }
+// offerPaise: the offer boxes' part of the subtotal, which the coupon never discounts (R19).
+export function orderAmounts(subtotalPaise: number, percentOff: number | null, deliveryPaise: number | null, offerPaise = 0) {
+  const eligiblePaise = subtotalPaise - offerPaise
+  const sweetsPaise = percentOff === null ? eligiblePaise : Math.round(eligiblePaise * (100 - percentOff) / 100)
+  return { discountPaise: eligiblePaise - sweetsPaise, totalPaise: sweetsPaise + offerPaise + (deliveryPaise ?? 0) }
 }
 
 export const quoteInput = z.strictObject({
