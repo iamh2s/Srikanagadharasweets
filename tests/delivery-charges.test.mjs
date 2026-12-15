@@ -552,6 +552,7 @@ test('an offer that is gone shows the server’s message and a link back to the 
   const html = plain(renderToString(createElement(MemoryRouter, null, createElement(OfferUnavailable, { message: 'This offer is no longer available. Please remove it from your bag.' }))))
   assert.match(html, /This offer is no longer available\. Please remove it from your bag\./)
   assert.match(html, /<a[^>]*href="\/cart"[^>]*>[^<]*remove[^<]*<\/a>/i)
+  assert.match(html, /class="cc-link cc-tap"/, 'and a 44 px target')
 })
 
 test('an order with an offer box tells the shopper to call or WhatsApp their choice of sweets, once; a sweets-only order does not', () => {
@@ -562,7 +563,7 @@ test('an order with an offer box tells the shopper to call or WhatsApp their cho
   assert.match(html, /ASSORTED SWEETS · Offer box × 2 · ₹1,500/)
   assert.doesNotMatch(html, /ASSORTED SWEETS · Quantity/)
   assert.equal(html.split('Call or WhatsApp us with your choice of sweets.').length, 2, 'one line, not one per box')
-  assert.match(html, /<a href="tel:\+91\d{10}">/)
+  assert.match(html, /<a class="cc-link cc-tap" href="tel:\+91\d{10}">/, 'the phone link is a 44 px target')
   const plainOrder = plain(renderToString(createElement(MemoryRouter, null, createElement(checkout.AccountOrderDetails, { order: order([sweet]) }))))
   assert.ok(!plainOrder.includes('Call or WhatsApp'))
   const paid = plain(renderToString(createElement(MemoryRouter, null, createElement(checkout.PaymentSuccessful, { reference: 'R1', amount: 156000, whatsApp: false, offerBox: true }))))

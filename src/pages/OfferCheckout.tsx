@@ -20,9 +20,9 @@ export const COUPON_OFFER_NOTE = 'Coupons don\'t apply to offer boxes.'
 export const CHOICE_LINE = 'Call or WhatsApp us with your choice of sweets.'
 
 /** The offer box is made after the shopper says which sweets they want. */
-export const ChoiceLine = () => <p>{CHOICE_LINE} <a href={storePhoneHref}>{storePhone}</a></p>
+export const ChoiceLine = () => <p>{CHOICE_LINE} <a className="cc-link cc-tap" href={storePhoneHref}>{storePhone}</a></p>
 
 export const OFFER_UNAVAILABLE = 'OFFER_UNAVAILABLE'
 
 /** 409 OFFER_UNAVAILABLE: the server's words, and the way to take the box out of the bag. */
-export const OfferUnavailable = ({ message }: { message: string }) => <>{message} <Link to="/cart">Go to your bag to remove it</Link></>
+export const OfferUnavailable = ({ message }: { message: string }) => <>{message} <Link className="cc-link cc-tap" to="/cart">Go to your bag to remove it</Link></>
