@@ -424,7 +424,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   assert.equal((await db.inventoryDay.findFirstOrThrow()).stock, stockBefore - 1, 'only the sweet leaves stock; the box holds none')
   await send('Page.navigate', { url: origin + '/account/orders/' + boxOrder.id })
   await wait("document.body?.innerText.includes('Offer box')")
-  assert.equal(await run("[...document.querySelectorAll('.customer-commerce li')].find(li => li.textContent.includes('ASSORTED SWEETS'))?.textContent"), 'ASSORTED SWEETS · Offer box × 1 · ₹750')
+  assert.equal(await run("[...document.querySelectorAll('.customer-commerce li')].find(li => li.textContent.includes('ASSORTED SWEETS') && !li.querySelector('li'))?.textContent"), 'ASSORTED SWEETS · Offer box × 1 · ₹750')
   assert.equal(await run("[...document.querySelectorAll('.customer-commerce p')].some(p => p.textContent.startsWith('Call or WhatsApp us with your choice of sweets.'))"), true)
   assert.equal(await run("[...document.querySelectorAll('.customer-commerce p')].some(p => p.textContent === 'Items subtotal ₹930')"), true)
   assert.match(await run("document.querySelector('.customer-commerce a.cc-tap').getAttribute('href')"), /^tel:/)
