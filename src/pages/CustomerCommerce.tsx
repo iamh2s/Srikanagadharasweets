@@ -14,6 +14,7 @@ import { Field, RequiredNote } from '../components/Field'
 import StoreLoading from '../components/StoreLoading'
 import { reportFieldError, validFormEmail } from '../data/formValidation'
 import { COUPON_REFUSALS, CouponBox, couponProblem, intentKey } from './CouponCheckout'
+import { ChoiceLine, hasOffer, isOfferSku, offerQuantityProblem, orderSku } from './OfferCheckout'
 import { QuoteCheckout, QuoteOrderStatus, QuotePlaced, QUOTE_WHATSAPP_LABEL, type PlacedQuote, type QuoteFields } from './QuoteOrders'
 import './CustomerCommerce.css'
 
@@ -85,11 +86,13 @@ function Panel({ title, children, focus = false }: { title: string; children: Re
   useEffect(() => { if (focus) heading.current?.focus() }, [focus])
   return <section className="cc-panel"><h2 ref={heading} tabIndex={focus ? -1 : undefined}>{title}</h2>{children}</section>
 }
-function Items({ items, subtotal }: { items: OrderItem[]; subtotal: number }) {
+/** estimate: the amounts here are the browser's own. Once the order is reserved the server's amounts are shown by the review panel, and none are shown here. */
+export function Items({ items, subtotal, estimate = true }: { items: OrderItem[]; subtotal: number; estimate?: boolean }) {
   return <><ul className="cc-items">{items.map((item, i) =>
     <li key={i}><span><strong>{item.name}</strong><small>{item.weight} · Qty {item.quantity}</small></span>
-      <b>{formatOfferPrice(Math.round(item.total * 100))}</b></li>)}</ul>
-    <div className="cc-total"><span>Estimated item subtotal</span><strong>{formatOfferPrice(Math.round(subtotal * 100))}</strong></div></>
+      {estimate && <b>{formatOfferPrice(Math.round(item.total * 100))}</b>}</li>)}</ul>
+    {estimate && <><div className="cc-total"><span>Estimated item subtotal</span><strong>{formatOfferPrice(Math.round(subtotal * 100))}</strong></div>
+      <p className="ks-field-hint">These prices are estimates. The shop’s server confirms every amount when you reserve your order.</p></>}</>
 }
 type CheckoutProfile = { details: Partial<Address & { contact: string; email: string }>; csrfToken: string; whatsappOrderMessages?: boolean }
 // The order the PostgreSQL checkout reserves. The WhatsApp choice is always sent, false unless the customer ticked the box,
@@ -97,7 +100,7 @@ type CheckoutProfile = { details: Partial<Address & { contact: string; email: st
 export const orderInput = (customer: Omit<OrderInput['address'], 'pincode'>, pincode: string, delivery: { date: string; slotId: string },
   cart: Bag['cart'], whatsappOptIn: boolean, couponCode = ''): OrderInput => ({
   address: { ...customer, pincode }, date: delivery.date, slotId: delivery.slotId,
-  items: cart.map(({ product, weight, quantity }) => ({ sku: `KS-${product.id}-${weight}`, quantity })),
+  items: cart.map(({ product, weight, quantity }) => ({ sku: orderSku(product, weight), quantity })),
   whatsappOptIn: whatsappOptIn && customer.giftMessage === undefined,
   // Only the code, in capitals; the server reads its percent and computes every amount (R17).
   ...(couponCode.trim() ? { couponCode: couponCode.trim().toUpperCase() } : {}),
@@ -167,10 +170,6 @@ function Checkout(bag: Bag) {
     <p>Remove out-of-stock items from your bag to continue.</p>
     <Link className="cc-link" to="/cart">Return to your bag</Link>
   </Panel>
-  if (postgresCheckoutEnabled && bag.cart.some(line => line.product.id < 0)) return <Panel title="Offer checkout unavailable">
-    <p>The PostgreSQL checkout preview currently supports catalog products. You can manage offers in your bag.</p>
-    <Link className="cc-link" to="/cart">Return to your bag</Link>
-  </Panel>
   if (failed) return <Panel title="Checkout is unavailable"><p>We couldn’t load your account details.</p>
     <button type="button" className="cc-link" onClick={() => setRetry(value => value + 1)}>Try again</button></Panel>
   if (profile === undefined) return <Panel title="Checkout"><p role="status">Checking your account…</p></Panel>
@@ -219,6 +218,8 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
     event.preventDefault()
     if (busy || !localCheckout) return
     if (!validFormEmail(email.trim())) return reportFieldError(event.currentTarget, 'email', 'Enter an email address like name@example.com')
+    const tooMany = offerQuantityProblem(cart)
+    if (tooMany) { setClosed(false); return setError(tooMany) }
     setBusy(true)
     setError('')
     setClosed(false)
@@ -266,7 +267,7 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
     }
     placed?.(order)
   }
-  const couponBox = postgresCheckoutEnabled && <CouponBox value={coupon} error={couponError} locked={reserved}
+  const couponBox = postgresCheckoutEnabled && <CouponBox value={coupon} error={couponError} locked={reserved} offerBox={hasOffer(cart)}
     change={value => { setCoupon(value); setCouponError('') }} />
   const quote = postgresCheckoutEnabled && delivery?.mode === 'QUOTE'
 
@@ -278,7 +279,7 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
       {customer.email && <><h3>Email</h3><p>{customer.email}</p></>}
       {gift && <><h3>Gift message</h3><p>{message.trim() || 'Gift packaging requested'}</p></>}
       {!reserved && <button type="button" className="cc-link" onClick={() => setDelivery(null)}>Edit details</button>}
-      {quote ? <QuoteCheckout subtotalPaise={Math.round(cartTotal * 100)} email={Boolean(customer.email)} whatsApp={offerWhatsApp && whatsApp && !gift}
+      {quote ? <QuoteCheckout offerBox={hasOffer(cart)} subtotalPaise={Math.round(cartTotal * 100)} email={Boolean(customer.email)} whatsApp={offerWhatsApp && whatsApp && !gift}
         whatsAppBox={<WhatsAppOptIn offered={offerWhatsApp} gift={gift} checked={whatsApp} change={setWhatsApp} label={QUOTE_WHATSAPP_LABEL} />}
         couponBox={couponBox} place={placeQuote} /> : <>
       <DeliveryChoice delivery={delivery} slotId={slotId} reserved={reserved} choose={setSlotId} />
@@ -314,7 +315,7 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
       </fieldset>
       {error && <p role="alert" ref={errorLine} tabIndex={-1}>{closed ? <DeliveryClosed /> : error}</p>}
     </Panel></form>}
-  </div><Panel title="Your bag"><Items items={items} subtotal={cartTotal} /></Panel></div>
+  </div><Panel title="Your bag"><Items items={items} subtotal={cartTotal} estimate={!reserved} /></Panel></div>
 }
 /** The server's delivery charge, then local's date and time slot, or the dispatch date and when the order should arrive. */
 export function DeliveryChoice({ delivery, slotId, reserved, choose }: { delivery: DeliveryOptions; slotId: string; reserved: boolean; choose: (id: string) => void }) {
@@ -382,7 +383,7 @@ type AccountOrder = QuoteFields & {
   id: string; status: string; totalPaise: number; createdAt: string
   subtotalPaise?: number; deliveryPaise?: number; dispatchDate?: string; deliverySlot?: string
   deliveryAddress?: { recipient?: string; contact?: string; email?: string; street?: string; city?: string; state?: string; pincode?: string }
-  items: { sku: string; productName: string; weightGrams?: number; weightLabel?: string; quantity: number; lineTotalPaise: number }[]
+  items: { sku: string; productName: string; weightGrams?: number | null; weightLabel?: string; quantity: number; lineTotalPaise: number }[]
 }
 const orderDate = new Intl.DateTimeFormat('en-IN', { dateStyle: 'medium', timeZone: 'Asia/Kolkata' })
 
@@ -399,8 +400,9 @@ export function AccountOrderDetails({ order, changed }: { order: AccountOrder; c
   const chargeKnown = !order.quoteState || order.status === 'PAID' || order.status === 'PAYMENT_REVIEW'
   return <>
     <ul>{order.items.map(item => <li key={item.sku}>
-      {item.productName} · {item.weightLabel ?? (item.weightGrams ? item.weightGrams + ' g' : 'Quantity')} × {item.quantity} · {formatPrice(item.lineTotalPaise / 100)}
+      {item.productName} · {item.weightLabel ?? (isOfferSku(item.sku) ? 'Offer box' : item.weightGrams ? item.weightGrams + ' g' : 'Quantity')} × {item.quantity} · {formatPrice(item.lineTotalPaise / 100)}
     </li>)}</ul>
+    {order.items.some(item => isOfferSku(item.sku)) && <ChoiceLine />}
     {order.subtotalPaise !== undefined && <p>Items subtotal {formatPrice(order.subtotalPaise / 100)}</p>}
     {order.coupon && <p>Coupon {order.coupon.code} ({order.coupon.percentOff}% off sweets) −{formatPrice((order.discountPaise ?? 0) / 100)}</p>}
     {order.quoteState && <QuoteOrderStatus order={order} cancel={async () => { await cancelQuoteOrder(order.id); changed?.() }} />}
@@ -473,11 +475,12 @@ function Tracking() {
     </Field>
     <button className="button button-primary" type="submit">Find order <Search size={16} aria-hidden="true" /></button></form></Panel>
 }
-export function PaymentSuccessful({ reference, amount, whatsApp }: { reference: string; amount: number; whatsApp: boolean }) {
+export function PaymentSuccessful({ reference, amount, whatsApp, offerBox = false }: { reference: string; amount: number; whatsApp: boolean; offerBox?: boolean }) {
   return <Panel title="Payment successful">
     <p>Your Razorpay test payment was verified.</p><p>Reference {reference}</p>
     <p>Amount {formatOfferPrice(amount)}</p>
     {whatsApp && <p>We’ll send your confirmation on WhatsApp.</p>}
+    {offerBox && <ChoiceLine />}
     <Link className="button button-primary" to="/shop-all#catalog">Continue shopping</Link>
   </Panel>
 }
@@ -512,7 +515,7 @@ function PaymentStatus() {
   }, [orderId, reference, refresh, state])
   if (checking) return <Panel title="Checking payment"><p role="status">Confirming your payment with the server.</p></Panel>
   if (attempt?.status === 'captured' || attempt?.status === 'PAID') {
-    return <PaymentSuccessful reference={orderId || reference} amount={attempt.amount} whatsApp={attempt.whatsappOptIn === true} />
+    return <PaymentSuccessful reference={orderId || reference} amount={attempt.amount} whatsApp={attempt.whatsappOptIn === true} offerBox={state?.offerBox === true} />
   }
   const title = attempt?.status === 'PAYMENT_REVIEW' ? 'Payment under review'
     : ['pending', 'PENDING', 'CREATING', 'UNPAID'].includes(attempt?.status ?? '') ? 'Payment pending'

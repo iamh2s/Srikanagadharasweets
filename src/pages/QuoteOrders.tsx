@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { formatPrice } from '../data/storefront'
 import { CouponLine, type OrderCoupon } from './CouponCheckout'
+import { OFFER_UNAVAILABLE, OfferUnavailable } from './OfferCheckout'
 
 // R16 (docs/delivery-quotes-spec.md §9): a "Shop confirms" zone's checkout and the buyer's view of a quote order.
 
@@ -25,29 +26,36 @@ export const quoteCopy = ({ email, whatsApp }: { email: boolean; whatsApp: boole
 export type PlacedQuote = { id: string; quoteDeadline: string }
 
 /** The review step in a "Shop confirms" zone: no total yet, and no Razorpay checkout. */
-export function QuoteCheckout({ subtotalPaise, email, whatsApp, whatsAppBox, couponBox, place }: {
+export function QuoteCheckout({ subtotalPaise, email, whatsApp, whatsAppBox, couponBox, place, offerBox = false }: {
   subtotalPaise: number; email: boolean; whatsApp: boolean; whatsAppBox: ReactNode; couponBox?: ReactNode; place: () => Promise<void>
+  /** The bag holds an offer box, so the line is not only sweets. */
+  offerBox?: boolean
 }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [offerGone, setOfferGone] = useState(false)
   const errorLine = useRef<HTMLParagraphElement>(null)
   useEffect(() => { if (error) errorLine.current?.focus() }, [error])
   async function submit() {
     if (busy) return
     setBusy(true)
     setError('')
-    try { await place() } catch (err) { setError(err instanceof Error ? err.message : 'Your order could not be placed. Try again.') }
+    setOfferGone(false)
+    try { await place() } catch (err) {
+      setOfferGone((err as { code?: string }).code === OFFER_UNAVAILABLE)
+      setError(err instanceof Error ? err.message : 'Your order could not be placed. Try again.')
+    }
     finally { setBusy(false) }
   }
   return <div className="cc-stack">
-    <div className="cc-total"><span>Sweets</span><strong>{rupees(subtotalPaise)}</strong></div>
+    <div className="cc-total"><span>{offerBox ? 'Items' : 'Sweets'} (estimate)</span><strong>{rupees(subtotalPaise)}</strong></div>
     <p className="cc-total"><span>Delivery: confirmed by the shop</span></p>
     {whatsAppBox}
     {couponBox}
     <p>{quoteCopy({ email, whatsApp })}</p>
     <button className="button button-primary" type="button" disabled={busy} aria-busy={busy} onClick={() => void submit()}>
       {busy ? 'Placing your order…' : 'Place order (no payment now)'}</button>
-    {error && <p role="alert" ref={errorLine} tabIndex={-1}>{error}</p>}
+    {error && <p role="alert" ref={errorLine} tabIndex={-1}>{offerGone ? <OfferUnavailable message={error} /> : error}</p>}
   </div>
 }
 

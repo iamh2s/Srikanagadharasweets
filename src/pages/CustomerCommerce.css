@@ -478,3 +478,6 @@
 }
 /* R16 U-1: the cancel question and its two buttons, 44 px targets; the Cancel order link too. */
 .customer-commerce .cc-confirm .button, .customer-commerce .cc-stack > .cc-link { min-height: 44px; }
+
+/* R19: a phone or bag link inside a sentence is still a 44 px target. */
+.customer-commerce .cc-tap { display: inline-flex; align-items: center; min-height: 44px; }

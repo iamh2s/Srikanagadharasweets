@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { orderSku } from './OfferCheckout'
 import { useNavigate } from 'react-router-dom'
 import type { CartLine } from '../components/ShoppingOverlays'
 import { formatOfferPrice } from '../data/specialOfferClient'
@@ -58,7 +59,7 @@ export default function TestPayment({ pincode, cart, date, slotId, customer, csr
   const requestHeaders = () => ({ 'Content-Type': 'application/json', 'Idempotency-Key': token.current })
   const request: Preview = {
     pincode, date, slotId,
-    items: cart.map(({ product, weight, quantity }) => ({ sku: product.id < 0 ? 'OFFER-' + -product.id : `KS-${product.id}-${weight}`, quantity })),
+    items: cart.map(({ product, weight, quantity }) => ({ sku: orderSku(product, weight), quantity })),
   }
   const checkoutBody = JSON.stringify(request)
 

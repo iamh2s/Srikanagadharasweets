@@ -1,9 +1,10 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { formatPrice } from '../data/storefront'
 import { storePhone, storePhoneHref } from '../data/storeContact'
 import { loadCheckout, readCheckout } from './TestPayment'
 import { COUPON_REFUSALS, CouponLine, intentKey, type OrderCoupon } from './CouponCheckout'
+import { OFFER_UNAVAILABLE, OfferUnavailable, isOfferSku } from './OfferCheckout'
 
 export const postgresCheckoutEnabled = import.meta.env.VITE_POSTGRES_CHECKOUT === '1'
 export type OrderInput = {
@@ -32,6 +33,16 @@ export function PostgresCheckoutPayment({ input, reserve, csrfToken, couponProbl
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const [closed, setClosed] = useState(false)
+  const [offerGone, setOfferGone] = useState(false)
+  const errorLine = useRef<HTMLParagraphElement>(null)
+  const messageLine = useRef<HTMLParagraphElement>(null)
+  // The error and the "Checkout closed" line appear after a button press, so each takes focus and is read.
+  // reserveOrder() and pay() clear them first, so the same text again still moves focus.
+  useEffect(() => { if (error) errorLine.current?.focus() }, [error])
+  useEffect(() => { if (message) messageLine.current?.focus() }, [message])
+  // An offer box holds no stock (spec §2), so a bag of offers only is reserved, not "stock held".
+  const offerOnly = input.items.every(item => isOfferSku(item.sku))
+  const orderState = input.items.some(item => isOfferSku(item.sku)) ? { offerBox: true } : undefined
   const key = useRef<{ text: string; key: string } | null>(null)
   const orderStatus = order ? '/payment/status?order=' + encodeURIComponent(order.id) : ''
 
@@ -41,6 +52,7 @@ export function PostgresCheckoutPayment({ input, reserve, csrfToken, couponProbl
     setBusy(true)
     reserve(true)
     setError('')
+    setOfferGone(false)
     try {
       const saved = await readCheckout<Order>('/orders', {
         method: 'POST', headers: authWrite(csrfToken, { 'Idempotency-Key': intentKey(key, input) }), body: JSON.stringify(input),
@@ -55,6 +67,7 @@ export function PostgresCheckoutPayment({ input, reserve, csrfToken, couponProbl
         return
       }
       setClosed((err as { code?: string }).code === 'DELIVERY_UNAVAILABLE')
+      setOfferGone(code === OFFER_UNAVAILABLE)
       setError(err instanceof Error ? err.message : 'Could not reserve this order.')
     }
     finally { setBusy(false) }
@@ -70,7 +83,7 @@ export function PostgresCheckoutPayment({ input, reserve, csrfToken, couponProbl
       const attempt = await readCheckout<Attempt>('/payments/attempts', {
         method: 'POST', headers, body: JSON.stringify({ orderId: order.id }),
       })
-      if (attempt.status === 'PAID') { navigate(orderStatus, { replace: true }); return }
+      if (attempt.status === 'PAID') { navigate(orderStatus, { replace: true, state: orderState }); return }
       if (attempt.status !== 'PENDING' || !attempt.providerOrderId || attempt.amountPaise !== order.totalPaise) {
         throw new Error('This order is unavailable for payment. Check its status.')
       }
@@ -81,7 +94,7 @@ export function PostgresCheckoutPayment({ input, reserve, csrfToken, couponProbl
         handler: async result => {
           try {
             await readCheckout('/payments/verify', { method: 'POST', headers, body: JSON.stringify({ ...result, orderId: order.id }) })
-            navigate(orderStatus, { replace: true })
+            navigate(orderStatus, { replace: true, state: orderState })
           } catch (err) {
             setError(err instanceof Error ? err.message : 'Could not confirm payment.')
           } finally { setBusy(false) }
@@ -96,20 +109,20 @@ export function PostgresCheckoutPayment({ input, reserve, csrfToken, couponProbl
 
   return <div className="cc-stack">
     {!order ? <button className="button button-primary" type="button" disabled={busy} onClick={() => void reserveOrder()}>
-          {busy ? 'Reserving stock…' : 'Reserve stock and calculate total'}
+          {busy ? (offerOnly ? 'Reserving your order…' : 'Reserving stock…') : (offerOnly ? 'Reserve your order and calculate total' : 'Reserve stock and calculate total')}
         </button>
       : <>
         <div className="cc-total"><span>Items</span><strong>{formatPrice(order.subtotalPaise / 100)}</strong></div>
         <CouponLine coupon={order.coupon} discountPaise={order.discountPaise} />
         <div className="cc-total"><span>Delivery</span><strong>{formatPrice(order.deliveryPaise / 100)}</strong></div>
         <div className="cc-total"><span>Test total</span><strong>{formatPrice(order.totalPaise / 100)}</strong></div>
-        <p>Stock held until {new Date(order.heldUntil).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' })} IST.</p>
+        <p>{offerOnly ? 'Order' : 'Stock'} held until {new Date(order.heldUntil).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' })} IST.</p>
         <button className="button button-primary" type="button" disabled={busy || order.status !== 'AWAITING_PAYMENT'} onClick={() => void pay()}>
           {busy ? 'Processing…' : 'Pay with Razorpay'}
         </button>
         <Link className="cc-link" to={orderStatus}>Check order status</Link>
       </>}
-    {message && <p role="status">{message}</p>}
-    {error && <p role="alert">{closed ? <DeliveryClosed /> : error}</p>}
+    {message && <p role="status" ref={messageLine} tabIndex={-1}>{message}</p>}
+    {error && <p role="alert" ref={errorLine} tabIndex={-1}>{closed ? <DeliveryClosed /> : offerGone ? <OfferUnavailable message={error} /> : error}</p>}
   </div>
 }
