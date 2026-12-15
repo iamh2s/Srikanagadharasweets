@@ -181,7 +181,8 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   const admin = postgresAdminRoutes(db, foundationSpecialOfferStore(db), identity.adminOnly, media,
     { byEmail: async () => null, byUid: async () => null }, { catalogSource: 'bundled', checkoutMode: 'razorpay_test' })
   // One browser client makes well over 240 requests a minute across this whole flow; the limiter has its own tests.
-  api = createApp(2000, catalog, false, undefined, async () => true, identity.router, postgresCatalog(db), orders, payments,
+  // The storefront reads its offers from PostgreSQL, as the live checkout does, so the offer the shopper adds is the row the order route prices.
+  api = createApp(2000, { ...catalog, specialOffers: () => foundationSpecialOfferStore(db) }, false, undefined, async () => true, identity.router, postgresCatalog(db), orders, payments,
     undefined, false, undefined, undefined, true, undefined, { admin, enquiries: postgresEnquiries(db), origin }, undefined, deliveryZoneStore(db).find)
   assert.equal(await db.commerceOrder.count(), 0)
   await db.customer.create({ data: { firebaseUid: 'fixture-buyer', checkoutDetails: savedDetails } })
@@ -375,6 +376,59 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   await send('Page.navigate', { url: origin + '/adminofkanagadhara/orders' })
   await wait("[...document.querySelectorAll('.ks-admin-order-details dt')].some(dt => dt.textContent === 'Coupon TEST10 (10% off sweets)')")
   assert.equal(await run("[...document.querySelectorAll('.ks-admin-order-details dt')].find(dt => dt.textContent === 'Coupon TEST10 (10% off sweets)').nextElementSibling.textContent"), '−₹18')
+  // R19 offer boxes, driven in Chrome: ASSORTED SWEETS goes in the bag with a sweet, the shopper sees estimates and the coupon note,
+  // the reserved order shows only the server's amounts (the coupon takes its percent off the sweets alone), and after the test
+  // payment the order is PAID, with the offer line and the call line.
+  await db.inventoryDay.updateMany({ data: { stock: 9 } })
+  const box = await db.specialOffer.findFirstOrThrow({ where: { seedKey: 'assorted-sweets' } })
+  assert.equal(box.basePricePaise, 75000)
+  await send('Page.navigate', { url: origin + '/special-offers' })
+  await wait("[...document.querySelectorAll('button')].some(button => button.textContent.trim() === 'Add to cart')")
+  await click('Add to cart')
+  await wait("[...document.querySelectorAll('a')].some(link => link.textContent.trim().startsWith('Review checkout'))")
+  await run("[...document.querySelectorAll('a')].find(link => link.textContent.trim().startsWith('Review checkout')).click()")
+  await wait("location.pathname==='/checkout' && document.body?.innerText.includes('Fill sample details')")
+  const boxOrdersBefore = await db.commerceOrder.count()
+  await review()
+  const totals = "[...document.querySelectorAll('.cc-total')].map(row => row.textContent).filter(text => !text.startsWith('Estimated'))"
+  assert.equal(await run("[...document.querySelectorAll('.cc-items li')].some(li => li.textContent.includes('ASSORTED SWEETS') && li.textContent.includes('Offer'))"), true)
+  assert.ok((await run("[...document.querySelectorAll('.cc-total')].map(row => row.textContent)")).includes('Estimated item subtotal₹930'), 'the bag total is labelled an estimate')
+  assert.equal(await run("document.body.innerText.includes('These prices are estimates')"), true)
+  assert.equal(await run("document.body.innerText.includes('Coupons don\\'t apply to offer boxes.')"), true, 'the coupon box says so')
+  await typeCode('test10')
+  await click('Reserve stock and calculate total')
+  await wait("document.body?.innerText.includes('Pay with Razorpay')")
+  assert.equal(await db.commerceOrder.count(), boxOrdersBefore + 1)
+  const boxOrder = await db.commerceOrder.findFirstOrThrow({ orderBy: { createdAt: 'desc' } })
+  assert.deepEqual([boxOrder.subtotalPaise, boxOrder.offerPaise, boxOrder.couponCode, boxOrder.discountPaise, boxOrder.totalPaise],
+    [93000, 75000, 'TEST10', 1800, 100200], 'the server prices the box and takes the coupon off the sweets only')
+  assert.deepEqual((await db.commerceOrderOfferLine.findMany({ where: { orderId: boxOrder.id } })).map(line => [line.offerId, line.title, line.quantity, line.unitPricePaise, line.lineTotalPaise]),
+    [[box.id, 'ASSORTED SWEETS', 1, 75000, 75000]])
+  assert.deepEqual(await run(totals), ['Items₹930', 'Coupon TEST10 (10% off sweets)−₹18', 'Delivery₹90', 'Test total₹1,002'])
+  assert.equal(await run("document.body.innerText.includes('These prices are estimates') || document.querySelectorAll('.cc-items li b').length > 0 || [...document.querySelectorAll('.cc-total')].some(row => row.textContent.startsWith('Estimated'))"), false, 'once reserved, only the server amounts show')
+  assert.equal(await run("document.querySelectorAll('.cc-items li').length"), 2, 'the bag stays in view')
+  for (const width of [320, 1440]) {
+    await send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: width < 600 })
+    assert.equal(await run('document.documentElement.scrollWidth <= innerWidth'), true, 'checkout with an offer box at ' + width + ' px')
+  }
+  await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
+  const stockBefore = (await db.inventoryDay.findFirstOrThrow()).stock
+  await click('Pay with Razorpay')
+  await wait("document.body?.innerText.includes('Checkout closed')")
+  assert.equal([...created.values()].at(-1).amount, 100200, 'Razorpay is asked for the server total')
+  await send('Page.navigate', { url: origin + '/adminofkanagadhara' })
+  await wait("document.body?.innerText.includes('Check Razorpay')")
+  await click('Check Razorpay')
+  await wait("document.body?.innerText.includes('Payment confirmed and stock updated.')")
+  assert.equal((await db.commerceOrder.findUniqueOrThrow({ where: { id: boxOrder.id } })).paymentState, 'PAID')
+  assert.equal((await db.inventoryDay.findFirstOrThrow()).stock, stockBefore - 1, 'only the sweet leaves stock; the box holds none')
+  await send('Page.navigate', { url: origin + '/account/orders/' + boxOrder.id })
+  await wait("document.body?.innerText.includes('Offer box')")
+  assert.equal(await run("[...document.querySelectorAll('.customer-commerce li')].find(li => li.textContent.includes('ASSORTED SWEETS'))?.textContent"), 'ASSORTED SWEETS · Offer box × 1 · ₹750')
+  assert.equal(await run("[...document.querySelectorAll('.customer-commerce p')].some(p => p.textContent.startsWith('Call or WhatsApp us with your choice of sweets.'))"), true)
+  assert.equal(await run("[...document.querySelectorAll('.customer-commerce p')].some(p => p.textContent === 'Items subtotal ₹930')"), true)
+  assert.match(await run("document.querySelector('.customer-commerce a.cc-tap').getAttribute('href')"), /^tel:/)
+  assert.ok(await run("document.querySelector('.customer-commerce a.cc-tap').getBoundingClientRect().height >= 44"), 'the call link is a 44 px target')
   await send('Page.navigate', { url: origin + '/adminofkanagadhara' })
   // The reload below must not race this navigation: CI's faster Chrome answered it with "Not attached to an active page (Page.reload)".
   await wait("document.body?.innerText.includes('Store overview')")
