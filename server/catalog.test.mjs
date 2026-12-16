@@ -8,7 +8,7 @@ import { createClient } from 'redis'
 import { Router } from 'express'
 import { createApp } from './dist/server/app.js'
 import { commercePaymentRoutes } from './dist/server/infrastructure/commercePayments.js'
-import { evidenceRoute, originLock } from './dist/server/security/originLock.js'
+import { documentationAddress, evidenceRoute, originLock } from './dist/server/security/originLock.js'
 import { catalogDatabase } from './dist/server/catalogDatabase.js'
 import './dist/server/infrastructure/foundation.js'
 
@@ -663,7 +663,13 @@ test('origin lock evidence counts refusals by reason, method and route, never an
     line('unsigned', 'POST', '/api/:x/inquiries', 1),
     line('unsigned', 'GET', '/health/ready/', 1),
     line('signed_no_address', 'GET', '/api/:x/categories', 1),
-    { event: 'origin_lock_report', mode: 'enforced', reason: 'signed', count: 3, leftmostIsRealIp: { yes: 1, no: 2 } },
+    { event: 'origin_lock_report', mode: 'enforced', reason: 'signed', count: 3 },
+    { event: 'origin_lock_report', mode: 'enforced', reason: 'signed_layout', count: 1, xff: 1, left: { doc: false, eq: [] },
+      right: { doc: false, eq: [] }, right2: null, vff: null, rip: null, vpf: null },
+    { event: 'origin_lock_report', mode: 'enforced', reason: 'signed_layout', count: 1, xff: 2, left: { doc: true, eq: ['rip'] },
+      right: { doc: false, eq: [] }, right2: { doc: true, eq: ['rip'] }, vff: null, rip: { n: 1, docFirst: true, docLast: true }, vpf: null },
+    { event: 'origin_lock_report', mode: 'enforced', reason: 'signed_layout', count: 1, xff: 2, left: { doc: true, eq: [] },
+      right: { doc: false, eq: [] }, right2: { doc: true, eq: [] }, vff: null, rip: { n: 1, docFirst: true, docLast: true }, vpf: null },
   ])
   for (const value of [id, secret, '192.0.2.77', '192.0.2.78', '198.51.100.88', '10.0.0.1']) assert.ok(!lines.join('\n').includes(value), value)
   lines.length = 0
@@ -691,17 +697,97 @@ test('origin lock evidence stays bounded: about 50 routes then other, unknown me
   assert.equal(evidenceRoute('/x%2Fy/a_b'), '/:x/:x')
 })
 
+// Where each forwarding header's entries land, as counts and flags only: the entry count, which edge header the leftmost,
+// rightmost and second-from-right X-Forwarded-For entries equal, and whether each is a documentation address.
+test('origin lock evidence counts signed forwarding layouts with documentation flags and never logs an address', () => {
+  const lines = []
+  const lock = originLock({ secret: lockSecret, edge: 'vercel' }, line => lines.push(line))
+  const read = headers => {
+    const req = { method: 'GET', path: '/api/v1/categories', headers }
+    lock.read(req, { locals: {} }, () => {})
+    return req
+  }
+  const layout = { 'x-sks-origin-lock': lockSecret, 'x-forwarded-for': '203.0.113.9, 10.1.2.3,10.9.9.9',
+    'x-vercel-forwarded-for': '203.0.113.10, 10.1.2.3', 'x-real-ip': '10.9.9.9', 'x-vercel-proxied-for': '10.1.2.3' }
+  const first = read({ ...layout })
+  read({ ...layout })
+  // The client is still the leftmost entry: this report changes nothing about how the client is chosen.
+  assert.equal(first.ip, '203.0.113.9')
+  assert.deepEqual(Object.keys(first.headers), [])
+  read({ 'x-forwarded-for': '192.0.2.5' })
+  read({ 'x-sks-origin-lock': lockSecret })
+  lock.flush()
+  const counted = lines.map(text => JSON.parse(text))
+  assert.deepEqual(counted, [
+    { event: 'origin_lock_report', mode: 'enforced', reason: 'unsigned', method: 'GET', route: '/api/:x/categories', count: 1 },
+    { event: 'origin_lock_report', mode: 'enforced', reason: 'signed_no_address', method: 'GET', route: '/api/:x/categories', count: 1 },
+    { event: 'origin_lock_report', mode: 'enforced', reason: 'signed', count: 3 },
+    { event: 'origin_lock_report', mode: 'enforced', reason: 'signed_layout', count: 2, xff: 3, left: { doc: true, eq: [] },
+      right: { doc: false, eq: ['rip'] }, right2: { doc: false, eq: ['vff.last', 'vpf'] },
+      vff: { n: 2, docFirst: true, docLast: false }, rip: { n: 1, docFirst: false, docLast: false }, vpf: { n: 1, docFirst: false, docLast: false } },
+    { event: 'origin_lock_report', mode: 'enforced', reason: 'signed_layout', count: 1, xff: 0, left: null, right: null, right2: null,
+      vff: null, rip: null, vpf: null },
+  ])
+  for (const value of [lockSecret, '203.0.113', '10.1.2.3', '10.9.9.9', '192.0.2.5', '203.0.113.10']) assert.ok(!lines.join('\n').includes(value), value)
+})
+
+test('origin lock layouts stay bounded: about 30 distinct layouts, then other, and the Cloudflare edge counts none', () => {
+  const lines = []
+  const lock = originLock({ secret: lockSecret, edge: 'vercel' }, line => lines.push(line))
+  const read = headers => lock.read({ method: 'GET', path: '/api/v1/categories', headers: { 'x-sks-origin-lock': lockSecret, ...headers } },
+    { locals: {} }, () => {})
+  let sent = 0
+  for (let n = 1; n <= 12; n++) {
+    const forwarded = Array.from({ length: n }, (_, i) => '10.0.0.' + (i + 1))
+    for (const real of [undefined, forwarded[0], forwarded.at(-1), '198.51.100.1']) {
+      for (const vercel of [undefined, '10.0.0.1', '203.0.113.1, 10.0.0.1']) {
+        read({ 'x-forwarded-for': forwarded.join(', '), ...(real ? { 'x-real-ip': real } : {}), ...(vercel ? { 'x-vercel-forwarded-for': vercel } : {}) })
+        sent++
+      }
+    }
+  }
+  lock.flush()
+  const counted = lines.map(text => JSON.parse(text))
+  const layouts = counted.filter(entry => entry.reason === 'signed_layout')
+  assert.equal(layouts.length, 33)
+  // Inputs that repeat a layout add to its count, so only the sum is fixed: 32 layouts, then everything else as other.
+  assert.deepEqual(layouts.at(-1), { event: 'origin_lock_report', mode: 'enforced', reason: 'signed_layout', layout: 'other',
+    count: sent - layouts.slice(0, -1).reduce((sum, entry) => sum + entry.count, 0) })
+  assert.ok(layouts.at(-1).count > 0 && layouts.slice(0, -1).every(entry => entry.layout === undefined))
+  assert.equal(layouts.reduce((sum, entry) => sum + entry.count, 0), sent)
+  assert.deepEqual(counted.find(entry => entry.reason === 'signed'), { event: 'origin_lock_report', mode: 'enforced', reason: 'signed', count: sent })
+  // More than ten entries read as ten.
+  assert.ok(layouts.every(entry => entry.layout === 'other' || entry.xff <= 10))
+  lines.length = 0
+  lock.flush()
+  assert.deepEqual(lines, [])
+
+  const cloudflare = originLock({ secret: lockSecret, edge: 'cloudflare' }, line => lines.push(line))
+  cloudflare.read({ method: 'GET', path: '/api/v1/categories', headers: { 'x-sks-origin-lock': lockSecret, 'cf-connecting-ip': '10.0.0.1',
+    'x-forwarded-for': '10.0.0.1' } }, { locals: {} }, () => {})
+  cloudflare.flush()
+  assert.deepEqual(lines, [])
+})
+
+test('documentation addresses are the three IPv4 test networks only', () => {
+  for (const value of ['192.0.2.0', '192.0.2.255', '198.51.100.7', '203.0.113.200']) assert.equal(documentationAddress(value), true, value)
+  for (const value of ['192.0.3.1', '198.51.101.1', '203.0.113.256', '203.0.113.5:80', '10.0.0.1', '2001:db8::1', '', 'x192.0.2.1', '192.0.2.1x'])
+    assert.equal(documentationAddress(value), false, value)
+})
+
 test('the lock and client headers never reach a route handler, with the lock enforced, report-only or off', async t => {
   const seen = []
   const probe = Router().get('/headers', (req, res) => { seen.push(Object.keys(req.headers)); res.json({}) })
-  const headers = { 'X-SKS-Origin-Lock': lockSecret, 'X-Forwarded-For': '192.0.2.1, 10.0.0.1', 'X-Real-IP': '192.0.2.1', 'CF-Connecting-IP': '192.0.2.1' }
+  const headers = { 'X-SKS-Origin-Lock': lockSecret, 'X-Forwarded-For': '192.0.2.1, 10.0.0.1', 'X-Real-IP': '192.0.2.1', 'CF-Connecting-IP': '192.0.2.1',
+    'X-Vercel-Forwarded-For': '192.0.2.1', 'X-Vercel-Proxied-For': '192.0.2.1' }
   for (const lock of [originLock({ secret: lockSecret, edge: 'vercel' }, quiet), originLock({ secret: lockSecret, edge: 'vercel', reportOnly: true }, quiet), undefined]) {
     const server = createApp(undefined, undefined, false, undefined, undefined, probe, undefined, undefined, undefined, undefined, false,
       undefined, { originLock: lock }).listen(0, '127.0.0.1')
     t.after(() => new Promise(resolve => server.close(resolve)))
     await once(server, 'listening')
     assert.equal((await fetch('http://127.0.0.1:' + server.address().port + '/api/v1/auth/headers', { headers })).status, 200)
-    const hidden = lock ? ['x-sks-origin-lock', 'x-forwarded-for', 'x-real-ip', 'cf-connecting-ip'] : ['x-sks-origin-lock', 'x-forwarded-for']
+    const hidden = lock ? ['x-sks-origin-lock', 'x-forwarded-for', 'x-real-ip', 'cf-connecting-ip', 'x-vercel-forwarded-for', 'x-vercel-proxied-for']
+      : ['x-sks-origin-lock', 'x-forwarded-for']
     assert.deepEqual(seen.pop().filter(name => hidden.includes(name)), [], lock ? 'lock on' : 'lock off')
   }
 })
