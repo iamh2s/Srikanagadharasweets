@@ -1,0 +1,78 @@
+#!/usr/bin/env bash
+# One shop's database, roles and grants (docs/HOSTINGER_VPS_PLAN.md section 4.3, VP-L1). Safe to run again.
+#   sudo sks-db-shop <shop> [--dry-run]
+# <shop>_owner owns the schema and runs migrations (DDL). <shop>_app is the running app (DML only).
+# Passwords are generated once, kept in root-only files, and never printed. Running this again re-applies the grants,
+# which is also the step to run after a restore.
+set -euo pipefail
+# shellcheck source=lib/common.sh
+if [[ -f "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh" ]]; then source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"; else source /usr/local/lib/sks/common.sh; fi
+shop="${1:-}"
+[[ "${2:-}" == "--dry-run" ]] && export DRY_RUN=1
+export DRY_RUN="${DRY_RUN:-0}"
+valid_shop "${shop}" || die "usage: sks-db-shop <shop> [--dry-run]  (shop = lowercase letters and digits, 2 to 24)"
+need_root
+
+dir="${SKS_ETC}/${shop}"
+run install -d -m 0750 -o root -g root "${dir}"
+for role in owner app; do
+  pw="${dir}/db-${role}.pw"
+  if [[ ! -s "${pw}" ]]; then
+    run bash -c "umask 077 && openssl rand -hex 24 > '${pw}'"
+    log "created ${pw}"
+  fi
+  run chmod 0600 "${pw}"
+done
+[[ "${DRY_RUN}" == 1 ]] && { log "dry-run: would create roles, database ${shop}, grants and pg_hba lines"; exit 0; }
+
+owner_pw="$(cat "${dir}/db-owner.pw")"
+app_pw="$(cat "${dir}/db-app.pw")"
+[[ "${owner_pw}" =~ ^[0-9a-f]{48}$ && "${app_pw}" =~ ^[0-9a-f]{48}$ ]] || die "password files are not in the expected form; delete them only if you intend to rotate"
+
+psql_pg() { runuser -u postgres -- psql -X -q -v ON_ERROR_STOP=1 "$@"; }
+
+# Roles: create when missing, then set the passwords from the files (same value on every run). SQL goes in on stdin, so
+# no password appears in a process list.
+psql_pg <<EOF
+DO \$\$
+BEGIN
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '${shop}_owner') THEN CREATE ROLE ${shop}_owner LOGIN; END IF;
+  IF NOT EXISTS (SELECT FROM pg_roles WHERE rolname = '${shop}_app')   THEN CREATE ROLE ${shop}_app LOGIN; END IF;
+END
+\$\$;
+ALTER ROLE ${shop}_owner PASSWORD '${owner_pw}' NOSUPERUSER NOCREATEDB NOCREATEROLE;
+ALTER ROLE ${shop}_app   PASSWORD '${app_pw}'   NOSUPERUSER NOCREATEDB NOCREATEROLE;
+EOF
+
+if [[ "$(psql_pg -tA -c "SELECT 1 FROM pg_database WHERE datname = '${shop}'")" != 1 ]]; then
+  runuser -u postgres -- createdb --owner "${shop}_owner" "${shop}"
+  log "created database ${shop}"
+fi
+
+psql_pg -d "${shop}" <<EOF
+REVOKE ALL ON DATABASE ${shop} FROM PUBLIC;
+GRANT CONNECT ON DATABASE ${shop} TO ${shop}_app;
+GRANT CONNECT ON DATABASE ${shop} TO ${shop}_owner;
+REVOKE ALL ON SCHEMA public FROM PUBLIC;
+GRANT USAGE ON SCHEMA public TO ${shop}_app;
+GRANT USAGE, CREATE ON SCHEMA public TO ${shop}_owner;
+-- Tables the owner creates later (migrations)...
+ALTER DEFAULT PRIVILEGES FOR ROLE ${shop}_owner IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ${shop}_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE ${shop}_owner IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO ${shop}_app;
+-- ...and the ones that already exist (a restore, or the switch copy).
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${shop}_app;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ${shop}_app;
+EOF
+
+# pg_hba: each role may reach only its own database, and only over loopback.
+hba_dir="$(echo /etc/postgresql/*/main/sks-hba.d)"
+[[ -d "${hba_dir}" ]] || die "run sks-db-init first"
+install_text "${hba_dir}/${shop}.conf" 0640 postgres:postgres <<EOF && run systemctl reload postgresql || true
+host  ${shop}  ${shop}_app,${shop}_owner  127.0.0.1/32  scram-sha-256
+host  ${shop}  ${shop}_app,${shop}_owner  ::1/128       scram-sha-256
+EOF
+
+# The migration URL: root-only, handed to the migrate step as a systemd credential, never to the app (VP-H1, VP-L5).
+printf 'DIRECT_URL=postgresql://%s_owner:%s@127.0.0.1:5432/%s\n' "${shop}" "${owner_pw}" "${shop}" \
+  | install_text "${dir}/migrate.env" 0600 root:root || true
+log "database ${shop} is ready"

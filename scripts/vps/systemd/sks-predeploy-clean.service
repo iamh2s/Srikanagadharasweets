@@ -1,0 +1,6 @@
+[Unit]
+Description=Remove pre-deploy dumps older than 3 days
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/find /var/backups/sks-predeploy -type f -mtime +3 -delete

@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# One-time PostgreSQL setup for the server (docs/HOSTINGER_VPS_PLAN.md section 4.3). Safe to run again.
+#   sudo sks-db-init            apply
+#   sudo sks-db-init --dry-run  print, change nothing
+# Listens on localhost only, SCRAM passwords, a pg_hba file that rejects everything not named by a shop file, and no
+# PUBLIC connect right on the maintenance databases.
+set -euo pipefail
+# shellcheck source=lib/common.sh
+if [[ -f "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh" ]]; then source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"; else source /usr/local/lib/sks/common.sh; fi
+case "${1:-}" in --dry-run) export DRY_RUN=1 ;; "") ;; *) die "usage: sks-db-init [--dry-run]" ;; esac
+export DRY_RUN="${DRY_RUN:-0}"
+need_root
+
+versions=(/etc/postgresql/*/main)
+[[ -d "${versions[0]}" ]] || die "PostgreSQL is not installed (apt install postgresql)"
+[[ ${#versions[@]} -eq 1 ]] || die "more than one PostgreSQL cluster found; this script expects exactly one"
+conf_dir="${versions[0]}"
+log "using ${conf_dir}"
+
+run install -d -m 0755 -o postgres -g postgres "${conf_dir}/conf.d" "${conf_dir}/sks-hba.d"
+changed=0
+
+# Sized for the 8 GB plan: about 1 GB of shared buffers, a small connection count (each shop pools about 10).
+install_text "${conf_dir}/conf.d/sks.conf" 0644 postgres:postgres <<'EOF' && changed=1
+listen_addresses = 'localhost'
+password_encryption = 'scram-sha-256'
+shared_buffers = 1GB
+max_connections = 100
+log_connections = off
+log_disconnections = off
+log_line_prefix = '%m [%p] %q%a '
+EOF
+
+if [[ ! -f "${conf_dir}/pg_hba.conf.orig" ]]; then run cp -p "${conf_dir}/pg_hba.conf" "${conf_dir}/pg_hba.conf.orig"; fi
+# Per-shop lines live in sks-hba.d/<shop>.conf (written by sks-db-shop). The last line rejects everything else.
+install_text "${conf_dir}/pg_hba.conf" 0640 postgres:postgres <<'EOF' && changed=1
+# Managed by sks-db-init. Edit the script, not this file.
+local   all   postgres                 peer
+local   all   all                      reject
+include_dir 'sks-hba.d'
+host    all   all   all                reject
+EOF
+
+if ((changed)); then
+  run systemctl restart postgresql
+fi
+run systemctl enable --now postgresql
+
+# No PUBLIC connect on the maintenance databases, so a shop role cannot even open them.
+if [[ "${DRY_RUN}" != 1 ]]; then
+  runuser -u postgres -- psql -X -q -v ON_ERROR_STOP=1 <<'EOF'
+REVOKE CONNECT ON DATABASE postgres FROM PUBLIC;
+REVOKE CONNECT ON DATABASE template1 FROM PUBLIC;
+EOF
+fi
+log "done"

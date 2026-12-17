@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Add a shop to the box (docs/HOSTINGER_VPS_PLAN.md section 4.6). Safe to run again.
+#   sudo sks-new-shop <shop> <port> [--dry-run]
+# <shop>: lowercase letters and digits, 2 to 24. <port>: 3101 to 3199. The shop's Linux user gets the same number as its
+# uid, which lets the nftables rule name the shop users by range. It never stores or prints a secret.
+set -euo pipefail
+# shellcheck source=lib/common.sh
+if [[ -f "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh" ]]; then source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"; else source /usr/local/lib/sks/common.sh; fi
+shop="${1:-}"
+port="${2:-}"
+[[ "${3:-}" == "--dry-run" ]] && export DRY_RUN=1
+export DRY_RUN="${DRY_RUN:-0}"
+valid_shop "${shop}" || die "usage: sks-new-shop <shop> <port> [--dry-run]  (shop = lowercase letters and digits, 2 to 24)"
+[[ "${port}" =~ ^31[0-9]{2}$ && ${port} -ge 3101 && ${port} -le 3199 ]] || die "port must be 3101 to 3199"
+need_root
+
+user="sks-${shop}"
+run install -d -m 0755 -o root -g root "${SKS_ETC}"
+touch "${SKS_ETC}/ports.list" "${SKS_ETC}/shops.list" 2>/dev/null || true
+
+# One port per shop, one shop per port.
+existing_port="$(shop_port "${shop}")"
+if [[ -n "${existing_port}" && "${existing_port}" != "${port}" ]]; then die "${shop} already has port ${existing_port}"; fi
+if [[ -z "${existing_port}" ]] && awk -v p="${port}" '$2 == p { found = 1 } END { exit !found }' "${SKS_ETC}/ports.list"; then
+  die "port ${port} belongs to another shop"
+fi
+if ! id -u "${user}" >/dev/null 2>&1 && getent passwd "${port}" >/dev/null; then die "uid ${port} is already in use"; fi
+
+ensure_system_user "${user}" "/var/lib/sks/${shop}" "${port}"
+run install -d -m 0700 -o "${user}" -g "${user}" "/var/lib/sks/${shop}"
+run install -d -m 0750 -o root -g "${user}" "${SKS_ETC}/${shop}"
+run install -d -m 0755 -o root -g root "/srv/sks/${shop}" "/srv/sks/${shop}/releases"
+
+if [[ "${DRY_RUN}" != 1 ]]; then
+  grep -Fxq -- "${shop}" "${SKS_ETC}/shops.list" || printf '%s\n' "${shop}" >>"${SKS_ETC}/shops.list"
+  grep -q "^${shop} " "${SKS_ETC}/ports.list" || printf '%s %s\n' "${shop}" "${port}" >>"${SKS_ETC}/ports.list"
+  chmod 0644 "${SKS_ETC}/shops.list" "${SKS_ETC}/ports.list"
+fi
+
+# The database and its two roles. This keeps the directory root-only for the password files.
+run "$(dirname "${BASH_SOURCE[0]}")/sks-db-shop" "${shop}" || run sks-db-shop "${shop}"
+run chown "root:${user}" "${SKS_ETC}/${shop}"
+run chmod 0750 "${SKS_ETC}/${shop}"
+
+run systemctl daemon-reload
+run systemctl enable "sks@${shop}.service" "sks-backup@${shop}.timer"
+
+cat <<EOF
+
+Shop ${shop} is set up on port ${port}. Nothing is running yet.
+Next, in this order:
+  1. sudo sks-set-env ${shop}                 type the shop's keys into the hidden prompts
+  2. deploy a release (CI), or place one with sks-deploy-root
+  3. In Cloudflare (owner clicks): add a hostname route <host> -> http://127.0.0.1:${port}, a DNS record for it, and a
+     Request Header Transform Rule that sets X-SKS-Origin-Lock to the lock secret sks-set-env showed you once.
+EOF

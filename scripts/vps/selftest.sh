@@ -1,0 +1,68 @@
+#!/usr/bin/env bash
+# Checks that need no server: syntax of every script, shellcheck when installed, the release verifier's self-test, and the
+# pure helper functions. Run it before every commit that touches scripts/vps, and on build day before install.sh.
+#   scripts/vps/selftest.sh
+set -uo pipefail
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+fails=0
+pass() { printf 'PASS  %s\n' "$*"; }
+fail() { printf 'FAIL  %s\n' "$*"; fails=$((fails + 1)); }
+
+shell_files=("${HERE}"/lib/common.sh "${HERE}"/harden-host.sh "${HERE}"/install.sh "${HERE}"/install-node.sh "${HERE}"/selftest.sh)
+for f in sks-new-shop sks-set-env sks-gate sks-db-init sks-db-shop sks-deploy-entry sks-deploy-root sks-backup sks-restore sks-hostcheck; do
+  shell_files+=("${HERE}/${f}")
+done
+for f in "${shell_files[@]}"; do
+  if bash -n "${f}" 2>/dev/null; then pass "syntax ${f##*/}"; else fail "syntax ${f##*/}"; fi
+done
+if command -v shellcheck >/dev/null; then
+  if shellcheck -x -S warning "${shell_files[@]}"; then pass shellcheck; else fail shellcheck; fi
+else
+  echo "SKIP  shellcheck is not installed (run it on the box or in CI: apt install shellcheck)"
+fi
+for f in sks-verify-release.mjs make-release.mjs; do
+  if node --check "${HERE}/${f}"; then pass "node --check ${f}"; else fail "node --check ${f}"; fi
+done
+if node "${HERE}/sks-verify-release.mjs" --selftest >/dev/null; then pass "verifier self-test"; else fail "verifier self-test"; fi
+
+# Pure helpers.
+# shellcheck source=lib/common.sh
+source "${HERE}/lib/common.sh"
+check() { local label="$1"; shift; if "$@"; then pass "${label}"; else fail "${label}"; fi; }
+ok_shop() { valid_shop "$1"; }
+no_shop() { ! valid_shop "$1"; }
+for s in ab sksmain shop2 a23456789012345678901234; do check "valid_shop ${s}" ok_shop "${s}"; done
+for s in "" a A1 1ab "a-b" "a_b" "a b" 'a;b' '../x' 'a$(id)' a234567890123456789012345; do check "valid_shop rejects '${s}'" no_shop "${s}"; done
+sha=$(printf 'a%.0s' $(seq 40))
+check "valid_sha accepts 40 hex" valid_sha "${sha}"
+no_sha() { ! valid_sha "$1"; }
+for s in "" "${sha:1}" "${sha}a" "${sha^^}" "${sha/a/g}"; do check "valid_sha rejects '${s:0:12}'" no_sha "${s}"; done
+tmp="$(mktemp -d)"
+printf 'alpha\nbeta\n' >"${tmp}/shops.list"
+printf 'alpha 3101\nbeta 3102\n' >"${tmp}/ports.list"
+SKS_ETC="${tmp}"
+check "shop_listed alpha" shop_listed alpha
+no_listed() { ! shop_listed "$1"; }
+check "shop_listed rejects gamma" no_listed gamma
+check "shop_listed rejects a partial name" no_listed alph
+check "shop_port beta" test "$(shop_port beta)" = 3102
+# install_text writes once, then reports "unchanged".
+target="${tmp}/file"
+printf 'x\n' | install_text "${target}" 0640 "$(id -un):$(id -gn)" >/dev/null 2>&1
+check "install_text writes" test -f "${target}"
+no_change() { ! printf 'x\n' | install_text "${target}" 0640 "$(id -un):$(id -gn)" >/dev/null 2>&1; }
+if [[ "$(uname -s)" == Linux ]]; then check "install_text is idempotent" no_change; else echo "SKIP  install_text idempotence (needs Linux file modes and owners)"; fi
+rm -rf "${tmp}"
+
+# The manifest must parse: every line has four fields, names are unique, and nothing forbidden is missing.
+dups="$(grep -vE '^(#|$)' "${HERE}/env.manifest" | cut -d'|' -f1 | sort | uniq -d)"
+check "manifest has no duplicate names" test -z "${dups}"
+check "manifest fixes ORIGIN_LOCK_EDGE=cloudflare" grep -q '^ORIGIN_LOCK_EDGE|fixed|cloudflare|' "${HERE}/env.manifest"
+check "manifest forbids TRUSTED_PROXY_IPS" grep -q '^TRUSTED_PROXY_IPS|forbidden|' "${HERE}/env.manifest"
+check "manifest has no NODE_OPTIONS" test -z "$(grep -E '^NODE_OPTIONS\|' "${HERE}/env.manifest")"
+
+# No private key may ever sit in this folder.
+check "no private key text in scripts/vps" test -z "$(grep -rlE 'BEGIN [A-Z ]*PRIVATE KEY' "${HERE}" --exclude=selftest.sh --exclude=harden-host.sh --exclude=sks-set-env 2>/dev/null)"
+
+if ((fails)); then printf '\n%d check(s) failed.\n' "${fails}"; exit 1; fi
+printf '\nAll checks passed.\n'

@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# On-box health check every 5 minutes (docs/HOSTINGER_VPS_PLAN.md section 8.2). It only pings out; it holds no mail credentials.
+#   sudo sks-hostcheck [--quiet]
+# Success pings the heartbeat URL; any failure pings its /fail path. A missing ping makes the owner's monitor send an email.
+set -uo pipefail
+# shellcheck source=lib/common.sh
+if [[ -f "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh" ]]; then source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"; else source /usr/local/lib/sks/common.sh; fi
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+problems=()
+note() { problems+=("$*"); }
+
+used="$(df --output=pcent / | tail -n1 | tr -dc '0-9')"
+((used > 80)) && note "disk use ${used}% (limit 80)"
+
+mem_total="$(awk '/^MemTotal:/ { print $2 }' /proc/meminfo)"
+mem_avail="$(awk '/^MemAvailable:/ { print $2 }' /proc/meminfo)"
+((mem_avail * 10 < mem_total)) && note "available memory below 10%"
+
+swap_total="$(awk '/^SwapTotal:/ { print $2 }' /proc/meminfo)"
+swap_free="$(awk '/^SwapFree:/ { print $2 }' /proc/meminfo)"
+((swap_total > 0 && (swap_total - swap_free) * 2 > swap_total)) && note "swap more than half used"
+
+for unit in postgresql.service sks-cloudflared.service; do
+  systemctl is-active --quiet "${unit}" || note "${unit} is not active"
+done
+if [[ -f "${SKS_ETC}/shops.list" ]]; then
+  while IFS= read -r shop; do
+    valid_shop "${shop}" || continue
+    # A shop with no release yet is not an error.
+    [[ -e "/srv/sks/${shop}/current" ]] || continue
+    systemctl is-active --quiet "sks@${shop}.service" || note "sks@${shop} is not active"
+    if [[ -f "${SKS_ETC}/backup.conf" ]]; then
+      stamp="$(cat "/var/lib/sks/backup-${shop}.ok" 2>/dev/null || echo 0)"
+      (( $(date +%s) - stamp > 26 * 3600 )) && note "newest backup of ${shop} is older than 26 hours"
+    fi
+  done <"${SKS_ETC}/shops.list"
+fi
+[[ -z "$(systemctl --failed --no-legend 2>/dev/null)" ]] || note "a systemd unit has failed"
+
+if [[ -f /var/run/reboot-required ]]; then
+  age=$(( $(date +%s) - $(stat -c %Y /var/run/reboot-required) ))
+  ((age > 3 * 86400)) && note "a reboot has been pending for more than 3 days"
+fi
+
+beat=""
+[[ -s "${SKS_ETC}/heartbeat.url" ]] && beat="$(cat "${SKS_ETC}/heartbeat.url")"
+if ((${#problems[@]} == 0)); then
+  [[ "${1:-}" == --quiet ]] || log "hostcheck ok"
+  [[ -n "${beat}" ]] && curl --silent --show-error --max-time 10 --retry 2 --output /dev/null "${beat}"
+  exit 0
+fi
+for p in "${problems[@]}"; do log "hostcheck PROBLEM: ${p}"; done
+[[ -n "${beat}" ]] && curl --silent --show-error --max-time 10 --retry 2 --output /dev/null "${beat}/fail"
+exit 1

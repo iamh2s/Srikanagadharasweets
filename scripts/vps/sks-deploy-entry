@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# The ONLY thing the CI key can run (docs/HOSTINGER_VPS_PLAN.md section 9.2 B, VP-H1). sshd runs it as the "deploy" user as a
+# forced command. It only spools the tarball, with a size cap, then asks one root script to take it from there.
+# The request is:   deploy <shop> <40-hex commit>     and the tarball arrives on standard input.
+# Deliberately small and standalone: it is the code a stolen CI key can reach.
+set -euo pipefail
+umask 077
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
+SPOOL=/var/spool/sks-deploy
+CAP=209715200   # 200 MB; raise it in /etc/sks/deploy.conf (SPOOL_CAP_BYTES) after measuring the first release
+conf=/etc/sks/deploy.conf
+if [[ -r "${conf}" ]]; then
+  value="$(sed -n 's/^SPOOL_CAP_BYTES=\([0-9]\{6,10\}\)$/\1/p' "${conf}" | head -n1)"
+  [[ -n "${value}" ]] && CAP="${value}"
+fi
+
+fail() { printf 'refused: %s\n' "$1" >&2; exit 1; }
+
+request="${SSH_ORIGINAL_COMMAND:-}"
+[[ "${request}" =~ ^deploy\ ([a-z][a-z0-9]{1,23})\ ([0-9a-f]{40})$ ]] || fail "the request must be: deploy <shop> <40-hex commit>"
+shop="${BASH_REMATCH[1]}"
+sha="${BASH_REMATCH[2]}"
+grep -Fxq -- "${shop}" /etc/sks/shops.list 2>/dev/null || fail "unknown shop"
+
+file="${SPOOL}/${shop}-${sha}.tar.gz"
+rm -f -- "${SPOOL}/${shop}-"*.tar.gz
+# Read at most CAP bytes plus one, so "too big" can be told from "exactly the cap".
+head -c "$((CAP + 1))" >"${file}" || { rm -f -- "${file}"; fail "could not read the upload"; }
+size="$(stat -c %s "${file}")"
+if ((size > CAP)); then rm -f -- "${file}"; fail "the upload is larger than the size cap"; fi
+((size > 0)) || { rm -f -- "${file}"; fail "the upload is empty"; }
+
+# From here on, only root's script decides what happens. It is the single sudoers line for this user.
+status=0
+sudo /usr/local/sbin/sks-deploy-root "${shop}" "${sha}" || status=$?
+rm -f -- "${file}"
+exit "${status}"
