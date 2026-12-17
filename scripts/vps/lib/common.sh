@@ -104,3 +104,12 @@ unkept_secret_message() {
   printf '%s was generated and shown, but the new value was NOT kept (the previous env file was put back). Put the previous value back in %s, or run: sks-set-env %s --only %s again.\n' \
     "$2" "$(secret_where "$2")" "$1" "$2"
 }
+
+# leave_payments_apply <new-array> <current-array>: the one-write "leave payments for good" change (PG2-L1).
+# Only from closing: the mode becomes off and both Razorpay keys come out; the webhook secret and every other name stay.
+leave_payments_apply() {
+  local -n _lp_new="$1" _lp_cur="$2"
+  [[ "${_lp_cur[CHECKOUT_MODE]:-}" == closing ]] || return 1
+  _lp_new[CHECKOUT_MODE]=off
+  unset '_lp_new[RAZORPAY_KEY_ID]' '_lp_new[RAZORPAY_KEY_SECRET]'
+}

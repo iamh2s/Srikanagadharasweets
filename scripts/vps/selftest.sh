@@ -111,6 +111,16 @@ check "unkept-secret message names the secret, where, and the --only re-run" unk
 # PS2-L1: a missing generated secret on a live shop is refused unless THIS run is --only for that very name (static check: the branch needs root and a release to run).
 own_run_rule() { grep -q 'elif \[\[ "\${ONLY}" != "\${name}" && -e "/srv/sks/\${shop}/current" \]\]; then' "${HERE}/sks-set-env" && ! grep -q 'elif \[\[ -z "\${ONLY}" && -e' "${HERE}/sks-set-env"; }
 check "sks-set-env refuses a generated secret unless --only names it" own_run_rule
+# PG2-L1: leaving payments for good = ONE write: mode off, both Razorpay keys out, the webhook secret kept, only from closing.
+leave_test() {
+  local -A cur=([CHECKOUT_MODE]=closing) new=([CHECKOUT_MODE]=closing [RAZORPAY_KEY_ID]=id [RAZORPAY_KEY_SECRET]=sec [RAZORPAY_WEBHOOK_SECRET]=wh [PORT]=3101)
+  leave_payments_apply new cur || return 1
+  [[ "${new[CHECKOUT_MODE]}" == off && -z "${new[RAZORPAY_KEY_ID]+x}" && -z "${new[RAZORPAY_KEY_SECRET]+x}" && "${new[RAZORPAY_WEBHOOK_SECRET]}" == wh && "${new[PORT]}" == 3101 ]]
+}
+leave_refused_from_live() { local -A cur=([CHECKOUT_MODE]=live) new=([CHECKOUT_MODE]=live [RAZORPAY_KEY_ID]=id); ! leave_payments_apply new cur && [[ "${new[CHECKOUT_MODE]}" == live && -n "${new[RAZORPAY_KEY_ID]}" ]]; }
+check "leave-payments writes off and drops both keys, keeps the webhook secret" leave_test
+check "leave-payments refuses unless the mode is closing, and changes nothing" leave_refused_from_live
+check "sks-set-env offers --leave-payments and refuses it with other options" grep -q 'leave-payments' "${HERE}/sks-set-env"
 check "no private key text in scripts/vps" test -z "$(grep -rlE 'BEGIN [A-Z ]*PRIVATE KEY' "${HERE}" --exclude=selftest.sh --exclude=harden-host.sh --exclude=sks-set-env 2>/dev/null)"
 
 if ((fails)); then printf '\n%d check(s) failed.\n' "${fails}"; exit 1; fi

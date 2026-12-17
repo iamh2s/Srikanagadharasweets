@@ -110,7 +110,9 @@ Some Backend commands are run by hand, not by the app. Never run them with value
 
 ## Pausing checkout (PG-M1)
 
-One line, on the box: `sudo sks-set-env <shop> --only CHECKOUT_MODE`, answering **`closing`**. No new orders are taken, but the webhook, the quote sweep, the reconciler and refunds keep running, so the reconciler timer stays **enabled** in `closing`. **Never delete the Razorpay keys to pause**; they come out only after `closing` has drained (production refuses `off` while any `RAZORPAY_*` key is set).
+One line, on the box: `sudo sks-set-env <shop> --only CHECKOUT_MODE`, answering **`closing`**. No new orders are taken, but the webhook, the quote sweep, the reconciler and refunds keep running, so the reconciler timer stays **enabled** in `closing`. **Never delete the Razorpay keys to pause**; they come out only after `closing` has drained (production refuses `off` while `RAZORPAY_KEY_ID` or `RAZORPAY_KEY_SECRET` is set).
+
+**Leaving payments for good (PG2-L1):** only after `closing` has drained, run `sudo sks-set-env <shop> --leave-payments` at a terminal and type `DRAINED` when asked. It writes `CHECKOUT_MODE=off` and removes both Razorpay keys in one write, runs the gate, and disables `sks-reconcile@<shop>.timer`. It refuses to run from any mode but `closing`, and cannot be combined with other options. Never hand-edit the env file. `[verify]` on staging: closing, then `--leave-payments`, then the shop starts in `off`.
 
 ## After staging
 

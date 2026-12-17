@@ -5,6 +5,7 @@
 #   sudo sks-set-env <shop>                 prompt for every name in the manifest (Enter keeps the current value)
 #   sudo sks-set-env <shop> --only NAME     change one name (rotation)
 #   sudo sks-set-env <shop> --check         validate the current file against the manifest, change nothing
+#   sudo sks-set-env <shop> --leave-payments   only from closing, once it has drained: mode off and both Razorpay keys out, in ONE write
 #   sudo sks-set-env --tunnel               the Cloudflare tunnel token
 #   sudo sks-set-env --backup               backup bucket key and the age public keys
 #   sudo sks-set-env --heartbeat            the heartbeat monitor URL
@@ -69,16 +70,19 @@ esac
 shop="${1:-}"
 shift || true
 shop_listed "${shop}" || die "usage: sks-set-env <shop> [--only NAME | --check | --no-restart]  (the shop must be added with sks-new-shop first)"
-ONLY="" CHECK=0 RESTART=1
+ONLY="" CHECK=0 RESTART=1 LEAVE=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --only) ONLY="${2:?--only needs a name}"; shift ;;
     --check) CHECK=1 ;;
     --no-restart) RESTART=0 ;;
+    --leave-payments) LEAVE=1 ;;
     *) die "unknown option: $1" ;;
   esac
   shift
 done
+
+((LEAVE == 0)) || [[ -z "${ONLY}" && ${CHECK} -eq 0 && ${RESTART} -eq 1 ]] || die "--leave-payments cannot be combined with --only, --check or --no-restart"
 
 dir="${SKS_ETC}/${shop}"
 env_file="${dir}/env"
@@ -112,7 +116,7 @@ declare -A new=()
 declare -A shown=()   # generated secrets to show once
 port="$(shop_port "${shop}")"
 
-want() { [[ -z "${ONLY}" || "${ONLY}" == "$1" ]]; }
+want() { ((LEAVE)) && return 1; [[ -z "${ONLY}" || "${ONLY}" == "$1" ]]; }   # leaving payments prompts for nothing
 
 prompt_value() {   # prompt_value <name> <kind> <pattern> <default> <description>  -> sets REPLY_VALUE (empty = leave out)
   local name="$1" kind="$2" pattern="$3" default="$4" desc="$5" value tries=0 hidden=0 optional=0
@@ -203,6 +207,14 @@ if ((CHECK)); then
 fi
 ((errors == 0)) || die "${errors} problem(s); nothing was written"
 
+# PG2-L1: leaving payments for good. The mode and both key removals land in the one write below, never as a hand edit.
+if ((LEAVE)); then
+  [[ -t 0 && -t 2 ]] || die "--leave-payments needs a terminal: it asks you to confirm"
+  leave_payments_apply new cur || die "--leave-payments works only when CHECKOUT_MODE is closing; nothing was written"
+  printf 'Only continue once closing has DRAINED: no active payment link, no payment waiting for confirmation, no refund pending.\nThis writes CHECKOUT_MODE=off and removes RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET.\nType DRAINED to continue: ' >&2
+  read -r confirm; [[ "${confirm}" == DRAINED ]] || die "not confirmed; nothing was written"
+fi
+
 # Required names must all be present.
 for i in "${!names[@]}"; do
   case "${kinds[$i]}" in
@@ -255,4 +267,10 @@ if ((RESTART)) && [[ -e "/srv/sks/${shop}/current" ]]; then
   fi
 else
   log "not restarting (no release installed yet, or --no-restart)"
+fi
+
+# After a clean gate the reconciler has nothing left to do: its script exits when checkout is off, so stop the timer.
+if ((LEAVE)); then
+  systemctl disable --now "sks-reconcile@${shop}.timer" || log "could not disable sks-reconcile@${shop}.timer; disable it by hand"
+  log "left payments: CHECKOUT_MODE=off, Razorpay keys removed, reconciler timer disabled"
 fi
