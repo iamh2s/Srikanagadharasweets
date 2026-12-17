@@ -64,7 +64,7 @@ test('production Firebase sign-in requires both CAPTCHA keys', () => {
   const production = {
     NODE_ENV: 'production', APP_MODE: 'foundation', DATABASE_URL: 'postgresql://localhost/sks',
     REDIS_URL: 'redis://localhost', FIREBASE_PROJECT_ID: 'fixture', SUPER_ADMIN_UID: 'owner',
-    AUTH_ORIGIN: 'https://store.example.invalid',
+    AUTH_ORIGIN: 'https://store.example.invalid', ORIGIN_LOCK_EDGE: 'vercel',
   }
   assert.throws(() => readEnvironment(production), /TURNSTILE_SITE_KEY, TURNSTILE_SECRET_KEY/)
   assert.equal(readEnvironment({ ...production, TURNSTILE_SITE_KEY: 'fixture-site', TURNSTILE_SECRET_KEY: 'fixture-secret' }).TURNSTILE_SITE_KEY, 'fixture-site')
@@ -708,6 +708,30 @@ test('start-up refuses a malformed origin lock secret or report-only flag and ne
     assert.throws(() => readEnvironment({ ORIGIN_LOCK_SECRET: value }),
       error => error.message.includes('ORIGIN_LOCK_SECRET') && (!value || !error.message.includes(value.trim())), JSON.stringify(value.length))
   }
+})
+
+test('production names its origin lock edge, and the Cloudflare edge fails closed', () => {
+  const secret = 'C1' + 'd'.repeat(38)
+  const production = {
+    NODE_ENV: 'production', APP_MODE: 'foundation', DATABASE_URL: 'postgresql://localhost/sks', REDIS_URL: 'redis://localhost',
+    FIREBASE_PROJECT_ID: 'fixture', SUPER_ADMIN_UID: 'owner', AUTH_ORIGIN: 'https://store.example.invalid',
+    TURNSTILE_SITE_KEY: 'fixture-site', TURNSTILE_SECRET_KEY: 'fixture-secret',
+  }
+  // No default in production: a shop started without the variable must not guess its edge.
+  for (const edge of [undefined, '', 'auto', 'Vercel']) {
+    assert.throws(() => readEnvironment({ ...production, ...(edge === undefined ? {} : { ORIGIN_LOCK_EDGE: edge }) }), /ORIGIN_LOCK_EDGE/, String(edge))
+  }
+  assert.equal(readEnvironment({ ...production, ORIGIN_LOCK_EDGE: 'vercel' }).ORIGIN_LOCK_EDGE, 'vercel')
+  assert.equal(readEnvironment({}).ORIGIN_LOCK_EDGE, undefined)
+  const cloudflare = { ...production, ORIGIN_LOCK_EDGE: 'cloudflare', ORIGIN_LOCK_SECRET: secret }
+  assert.equal(readEnvironment(cloudflare).ORIGIN_LOCK_EDGE, 'cloudflare')
+  assert.equal(readEnvironment({ ...cloudflare, TRUSTED_PROXY_IPS: ' , ' }).ORIGIN_LOCK_EDGE, 'cloudflare')
+  const refused = (change, name) => assert.throws(() => readEnvironment({ ...cloudflare, ...change }),
+    error => error.message.includes(name) && !error.message.includes(secret), name)
+  refused({ ORIGIN_LOCK_SECRET: undefined }, 'ORIGIN_LOCK_SECRET')
+  refused({ ORIGIN_LOCK_REPORT_ONLY: '1' }, 'ORIGIN_LOCK_REPORT_ONLY')
+  refused({ TRUSTED_PROXY_IPS: '10.0.0.1' }, 'TRUSTED_PROXY_IPS')
+  refused({ TRUSTED_PROXY_IPS: ' ,127.0.0.1' }, 'TRUSTED_PROXY_IPS')
 })
 
 test('with the origin lock, each signed client has its own Google sign-in limit', async t => {

@@ -30,7 +30,20 @@ const settings = z.object({
   // Letters and digits only, 40 or more; report-only is exactly '1' when set. Anything else stops the start.
   ORIGIN_LOCK_SECRET: z.string().regex(/^[A-Za-z0-9]{40,}$/).optional(),
   ORIGIN_LOCK_REPORT_ONLY: z.literal('1').optional(),
+  // Which edge signs requests and names the client. Required in production: a wrong guess trusts a header the visitor sets.
+  ORIGIN_LOCK_EDGE: z.enum(['vercel', 'cloudflare']).optional(),
+  TRUSTED_PROXY_IPS: z.string().optional(),
 }).superRefine((value, ctx) => {
+  if (value.NODE_ENV === 'production' && !value.ORIGIN_LOCK_EDGE) {
+    ctx.addIssue({ code: 'custom', path: ['ORIGIN_LOCK_EDGE'], message: 'Production requires ORIGIN_LOCK_EDGE (vercel or cloudflare).' })
+  }
+  // The Cloudflare edge is the only way in, so it fails closed: the lock on and enforced, and no proxy trusted.
+  if (value.NODE_ENV === 'production' && value.ORIGIN_LOCK_EDGE === 'cloudflare') {
+    const refuse = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message })
+    if (!value.ORIGIN_LOCK_SECRET) refuse('ORIGIN_LOCK_SECRET', 'The Cloudflare edge requires the origin lock secret.')
+    if (value.ORIGIN_LOCK_REPORT_ONLY) refuse('ORIGIN_LOCK_REPORT_ONLY', 'The Cloudflare edge enforces the origin lock.')
+    if ((value.TRUSTED_PROXY_IPS ?? '').split(',').some(entry => entry.trim())) refuse('TRUSTED_PROXY_IPS', 'The Cloudflare edge trusts no proxy.')
+  }
   if (value.APP_MODE === 'preview' && value.NODE_ENV === 'production') {
     ctx.addIssue({ code: 'custom', path: ['APP_MODE'], message: 'Preview mode cannot run in production.' })
   }

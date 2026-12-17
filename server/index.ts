@@ -255,8 +255,10 @@ const localAdmin =
 // Trust only controlled proxies that normalize forwarding headers.
 const trustedProxies = (process.env.TRUSTED_PROXY_IPS ?? '').split(',').map(value => value.trim()).filter(Boolean)
 if (trustedProxies.some(address => !isIP(address))) throw new Error('TRUSTED_PROXY_IPS requires explicit IP addresses.')
+// Production always names its edge (environment.ts); outside production the storefront edge is the default.
+const lockEdge = env.ORIGIN_LOCK_EDGE ?? 'vercel'
 const lock = env.ORIGIN_LOCK_SECRET
-  ? originLock({ secret: env.ORIGIN_LOCK_SECRET, reportOnly: env.ORIGIN_LOCK_REPORT_ONLY === '1', edge: 'vercel' })
+  ? originLock({ secret: env.ORIGIN_LOCK_SECRET, reportOnly: env.ORIGIN_LOCK_REPORT_ONLY === '1', edge: lockEdge })
   : undefined
 if (lock) setInterval(lock.flush, 15 * 60_000).unref()
 
@@ -362,7 +364,7 @@ const server = app.listen(
 
     console.log('========================================\n')
     // Never log the secret.
-    console.log(lock ? 'origin_lock ' + (env.ORIGIN_LOCK_REPORT_ONLY ? 'report_only' : 'enabled') : 'origin_lock disabled: no secret')
+    console.log(lock ? 'origin_lock ' + (env.ORIGIN_LOCK_REPORT_ONLY ? 'report_only' : 'enabled') + ' edge=' + lockEdge : 'origin_lock disabled: no secret')
 
     if (
       isFoundation &&
