@@ -4,6 +4,7 @@
 #
 #   sudo ./harden-host.sh                     users, packages, firewall, fail2ban, updates, time, journald, sysctl.
 #                                             SSH is NOT locked down yet.
+#   (--yes needs --expect-fingerprint SHA256:...; it never skips the key check)
 #   sudo ./harden-host.sh --lock-ssh          also write the sshd drop-ins (root and password login off). Do this only
 #                                             after you logged in as sksadmin with your key from a SECOND session.
 #   sudo ./harden-host.sh --dry-run           print what would change, change nothing
@@ -30,6 +31,8 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 export DRY_RUN="${DRY_RUN:-0}"
+# VB2-L1: an unattended run (--yes) must pin the key: no prompt means the fingerprint has to be given.
+if [[ "${MODE}" == apply && "${YES}" == 1 && -z "${EXPECT_FP}" ]]; then die "--yes requires --expect-fingerprint SHA256:... (the admin key is checked without a prompt)"; fi
 
 # ---------------------------------------------------------------------------------------------------- check mode
 fails=0

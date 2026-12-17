@@ -78,6 +78,11 @@ echo x >"${mr}/node_modules/@prisma/engines/schema-engine-debian-openssl-3.0.x"
 check "make-release passes with the schema engine" mr_run
 rm -rf "${mr}"
 
+# VB2-L1: --yes without --expect-fingerprint must be refused (before anything else, so no root is needed to test it).
+yes_out="$(bash "${HERE}/harden-host.sh" --yes 2>&1)"; yes_rc=$?
+yes_refused() { [[ "${yes_rc}" -ne 0 && "${yes_out}" == *"--expect-fingerprint"* ]]; }
+check "harden-host --yes without --expect-fingerprint is refused" yes_refused
+
 # Root-run scripts in /usr/local/sbin source only the installed library, never a path next to themselves (VB-L1).
 rel="$(grep -lE 'dirname "\$\{BASH_SOURCE' "${HERE}"/sks-db-init "${HERE}"/sks-db-shop "${HERE}"/sks-gate "${HERE}"/sks-hostcheck "${HERE}"/sks-new-shop "${HERE}"/sks-set-env "${HERE}"/sks-task "${HERE}"/sks-deploy-entry "${HERE}"/sks-deploy-root "${HERE}"/sks-backup "${HERE}"/sks-restore)"
 check "root-run scripts use no relative paths" test -z "${rel}"
