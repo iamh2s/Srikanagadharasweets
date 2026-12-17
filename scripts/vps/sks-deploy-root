@@ -93,8 +93,10 @@ cp -rT --no-dereference --no-preserve=all "${work}/extract" "${new_rel}" || { di
 chown -R root:root "${new_rel}"
 find "${new_rel}" -type d -exec chmod 0755 {} +
 find "${new_rel}" -type f -exec chmod 0644 {} +
-# The one file that must run: the Prisma schema engine (chosen here by name, not taken from the tarball's modes).
-find "${new_rel}/node_modules/@prisma/engines" -maxdepth 1 -type f -name 'schema-engine-*' -exec chmod 0755 {} + 2>/dev/null || true
+# The one file that must run: the Prisma schema engine, by its exact path (never in bulk, never from the tarball's modes).
+engine="${new_rel}/node_modules/@prisma/engines/schema-engine-debian-openssl-3.0.x"
+[[ -f "${engine}" && ! -L "${engine}" ]] || { discard_new_release; die "the Linux schema engine is not in the release"; }
+chmod 0755 "${engine}"
 if [[ -n "$(find "${new_rel}" ! -type f ! -type d -print -quit)" ]]; then discard_new_release; die "the installed tree holds something that is not a file or directory"; fi
 # Every hash is checked on the root-owned copy, by an unprivileged user that can only read it.
 sandboxed sks-unpack PrivateNetwork=yes "WorkingDirectory=/" -- "${SKS_NODE}" "${VERIFY}" tree "${new_rel}" "${shop}" "${sha}" \
