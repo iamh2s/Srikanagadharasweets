@@ -44,14 +44,17 @@ async function freshSchema() {
   const schema = 'qa_erasure_' + randomUUID().replaceAll('-', '')
   const client = new pg.Client({ connectionString: url.href, options: '-c search_path=' + schema })
   await client.connect()
+  let db
+  // Registered before any DDL and closed in finally, so a failed fixture never leaks a connection; the runner's --test-force-exit is only a backstop.
+  cleanup.push(async () => {
+    try {
+      await db?.$disconnect()
+      await client.query('DROP SCHEMA IF EXISTS "' + schema + '" CASCADE')
+    } finally { await client.end() }
+  })
   await client.query('CREATE SCHEMA "' + schema + '"')
   for (const revision of revisions) await client.query(await readFile(new URL(revision + '/migration.sql', migrations), 'utf8'))
-  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: url.href, options: '-c search_path=' + schema }, { schema }) })
-  cleanup.push(async () => {
-    await db.$disconnect()
-    await client.query('DROP SCHEMA "' + schema + '" CASCADE')
-    await client.end()
-  })
+  db = new PrismaClient({ adapter: new PrismaPg({ connectionString: url.href, options: '-c search_path=' + schema }, { schema }) })
   return { schema, client, db }
 }
 
