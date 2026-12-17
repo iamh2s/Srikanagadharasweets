@@ -5,7 +5,7 @@
 # uid, which lets the nftables rule name the shop users by range. It never stores or prints a secret.
 set -euo pipefail
 # shellcheck source=lib/common.sh
-if [[ -f "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh" ]]; then source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"; else source /usr/local/lib/sks/common.sh; fi
+source /usr/local/lib/sks/common.sh
 shop="${1:-}"
 port="${2:-}"
 [[ "${3:-}" == "--dry-run" ]] && export DRY_RUN=1
@@ -38,7 +38,7 @@ if [[ "${DRY_RUN}" != 1 ]]; then
 fi
 
 # The database and its two roles. This keeps the directory root-only for the password files.
-run "$(dirname "${BASH_SOURCE[0]}")/sks-db-shop" "${shop}" || run sks-db-shop "${shop}"
+run /usr/local/sbin/sks-db-shop "${shop}"
 run chown "root:${user}" "${SKS_ETC}/${shop}"
 run chmod 0750 "${SKS_ETC}/${shop}"
 

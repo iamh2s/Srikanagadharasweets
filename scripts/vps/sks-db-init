@@ -6,7 +6,7 @@
 # PUBLIC connect right on the maintenance databases.
 set -euo pipefail
 # shellcheck source=lib/common.sh
-if [[ -f "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh" ]]; then source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"; else source /usr/local/lib/sks/common.sh; fi
+source /usr/local/lib/sks/common.sh
 case "${1:-}" in --dry-run) export DRY_RUN=1 ;; "") ;; *) die "usage: sks-db-init [--dry-run]" ;; esac
 export DRY_RUN="${DRY_RUN:-0}"
 need_root

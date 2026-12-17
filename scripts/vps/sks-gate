@@ -6,7 +6,7 @@
 # from the root-only env file and given to curl on stdin, so it never appears in a process list.
 set -euo pipefail
 # shellcheck source=lib/common.sh
-if [[ -f "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh" ]]; then source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"; else source /usr/local/lib/sks/common.sh; fi
+source /usr/local/lib/sks/common.sh
 shop="${1:-}"
 limit="${2:-120}"
 shop_listed "${shop}" || die "usage: sks-gate <shop> [seconds]  (shop must be listed in ${SKS_ETC}/shops.list)"
@@ -33,7 +33,7 @@ until [[ "$(curl_get /health/ready)" == 200 ]]; do
 done
 log "ready"
 [[ "$(curl_get /)" == 200 ]] || die "gate failed: / did not answer 200"
-status="$(curl_get /api/v1/products)"
-# The product path can differ by release; any answer other than a server error or a lock refusal proves the API route runs.
-case "${status}" in 200|404) ;; *) die "gate failed: the API read answered ${status}" ;; esac
+# A public API read that must work: a 404 or any other answer fails the gate (VB-L3).
+status="$(curl_get /api/v1/categories)"
+[[ "${status}" == 200 ]] || die "gate failed: /api/v1/categories answered ${status}, not 200"
 log "gate passed for ${shop}"

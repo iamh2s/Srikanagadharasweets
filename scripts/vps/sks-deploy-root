@@ -38,6 +38,8 @@ trap cleanup EXIT
 
 # ---- 1. take the spool file through an open descriptor, so a swapped path cannot trick us ----------------------------------
 spool="${SPOOL}/${shop}-${sha}.tar.gz"
+# Refuse links and anything that is not a regular file BEFORE opening it, so a FIFO cannot hold the lock (VB-L2).
+[[ ! -L "${spool}" && -f "${spool}" ]] || die "the spool path is not a regular file"
 exec 3<"${spool}" || die "no spool file"
 [[ "$(stat -L -c '%F %U' /proc/self/fd/3)" == "regular file deploy" ]] || die "the spool file is not a regular file owned by deploy"
 size="$(stat -L -c '%s' /proc/self/fd/3)"
@@ -69,7 +71,10 @@ sandboxed() {   # sandboxed <user> <extra systemd-run property>... -- <command..
   shift
   systemd-run --quiet --wait --pipe --collect -p "User=${user}" -p PrivateTmp=yes -p PrivateDevices=yes -p NoNewPrivileges=yes \
     -p ProtectSystem=strict -p ProtectHome=yes -p CapabilityBoundingSet= -p RestrictSUIDSGID=yes -p MemoryMax=1G -p TasksMax=128 \
-    -p SystemCallFilter=@system-service -p LockPersonality=yes "${props[@]}" "$@"
+    -p SystemCallFilter=@system-service -p LockPersonality=yes \
+    -p RestrictNamespaces=yes -p RestrictAddressFamilies="AF_INET AF_INET6 AF_UNIX" -p RestrictRealtime=yes \
+    -p ProtectKernelTunables=yes -p ProtectKernelModules=yes -p ProtectKernelLogs=yes -p ProtectControlGroups=yes \
+    -p ProtectProc=invisible -p ProcSubset=pid -p SystemCallArchitectures=native -p UMask=0077 "${props[@]}" "$@"
 }
 unpack() { sandboxed sks-unpack PrivateNetwork=yes "ReadWritePaths=${work}" "WorkingDirectory=${work}" -- "$@"; }
 

@@ -18,6 +18,14 @@ Rules that hold all day: no secret in chat, files, commits, shell history or log
 | P6 | O | Hostname-first (plan 10.0) is done on today's stack: `<zone>` is Active in Cloudflare, `<host>` serves the shop. Ask first whether anyone uses email on `<zone>`. | Checklist ticked |
 | P7 | O | Secure the Hostinger account (plan 11, item 1). | 2FA on, recovery codes on paper |
 
+## The admin key (VB-M1)
+
+The key is `~/.ssh/sks_vps_ed25519` on the owner's PC; its public half is `scripts/vps/admin-keys.pub` (fingerprint `SHA256:81Zlt7yCvYEq54b3MB+ZvmCy0u7QCAFV7Hkx8+bjLUY`; the owner can print it with `ssh-keygen -l -f ~/.ssh/sks_vps_ed25519.pub`).
+- The private key stays on that PC only, **with a passphrase that only the owner knows** (the owner adds it with `ssh-keygen -p`; the public key and `admin-keys.pub` do not change). It never goes in chat, in files, or in the repo. Nobody reads, copies or prints the private file.
+- **Never `ssh-add` it on Windows**: the Windows ssh-agent keeps keys across reboots. Keep that service Disabled.
+- Agents use the key only in a Terminal tab where **the owner types the passphrase, with the owner present**.
+- `harden-host.sh` prints the fingerprint of the key it is about to install and asks the owner to confirm it matches; `--expect-fingerprint SHA256:...` makes it check by itself.
+
 ## Buy and first login (O, with D beside)
 
 1. **O:** buy **VPS KVM 2**, Ubuntu 24.04, nearest data centre. Nothing else in the cart (no mail, no extra backup add-on without asking).
@@ -36,7 +44,7 @@ Rules that hold all day: no secret in chat, files, commits, shell history or log
 6. **Copy the repo folder** `scripts/vps` to the box (`scp -r`), then on the box:
    ```bash
    cd scripts/vps && sudo ./harden-host.sh --dry-run     # read what it will change
-   sudo ./harden-host.sh                                  # users, packages, ufw, fail2ban, updates, time, journald, sysctl
+   sudo ./harden-host.sh                                  # prints the admin key's fingerprint and asks you to confirm it; then users, packages, ufw, fail2ban, updates, time, journald, sysctl
    ```
    It creates `sksadmin` (your key), `deploy`, `sks-unpack`, `sks-migrate`, `cloudflared`, and the spool folder. SSH is **not** locked yet.
 7. **Second session test (never skip).** Open a **new** terminal and log in as `sksadmin` with the key, run `sudo -n true`. Only when both work:
@@ -69,7 +77,7 @@ Rules that hold all day: no secret in chat, files, commits, shell history or log
     sudo sks-set-env --tunnel          # hidden prompt
     sudo systemctl enable --now sks-cloudflared
     ```
-    `[verify]` the `cloudflared` binary install (operator downloads, checks its checksum, copies to `/usr/local/bin`) and the exact flag for a token file; adjust `systemd/sks-cloudflared.service` if the flag differs.
+    `[verify]` the `cloudflared` binary install (operator downloads, checks its checksum, copies to `/usr/local/bin`) and that the installed version **accepts `--token-file`** (the unit passes `--token-file %d/token`, the unit's credentials folder). If it does not, change the unit; never put the token on the command line.
 14. **O:** in the tunnel, add a **public hostname** `<shop-label>-staging.<zone>` to `http://127.0.0.1:<port>`, and a Cloudflare **Request Header Transform Rule** for that hostname that sets `X-SKS-Origin-Lock` to the lock secret from the next step. Plan 2.3 has the rule wording.
 15. **O:** run the guided prompt. It shows the generated lock secret **once**; paste it into the Cloudflare rule, press Enter, the screen clears:
     ```bash
@@ -80,14 +88,14 @@ Rules that hold all day: no secret in chat, files, commits, shell history or log
 
 ## First deploy and the staging tests
 
-17. **D:** set up the GitHub side (owner approves each click): an environment `staging` and `production`, each limited to **main**, with the owner as required reviewer and self-approval blocked; per environment the secret `VPS_DEPLOY_KEY` (a **new** ed25519 key made for CI; its public half goes on the box below), and the variables `VPS_HOST` and `VPS_KNOWN_HOSTS`. Repository variables `VPS_VITE_ENV_STAGING` and `VPS_VITE_ENV_PRODUCTION` hold the public `VITE_*` lines (no secrets).
+17. **D:** set up the GitHub side (owner approves each click) `[verify]` that each environment really enforces this: environments `staging` and `production`, each **allowing main only**, **requiring a reviewer** (the owner), and **preventing self-review**. **The reviewer checks the commit SHA in the run before approving**, because any older commit on main can be deployed; each environment holds the secret `VPS_DEPLOY_KEY` (a **new** ed25519 key made for CI; its public half goes on the box below), and the variables `VPS_HOST` and `VPS_KNOWN_HOSTS`. Repository variables `VPS_VITE_ENV_STAGING` and `VPS_VITE_ENV_PRODUCTION` hold the public `VITE_*` lines (no secrets).
     ```bash
     sudo ./harden-host.sh --deploy-pubkey ci-key.pub     # writes the key with "restrict"; the forced command is in sshd
     ```
 18. **Run the workflow** "Release to VPS" (shop, environment, optional commit). The owner approves the deploy job. The box then: checks the commit is on main, lists and unpacks the archive in a sandbox, verifies every hash, installs it read-only, takes a dump if migrations are pending, migrates as `sks-migrate`, flips the symlink, restarts, and gates on `/health/ready`. A failed gate flips back by itself.
 19. **Gate by hand:** `sudo sks-gate <shop>`; then `sudo journalctl -u sks@<shop> -n 50` and look for `erasure_ledger reapplied=`.
 20. **A and T:** the attack test and full run of plan 10.1 step 3 against staging. Critical and High findings are fixed and retested before anything else.
-21. **Backup drill (plan 7.5):** `sudo systemctl start sks-backup@<shop>`; fetch the objects with the **read** key from a different machine; decrypt on the operator's machine; restore into a disposable database with
+21. **Backup drill (plan 7.5).** `[verify]` first that a **second upload with the same object name FAILS** rather than overwrites (try it by hand with a throwaway file and the write-only key); if it overwrites, the bucket needs object lock or versioning before any real backup is trusted. `sudo systemctl start sks-backup@<shop>`; fetch the objects with the **read** key from a different machine; decrypt on the operator's machine; restore into a disposable database with
     ```bash
     age --decrypt -i operator.key <shop>-<time>.dump.age | sudo sks-restore <shop> <disposable name>
     ```

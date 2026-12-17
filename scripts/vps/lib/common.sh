@@ -2,9 +2,10 @@
 # Shared helpers for the VPS scripts. Installed to /usr/local/lib/sks/common.sh and sourced, never run on its own.
 # shellcheck shell=bash
 
-SKS_ETC="${SKS_ETC:-/etc/sks}"
-SKS_NODE="${SKS_NODE:-/opt/node/bin/node}"
-SKS_LIB="${SKS_LIB:-/usr/local/lib/sks}"
+# VB-L1: fixed paths. Root-run scripts must not take a path from the environment. (The self-test assigns SKS_ETC after sourcing.)
+SKS_ETC=/etc/sks
+SKS_NODE=/opt/node/bin/node
+SKS_LIB=/usr/local/lib/sks
 
 log() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" >&2; }
 die() { log "ERROR: $*"; exit 1; }

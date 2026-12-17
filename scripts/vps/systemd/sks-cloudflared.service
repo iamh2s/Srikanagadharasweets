@@ -8,9 +8,9 @@ ConditionPathExists=/etc/sks/tunnel.token
 User=cloudflared
 Group=cloudflared
 # The token is handed over as a credential file, never on the command line or in the environment.
-# [verify on build day] the exact cloudflared flags for a token read from a file; the form below is the documented one at writing.
+# [verify on build day] the installed cloudflared version accepts --token-file; if not, change this line, never put the token on the command line.
 LoadCredential=token:/etc/sks/tunnel.token
-ExecStart=/usr/local/bin/cloudflared tunnel --no-autoupdate --metrics 127.0.0.1:20241 run --token-file ${CREDENTIALS_DIRECTORY}/token
+ExecStart=/usr/local/bin/cloudflared tunnel --no-autoupdate --metrics 127.0.0.1:20241 run --token-file %d/token
 Restart=always
 RestartSec=5
 NoNewPrivileges=yes

@@ -20,6 +20,10 @@ need_root
 psql_pg() { runuser -u postgres -- psql -X -q -v ON_ERROR_STOP=1 "$@"; }
 [[ "$(psql_pg -tA -c "SELECT 1 FROM pg_database WHERE datname = '${db}'")" != 1 ]] || die "database ${db} already exists; choose another name"
 
+if [[ -z "${ledger}" ]]; then
+  log "WARNING: no --load-ledger given. Without the newest ledger export, people erased since this dump was taken can come back."
+  log "WARNING: skip this only when you know the shop's Redis ledger is intact; otherwise stop now and re-run with --load-ledger."
+fi
 runuser -u postgres -- createdb --owner "${shop}_owner" "${db}"
 log "restoring into ${db}"
 if ! runuser -u postgres -- pg_restore --no-owner --no-acl --role "${shop}_owner" --dbname "${db}" --exit-on-error; then
@@ -46,6 +50,8 @@ if [[ -n "${ledger}" ]]; then
   # shellcheck disable=SC2086
   run_ledger "${shop}" ${ledger_load} <"${ledger}"
   log "ledger export loaded"
+  # The plain ledger file holds customer ids; do not leave it lying around.
+  [[ -f "${ledger}" && ! -L "${ledger}" ]] && rm -f -- "${ledger}" && log "plain ledger file removed"
 fi
 
 cat <<EOF
@@ -53,7 +59,8 @@ cat <<EOF
 Next, by hand, in this order (nothing was swapped):
   1. sudo systemctl stop sks@${shop}
   2. sudo -u postgres psql -c 'ALTER DATABASE ${shop} RENAME TO ${shop}_old_$(date -u +%Y%m%d);' -c 'ALTER DATABASE ${db} RENAME TO ${shop};'
-  3. sudo systemctl start sks@${shop}     then:  sudo sks-gate ${shop}
-  4. Do NOT reopen the shop until the journal shows 'erasure_ledger reapplied=<n>' and the gate passed:
+  3. Load the newest ledger export unless the shop's Redis ledger is intact (this command does it only with --load-ledger).
+  4. sudo systemctl start sks@${shop}     then:  sudo sks-gate ${shop}
+  5. Do NOT reopen the shop until the journal shows 'erasure_ledger reapplied=<n>' and the gate passed:
        sudo journalctl -u sks@${shop} --since '10 min ago' | grep erasure_ledger
 EOF

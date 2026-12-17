@@ -6,7 +6,7 @@
 # which is also the step to run after a restore.
 set -euo pipefail
 # shellcheck source=lib/common.sh
-if [[ -f "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh" ]]; then source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"; else source /usr/local/lib/sks/common.sh; fi
+source /usr/local/lib/sks/common.sh
 shop="${1:-}"
 [[ "${2:-}" == "--dry-run" ]] && export DRY_RUN=1
 export DRY_RUN="${DRY_RUN:-0}"

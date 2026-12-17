@@ -11,13 +11,13 @@
 # Options for a shop: --no-restart
 set -euo pipefail
 # shellcheck source=lib/common.sh
-if [[ -f "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh" ]]; then source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"; else source /usr/local/lib/sks/common.sh; fi
+source /usr/local/lib/sks/common.sh
 set +o history 2>/dev/null || true
 unset HISTFILE
 need_root
 umask 077
 
-MANIFEST="${SKS_MANIFEST:-${SKS_ETC}/env.manifest}"
+MANIFEST="${SKS_ETC}/env.manifest"
 SAFE='^[A-Za-z0-9._~:/@%+=?&,#!*-]*$'   # no quotes, spaces, backslashes, dollar signs or newlines in any value
 
 secret_file() {   # secret_file <path> <mode> <owner:group> <label> <pattern>
@@ -237,7 +237,7 @@ fi
 # ---- restart and gate; put the old file back if the gate fails ------------------------------------------------------------
 if ((RESTART)) && [[ -e "/srv/sks/${shop}/current" ]]; then
   systemctl restart "sks@${shop}.service"
-  if ! "$(dirname "${BASH_SOURCE[0]}")/sks-gate" "${shop}" 120; then
+  if ! /usr/local/sbin/sks-gate "${shop}" 120; then
     if [[ -f "${dir}/env.prev" ]]; then
       cp -p "${dir}/env.prev" "${env_file}"
       systemctl restart "sks@${shop}.service"

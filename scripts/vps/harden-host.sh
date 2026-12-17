@@ -8,14 +8,14 @@
 #                                             after you logged in as sksadmin with your key from a SECOND session.
 #   sudo ./harden-host.sh --dry-run           print what would change, change nothing
 #   sudo ./harden-host.sh --check             test the finished host against the acceptance list (plan 3, item 10)
-# Options: --admin-key FILE (default admin-keys.pub next to this script), --deploy-pubkey FILE, --yes
+# Options: --admin-key FILE (default admin-keys.pub next to this script), --expect-fingerprint SHA256:..., --deploy-pubkey FILE, --yes
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=lib/common.sh
 if [[ -f "${HERE}/lib/common.sh" ]]; then source "${HERE}/lib/common.sh"; else source /usr/local/lib/sks/common.sh; fi
 
-MODE=apply LOCK_SSH=0 YES=0 ADMIN_KEY="${HERE}/admin-keys.pub" DEPLOY_KEY=""
+MODE=apply LOCK_SSH=0 YES=0 ADMIN_KEY="${HERE}/admin-keys.pub" DEPLOY_KEY="" EXPECT_FP=""
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --check) MODE=check ;;
@@ -23,6 +23,7 @@ while [[ $# -gt 0 ]]; do
     --lock-ssh) LOCK_SSH=1 ;;
     --yes) YES=1 ;;
     --admin-key) ADMIN_KEY="${2:?--admin-key needs a file}"; shift ;;
+    --expect-fingerprint) EXPECT_FP="${2:?--expect-fingerprint needs SHA256:...}"; shift ;;
     --deploy-pubkey) DEPLOY_KEY="${2:?--deploy-pubkey needs a file}"; shift ;;
     *) die "unknown option: $1" ;;
   esac
@@ -79,6 +80,17 @@ need_root
 [[ -f "${ADMIN_KEY}" ]] || die "admin public key file not found: ${ADMIN_KEY}"
 grep -qE '^ssh-(ed25519|rsa) ' "${ADMIN_KEY}" || die "${ADMIN_KEY} does not look like a public key"
 if grep -qE 'PRIVATE KEY' "${ADMIN_KEY}"; then die "${ADMIN_KEY} contains a PRIVATE key. Stop."; fi
+
+# VB-M1: show which key is about to get root-equivalent access, and make a person confirm it is theirs.
+fp="$(ssh-keygen -l -f "${ADMIN_KEY}" 2>/dev/null | awk '{ print $2 }')"
+[[ "${fp}" =~ ^SHA256:[A-Za-z0-9+/]{43}$ ]] || die "could not read a fingerprint from ${ADMIN_KEY}"
+log "Admin key to install: ${fp}  ($(awk '{ print $NF }' "${ADMIN_KEY}"))"
+if [[ -n "${EXPECT_FP}" ]]; then
+  [[ "${fp}" == "${EXPECT_FP}" ]] || die "fingerprint mismatch: expected ${EXPECT_FP}"
+elif [[ "${YES}" != 1 && "${DRY_RUN}" != 1 ]]; then
+  read -r -p "Compare this with the fingerprint printed on the owner's own computer. Same? Type yes: " answer
+  [[ "${answer}" == yes ]] || die "not confirmed; nothing was changed"
+fi
 
 log "1/9 packages"
 export DEBIAN_FRONTEND=noninteractive

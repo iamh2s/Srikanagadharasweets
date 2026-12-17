@@ -61,6 +61,12 @@ check "manifest fixes ORIGIN_LOCK_EDGE=cloudflare" grep -q '^ORIGIN_LOCK_EDGE|fi
 check "manifest forbids TRUSTED_PROXY_IPS" grep -q '^TRUSTED_PROXY_IPS|forbidden|' "${HERE}/env.manifest"
 check "manifest has no NODE_OPTIONS" test -z "$(grep -E '^NODE_OPTIONS\|' "${HERE}/env.manifest")"
 
+# Root-run scripts in /usr/local/sbin source only the installed library, never a path next to themselves (VB-L1).
+rel="$(grep -lE 'dirname "\$\{BASH_SOURCE' "${HERE}"/sks-db-init "${HERE}"/sks-db-shop "${HERE}"/sks-gate "${HERE}"/sks-hostcheck "${HERE}"/sks-new-shop "${HERE}"/sks-set-env "${HERE}"/sks-task "${HERE}"/sks-deploy-entry "${HERE}"/sks-deploy-root "${HERE}"/sks-backup "${HERE}"/sks-restore)"
+check "root-run scripts use no relative paths" test -z "${rel}"
+check "common.sh fixes its paths (no env override)" test -z "$(grep -E '^SKS_(ETC|NODE|LIB)=.*:-' "${HERE}/lib/common.sh")"
+check "admin-keys.pub is one ed25519 public key" test "$(grep -c '^ssh-ed25519 ' "${HERE}/admin-keys.pub")" = 1
+
 # No private key may ever sit in this folder.
 check "no private key text in scripts/vps" test -z "$(grep -rlE 'BEGIN [A-Z ]*PRIVATE KEY' "${HERE}" --exclude=selftest.sh --exclude=harden-host.sh --exclude=sks-set-env 2>/dev/null)"
 

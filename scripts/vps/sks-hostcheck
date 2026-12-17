@@ -4,7 +4,7 @@
 # Success pings the heartbeat URL; any failure pings its /fail path. A missing ping makes the owner's monitor send an email.
 set -uo pipefail
 # shellcheck source=lib/common.sh
-if [[ -f "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh" ]]; then source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"; else source /usr/local/lib/sks/common.sh; fi
+source /usr/local/lib/sks/common.sh
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 problems=()
 note() { problems+=("$*"); }

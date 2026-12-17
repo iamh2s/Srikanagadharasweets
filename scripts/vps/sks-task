@@ -9,7 +9,7 @@
 # from migrate.env as a credential and uses it as DATABASE_URL for that one command. Never run those with the app role.
 set -euo pipefail
 # shellcheck source=lib/common.sh
-if [[ -f "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh" ]]; then source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"; else source /usr/local/lib/sks/common.sh; fi
+source /usr/local/lib/sks/common.sh
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
 shop="${1:-}"; shift || true
 owner=0
@@ -18,7 +18,9 @@ script="${1:-}"; shift || true
 shop_listed "${shop}" || die "usage: sks-task <shop> [--owner] <server/dist/server/script.js> [args...]"
 [[ "${script}" =~ ^server/dist/server/[A-Za-z0-9_./-]+\.js$ && "${script}" != *..* ]] || die "the script must be a file under server/dist/server/ in the release"
 need_root
-[[ -e "/srv/sks/${shop}/current/${script}" ]] || die "${script} is not in the current release of ${shop}"
+[[ -f "/srv/sks/${shop}/current/${script}" ]] || die "${script} is not in the current release of ${shop}"
+# The server entry point must never run twice: a second copy would start a second set of background loops (VB-L4).
+[[ "$(realpath -e "/srv/sks/${shop}/current/${script}")" != "$(realpath -e "/srv/sks/${shop}/current/server/dist/server/index.js")" ]] || die "refusing to run the server entry point as a task"
 
 props=(-p "User=sks-${shop}" -p "WorkingDirectory=/srv/sks/${shop}/current" -p "EnvironmentFile=${SKS_ETC}/${shop}/env"
   -p NoNewPrivileges=yes -p CapabilityBoundingSet= -p ProtectSystem=strict -p ProtectHome=yes -p PrivateTmp=yes -p PrivateDevices=yes
