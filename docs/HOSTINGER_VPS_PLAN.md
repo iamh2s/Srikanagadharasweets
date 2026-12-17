@@ -108,6 +108,7 @@ Method: the `agent-skills:security-and-hardening` process (boundaries, assets, S
 How it works on the box:
 - One `cloudflared` service runs as its own user `cloudflared` with a remotely managed tunnel. The token is typed once through the guided script (§5) and stored in a root-only file read by the unit. Logs at `warn`; no per-request access log.
 - Each shop gets a hostname route in the Cloudflare dashboard: `<host>` goes to `http://127.0.0.1:<port>`. The DNS record is a proxied CNAME to the tunnel. Both are owner clicks (§11) unless the owner later agrees to a narrowly scoped API token.
+- **Several zones, one tunnel:** one tunnel can serve public hostnames from several zones in the same Cloudflare account, so the per-shop model holds unchanged. **Design rule: every site host stays ONE label under its zone** (`<shop>.<zone>`, `<shop>-staging.<zone>`): Cloudflare's free Universal SSL certificate covers only the apex and first-level names, and deeper names need a paid certificate.
 - Shops listen on `127.0.0.1` only (`HOST` defaults to it in `server/config/environment.ts`). No nginx is needed for the shops. The two static sites use a small nginx on loopback (§4.5).
 - Verify on build day [verify]: the exact `cloudflared` service flags and how it reads `TUNNEL_TOKEN`. No downloads were done for this plan.
 
@@ -119,6 +120,7 @@ How it works on the box:
 - Cache Rules: cache `/assets/*` (hashed names, long life). Never cache `/api/*` by default, and on staging a signed-in session's account and order reads must show the cache as **bypassed**. The Vercel setup edge-caches the home product lists (R7); reproduce only what `vercel.json` does today, as explicit Cache Rules that respect the origin's `Cache-Control`. The Frontend/Backend owner confirms the list before switch.
 - Request Header Transform Rule per shop: **Set static** `X-SKS-Origin-Lock` = that shop's secret, for `(http.host eq "<host>")`. This is the same rule the Cloud guide describes in §7.4. The Free plan allows 10 rules; past 10 shops use one rule over a host set [verify on the owner's plan].
 - Cloudflare Access on the admin paths (owner step, DK-7): see §11.
+- **Repeat for each new zone:** the Access application, the WAF and rate-limit rules, the cache rules, and the lock-header Transform Rule are all per zone. Each later zone gets the same set when its first site is ready, and the onboarding checklist in §10.0.
 
 ### 2.3 Client address: exactly which header, and why it cannot be forged
 
@@ -472,11 +474,18 @@ The rule: **nothing from the tarball runs as root, and the CI key can only hand 
 **Why.** The live site runs on the hosting platform's default address. Cloudflare, Firebase, Turnstile and Razorpay's website check all need the owner's own domain. So change the hostname **once, first, on today's stack**. After that the VPS switch keeps the same hostname and only the DNS target changes (to the tunnel). Do it while Razorpay is still in test mode and order volume is low, in the owner's quiet time. Until the last click, both addresses keep working. The plan assumes **one domain (`<zone>`) with one subdomain per shop**: the SKS shop is `<shop-label>.<zone>` and its staging host is `<shop-label>-staging.<zone>`. **Which domain is `<zone>` is the owner's decision and is not made here.**
 
 **Owner's clicks, in plain words** (we sit with the owner for each one; nothing starts until the owner says yes to domain work):
-1. **Ask first: is there email on `<zone>`?** Moving the name servers can break its mail. If yes, write down every mail (MX, SPF, DKIM, DMARC) record before anything moves, and check them against what Cloudflare copies. If no, say so in writing.
-2. **Add `<zone>` to Cloudflare (Free plan), then change the name servers at the registrar** to the two names Cloudflare shows, and wait until Cloudflare says **Active**. Use the owner's existing Cloudflare login if they already have one for Turnstile; otherwise make a free account with authenticator-app 2FA. Cloudflare reads the existing records first; check them against the list from step 1.
-3. **Add one DNS record for `<host>` that points to Vercel, DNS-only** (grey cloud, no proxy), and add `<host>` to the Vercel project. [verify Vercel's current guidance on putting Cloudflare's proxy in front of a Vercel site; until it is checked, stay DNS-only. At the VPS switch the record changes to the tunnel and is proxied.]
+1. **Use the owner's existing Cloudflare login** if they already have one for Turnstile; otherwise make a free account with authenticator-app 2FA, with 2FA on before the zone is added.
+2. **Zone onboarding checklist** (for this zone and any later one; a zone often already carries a live website and live mail, and moving its name servers must change neither):
+   1. **List every record** in the registrar's DNS editor first (write it down or screenshot it).
+   2. **Add the zone in Cloudflare (Free plan), then compare** Cloudflare's imported list with the registrar's and add whatever the automatic scan missed. DKIM keys at custom selectors and provider-verification TXT records are the ones most often missed.
+   3. **Set every imported existing record to DNS-only** (grey cloud) so the existing site and mail behave exactly as before. Only the new `<host>` record is changed later, in step 3 and at the VPS switch.
+   4. **Check CAA** (none, or it must include Cloudflare's certificate authorities) **and DNSSEC**: if a DS record exists at the registrar, turn DNSSEC off there **before** the name-server change, or the zone stops resolving.
+   5. **Change the name servers** at the registrar to the two names Cloudflare shows, then **wait until Cloudflare says Active**.
+   6. **Verify:** MX, SPF and DKIM answer through Cloudflare's name servers; a test mail works **both ways**; the existing website at the apex still loads.
+   7. **Touch no other zone.** Another zone gets this same checklist only when its site is ready.
+3. **Add one DNS record for `<host>` as a CNAME to Vercel, DNS-only** (grey cloud, no proxy), and add `<host>` to the Vercel project, **only after the zone is Active and step 2, item 6, passed**. [verify Vercel's current guidance on putting Cloudflare's proxy in front of a Vercel site; until it is checked, stay DNS-only. At the VPS switch the record changes to the tunnel and is proxied.]
 4. **Run the hostname-change checklist** (below), in order, each with its check.
-5. **Make the platform's default address redirect-only** (a permanent redirect of every path to `<host>`), only after a clean few days on the new hostname and every item below is ticked. The old Render address is already refused directly by the lock.
+5. **Make the platform's default address redirect-only** (a permanent redirect of every path to `<host>`), only after a clean few days on the new hostname and every item below is ticked. **The server accepts exactly one `AUTH_ORIGIN`**, so the owner flips `AUTH_ORIGIN` (and `ORIGIN`) on Render to `https://<host>` at the **same moment** the old platform address becomes redirect-only. Until then Turnstile hostnames and Firebase authorized domains list **both** hosts. The old Render address is already refused directly by the lock.
 
 **Owner environment step before the edge release (B-1) ships:** on Render, add `ORIGIN_LOCK_EDGE=vercel` explicitly. B-1 makes the setting required with no default, so a missing value would stop the new API from starting. Render keeps the previous version serving when a deploy fails to start, so a missing value fails the **release**, not the site. The Backend release that ships B-1 still waits for the owner to confirm this. Soon both edges also need the lock secret (OE-L1); Backend confirms when.
 
@@ -484,14 +493,17 @@ The rule: **nothing from the tarball runs as root, and the CI key can only hand 
 
 | Item | Where | Check |
 |---|---|---|
-| Firebase authorized domains | Firebase console, per project | `<host>` is listed; sign-in popup works on it. The old address stays until redirect-only is proven, then is removed |
-| Turnstile hostnames | Cloudflare Turnstile widgets (admin sign-in, enquiries) | `<host>` added; admin sign-in box and enquiry form both pass |
+| Firebase authorized domains | Firebase console, per project | both hosts are listed during the overlap; sign-in popup works on it. The old address stays until redirect-only is proven, then is removed |
+| Turnstile hostnames | Cloudflare Turnstile widgets (admin sign-in, enquiries) | `<host>` added next to the old host; admin sign-in box and enquiry form both pass |
 | Razorpay webhook URL | Razorpay dashboard (test mode now) | The URL is on `<host>`; a test webhook is accepted. Razorpay KYC's website step then uses the final address |
-| `AUTH_ORIGIN` and `ORIGIN` | API environment on Render | Both are exactly `https://<host>`; sign-in works |
+| `AUTH_ORIGIN` and `ORIGIN` | API environment on Render | Both are exactly `https://<host>`, flipped on Render at the same moment as the redirect (one exact value only); sign-in works |
 | SEO canonical origin, sitemap, robots | `VITE_SITE_URL` in the storefront build (`scripts/storefrontSeo.ts` and the shared origin default) | The built pages, `sitemap.xml` and `robots.txt` show `<host>` only |
 | Search Console | The owner's Search Console | A property for `<host>` added and verified; new sitemap submitted |
 | WhatsApp links and message text | WhatsApp templates and any link the sender builds | Links use `<host>` |
 | Release smoke target | `scripts/release-production.mjs`, constant `storefront` | Points to `<host>`; smoke passes |
+| Default site origin in the shared head code | `shared/seoHead.ts` (`defaultSiteOrigin`) | Points to `<host>`; the SEO tests pass |
+| Vercel stage inspection | `scripts/inspect-vercel-stage.mjs` | Points to `<host>` |
+| Admin test fixture | `server/productionAdmin.postgres.test.mjs` (fixture origin) | Points to `<host>`; the test passes |
 | Catalog reconcile origin | `server/reconcileCatalog.ts`, constant `origin` (a literal in its schema) | Changed in the same release; its test passes |
 | Customer and admin sessions | Session cookies belong to the hostname (`__Host-` names) | Tell the owner everyone signs in again once |
 
@@ -514,7 +526,7 @@ Rollback at each step: steps 0 to 5, customers on the old stack keep working (st
 ## 11. Owner-only steps, in plain words
 
 1. **Secure your Hostinger account first, before buying.** Use **authenticator-app 2FA** (not text messages), a **unique password** used nowhere else, keep the **recovery codes on paper or offline**, switch on **login alerts**, and **never share the login** (add people as collaborators if Hostinger allows). Whoever holds this account can reach the server's console, so treat it like the keys to the shop.
-2. **Domain first (§10.0).** Tell us yes or no to domain work, and **whether anyone uses email on `<zone>`** (moving the name servers can break its mail). If yes: add `<zone>` to Cloudflare Free; change the name servers at the registrar to the two names Cloudflare shows; wait for **Active**; add the record for `<host>` that points it to Vercel; sign everyone in again once.
+2. **Domain first (§10.0).** Tell us yes or no to domain work, and **whether anyone uses email on `<zone>`** (moving the name servers can break its mail). If yes: follow the **zone onboarding checklist** in §10.0 (list every record first, add the zone to Cloudflare Free, keep every existing record DNS-only, check CAA and DNSSEC, change the name servers, wait for **Active**, test mail both ways); then add the record for `<host>` that points it to Vercel; sign everyone in again once.
 3. **On Render, add the setting `ORIGIN_LOCK_EDGE` with the value `vercel`** when we ask, and **before the edge release ships**. Type it yourself; it is not a secret. If it is missing the new release fails to start and Render keeps the old version serving, so the site stays up and the release waits for you.
 4. **Buy Hostinger VPS KVM 2** (Ubuntu 24.04), in the data centre closest to customers.
 5. **Make your SSH key on your own Windows computer** with the built-in tool (`ssh-keygen` in the Claude app's terminal; nothing to install). It makes two files. **Send us or paste into hPanel (VPS settings, SSH keys) only the public one** (the `.pub` file). The private file never leaves your computer, and nobody should ask for it.
@@ -566,6 +578,7 @@ Nothing is bought or built until the owner says yes to the purchase. The deploy 
 - **Rev 1** (`46387ae`): first draft, reviewed by the security auditor: sound, no Critical.
 - **Rev 2:** folds in every VP finding. Where each went: VP-H1 §9.2 (spool, one sudoers line, sandboxed extract, manifest, non-root migrate); VP-M1 §9.2 A; VP-M2 §10.0, §11, §12 O7; VP-M3 §10.1 steps 6 and 7; VP-M4 B-1 and B-2 (§2.5); VP-M5 §5.3, §11 steps 1 and 5, §12; VP-M6 §7.1 to §7.5, B-8, §13; VP-L1 §4.3, §10.1 step 4; VP-L2 §2.3, §5.2, §9.3; VP-L3 §3; VP-L4 §3, §4.1; VP-L5 §4.1, §5.2; VP-L6 §2.2; VP-L7 §2.4. Also: no plain dump on disk (§7.2), pre-deploy dumps root-only and deleted after 3 days (§9.3), bucket quota alert (§7.3), signed Node checksum (§4.2), IPv6 firewall check (§3), Access routes and sign-in popup test (§2.2, §11).
 - **Rev 3:** folds in the auditor's pass of rev 2 (`80c1337`) and four follow-ups. VP-M7 §10.1 steps 5 to 7 and §11 (suspend Render and disable keep-warm before the final dump; resume Render only for the reverse copy); VP-L8 `<zone>` and `<host>` placeholders throughout, no real domain or registrar state in this file; VP-L9 §9.2 C (copy into the root-owned release first, check the copy, then flip); VP-L10 §7.2 (ledger export in its own sandboxed unit, `REDIS_URL` as a credential, export before dump). Also: the `<zone>`/`<host>` wording of §10.0 and §10.1 (one domain, one subdomain per shop; the domain itself is still the owner's choice); `db:import-catalog` runs with the owner role, never the app role (§4.3); OE-L2 operator scripts that read the full environment run through `sks-task` (§4.3); OE-I1 staging runs with `NODE_ENV=production` (§10.1 step 2); the owner adds `ORIGIN_LOCK_EDGE=vercel` on Render before the edge release (§10.0, §11).
+- **Rev 3a:** owner's domain decision relayed (placeholders only): zone onboarding checklist and the one-label design rule in §10.0, §2.1 and §2.2; "repeat for each new zone" list; the extra code touchpoints and the single-`AUTH_ORIGIN` flip in the §10.0 table. The code changes come later from Frontend and Backend.
 
 ## Sources inside this repo
 
