@@ -253,10 +253,11 @@ if ((${#shown[@]})); then
   fi
 fi
 
+gated=0
 # ---- restart and gate; put the old file back if the gate fails ------------------------------------------------------------
 if ((RESTART)) && [[ -e "/srv/sks/${shop}/current" ]]; then
   systemctl restart "sks@${shop}.service"
-  if ! /usr/local/sbin/sks-gate "${shop}" 120; then
+  if /usr/local/sbin/sks-gate "${shop}" 120; then gated=1; else
     if [[ -f "${dir}/env.prev" ]]; then
       cp -p "${dir}/env.prev" "${env_file}"
       systemctl restart "sks@${shop}.service"
@@ -269,8 +270,9 @@ else
   log "not restarting (no release installed yet, or --no-restart)"
 fi
 
-# After a clean gate the reconciler has nothing left to do: its script exits when checkout is off, so stop the timer.
-if ((LEAVE)); then
-  systemctl disable --now "sks-reconcile@${shop}.timer" || log "could not disable sks-reconcile@${shop}.timer; disable it by hand"
-  log "left payments: CHECKOUT_MODE=off, Razorpay keys removed, reconciler timer disabled"
+# After a clean gate the reconciler timer follows the mode that was written (LS-L1): on for staging, live and closing, off for
+# off (its script exits when checkout is off). One path for entering, pausing and leaving payments.
+if ((gated)) && action="$(reconcile_timer_action "${new[CHECKOUT_MODE]:-}")"; then
+  systemctl "${action}" --now "sks-reconcile@${shop}.timer" || log "could not run '${action}' on sks-reconcile@${shop}.timer; do it by hand"
+  log "reconciler timer: ${action} (CHECKOUT_MODE=${new[CHECKOUT_MODE]})"
 fi

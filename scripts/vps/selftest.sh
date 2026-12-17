@@ -121,6 +121,12 @@ leave_refused_from_live() { local -A cur=([CHECKOUT_MODE]=live) new=([CHECKOUT_M
 check "leave-payments writes off and drops both keys, keeps the webhook secret" leave_test
 check "leave-payments refuses unless the mode is closing, and changes nothing" leave_refused_from_live
 check "sks-set-env offers --leave-payments and refuses it with other options" grep -q 'leave-payments' "${HERE}/sks-set-env"
+# LS-L1: the reconciler timer follows the WRITTEN mode: on for staging, live and closing; off for off; unknown = no action.
+timer_action_is() { [[ "$(reconcile_timer_action "$1")" == "$2" ]]; }
+for m in staging live closing; do check "reconciler timer is enabled for ${m}" timer_action_is "${m}" enable; done
+check "reconciler timer is disabled for off" timer_action_is off disable
+timer_unknown_is_noop() { local out; out="$(reconcile_timer_action paused)" && return 1; [[ -z "${out}" ]]; }
+check "reconciler timer: an unknown mode changes nothing" timer_unknown_is_noop
 check "no private key text in scripts/vps" test -z "$(grep -rlE 'BEGIN [A-Z ]*PRIVATE KEY' "${HERE}" --exclude=selftest.sh --exclude=harden-host.sh --exclude=sks-set-env 2>/dev/null)"
 
 if ((fails)); then printf '\n%d check(s) failed.\n' "${fails}"; exit 1; fi

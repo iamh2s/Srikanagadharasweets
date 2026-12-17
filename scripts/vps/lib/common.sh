@@ -113,3 +113,14 @@ leave_payments_apply() {
   _lp_new[CHECKOUT_MODE]=off
   unset '_lp_new[RAZORPAY_KEY_ID]' '_lp_new[RAZORPAY_KEY_SECRET]'
 }
+
+# reconcile_timer_action <mode>: what the payment reconciler timer should do for the mode that was just written (LS-L1).
+# Prints enable or disable; an unknown mode prints nothing and fails, so nothing is changed. Not validation: the server has
+# already accepted the value at start-up.
+reconcile_timer_action() {
+  case "$1" in
+    staging|live|closing) printf 'enable' ;;
+    off) printf 'disable' ;;
+    *) return 1 ;;
+  esac
+}
