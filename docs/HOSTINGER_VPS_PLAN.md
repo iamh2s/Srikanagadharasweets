@@ -489,6 +489,16 @@ The rule: **nothing from the tarball runs as root, and the CI key can only hand 
    8. **Last step: turn DNSSEC ON for every zone**, whether or not it was on before, only after mail works both ways and the existing apex site loads. Enable DNSSEC in Cloudflare, add the DS record it shows at the registrar [verify the registrar's DS screen], and check that the zone validates (a DNSSEC checker shows a valid chain, and the site, mail and `<host>` still resolve). **Any future name-server move must REMOVE the DS at the registrar first**, or the zone stops resolving. This is a zone-wide change, so it needs the owner's permission, and the zone's other users hear about it with item 1.
 
 **Touch no other zone.** Another zone gets this same checklist only when its site is ready.
+
+**Zone hygiene checklist: for any zone that carries records you did not create** (a zone can arrive with mail, website or verification records set up by an earlier holder, a registrar, or a service nobody remembers). Tick each item; it is a checklist, not a finding.
+1. **Before the name-server change, export the zone and list every record with who controls it** (the owner, a named person, or nobody who can be found). Keep the export with the onboarding notes.
+2. **Mail the owner does not control, or does not want.** If the zone does not need mail, apply the **no-mail set**: a null MX `0 .`, an SPF record `v=spf1 -all`, and `_dmarc` = `v=DMARC1; p=reject; sp=reject; adkim=s; aspf=s`. Delete every DKIM selector and every verification TXT record that nobody can account for. If the zone does need mail, it keeps only the records of a provider the owner controls.
+3. **Apex and `www` the owner does not control:** remove the records, or point them at the proxied redirect in item 5 below. Nothing at the apex or `www` stays under someone else's control.
+4. **Account check.** No shop-critical account uses a login or recovery email at a zone mailbox the owner does not control. That covers: the admins' Google accounts, Razorpay, Hostinger (including the domain's contact email), Cloudflare, Firebase, GitHub, Vercel, Render and Upstash. Change each one to an address the owner controls **before** the mail records are locked down, or its recovery path is lost.
+5. **Switch-day items:**
+   - **CAA:** one record set limited to the certificate authorities Cloudflare uses for the edge certificate. **[verify]** the exact CA list against Cloudflare's current documentation, and **[verify]** how Cloudflare adds its own CAA records automatically; the set must not block the Universal SSL certificate (including its wildcard).
+   - **Apex and `www` redirect to the shop host:** a Cloudflare Redirect Rule whose filter is **`hostname equals <zone> or hostname equals www.<zone>`**. **Never** "all incoming requests": that would catch every sibling shop in the zone. The apex and `www` need a **proxied placeholder record** for the rule to run on (an address from the documentation range such as `192.0.2.1`, or `100::`) **[verify]**. Use a **302** until the redirect is stable, then a 301.
+6. **Gates (also in the checklist below):** mail is locked down (items 2 and 4) **before** the hostname switch; the apex and `www` are under the owner's control (item 3) **before** live payments.
 3. **Add one DNS record for `<host>` as a CNAME to Vercel, DNS-only** (grey cloud, no proxy), and add `<host>` to the Vercel project, **only after the zone is Active and step 2, item 6, passed**. [verify Vercel's current guidance on putting Cloudflare's proxy in front of a Vercel site; until it is checked, stay DNS-only. At the VPS switch the record changes to the tunnel and is proxied.]
 4. **Run the hostname-change checklist** (below), in order, each with its check.
 5. **Make the platform's default address redirect-only** (a permanent redirect of every path to `<host>`), only after a clean few days on the new hostname and every item below is ticked. **The server accepts exactly one `AUTH_ORIGIN`**, so the owner flips `AUTH_ORIGIN` (and `ORIGIN`) on Render to `https://<host>` at the **same moment** the old platform address becomes redirect-only. Until then Turnstile hostnames and Firebase authorized domains list **both** hosts. The old Render address is already refused directly by the lock.
@@ -512,6 +522,8 @@ The rule: **nothing from the tarball runs as root, and the CI key can only hand 
 | Admin test fixture | `server/productionAdmin.postgres.test.mjs` (fixture origin) | Points to `<host>`; the test passes |
 | Catalog reconcile origin | `server/reconcileCatalog.ts`, constant `origin` (a literal in its schema) | Changed in the same release; its test passes |
 | Customer and admin sessions | Session cookies belong to the hostname (`__Host-` names) | Tell the owner everyone signs in again once |
+| Zone mail (gate, before the hostname switch) | Zone hygiene checklist items 2 and 4 | Mail is on the owner's provider or on the no-mail set; no shop-critical account recovers through a mailbox the owner does not control |
+| Apex and `www` (gate, before live payments) | Zone hygiene checklist items 3 and 5 | Both are removed or redirect to `<host>` under a hostname-filtered rule; the owner controls them |
 
 ### 10.1 The steps
 
@@ -587,6 +599,7 @@ Nothing is bought or built until the owner says yes to the purchase. The deploy 
 - **Rev 3a:** owner's domain decision relayed (placeholders only): zone onboarding checklist and the one-label design rule in §10.0, §2.1 and §2.2; "repeat for each new zone" list; the extra code touchpoints and the single-`AUTH_ORIGIN` flip in the §10.0 table. The code changes come later from Frontend and Backend.
 - **Rev 3b:** payments go-live items. PG-L1: `RAZORPAY_WEBHOOK_SECRET` is now generated by `sks-set-env` (32 or more random characters), shown once like the lock secret, for the owner to paste straight into Razorpay's webhook settings. PG-L2 §2.2: the rate-limit rule and Access skip exactly `POST /api/v1/webhooks/razorpay`; narrow managed-WAF skip to check; a [verify] on Razorpay's delivery log. One lock secret per host. §6: the reconciler timer; `CHECKOUT_MODE` in the manifest.
 - **Rev 3c:** PS-L1 the screen clear also clears scrollback; PS-L2 a generated secret on a live shop gets its own `--only` run, and a failed gate names every generated secret that was not kept; PG-M1 the `closing` pause mode in the manifest and §6, reconciler timer enabled in `closing` too.
+- **Rev 3d:** zone hygiene checklist added to §10.0 (zones with records you did not create: export first, no-mail set, apex and `www`, account check, CAA, hostname-filtered redirect) and two gates in the hostname-change table.
 
 ## Sources inside this repo
 
