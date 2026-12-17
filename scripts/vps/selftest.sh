@@ -89,7 +89,12 @@ check "root-run scripts use no relative paths" test -z "${rel}"
 check "common.sh fixes its paths (no env override)" test -z "$(grep -E '^SKS_(ETC|NODE|LIB)=.*:-' "${HERE}/lib/common.sh")"
 check "admin-keys.pub is one ed25519 public key" test "$(grep -c '^ssh-ed25519 ' "${HERE}/admin-keys.pub")" = 1
 
-# No private key may ever sit in this folder.
+# Payments (PG-L1 and the reconciler unit): the webhook secret is generated; the reconciler runs only the reconcile script.
+check "webhook secret is a generated kind" grep -q '^RAZORPAY_WEBHOOK_SECRET|generate|' "${HERE}/env.manifest"
+check "manifest has CHECKOUT_MODE" grep -q '^CHECKOUT_MODE|text|' "${HERE}/env.manifest"
+rec="${HERE}/systemd/sks-reconcile@.service"
+reconcile_ok() { grep -q 'reconcilePayments' "${rec}" && ! grep -q 'index.js' "${rec}"; }
+check "reconcile unit runs reconcilePayments, never index.js" reconcile_ok
 check "no private key text in scripts/vps" test -z "$(grep -rlE 'BEGIN [A-Z ]*PRIVATE KEY' "${HERE}" --exclude=selftest.sh --exclude=harden-host.sh --exclude=sks-set-env 2>/dev/null)"
 
 if ((fails)); then printf '\n%d check(s) failed.\n' "${fails}"; exit 1; fi

@@ -109,7 +109,7 @@ if [[ -f "${env_file}" ]]; then
 fi
 
 declare -A new=()
-shown_lock=""
+declare -A shown=()   # generated secrets to show once
 port="$(shop_port "${shop}")"
 
 want() { [[ -z "${ONLY}" || "${ONLY}" == "$1" ]]; }
@@ -152,7 +152,7 @@ for i in "${!names[@]}"; do
     generate)
       if [[ -n "${cur[${name}]:-}" && "${ONLY}" != "${name}" ]]; then new["${name}"]="${cur[${name}]}"
       elif ((CHECK)); then log "${name} is missing"; errors=$((errors + 1))
-      else new["${name}"]="$(openssl rand -hex 32)"; shown_lock="${new[${name}]}"; fi ;;
+      else new["${name}"]="$(openssl rand -hex 32)"; shown["${name}"]="${new[${name}]}"; fi ;;
     firebase)
       if [[ -s "${dir}/firebase.json" && "${ONLY}" != "${name}" ]]; then new["${name}"]="${dir}/firebase.json"
       elif ((CHECK)); then log "the Firebase key file is missing"; errors=$((errors + 1))
@@ -224,13 +224,21 @@ mv -f "${tmp}" "${env_file}"
 trap - EXIT
 log "wrote ${env_file}"
 
-if [[ -n "${shown_lock}" ]]; then
+# Generated secrets are shown once, each with where it goes. Copy them straight from the terminal; never into chat.
+if ((${#shown[@]})); then
   if [[ -t 2 ]]; then
-    printf '\nORIGIN_LOCK_SECRET for the Cloudflare rule (shown once, copy it now):\n%s\n\n' "${shown_lock}" >&2
-    read -r -p "Press Enter after you have pasted it into the Cloudflare rule... " _
-    printf '\033[2J\033[H' >&2
+    for gname in "${!shown[@]}"; do
+      case "${gname}" in
+        ORIGIN_LOCK_SECRET) where="the Cloudflare Transform Rule for this shop's host" ;;
+        RAZORPAY_WEBHOOK_SECRET) where="Razorpay's webhook settings for this shop (test or live mode to match)" ;;
+        *) where="where the runbook says" ;;
+      esac
+      printf '\n%s, for %s (shown once, copy it now):\n%s\n\n' "${gname}" "${where}" "${shown[${gname}]}" >&2
+      read -r -p "Press Enter after you have pasted it there... " _
+      printf '\033[2J\033[H' >&2
+    done
   else
-    log "the lock secret was generated; run again with a terminal to see it"
+    log "generated secrets (${!shown[*]}) were stored; run with a terminal and --only NAME to see a new one"
   fi
 fi
 

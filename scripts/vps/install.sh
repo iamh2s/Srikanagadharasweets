@@ -21,7 +21,7 @@ run install -m 0755 -o root -g root "${HERE}/harden-host.sh" /usr/local/sbin/sks
 run install -d -m 0755 /usr/local/share/sks
 run install -m 0644 "${HERE}/admin-keys.pub" /usr/local/share/sks/admin-keys.pub
 for u in 'sks@.service' sks-cloudflared.service 'sks-backup@.service' 'sks-backup@.timer' sks-hostcheck.service sks-hostcheck.timer \
-         sks-predeploy-clean.service sks-predeploy-clean.timer; do
+         sks-predeploy-clean.service sks-predeploy-clean.timer 'sks-reconcile@.service' 'sks-reconcile@.timer'; do
   run install -m 0644 -o root -g root "${HERE}/systemd/${u}" "/etc/systemd/system/${u}"
 done
 [[ -f "${SKS_ETC}/deploy.conf" ]] || run install -m 0644 -o root -g root "${HERE}/deploy.conf.example" "${SKS_ETC}/deploy.conf"
