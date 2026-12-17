@@ -95,6 +95,19 @@ check "manifest has CHECKOUT_MODE" grep -q '^CHECKOUT_MODE|text|' "${HERE}/env.m
 rec="${HERE}/systemd/sks-reconcile@.service"
 reconcile_ok() { grep -q 'reconcilePayments' "${rec}" && ! grep -q 'index.js' "${rec}"; }
 check "reconcile unit runs reconcilePayments, never index.js" reconcile_ok
+# CHECKOUT_MODE accepts exactly off, staging, live and closing (PG-M1).
+# Same split sks-set-env uses: name|kind|argument|description, where the argument may hold "|" and the description follows the LAST "|".
+mode_line="$(grep '^CHECKOUT_MODE|' "${HERE}/env.manifest")"
+mode_arg="${mode_line#*|*|}"; mode_arg="${mode_arg%|*}"
+mode_pattern="${mode_arg%%  *}"
+mode_ok() { [[ "$1" =~ ${mode_pattern} ]]; }
+mode_bad() { ! mode_ok "$1"; }
+for m in off staging live closing; do check "CHECKOUT_MODE accepts ${m}" mode_ok "${m}"; done
+for m in "" paused Live "live " "closing;x"; do check "CHECKOUT_MODE rejects '${m}'" mode_bad "${m}"; done
+# PS-L2: the not-kept message names the secret, where to put the old value, and the --only re-run.
+msg="$(unkept_secret_message demo ORIGIN_LOCK_SECRET)"
+unkept_ok() { [[ "${msg}" == *ORIGIN_LOCK_SECRET* && "${msg}" == *"sks-set-env demo --only ORIGIN_LOCK_SECRET"* && "${msg}" == *Cloudflare* ]]; }
+check "unkept-secret message names the secret, where, and the --only re-run" unkept_ok
 check "no private key text in scripts/vps" test -z "$(grep -rlE 'BEGIN [A-Z ]*PRIVATE KEY' "${HERE}" --exclude=selftest.sh --exclude=harden-host.sh --exclude=sks-set-env 2>/dev/null)"
 
 if ((fails)); then printf '\n%d check(s) failed.\n' "${fails}"; exit 1; fi

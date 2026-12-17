@@ -89,3 +89,18 @@ run_ledger() {
   rm -rf -- "${dir}"
   return "${status}"
 }
+
+# Where a generated secret has to be pasted (shown to the owner, and named again if the new value is not kept).
+secret_where() {
+  case "$1" in
+    ORIGIN_LOCK_SECRET) printf '%s' "the Cloudflare Transform Rule for this shop's host" ;;
+    RAZORPAY_WEBHOOK_SECRET) printf '%s' "Razorpay's webhook settings for this shop (test or live mode to match)" ;;
+    *) printf '%s' "where the runbook says" ;;
+  esac
+}
+
+# unkept_secret_message <shop> <NAME>: said for each generated secret that was shown but NOT kept (the previous file came back).
+unkept_secret_message() {
+  printf '%s was generated and shown, but the new value was NOT kept (the previous env file was put back). Put the previous value back in %s, or run: sks-set-env %s --only %s again.\n' \
+    "$2" "$(secret_where "$2")" "$1" "$2"
+}
