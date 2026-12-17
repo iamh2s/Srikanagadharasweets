@@ -37,10 +37,9 @@ if [[ "${DRY_RUN}" == 1 ]]; then log "dry-run: would export the ledger, stream p
 # 1. Ledger first, so the export is at least as new as the dump.
 if [[ "${ledger_mode}" == required ]]; then
   [[ -e "/srv/sks/${shop}/current" ]] || die "LEDGER_EXPORT=required but ${shop} has no release to run the export from"
+  # VP-L10: its own sandboxed unit, REDIS_URL as a credential (the env file is root-only; postgres cannot read it).
   # shellcheck disable=SC2086   # the command is a fixed "file args" pair from the root-owned config
-  systemd-run --quiet --wait --pipe --collect -p "User=sks-${shop}" -p "EnvironmentFile=${SKS_ETC}/${shop}/env" \
-    -p "WorkingDirectory=/srv/sks/${shop}/current" -p PrivateTmp=yes -p NoNewPrivileges=yes -p ProtectSystem=strict -p ProtectHome=yes \
-    -p CapabilityBoundingSet= "${SKS_NODE}" ${ledger_cmd} \
+  run_ledger "${shop}" ${ledger_cmd} \
     | age --recipients-file "${recipients}" --output "${out}/${shop}-${stamp}.ledger.age" \
     || { rm -f "${out}/${shop}-${stamp}.ledger.age"; die "the ledger export failed; no backup was made"; }
 else

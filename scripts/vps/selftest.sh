@@ -9,7 +9,7 @@ pass() { printf 'PASS  %s\n' "$*"; }
 fail() { printf 'FAIL  %s\n' "$*"; fails=$((fails + 1)); }
 
 shell_files=("${HERE}"/lib/common.sh "${HERE}"/harden-host.sh "${HERE}"/install.sh "${HERE}"/install-node.sh "${HERE}"/selftest.sh)
-for f in sks-new-shop sks-set-env sks-gate sks-db-init sks-db-shop sks-deploy-entry sks-deploy-root sks-backup sks-restore sks-hostcheck; do
+for f in sks-new-shop sks-set-env sks-gate sks-db-init sks-db-shop sks-deploy-entry sks-deploy-root sks-backup sks-restore sks-hostcheck sks-task; do
   shell_files+=("${HERE}/${f}")
 done
 for f in "${shell_files[@]}"; do

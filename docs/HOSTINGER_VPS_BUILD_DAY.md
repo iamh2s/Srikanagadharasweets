@@ -12,10 +12,10 @@ Rules that hold all day: no secret in chat, files, commits, shell history or log
 |---|---|---|---|
 | P1 | B | Ship **B-1 and B-2** (required `ORIGIN_LOCK_EDGE`, `cloudflare` mode checks, refuse non-empty `TRUSTED_PROXY_IPS`) and **B-8** (ledger export and load commands; the paths the scripts expect are `server/dist/server/erasureLedger.js export` and `... load`, overridable in `/etc/sks/backup.conf`). | On main, tested |
 | P2 | B | **B-9: move `prisma` from `devDependencies` to `dependencies`.** The release is built with `npm prune --omit=dev`, and the migrate step runs `node_modules/prisma/build/index.js`. `make-release.mjs` stops with a clear message if the file is missing. `[verify]` what else `prisma migrate deploy` needs at run time (engines, `@prisma/config`). | `make-release` passes on a real build |
-| P3 | O | Render: add `ORIGIN_LOCK_EDGE=vercel` (plan 10.0) **before** the B-1 release goes live. | Owner confirms |
+| P3 | O | Render: add `ORIGIN_LOCK_EDGE=vercel` (plan 10.0) **before** the edge release (B-1) ships. A missing value makes that release fail to start; Render keeps the old version serving, so the site stays up. | Owner confirms |
 | P4 | D | Run `scripts/vps/selftest.sh` on a Linux machine with `shellcheck` installed (or in CI). Fix everything it reports. | All PASS, shellcheck runs |
 | P5 | A | Review `scripts/vps/` and `.github/workflows/release-vps.yml`. | Verdict recorded |
-| P6 | O | Hostname-first (plan 10.0) is done on today's stack. | Checklist ticked |
+| P6 | O | Hostname-first (plan 10.0) is done on today's stack: `<zone>` is Active in Cloudflare, `<host>` serves the shop. Ask first whether anyone uses email on `<zone>`. | Checklist ticked |
 | P7 | O | Secure the Hostinger account (plan 11, item 1). | 2FA on, recovery codes on paper |
 
 ## Buy and first login (O, with D beside)
@@ -55,7 +55,7 @@ Rules that hold all day: no secret in chat, files, commits, shell history or log
    ```
    `install.sh` validates the nftables rules before loading them (`nft -c`).
 10. **PostgreSQL:** `sudo sks-db-init`. It sets localhost-only, SCRAM, and a `pg_hba` that rejects anything not named.
-11. **First shop (staging):**
+11. **First shop (staging).** Staging must run with `NODE_ENV=production` (the manifest sets it; do not override it), or the `cloudflare` start-up checks prove nothing (OE-I1):
     ```bash
     sudo sks-new-shop sksstaging 3101         # a shop name is lowercase letters and digits only (no dashes)
     ```
@@ -70,7 +70,7 @@ Rules that hold all day: no secret in chat, files, commits, shell history or log
     sudo systemctl enable --now sks-cloudflared
     ```
     `[verify]` the `cloudflared` binary install (operator downloads, checks its checksum, copies to `/usr/local/bin`) and the exact flag for a token file; adjust `systemd/sks-cloudflared.service` if the flag differs.
-14. **O:** in the tunnel, add a **public hostname** `<shop-staging host>` to `http://127.0.0.1:<port>`, and a Cloudflare **Request Header Transform Rule** for that hostname that sets `X-SKS-Origin-Lock` to the lock secret from the next step. Plan 2.3 has the rule wording.
+14. **O:** in the tunnel, add a **public hostname** `<shop-label>-staging.<zone>` to `http://127.0.0.1:<port>`, and a Cloudflare **Request Header Transform Rule** for that hostname that sets `X-SKS-Origin-Lock` to the lock secret from the next step. Plan 2.3 has the rule wording.
 15. **O:** run the guided prompt. It shows the generated lock secret **once**; paste it into the Cloudflare rule, press Enter, the screen clears:
     ```bash
     sudo sks-set-env <shop>
@@ -93,7 +93,23 @@ Rules that hold all day: no secret in chat, files, commits, shell history or log
     ```
     and confirm `reapplied=<n>` with n of at least 1 on a fixture that includes a deletion. Time it.
 
+## Operator commands on a shop (OE-L2)
+
+Some Backend commands are run by hand, not by the app. Never run them with values copied out of the env file.
+- `provisionAdmin.ts` and `reconcilePayments.ts` read the **whole** environment. In production they need `ORIGIN_LOCK_EDGE` and, on `cloudflare`, the lock secret. Run them with the shop's full service settings: `sudo sks-task <shop> server/dist/server/provisionAdmin.js <args>` (the paths follow the build; check `server/dist/server/`). On Render, use Render's own settings.
+- `db:import-catalog` (`importCatalog.ts`) runs `ALTER SEQUENCE "Product_id_seq" RESTART`, which needs the sequence's owner. **Run it with the owner role, never the app role:** `sudo sks-task <shop> --owner server/dist/server/importCatalog.js`. This uses `migrate.env` as a credential for that one command. The running app never sends DDL, so the DML-only role design holds.
+
 ## After staging
+
+### The switch quiet time (VP-M7)
+
+The old API must **stop running**, not only refuse requests: its WhatsApp sender, quote sweep and erasure sweep keep working while it answers 403, and keep-warm keeps waking it. Rows queued at the final dump would be sent twice, and both stacks could act on the same Razorpay payment link. So, **before the final dump**, in this order:
+1. **O:** switch checkout off on the old stack (Backend confirms the exact flag).
+2. **O:** GitHub, Actions, keep-warm, **Disable workflow** (or tell the master you are ready; it runs `gh workflow disable` for that workflow with your go).
+3. **O:** Render, the service, **Suspend**. The shop's API is down from here until the DNS switch; that is why this is the quiet hour.
+4. **D:** confirm Render shows Suspended and keep-warm shows disabled, then take the final dump.
+Rotating Render's lock secret at the DNS switch stays as a second layer. Render is resumed only to run the reverse copy in a fallback.
+
 
 Production follows plan 10.1 steps 4 to 8 (data-copy rehearsal, quiet time, DNS switch, fallback, retire). The scripts for those steps are the ones above: `sks-new-shop`, `sks-set-env`, `sks-restore`, `sks-gate`.
 

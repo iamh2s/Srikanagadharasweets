@@ -44,9 +44,7 @@ if [[ -n "${ledger}" ]]; then
   ledger_load="$(sed -n 's/^LEDGER_LOAD_CMD=\([A-Za-z0-9._/ -]\{3,120\}\)$/\1/p' "${SKS_ETC}/backup.conf" | head -n1)"
   ledger_load="${ledger_load:-server/dist/server/erasureLedger.js load}"
   # shellcheck disable=SC2086
-  systemd-run --quiet --wait --pipe --collect -p "User=sks-${shop}" -p "EnvironmentFile=${SKS_ETC}/${shop}/env" \
-    -p "WorkingDirectory=/srv/sks/${shop}/current" -p PrivateTmp=yes -p NoNewPrivileges=yes -p ProtectSystem=strict -p ProtectHome=yes \
-    -p CapabilityBoundingSet= "${SKS_NODE}" ${ledger_load} <"${ledger}"
+  run_ledger "${shop}" ${ledger_load} <"${ledger}"
   log "ledger export loaded"
 fi
 

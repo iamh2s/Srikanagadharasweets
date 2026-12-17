@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# Run one operator script from the shop's CURRENT release with the shop's full service settings (OE-L2).
+#   sudo sks-task <shop> <server/dist/server/script.js> [args...]
+#   sudo sks-task <shop> --owner <server/dist/server/importCatalog.js> [args...]
+# For operator commands such as provisionAdmin and reconcilePayments, which read the whole environment (in production that
+# includes ORIGIN_LOCK_EDGE and, on cloudflare, the lock secret). systemd loads /etc/sks/<shop>/env as root and hands it to a
+# sandboxed transient unit running as the shop's user, so no secret is copied, typed or exported into a shell.
+# --owner (VP: db:import-catalog runs ALTER SEQUENCE ... RESTART and needs the sequence owner) also passes the owner-role URL
+# from migrate.env as a credential and uses it as DATABASE_URL for that one command. Never run those with the app role.
+set -euo pipefail
+# shellcheck source=lib/common.sh
+if [[ -f "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh" ]]; then source "$(dirname "${BASH_SOURCE[0]}")/lib/common.sh"; else source /usr/local/lib/sks/common.sh; fi
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+shop="${1:-}"; shift || true
+owner=0
+if [[ "${1:-}" == --owner ]]; then owner=1; shift; fi
+script="${1:-}"; shift || true
+shop_listed "${shop}" || die "usage: sks-task <shop> [--owner] <server/dist/server/script.js> [args...]"
+[[ "${script}" =~ ^server/dist/server/[A-Za-z0-9_./-]+\.js$ && "${script}" != *..* ]] || die "the script must be a file under server/dist/server/ in the release"
+need_root
+[[ -e "/srv/sks/${shop}/current/${script}" ]] || die "${script} is not in the current release of ${shop}"
+
+props=(-p "User=sks-${shop}" -p "WorkingDirectory=/srv/sks/${shop}/current" -p "EnvironmentFile=${SKS_ETC}/${shop}/env"
+  -p NoNewPrivileges=yes -p CapabilityBoundingSet= -p ProtectSystem=strict -p ProtectHome=yes -p PrivateTmp=yes -p PrivateDevices=yes
+  -p ProtectProc=invisible -p ProcSubset=pid -p RestrictSUIDSGID=yes -p RestrictAddressFamilies="AF_INET AF_INET6 AF_UNIX"
+  -p RestrictNamespaces=yes -p LockPersonality=yes -p SystemCallFilter=@system-service -p MemoryMax=640M -p TasksMax=256
+  -p "ReadWritePaths=/var/lib/sks/${shop}")
+if ((owner)); then
+  [[ -s "${SKS_ETC}/${shop}/migrate.env" ]] || die "no migrate.env for ${shop}"
+  log "running with the OWNER database role (DDL). This is for operator commands only."
+  props+=(-p "LoadCredential=direct_url:${SKS_ETC}/${shop}/migrate.env")
+  # shellcheck disable=SC2016  # the $ is for the inner shell, which runs inside the unit
+  exec systemd-run --quiet --wait --pipe --collect "${props[@]}" \
+    sh -c 'set -a; . "$CREDENTIALS_DIRECTORY/direct_url"; set +a; DATABASE_URL="$DIRECT_URL"; export DATABASE_URL; unset DIRECT_URL; exec "$0" "$@"' "${SKS_NODE}" "${script}" "$@"
+fi
+exec systemd-run --quiet --wait --pipe --collect "${props[@]}" "${SKS_NODE}" "${script}" "$@"

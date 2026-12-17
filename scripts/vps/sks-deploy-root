@@ -73,20 +73,25 @@ sandboxed() {   # sandboxed <user> <extra systemd-run property>... -- <command..
 }
 unpack() { sandboxed sks-unpack PrivateNetwork=yes "ReadWritePaths=${work}" "WorkingDirectory=${work}" -- "$@"; }
 
-# ---- 4. list, extract and verify -- never as root -----------------------------------------------------------------------------
+# ---- 4. list and extract -- never as root ---------------------------------------------------------------------------------------
 unpack "${SKS_NODE}" "${VERIFY}" list "${work}/release.tar.gz"
 unpack tar -xzf "${work}/release.tar.gz" -C "${work}/extract" --no-same-owner --no-same-permissions --no-overwrite-dir
-unpack "${SKS_NODE}" "${VERIFY}" tree "${work}/extract" "${shop}" "${sha}"
 
-# ---- 5. install the verified tree as root-owned, read-only files; modes are set here, not taken from the tarball --------------
+# ---- 5. copy into the root-owned release, check the COPY, then (and only then) go on (VP-L9) -------------------------------------
+# The extract must hold plain files and directories only; the copy follows no links and keeps no owners or modes.
+[[ -z "$(find "${work}/extract" ! -type f ! -type d -print -quit)" ]] || die "the extract holds something that is not a file or directory"
 [[ -d "${new_rel}" && "$(readlink -f "/srv/sks/${shop}/current")" == "$(readlink -f "${new_rel}")" ]] && die "${sha:0:12} is already the live release"
 rm -rf -- "${new_rel}"
 install -d -m 0755 -o root -g root "${new_rel}"
-cp -rT --no-dereference --no-preserve=all "${work}/extract" "${new_rel}"
+discard_new_release() { rm -rf -- "${new_rel}"; }
+cp -rT --no-dereference --no-preserve=all "${work}/extract" "${new_rel}" || { discard_new_release; die "copy into the release failed"; }
 chown -R root:root "${new_rel}"
 find "${new_rel}" -type d -exec chmod 0755 {} +
 find "${new_rel}" -type f -exec chmod 0644 {} +
-[[ -z "$(find "${new_rel}" ! -type f ! -type d -print -quit)" ]] || die "the installed tree holds something that is not a file or directory"
+if [[ -n "$(find "${new_rel}" ! -type f ! -type d -print -quit)" ]]; then discard_new_release; die "the installed tree holds something that is not a file or directory"; fi
+# Every hash is checked on the root-owned copy, by an unprivileged user that can only read it.
+sandboxed sks-unpack PrivateNetwork=yes "WorkingDirectory=/" -- "${SKS_NODE}" "${VERIFY}" tree "${new_rel}" "${shop}" "${sha}" \
+  || { discard_new_release; die "the installed copy does not match its manifest; it was removed"; }
 
 # ---- 6. migrations: a pre-deploy dump when any are pending, then migrate as the dedicated non-root user ---------------------------
 applied="$(runuser -u postgres -- psql -X -tA -d "${shop}" -c 'SELECT migration_name FROM _prisma_migrations' 2>/dev/null || true)"

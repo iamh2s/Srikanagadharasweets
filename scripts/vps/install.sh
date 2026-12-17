@@ -14,7 +14,7 @@ run install -d -m 0755 -o root -g root "${SKS_LIB}" /usr/local/sbin "${SKS_ETC}"
 run install -m 0644 -o root -g root "${HERE}/lib/common.sh" "${SKS_LIB}/common.sh"
 run install -m 0644 -o root -g root "${HERE}/sks-verify-release.mjs" "${SKS_LIB}/sks-verify-release.mjs"
 run install -m 0644 -o root -g root "${HERE}/env.manifest" "${SKS_ETC}/env.manifest"
-for f in sks-new-shop sks-set-env sks-gate sks-db-init sks-db-shop sks-deploy-entry sks-deploy-root sks-backup sks-restore sks-hostcheck; do
+for f in sks-new-shop sks-set-env sks-gate sks-db-init sks-db-shop sks-deploy-entry sks-deploy-root sks-backup sks-restore sks-hostcheck sks-task; do
   run install -m 0755 -o root -g root "${HERE}/${f}" "/usr/local/sbin/${f}"
 done
 run install -m 0755 -o root -g root "${HERE}/harden-host.sh" /usr/local/sbin/sks-harden-host

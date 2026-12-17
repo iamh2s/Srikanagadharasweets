@@ -62,3 +62,29 @@ read_hidden() {
   printf '\n' >&2
   printf -v "${__var}" '%s' "${__value}"
 }
+
+# run_ledger <shop> <relative js file> [args...]
+# Runs one of the shop's erasure-ledger commands (export or load) in its own sandboxed transient unit as the shop's user
+# (VP-L10). The env file is root-only, so REDIS_URL is handed over as a systemd credential: it is written to a 0600 file under
+# /run just before and removed right after, never put on a command line. Standard input and output pass straight through.
+run_ledger() {
+  local shop="$1" script="$2"; shift 2
+  [[ "${script}" =~ ^server/dist/server/[A-Za-z0-9_./-]+\.js$ && "${script}" != *..* ]] || die "bad ledger command path: ${script}"
+  [[ -e "/srv/sks/${shop}/current/${script}" ]] || die "${script} is not in the current release of ${shop} (Backend item B-8)"
+  local url dir cred
+  url="$(sed -n 's/^REDIS_URL=//p' "${SKS_ETC}/${shop}/env" | head -n1)"
+  [[ -n "${url}" ]] || die "REDIS_URL is not set for ${shop}"
+  dir="$(mktemp -d /run/sks-ledger.XXXXXX)"
+  cred="${dir}/redis_url"
+  (umask 077; printf '%s' "${url}" >"${cred}")
+  local status=0
+  # shellcheck disable=SC2016  # the $ is for the inner shell, which runs inside the unit
+  systemd-run --quiet --wait --pipe --collect -p "User=sks-${shop}" -p "LoadCredential=redis_url:${cred}" \
+    -p "WorkingDirectory=/srv/sks/${shop}/current" -p NoNewPrivileges=yes -p CapabilityBoundingSet= -p ProtectSystem=strict \
+    -p ProtectHome=yes -p PrivateTmp=yes -p PrivateDevices=yes -p ProtectProc=invisible -p ProcSubset=pid -p RestrictSUIDSGID=yes \
+    -p RestrictAddressFamilies="AF_INET AF_INET6 AF_UNIX" -p RestrictNamespaces=yes -p LockPersonality=yes \
+    -p SystemCallFilter=@system-service -p MemoryMax=512M -p TasksMax=128 -p Environment=NODE_ENV=production \
+    sh -c 'REDIS_URL="$(cat "$CREDENTIALS_DIRECTORY/redis_url")" exec "$0" "$@"' "${SKS_NODE}" "${script}" "$@" || status=$?
+  rm -rf -- "${dir}"
+  return "${status}"
+}
