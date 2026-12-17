@@ -728,7 +728,7 @@ test('with the origin lock, each signed client has its own Google sign-in limit'
   await once(server, 'listening')
   const signIn = async address => (await fetch('http://127.0.0.1:' + server.address().port + '/api/v1/auth/session', {
     method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'https://foundation.example.invalid', 'X-SKS-Auth': '1',
-      'X-SKS-Origin-Lock': secret, 'X-Forwarded-For': address + ', 10.0.0.1' },
+      'X-SKS-Origin-Lock': secret, 'X-Vercel-Proxied-For': address, 'X-Forwarded-For': '203.0.113.1, 10.0.0.1' },
     body: JSON.stringify({ idToken: 'fixture-rejected-identity', intent: 'customer' }),
   })).status
   for (let i = 0; i < 10; i++) assert.equal(await signIn('192.0.2.1'), 401)
