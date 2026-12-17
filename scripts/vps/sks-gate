@@ -2,7 +2,7 @@
 # Health gate for one shop, on loopback (docs/HOSTINGER_VPS_PLAN.md section 9.3, VP-L2).
 #   sudo sks-gate <shop> [seconds]   (default 120)
 # Sends the shop's lock header AND a fixed client address, because in cloudflare mode a signed request without a client
-# address is refused with 400. Waits for /health/ready, then checks / and one public product read. The secret is read
+# address is refused with 400. Waits for /health/ready, then checks / and a public API read (/api/v1/categories must answer 200). The secret is read
 # from the root-only env file and given to curl on stdin, so it never appears in a process list.
 set -euo pipefail
 # shellcheck source=lib/common.sh

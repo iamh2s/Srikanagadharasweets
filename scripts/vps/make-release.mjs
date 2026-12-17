@@ -31,6 +31,13 @@ for (const needed of ['server/dist/server/index.js', 'dist/index.html', 'node_mo
   }
 }
 
+// The migrate step runs the Prisma schema engine, which prisma and @prisma/engines fetch in their INSTALL scripts. Build with
+// `npm ci` (scripts on) and never --ignore-scripts for them. The VPS is Ubuntu 24.04 (OpenSSL 3): fail if that binary is absent.
+const ENGINE = 'node_modules/@prisma/engines/schema-engine-debian-openssl-3.0.x'
+if (!fs.existsSync(path.join(root, ENGINE))) {
+  fail(`${ENGINE} is missing. The Linux schema engine was not downloaded (was npm ci run with --ignore-scripts, or on a platform other than Linux x64?). The release would not be able to run migrations.`)
+}
+
 const stage = fs.mkdtempSync(path.join(os.tmpdir(), 'sks-release-'))
 const files = {}
 
@@ -68,4 +75,7 @@ fs.rmSync(stage, { recursive: true, force: true })
 
 const verify = spawnSync(process.execPath, [new URL('./sks-verify-release.mjs', import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'), 'list', path.resolve(out)], { stdio: 'inherit' })
 if (verify.status !== 0) fail('the finished archive did not pass the verifier')
+const CAP = 209715200 // the deploy path's upload cap (sks-deploy-entry); keep in step with SPOOL_CAP_BYTES
+const bytes = fs.statSync(out).size
+if (bytes > CAP) fail(`the archive is ${bytes} bytes, over the ${CAP} byte upload cap`)
 console.log(`release ${shop} ${sha.slice(0, 12)}: ${Object.keys(files).length} files, ${fs.statSync(out).size} bytes`)

@@ -61,6 +61,23 @@ check "manifest fixes ORIGIN_LOCK_EDGE=cloudflare" grep -q '^ORIGIN_LOCK_EDGE|fi
 check "manifest forbids TRUSTED_PROXY_IPS" grep -q '^TRUSTED_PROXY_IPS|forbidden|' "${HERE}/env.manifest"
 check "manifest has no NODE_OPTIONS" test -z "$(grep -E '^NODE_OPTIONS\|' "${HERE}/env.manifest")"
 
+# make-release: needs the Linux schema engine and refuses without it; passes with it.
+fake_project() {
+  mkdir -p "$1/dist" "$1/server/dist/server" "$1/server/generated" "$1/server/prisma/migrations" "$1/node_modules/prisma/build" "$1/node_modules/@prisma/engines"
+  echo x >"$1/dist/index.html"; echo x >"$1/server/dist/server/index.js"; echo x >"$1/server/generated/a"
+  echo x >"$1/server/prisma/schema.prisma"; echo '{}' >"$1/package.json"; echo x >"$1/prisma.config.ts"
+  echo x >"$1/node_modules/prisma/build/index.js"
+}
+mr_sha=$(printf 'b%.0s' $(seq 40))
+mr="$(mktemp -d)"
+fake_project "${mr}"
+mr_run() { (cd "${mr}" && node "${HERE}/make-release.mjs" --shop demo --sha "${mr_sha}" --out "${mr}/r.tar.gz" >/dev/null 2>&1); }
+mr_fails_without_engine() { ! mr_run; }
+check "make-release fails without the schema engine" mr_fails_without_engine
+echo x >"${mr}/node_modules/@prisma/engines/schema-engine-debian-openssl-3.0.x"
+check "make-release passes with the schema engine" mr_run
+rm -rf "${mr}"
+
 # Root-run scripts in /usr/local/sbin source only the installed library, never a path next to themselves (VB-L1).
 rel="$(grep -lE 'dirname "\$\{BASH_SOURCE' "${HERE}"/sks-db-init "${HERE}"/sks-db-shop "${HERE}"/sks-gate "${HERE}"/sks-hostcheck "${HERE}"/sks-new-shop "${HERE}"/sks-set-env "${HERE}"/sks-task "${HERE}"/sks-deploy-entry "${HERE}"/sks-deploy-root "${HERE}"/sks-backup "${HERE}"/sks-restore)"
 check "root-run scripts use no relative paths" test -z "${rel}"

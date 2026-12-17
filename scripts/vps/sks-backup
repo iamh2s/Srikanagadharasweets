@@ -37,6 +37,9 @@ if [[ "${DRY_RUN}" == 1 ]]; then log "dry-run: would export the ledger, stream p
 # 1. Ledger first, so the export is at least as new as the dump.
 if [[ "${ledger_mode}" == required ]]; then
   [[ -e "/srv/sks/${shop}/current" ]] || die "LEDGER_EXPORT=required but ${shop} has no release to run the export from"
+  # The export reads Redis only; erasures that are in the database but not in Redis are refilled at each API start, so the
+  # export is complete only while the API is running (plan 7.2).
+  systemctl is-active --quiet "sks@${shop}.service" || log "WARNING: sks@${shop} is not running; the ledger export may miss erasures that are only in the database"
   # VP-L10: its own sandboxed unit, REDIS_URL as a credential (the env file is root-only; postgres cannot read it).
   # shellcheck disable=SC2086   # the command is a fixed "file args" pair from the root-owned config
   run_ledger "${shop}" ${ledger_cmd} \
