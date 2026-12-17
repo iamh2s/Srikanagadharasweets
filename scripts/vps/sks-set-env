@@ -152,7 +152,7 @@ for i in "${!names[@]}"; do
     generate)
       if [[ -n "${cur[${name}]:-}" && "${ONLY}" != "${name}" ]]; then new["${name}"]="${cur[${name}]}"
       elif ((CHECK)); then log "${name} is missing"; errors=$((errors + 1))
-      elif [[ -z "${ONLY}" && -e "/srv/sks/${shop}/current" ]]; then
+      elif [[ "${ONLY}" != "${name}" && -e "/srv/sks/${shop}/current" ]]; then
         # PS-L2: on a live shop a generated secret gets its own run, so a failed gate cannot leave a pasted value behind.
         log "${name} is missing: run sks-set-env ${shop} --only ${name} on its own first"; errors=$((errors + 1))
       else new["${name}"]="$(openssl rand -hex 32)"; shown["${name}"]="${new[${name}]}"; fi ;;

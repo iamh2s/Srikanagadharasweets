@@ -108,6 +108,9 @@ for m in "" paused Live "live " "closing;x"; do check "CHECKOUT_MODE rejects '${
 msg="$(unkept_secret_message demo ORIGIN_LOCK_SECRET)"
 unkept_ok() { [[ "${msg}" == *ORIGIN_LOCK_SECRET* && "${msg}" == *"sks-set-env demo --only ORIGIN_LOCK_SECRET"* && "${msg}" == *Cloudflare* ]]; }
 check "unkept-secret message names the secret, where, and the --only re-run" unkept_ok
+# PS2-L1: a missing generated secret on a live shop is refused unless THIS run is --only for that very name (static check: the branch needs root and a release to run).
+own_run_rule() { grep -q 'elif \[\[ "\${ONLY}" != "\${name}" && -e "/srv/sks/\${shop}/current" \]\]; then' "${HERE}/sks-set-env" && ! grep -q 'elif \[\[ -z "\${ONLY}" && -e' "${HERE}/sks-set-env"; }
+check "sks-set-env refuses a generated secret unless --only names it" own_run_rule
 check "no private key text in scripts/vps" test -z "$(grep -rlE 'BEGIN [A-Z ]*PRIVATE KEY' "${HERE}" --exclude=selftest.sh --exclude=harden-host.sh --exclude=sks-set-env 2>/dev/null)"
 
 if ((fails)); then printf '\n%d check(s) failed.\n' "${fails}"; exit 1; fi
