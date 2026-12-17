@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHmac, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
+import { request } from 'node:http'
 import { after, before, test } from 'node:test'
 import { MemoryStore } from 'express-rate-limit'
 import { redisRateLimitStore } from './dist/server/infrastructure/redisRateLimitStore.js'
@@ -547,6 +548,12 @@ test('the origin lock admits only edge-signed requests and keys limits by CF-Con
     assert.equal((await get(signed('192.0.2.1', forged(2)))).status, 200)
     assert.equal((await get(signed('192.0.2.1', forged(3)))).status, 429)
     assert.equal((await get(signed('2001:db8::1'))).status, 200)
+    const duplicated = await new Promise((resolve, reject) => {
+      const sent = request(base + '/api/v1/categories', { headers: { 'X-SKS-Origin-Lock': secret } }, response => { response.resume(); resolve(response.statusCode) })
+      sent.setHeader('CF-Connecting-IP', ['192.0.2.60', '192.0.2.61'])
+      sent.on('error', reject).end()
+    })
+    assert.equal(duplicated, 400)
 
     const live = await get({}, '/health/live')
     assert.equal(live.status, 200)
@@ -697,6 +704,24 @@ test('origin lock evidence stays bounded: about 50 routes then other, unknown me
   assert.equal(evidenceRoute('/a/b/c/d/e/f'), '/a/b/c/d/:more')
   assert.equal(evidenceRoute('/Health/Ready/'), '/Health/Ready/')
   assert.equal(evidenceRoute('/x%2Fy/a_b'), '/:x/:x')
+})
+
+test('on the Cloudflare edge the client is the one address in CF-Connecting-IP, never a forwarding header', () => {
+  const lock = originLock({ secret: lockSecret, edge: 'cloudflare' }, () => {})
+  const read = headers => {
+    const req = { method: 'GET', path: '/api/v1/categories', headers: { 'x-sks-origin-lock': lockSecret, ...headers } }
+    const res = { locals: {} }
+    lock.read(req, res, () => {})
+    return { ip: req.ip, refusal: res.locals.originLockRefusal, headers: Object.keys(req.headers) }
+  }
+  const forged = { 'x-forwarded-for': '203.0.113.9, 10.1.2.3', 'x-vercel-proxied-for': '203.0.113.10', 'x-real-ip': '203.0.113.11' }
+  for (const client of ['10.1.2.3', '2001:db8::5']) {
+    assert.deepEqual(read({ ...forged, 'cf-connecting-ip': client }), { ip: client, refusal: undefined, headers: [] })
+  }
+  for (const value of [undefined, '10.1.2.3, 10.1.2.4', '10.1.2.3:443', '[2001:db8::5]', '[2001:db8::5]:443', 'unknown', '', ' ']) {
+    const result = read(value === undefined ? forged : { ...forged, 'cf-connecting-ip': value })
+    assert.deepEqual(result, { ip: undefined, refusal: 'signed_no_address', headers: [] }, String(value))
+  }
 })
 
 test('on the storefront edge the client is the one address in x-vercel-proxied-for, never a forwarding header', () => {

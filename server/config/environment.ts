@@ -34,13 +34,16 @@ const settings = z.object({
   ORIGIN_LOCK_EDGE: z.enum(['vercel', 'cloudflare']).optional(),
   TRUSTED_PROXY_IPS: z.string().optional(),
 }).superRefine((value, ctx) => {
-  if (value.NODE_ENV === 'production' && !value.ORIGIN_LOCK_EDGE) {
-    ctx.addIssue({ code: 'custom', path: ['ORIGIN_LOCK_EDGE'], message: 'Production requires ORIGIN_LOCK_EDGE (vercel or cloudflare).' })
+  if (value.NODE_ENV === 'production') {
+    const refuse = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message })
+    if (!value.ORIGIN_LOCK_EDGE) refuse('ORIGIN_LOCK_EDGE', 'Production requires ORIGIN_LOCK_EDGE (vercel or cloudflare).')
+    // Without the secret the lock is off and per-client limits fall back to one shared address.
+    if (!value.ORIGIN_LOCK_SECRET) refuse('ORIGIN_LOCK_SECRET', 'Production requires the origin lock secret.')
   }
-  // The Cloudflare edge is the only way in, so it fails closed: the lock on and enforced, and no proxy trusted.
+  // The Cloudflare edge is the only way in, so it fails closed: enforced, and no proxy trusted. Report-only stays the
+  // storefront edge's rollback lever.
   if (value.NODE_ENV === 'production' && value.ORIGIN_LOCK_EDGE === 'cloudflare') {
     const refuse = (path: string, message: string) => ctx.addIssue({ code: 'custom', path: [path], message })
-    if (!value.ORIGIN_LOCK_SECRET) refuse('ORIGIN_LOCK_SECRET', 'The Cloudflare edge requires the origin lock secret.')
     if (value.ORIGIN_LOCK_REPORT_ONLY) refuse('ORIGIN_LOCK_REPORT_ONLY', 'The Cloudflare edge enforces the origin lock.')
     if ((value.TRUSTED_PROXY_IPS ?? '').split(',').some(entry => entry.trim())) refuse('TRUSTED_PROXY_IPS', 'The Cloudflare edge trusts no proxy.')
   }

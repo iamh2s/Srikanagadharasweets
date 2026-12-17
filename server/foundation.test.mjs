@@ -64,7 +64,7 @@ test('production Firebase sign-in requires both CAPTCHA keys', () => {
   const production = {
     NODE_ENV: 'production', APP_MODE: 'foundation', DATABASE_URL: 'postgresql://localhost/sks',
     REDIS_URL: 'redis://localhost', FIREBASE_PROJECT_ID: 'fixture', SUPER_ADMIN_UID: 'owner',
-    AUTH_ORIGIN: 'https://store.example.invalid', ORIGIN_LOCK_EDGE: 'vercel',
+    AUTH_ORIGIN: 'https://store.example.invalid', ORIGIN_LOCK_EDGE: 'vercel', ORIGIN_LOCK_SECRET: 'E1' + 'f'.repeat(38),
   }
   assert.throws(() => readEnvironment(production), /TURNSTILE_SITE_KEY, TURNSTILE_SECRET_KEY/)
   assert.equal(readEnvironment({ ...production, TURNSTILE_SITE_KEY: 'fixture-site', TURNSTILE_SECRET_KEY: 'fixture-secret' }).TURNSTILE_SITE_KEY, 'fixture-site')
@@ -710,7 +710,7 @@ test('start-up refuses a malformed origin lock secret or report-only flag and ne
   }
 })
 
-test('production names its origin lock edge, and the Cloudflare edge fails closed', () => {
+test('production names its origin lock edge and needs its secret on both edges; the Cloudflare edge fails closed', () => {
   const secret = 'C1' + 'd'.repeat(38)
   const production = {
     NODE_ENV: 'production', APP_MODE: 'foundation', DATABASE_URL: 'postgresql://localhost/sks', REDIS_URL: 'redis://localhost',
@@ -721,7 +721,14 @@ test('production names its origin lock edge, and the Cloudflare edge fails close
   for (const edge of [undefined, '', 'auto', 'Vercel']) {
     assert.throws(() => readEnvironment({ ...production, ...(edge === undefined ? {} : { ORIGIN_LOCK_EDGE: edge }) }), /ORIGIN_LOCK_EDGE/, String(edge))
   }
-  assert.equal(readEnvironment({ ...production, ORIGIN_LOCK_EDGE: 'vercel' }).ORIGIN_LOCK_EDGE, 'vercel')
+  // Without the secret the lock would be off and every client would share one limit, so neither edge starts.
+  for (const edge of ['vercel', 'cloudflare']) {
+    assert.throws(() => readEnvironment({ ...production, ORIGIN_LOCK_EDGE: edge }), /ORIGIN_LOCK_SECRET/, edge)
+  }
+  const vercel = { ...production, ORIGIN_LOCK_EDGE: 'vercel', ORIGIN_LOCK_SECRET: secret }
+  assert.equal(readEnvironment(vercel).ORIGIN_LOCK_EDGE, 'vercel')
+  // Report-only stays the storefront edge's rollback lever.
+  assert.equal(readEnvironment({ ...vercel, ORIGIN_LOCK_REPORT_ONLY: '1' }).ORIGIN_LOCK_REPORT_ONLY, '1')
   assert.equal(readEnvironment({}).ORIGIN_LOCK_EDGE, undefined)
   const cloudflare = { ...production, ORIGIN_LOCK_EDGE: 'cloudflare', ORIGIN_LOCK_SECRET: secret }
   assert.equal(readEnvironment(cloudflare).ORIGIN_LOCK_EDGE, 'cloudflare')
