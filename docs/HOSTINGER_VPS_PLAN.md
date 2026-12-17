@@ -1,6 +1,6 @@
 # Hostinger VPS move and security plan
 
-Status: **draft for auditor review.** Nothing is bought, installed or changed. Base: main `e434b02`. Written 17 Dec by DevOps.
+Status: **revision 2, for the auditor's retest.** The auditor reviewed revision 1 (`46387ae`): sound, no Critical. Every VP finding is folded in (revision log at the end). Nothing is bought, installed or changed. Base: main `e434b02`.
 
 This replaces the Cloud-plan route for the first shop. The Cloud guide on `codex/hostinger-deploy` (`docs/HOSTINGER_DEPLOYMENT.md`) stays as reference. Its MySQL line is parked, not deleted.
 
@@ -22,8 +22,8 @@ Target: **Hostinger VPS KVM 2** (2 vCPU, 8 GB, 100 GB NVMe, Ubuntu 24.04). It la
 | D6 | Secrets | **A guided prompt script on the VPS** with hidden input. No panel. | Smallest safe thing. Coolify-style panels hold every shop's secrets behind a web login (§5). |
 | D7 | Background work | Keep the loops in the API process. systemd restarts it. No cron conversion. | One process per shop; two copies would double-send (§6). |
 | D8 | Backups | Hostinger snapshots **plus** a nightly encrypted `pg_dump` per shop to a bucket the server can write to but not delete from. | A hacked server cannot erase its own backups (§7). |
-| D9 | Deploys | CI builds once; the VPS never runs `npm`. A forced-command deploy key, a health gate, a symlink rollback. | No build tools or broad tokens on the production host (§9). |
-| D10 | Switch | Staging subdomain, auditor attack test, Tester full run, data rehearsal, quiet time, DNS flip, old stack kept N days. | Reversible at every step (§10). |
+| D9 | Deploys | CI builds once; the VPS never runs `npm`. A forced command that only spools a file, one root script that validates everything, sandboxed extraction, a health gate, a symlink rollback. | No build tools or broad tokens on the production host (§9). |
+| D10 | Switch | **Hostname first** on today's stack (§10.0), then staging subdomain, auditor attack test, Tester full run, data rehearsal, quiet time, DNS flip, old stack kept N days. | Reversible at every step (§10). |
 
 Owner decisions still open are in §12. Everything the owner must do by hand is in §11.
 
@@ -63,7 +63,7 @@ Method: the `agent-skills:security-and-hardening` process (boundaries, assets, S
 | B1 | Fake client address headers sent by a visitor | Request smuggling, cache poisoning | n/a | Origin address found | Layer 7 floods | n/a |
 | | Cloudflare overwrites `CF-Connecting-IP`; the lock header is set by our rule | Cache rules never cover `/api` | | No inbound ports, so no address to find | Cloudflare absorbs; app has a busy cap and rate limits | |
 | B2 | Another Cloudflare customer or a local process calls the origin | Header injection past the edge | Request ID in every log line | Direct loopback call reads responses | Direct flood on loopback | A local user acts as the edge |
-| | No inbound path; the app refuses requests without the secret header (403) | `read` deletes every forwarding header first | | Same | Same | Secret is in a 0600 file per shop; optional uid-only loopback rule (§2.4) |
+| | No inbound path; the app refuses requests without the secret header (403) | `read` deletes every forwarding header first | | Same | Same | Secret is in a 0600 file per shop; uid-only loopback rule (§2.4) |
 | B3 | Shop A user connects to shop B's port | Shop A writes shop B's files | | Shop A reads shop B's env or DB | One shop eats all memory | Shared kernel, shared root |
 | | Per-shop lock secret | Own user, read-only releases, `ProtectSystem=strict` | | 0600 files, DB `CONNECT` revoked from PUBLIC | `MemoryMax`, `TasksMax` per unit | `NoNewPrivileges`, empty capability set, patching |
 | B4 | Stolen DB password used from elsewhere | Runtime role can drop tables | | Dump copied off | Connection exhaustion | Runtime role is DML-only |
@@ -73,18 +73,21 @@ Method: the `agent-skills:security-and-hardening` process (boundaries, assets, S
 | B7 | Forged webhook | Replay | Idempotent order updates | n/a | Webhook flood | Signature check; path exempt only from the lock, never from the signature |
 | B8 | Fake backup uploaded | Backup edited or deleted by an intruder | Bucket access log | Plain dump read by provider | Bucket full | Server key is write-only; dumps encrypted to keys the server does not hold |
 
-### 1.4 Abuse cases (each becomes a test, §10 step 3)
+### 1.4 Abuse cases (each becomes a test, §10.1 step 3)
 
 1. A visitor sends `CF-Connecting-IP: <any>` and `X-Forwarded-For` to dodge rate limits. Expect: ignored, limit applies to the real address.
 2. A visitor sends `X-SKS-Origin-Lock: <guess>`. Expect: replaced by Cloudflare's rule; request is signed with the real secret, not the guess.
 3. Someone finds the origin and calls it directly. Expect: no listener on any public port; a scan from outside finds only SSH.
-4. A process under shop A's user calls `127.0.0.1:<shop B port>`. Expect: 403 `ORIGIN_LOCKED` (and, if the optional rule is on, a refused connection).
+4. A process under shop A's user calls `127.0.0.1:<shop B port>`. Expect: 403 `ORIGIN_LOCKED` (in practice a refused connection, because of the §2.4 rule; the 403 is the second layer).
 5. A forged Razorpay webhook (valid path, bad signature, or replayed). Expect: rejected; no order changes.
 6. A deploy with a broken build or migration. Expect: health gate fails, previous release is back within a minute, CI is red.
 7. The server is wiped by an intruder. Expect: the off-server encrypted dumps are intact (write-only key) and the restore drill works from them.
 8. A customer is erased, then a backup from before the erasure is restored. Expect: the startup ledger sync re-erases them and logs `erasure_ledger reapplied=<n>` before `/health/ready` turns 200.
 9. A stolen admin session cookie. Expect: Cloudflare Access (owner step, §11) blocks the admin path before the cookie is checked; the existing session idle limit still applies.
 10. One shop's env file leaks. Expect: only that shop's Postgres role, Redis, Firebase project and Razorpay account are exposed, and each can be rotated alone.
+11. A tarball with a `..` path, a symlink, a setuid file or a wrong hash (or a CI key used to push a SHA that is not on `main`). Expect: refused before anything runs; nothing executed as root.
+12. After the switch, someone writes to the old stack (admin edit, sign-in, enquiry, deletion). Expect: every `/api` call there is refused and the old storefront only redirects.
+13. Redis (with the erasure ledger) is lost, then a dump from before a deletion is restored. Expect: the newest ledger export from the backup bundle is loaded and the person is deleted again before the site opens.
 
 ## 2. Ingress: Cloudflare in front
 
@@ -111,9 +114,9 @@ How it works on the box:
 ### 2.2 Cloudflare zone settings (owner clicks, DevOps lists them)
 
 - SSL/TLS full (strict) is irrelevant for the tunnel hop, but set Always Use HTTPS and a minimum of TLS 1.2. HSTS stays in the app (Helmet sets it in production).
-- Managed WAF rules on (the free managed set). Bot Fight Mode: if it blocks the Razorpay webhook, add a skip rule for `POST /api/v1/webhooks/razorpay` [verify on staging].
+- Managed WAF rules on (the free managed set). **Bot Fight Mode OFF by default** (VP-L6): on the Free plan a custom rule cannot skip it [verify on staging], and it can challenge the Razorpay webhook and the uptime monitor. Rely on the managed rules and the rate-limit rule.
 - One rate-limit rule (the Free plan allows one) on the sign-in and enquiry paths, as a second layer on top of the app's limits.
-- Cache Rules: cache `/assets/*` (hashed names, long life). Never cache `/api/*` by default. The Vercel setup edge-caches the home product lists (R7); reproduce only what `vercel.json` does today, as explicit Cache Rules that respect the origin's `Cache-Control`. The Frontend/Backend owner confirms the list before switch.
+- Cache Rules: cache `/assets/*` (hashed names, long life). Never cache `/api/*` by default, and on staging a signed-in session's account and order reads must show the cache as **bypassed**. The Vercel setup edge-caches the home product lists (R7); reproduce only what `vercel.json` does today, as explicit Cache Rules that respect the origin's `Cache-Control`. The Frontend/Backend owner confirms the list before switch.
 - Request Header Transform Rule per shop: **Set static** `X-SKS-Origin-Lock` = that shop's secret, for `(http.host eq "<host>")`. This is the same rule the Cloud guide describes in §7.4. The Free plan allows 10 rules; past 10 shops use one rule over a host set [verify on the owner's plan].
 - Cloudflare Access on the admin paths (owner step, DK-7): see §11.
 
@@ -130,23 +133,25 @@ Rule on the VPS:
    - Our Transform Rule overwrites any `X-SKS-Origin-Lock` the visitor sent with the real secret.
    - A visitor therefore never controls either header.
 4. A local process on the box (another shop, a compromised service) can reach loopback but does not know the secret (0600 file, owner is that shop's user). It gets 403.
-5. Exempt paths, by design: `GET /health/live` and `POST /api/v1/webhooks/razorpay` (signature-checked in the app). In `cloudflare` mode `GET /health/ready` is **not** exempt (the code exempts it only for `vercel`). Consequences: the external uptime monitor goes through Cloudflare, so it is signed; the on-box deploy gate reads the secret as root (§9.3).
+5. Exempt paths, by design: `GET /health/live` and `POST /api/v1/webhooks/razorpay` (signature-checked in the app). In `cloudflare` mode `GET /health/ready` is **not** exempt (the code exempts it only for `vercel`). Consequences: the external uptime monitor goes through Cloudflare, so it is signed; the on-box gates (deploy and `sks-set-env`) read the secret as root and send both the lock header and `CF-Connecting-IP: 127.0.0.1`, because a signed request without a client address is refused with 400 (VP-L2, §9.3).
 
-### 2.4 Optional extra: only the tunnel may connect to shop ports
+### 2.4 Only the tunnel may connect to shop ports (recommended, VP-L7)
 
-Add an `nftables` rule on loopback that accepts connections to the shop ports only from the `cloudflared` uid and root, and drops the rest. It is four lines and makes abuse case 4 a refused connection instead of a 403. The auditor decides whether it is worth the extra thing to maintain.
+Add an `nftables` rule on loopback that accepts connections to the shop ports **and to the database port (5432)** only from the `cloudflared` uid and root (for 5432: the shop users and root), and drops the rest. The ports are fixed, so upkeep is small. It turns abuse case 4 into a refused connection instead of a 403 and hides other shops' exempt paths (`/health/live`, the webhook path).
 
 ### 2.5 Code changes the Backend must make (from reading `originLock.ts`, `app.ts`, `index.ts`)
 
 | ID | Change | Where | Note |
 |---|---|---|---|
-| B-1 | Add `ORIGIN_LOCK_EDGE` = `vercel` (default) or `cloudflare`; pass it to `originLock(...)` | `server/config/environment.ts`, `server/index.ts:259` | Default keeps Render and Vercel unchanged during the fallback period |
-| B-2 | In production with `ORIGIN_LOCK_EDGE=cloudflare`, **refuse to start** without `ORIGIN_LOCK_SECRET`, and refuse `ORIGIN_LOCK_REPORT_ONLY=1` | same | Today the secret is optional and the lock is simply off if it is missing. The VPS must fail closed |
+| B-1 | Add `ORIGIN_LOCK_EDGE` = `vercel` or `cloudflare`, **required when `NODE_ENV=production`, with no default** (the server refuses to start without it); pass it to `originLock(...)` | `server/config/environment.ts`, `server/index.ts:259` | VP-M4. Render must set `vercel` explicitly **before the release that ships this goes live** (owner environment step, §10.0 and §11). Without it, a VPS shop started without the variable could read the client address from a header Cloudflare passes through from the visitor |
+| B-2 | In production with `ORIGIN_LOCK_EDGE=cloudflare`, refuse to start without `ORIGIN_LOCK_SECRET`, refuse `ORIGIN_LOCK_REPORT_ONLY=1`, and refuse a **non-empty `TRUSTED_PROXY_IPS`** | same | VP-M4. The VPS fails closed |
 | B-3 | Confirm no code path trusts a forwarded header when `TRUSTED_PROXY_IPS` is empty (the current `app.ts:140-153` middleware deletes them) and add one test with both headers forged | `server/*.test.mjs` | Abuse case 1 |
-| B-4 | Check every rate-limit key and the sign-in throttle use `req.ip` after the lock, and decide how IPv6 clients are keyed (per /64 is the usual choice) | rate-limit setup in `server/index.ts` | A visitor with a whole /64 can otherwise rotate addresses |
+| B-4 | Check every rate-limit key and the sign-in throttle use `req.ip` after the lock. IPv6 is largely handled already: `express-rate-limit` 8.7.0 keys IPv6 per /56 by default and the sign-in throttles use its IP key helper. Move to /64 only if mobile users see false 429s | rate-limit setup in `server/index.ts` | Auditor note |
 | B-5 | Run the full API and Postgres suites with the **DML-only runtime role** (§4.3) | tests | Proves the app never needs DDL at runtime |
 | B-6 | Keep the single source of security headers in the Express app (`server/staticSite.ts` already copies `vercel.json`). At switch, delete the `vercel.json` copy | `server/staticSite.ts` | The file's own comment says to do this at the switch |
 | B-7 | Optional: accept a Unix-socket database URL (`host=/var/run/postgresql`) and test it with `z.url` | `server/config/environment.ts` | Would remove the database password. Baseline is loopback plus password, which needs no change |
+
+| B-8 | A command that exports the erasure ledger (ids only, no personal data, as the ledger itself holds) and one that loads an export (`SADD`, idempotent) | `server/infrastructure/customerErasure.ts` or a script | VP-M6. Used by the nightly bundle (§7.2) and restores (§7.5) |
 
 Not needed: any Render- or Vercel-specific code outside the lock edge. A search of the server code found none.
 
@@ -168,16 +173,20 @@ Do this in order on the first login. Keep a second SSH session open until the ne
    LoginGraceTime 20
    X11Forwarding no
    AllowAgentForwarding no
-   AllowTcpForwarding no
+   DisableForwarding yes
    ClientAliveInterval 300
    ClientAliveCountMax 2
-
+   ```
+   The deploy user's block goes in its **own last-sorting file**, so the `Match` cannot capture later lines:
+   ```
+   # /etc/ssh/sshd_config.d/90-sks-deploy.conf
    Match User deploy
        ForceCommand /usr/local/sbin/sks-deploy-entry
        PermitTTY no
+       DisableForwarding yes
    ```
-   Check with `sshd -t`, reload, open a **new** session as `sksadmin`, and only then close root.
-4. **Firewall, two layers.** Hostinger's panel firewall (outside the VM, so root on the VM cannot change it) allows inbound **TCP 22 only**. Inside: `ufw default deny incoming`, `ufw default allow outgoing`, `ufw limit 22/tcp`, `ufw enable`. Tunnel traffic is outbound, so nothing else opens.
+   Check with `sshd -t` **and** the effective settings per user (`sshd -T -C user=deploy,host=localhost,addr=127.0.0.1`, and the same for `sksadmin`; the deploy user must show the forced command and no forwarding), reload, open a **new** session as `sksadmin`, and only then close root.
+4. **Firewall, two layers.** Hostinger's panel firewall (outside the VM, so root on the VM cannot change it) allows inbound **TCP 22 only**. Inside: `ufw default deny incoming`, `ufw default allow outgoing`, `ufw limit 22/tcp`, `ufw enable`. Tunnel traffic is outbound, so nothing else opens. Confirm the panel firewall also covers IPv6 [verify].
 5. **fail2ban** for sshd, reading the journal:
    ```
    # /etc/fail2ban/jail.d/sks.local
@@ -193,7 +202,7 @@ Do this in order on the first login. Keep a second SSH session open until the ne
    - Not covered by apt, so patched by hand each month: Node 24 (pinned to CI's version), `cloudflared`, and any tool installed outside apt. The monthly checklist (§8.3) lists them.
 7. **Time.** `timedatectl set-timezone UTC`, `timedatectl set-ntp true` (systemd-timesyncd on 24.04). Tokens, certificates and backup names need a correct clock.
 8. **Minimal packages.** Install only: `ufw fail2ban unattended-upgrades postgresql-16 ca-certificates curl age` plus `rclone` for backups and `nginx` for static sites (§4.5). **No** Docker, no mail server, no compilers, no `npm` on the host. After setup: `ss -tlnp` must show only SSH on public addresses and everything else on `127.0.0.1`/`::1`.
-9. **sysctl and misc.** Defaults are acceptable. Add `kernel.dmesg_restrict=1` and make `/proc` `hidepid=2` so a shop user cannot list other users' processes (`/proc/<pid>/environ` is already owner-only, this hides the command lines too).
+9. **sysctl and misc.** Defaults are acceptable. Add `kernel.dmesg_restrict=1`. Do **not** set a global `hidepid` on `/proc` (it can break logind and polkit on Ubuntu). Each shop unit hides other users' processes with `ProtectProc=invisible` and `ProcSubset=pid` (§4.1).
 10. **Acceptance for this section:** key login works, root and password login are refused, `ufw status` is as above, an outside port scan finds only 22, `systemctl list-unit-files --state=enabled` is reviewed and short.
 
 ## 4. Per-shop isolation (ready for six shops)
@@ -215,8 +224,9 @@ Layout (per shop):
 |---|---|---|
 | `/srv/sks/<shop>/releases/<sha>/` | `root:root`, read-only to the shop | One built release (server build, `dist/`, production `node_modules`) |
 | `/srv/sks/<shop>/current` | symlink | The live release |
-| `/etc/sks/<shop>/env` | `sks-<shop>:sks-<shop>`, **0600** | The shop's runtime secrets |
-| `/etc/sks/<shop>/migrate.env` | `root:root`, **0600** | The database owner role's URL, used only during a deploy |
+| `/etc/sks/<shop>/env` | `root:root`, **0600** (systemd reads it as root) | The shop's runtime secrets |
+| `/etc/sks/<shop>/firebase.json` | `root:sks-<shop>`, **0440** | The Firebase service-account key (`GOOGLE_APPLICATION_CREDENTIALS`) |
+| `/etc/sks/<shop>/migrate.env` | `root:root`, **0600** | The database owner role's URL. Passed to the migrate step as a systemd credential (§9.2 D), never to the app |
 | `/etc/sks/<shop>/` | `root:sks-<shop>`, 0750 | Directory |
 | `/var/lib/sks/<shop>/` | `sks-<shop>`, 0700 | Scratch only (admin media goes to Cloudinary, so nothing durable is written here) |
 
@@ -245,6 +255,14 @@ ProtectSystem=strict
 ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RemoveIPC=yes
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
@@ -265,7 +283,7 @@ Verify the `ExecStart` path against the CI artifact on build day (the foundation
 
 ### 4.2 Node 24 LTS
 
-- Same version as CI (`24.22.1` in `.github/workflows/security.yml`). Install the official Linux x64 tarball into `/opt/node-<version>` (root-owned), verify its published checksum, and point `/opt/node` at it. No `npm` or build tools run on the box.
+- Same version as CI (`24.22.1` in `.github/workflows/security.yml`). Install the official Linux x64 tarball into `/opt/node-<version>` (root-owned), verify the **signed** checksum file (not a checksum copied from the same page), and point `/opt/node` at it. No `npm` or build tools run on the box.
 - CI builds on `ubuntu-24.04` (not `ubuntu-latest`) so any native module matches the host's libc and architecture. CI strips dev dependencies (`npm prune --omit=dev`) and ships `node_modules` inside the artifact. Dependency install scripts stay disabled.
 - The app listens on `127.0.0.1:<port>` only. Ports are allocated once: `<port>` = base + shop number, recorded in the repo's ops table (numbers only).
 
@@ -290,6 +308,7 @@ Verify the `ExecStart` path against the CI artifact on build day (the foundation
   ```
 - Once, for the server: `REVOKE CONNECT ON DATABASE postgres, template1 FROM PUBLIC;`.
 - `DATABASE_URL` (runtime env) uses `<shop>_app`. `DIRECT_URL` for `prisma migrate deploy` uses `<shop>_owner` and lives only in `migrate.env`, which the service cannot read.
+- **Restores and the switch copy (VP-L1):** restore with no owner and no ACLs (`pg_restore --no-owner --no-acl`) as `<shop>_owner`, then `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public` and `GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public` to `<shop>_app`, and run the app-role suite (B-5) before opening. Default privileges only cover tables the owner creates later. Never fix a grant by giving the app role ownership.
 - Sizing for 8 GB: `shared_buffers` about 1 GB, `max_connections` 100, each shop's pool small (about 10). Six shops at roughly 200 MB each plus Postgres fits with headroom. Revisit when the fifth shop goes live.
 - Version: use the major version the Tester's Postgres suites run against (confirm; CI is the reference).
 
@@ -321,18 +340,18 @@ Recommendation: **the script.** A panel is the larger risk for a small gain.
 
 ### 5.2 How the script behaves (`sks-set-env <shop>`, run with `sudo`)
 
-- Reads a **manifest of names only** committed in the repo (no values, with a pattern per name that mirrors `server/config/environment.ts`, for example `ORIGIN_LOCK_SECRET` must match `^[A-Za-z0-9]{40,}$`).
+- Reads a **manifest of names only** (it also blocks settings such as `NODE_OPTIONS`) committed in the repo (no values, with a pattern per name that mirrors `server/config/environment.ts`, for example `ORIGIN_LOCK_SECRET` must match `^[A-Za-z0-9]{40,}$`).
 - For each name it prompts with hidden input (`read -rs`), validates the pattern, and shows only "set (N characters)". Nothing is echoed, put in a command line, or left in shell history (it runs with history off).
 - Multi-line values (the Firebase service-account JSON) are read until end-of-input with echo off, then checked as JSON, and the `project_id` must equal `FIREBASE_PROJECT_ID`.
-- It writes to a temporary file in the same directory with mode 0600, `chown`s it to the shop user, then `mv`s it into place so a reader never sees a half-written file. It keeps the previous file as `env.prev` (0600) until the next successful start.
+- It writes to a temporary file in the same directory with mode 0600, makes it `root:root` (systemd reads it as root; the Firebase key file is `root:<shop group>` 0440), then `mv`s it into place so a reader never sees a half-written file. It keeps the previous file as `env.prev` (0600) until the next successful start.
 - It generates `ORIGIN_LOCK_SECRET` itself when asked (`openssl rand`), shows it **once** so the owner can paste it into the Cloudflare rule, and does not store it anywhere else.
-- It restarts `sks@<shop>` and runs the health gate (§9.3). On failure it restores `env.prev` and restarts again.
+- It restarts `sks@<shop>` and runs the health gate (§9.3), which sends the lock header and `CF-Connecting-IP: 127.0.0.1` (VP-L2). On failure it restores `env.prev` and restarts again.
 - It can set one name only (`sks-set-env <shop> --only NAME`) for rotations, and it logs "name changed" (never the value) to the journal.
-- The same script handles the tunnel token (`sks-set-env --tunnel`) and the backup bucket credentials.
+- The same script handles the tunnel token (`sks-set-env --tunnel`) and the backup bucket credentials; the tunnel token is stored as a root-only file and handed to the unit with `LoadCredential=`.
 
 ### 5.3 Where the owner runs it
 
-Preferred: **SSH from the owner's own computer** with their key (the secret then crosses only their machine and the encrypted SSH link). Fallback: Hostinger's browser terminal in hPanel (works without SSH, but the keystrokes pass through Hostinger's web console, so use it only if SSH is not available). Every live value is also saved by the owner in their password manager. Razorpay live keys: owner only, after the payments gate (see `docs/project-plan.md`).
+**Primary: Windows' built-in OpenSSH client** (`ssh` and `ssh-keygen` ship with Windows 11, nothing to install), run from the terminal in the Claude app. The owner runs **one command**, then types into the hidden prompt. The secret crosses only the owner's computer and the encrypted SSH link. **Fallback:** Hostinger's browser terminal in hPanel, from a **clean browser profile with no extensions**. [verify how hPanel's browser terminal logs in: if it uses SSH as root with a password, §3 turns that off and it stops working; if it is a console, it bypasses `sshd`.] Either way the Hostinger account is root-equivalent, so it needs authenticator-app 2FA (not SMS), a unique password, recovery codes kept offline, login alerts and no shared login (§11 step 1). Every live value is also saved by the owner in their password manager. Razorpay live keys: owner only, after the payments gate (see `docs/project-plan.md`).
 
 ### 5.4 Rules
 
@@ -357,32 +376,32 @@ Therefore on the VPS:
 | Layer | What | Frequency | Held where | Restores |
 |---|---|---|---|---|
 | Hostinger snapshot | Whole VM, crash-consistent | Automatic if the plan offers it [verify], and by hand before every OS upgrade and before the cutover | Hostinger | Fast return to a known box. Not the data backup of record |
-| Nightly dump | `pg_dump -Fc` per shop, encrypted | Nightly at about 23:00 IST, plus one before every deploy that has a migration | Off-server bucket (§7.3) | Data. RPO about 24 hours (owner may choose more often; the database is small) |
-| Redis (Upstash) | Rate limits, the erasure ledger | Provider's own persistence | Upstash | The ledger is also refilled from the database's `CustomerErasure` rows at startup |
+| Nightly dump | `pg_dump -Fc` per shop, streamed into `age`, bundled with an erasure-ledger export (VP-M6) | Nightly at about 23:00 IST, plus one before every deploy that has a migration | Off-server bucket (§7.3) | Data. RPO about 24 hours (owner may choose more often; the database is small) |
+| Redis (Upstash) | Rate limits, the erasure ledger | Provider's own persistence | Upstash | The ledger is also refilled from the database's `CustomerErasure` rows at startup, and from the newest ledger export on a restore (VP-M6) |
 
 ### 7.2 The nightly job (systemd timer, one unit per shop)
 
-1. As the `postgres` OS user (peer auth): `pg_dump -Fc <shop>`.
-2. Encrypt with `age` to **two recipients**, both public keys only on the server: the owner's key (private half offline, in the owner's password manager) and the operator's restore-test key (private half on the operator's machine, never on the server).
+1. As the `postgres` OS user (peer auth), take the **ledger export first** (B-8: ids only, no personal data), then stream `pg_dump -Fc <shop>` **straight into `age`** (a pipe: no plain dump ever touches disk).
+2. Both go into one bundle encrypted to **two recipients**, public keys only on the server: the owner's key (private half offline, in the owner's password manager) and the operator's restore-test key (private half on the operator's machine, never on the server). **A restore loads the NEWEST ledger export**, not only the one in the bundle it restores from.
 3. Name: `<shop>-<UTC date>.dump.age`. Keep 3 days locally in `/var/backups/sks/` (0700, `postgres`).
 4. Upload with `rclone` using a key that can **create but not delete or overwrite** (write-only). The bucket has versioning or object lock and lifecycle rules do the expiry, so a stolen server key cannot erase history.
 5. Sanity: refuse and alert if the dump is smaller than half of yesterday's or the upload fails. The timer's success pings the heartbeat monitor (§8.1).
 
 ### 7.3 Retention (set as bucket lifecycle rules)
 
-7 daily, 4 weekly, 6 monthly per shop. Erased customers are re-erased on any restore by the ledger, so this retention is safe to state in the privacy page; the owner approves the wording. Bucket provider is an owner decision (§12); it must support write-only keys and versioning or object lock [verify].
+7 daily, 4 weekly, 6 monthly per shop. Backups are kept up to about six months, and a deletion is applied again on any restore (the ledger export, VP-M6). Frontend adds that wording to the privacy page and the owner approves the words (§13). Set a **bucket quota alert** so a runaway upload or a full bucket is caught. Bucket provider is an owner decision (§12); it must support write-only keys and versioning or object lock [verify].
 
 ### 7.4 Monthly restore test (operator, on a disposable database)
 
 1. Download last month's newest dump and decrypt it **on the operator's machine** with the restore-test key.
 2. Restore into a disposable local PostgreSQL (never the production database). Check: `pg_restore` finishes, row counts are plausible, `prisma migrate status` is clean.
-3. Start the API at the matching release against that database, a throwaway local Redis and dummy third-party settings. Expect `/health/ready` 200 and the startup line `erasure_ledger reapplied=<n>` (`n` can be 0 with a fresh ledger).
+3. Start the API at the matching release against that database, a throwaway local Redis and dummy third-party settings, **twice**: once with the newest ledger export loaded, which must show `erasure_ledger reapplied=<n>` with **n of at least 1** (the drill data includes a test erasure made after the dump was taken, so there is a real re-deletion case); and once with an empty Redis, where the database's own erasure rows refill the ledger. Both end with `/health/ready` 200.
 4. Record date, dump name, result and elapsed time in the ops log (no data). Drop the disposable database.
 
 ### 7.5 Real restore (disaster)
 
 1. Stop `sks@<shop>`. Keep the shop's Upstash database as it is (it holds the ledger).
-2. Restore the chosen dump into a new database, check, then swap names (or point `DATABASE_URL` at it).
+2. Restore the chosen dump into a new database (`--no-owner --no-acl`, then the grants in §4.3), and load the **newest ledger export** into Redis before the shop starts (the load is idempotent). Check, then swap names (or point `DATABASE_URL` at it).
 3. Start the shop. **Do not reopen the site** until the journal shows `erasure_ledger reapplied=<n>` and `/health/ready` is 200 (spec: `docs/customer-data-deletion-spec.md` §9).
 4. Moving a Redis database to another provider must copy `sks:erasure:ledger`; for this move the Upstash database does not change, so it carries over untouched.
 
@@ -411,85 +430,138 @@ Fails and reports when: disk use above 80 percent; available memory below 10 per
 
 The existing `security.yml` jobs (inspect-stage, verify, browser) stay. A new release job on `ubuntu-24.04` builds each shop's artifact with that shop's `VITE_*` public values, prunes dev dependencies, writes a manifest (commit SHA, sha256 of every file) and produces a tarball. Render and Vercel deploys stay in `scripts/release-production.mjs` until retirement; the VPS job is added beside them and becomes the primary at the switch. Workflows are checked with actionlint before they land.
 
-### 9.2 Least-privilege deploy key
+### 9.2 Deploy access: the CI key, the forced command and the privilege path (VP-H1, VP-M1)
 
-- A dedicated key pair for CI. The **private** half is a GitHub **environment** secret on an environment named `production` with a required reviewer (the owner's approval gate); a separate `staging` environment has its own key and target. No GitHub token is stored on the VPS and no Cloudflare or Hostinger token is stored in CI.
-- On the box the key is in `deploy`'s `authorized_keys` with `restrict`, so it has no shell, no forwarding, no terminal, and the `sshd` `Match User deploy` forced command (§3) runs `sks-deploy-entry`. That command accepts one shop name from a fixed list and the tarball on standard input, and nothing else.
-- The workflow pins the server's SSH host key (a repository variable) so CI cannot be redirected.
-- `sks-deploy-entry` verifies the manifest against the tarball and refuses anything whose commit SHA is not on `main` [verify how CI proves this, for example by passing the SHA and checking it was built by the workflow run].
-- Rotation: new key pair, update the environment secret, replace the line in `authorized_keys`, delete the old one. Do it when anyone with repository admin leaves.
-- Later hardening (the owner's call): reach SSH only through the tunnel behind Cloudflare Access, then close port 22.
+The rule: **nothing from the tarball runs as root, and the CI key can only hand over a file.**
+
+**A. The key and the gate (VP-M1, minimum version).**
+- The private half of the CI key is an environment secret on a GitHub environment named `production`. That environment **allows deployments from `main` only**, **requires the owner's review**, and **blocks self-approval** (the person who started the run cannot approve it). `staging` is a separate environment with its own key and its own target. No GitHub token is stored on the VPS, and no Cloudflare or Hostinger token is stored in CI.
+- The workflow pins the server's SSH host key (a repository variable), so CI cannot be redirected.
+- The box checks that the commit SHA in the request is on `main` by calling GitHub's public compare endpoint without a token (`compare/<sha>...main`; the answer must be `ahead` or `identical`) and **fails closed** if the call fails or is rate-limited [verify the response shape on build day]. This proves the commit is on `main`. It does not prove the tarball was built from it, which is why the manifest hashes below and the attestation upgrade matter.
+- **Recommended upgrade (when convenient):** a build-provenance attestation made in the release job and shipped beside the tarball. The box verifies it offline against the workflow identity on `refs/heads/main` before extracting [verify the tool and that offline verification works with the bundle; installing it is a later step needing approval].
+
+**B. On the box, the path in four small steps.**
+1. **Forced command, spool only.** The `deploy` key is in `authorized_keys` with `restrict`, and `sshd` runs `sks-deploy-entry` (in its own last-sorting file, §3). That command reads the shop name and the 40-character commit SHA from the request, checks the shop name against a fixed list, then copies standard input into a spool file that only `deploy` owns (`/var/spool/sks-deploy/`, 0700 directory, 0600 file) and **stops at a size cap** (proposal 200 MB). Then it runs exactly one command: `sudo /usr/local/sbin/sks-deploy-root <shop> <sha>`.
+2. **One exact sudoers line**, for that script only, no wildcard arguments, no `SETENV`, environment reset: `deploy ALL=(root) NOPASSWD: /usr/local/sbin/sks-deploy-root`. The script is root-owned and not writable by anyone else.
+3. **The root script validates before it does anything.** The shop name must be in a fixed list and the SHA must match `^[0-9a-f]{40}$`. The spool path is built by the script, never passed in, and must be a regular file of the right owner and size. Then the `main` check above runs.
+4. **Extract as an unprivileged user in a sandbox**, never as root. A dedicated user `sks-unpack` runs `tar` inside `systemd-run` with a private temporary directory, no network, no privileges to gain and one writable work directory. Before extracting, list the archive and **refuse the whole file** on any of: an absolute path, a `..` component, a symlink, a hard link, a device, a FIFO, a setuid, setgid or sticky bit, a duplicate path, or too many entries or too many bytes. Extract with no owners and no permissions kept (`--no-same-owner --no-same-permissions`), then re-scan the result for anything that is not a plain file or directory.
+
+**C. Check the manifest before anything runs.** Every file's hash must match the manifest, no file may exist that the manifest does not list, and the manifest's commit SHA must equal the SHA in the request. Only then does the root script copy the tree into `/srv/sks/<shop>/releases/<sha>/` as `root:root` with directories 0755 and files 0644 (set by the script, not taken from the tarball). Nothing in the tarball is executed as root: no install scripts, no `.bin` files.
+
+**D. Migrations never run as root.** `prisma migrate deploy` runs as a dedicated non-root user `sks-migrate`, inside the same kind of sandbox (a private temporary directory, no privileges to gain, network limited to loopback). The owner-role URL is passed as a **systemd credential** read from `/etc/sks/<shop>/migrate.env`, never as a command line argument and never to the app. The release artifact keeps the pinned `prisma` command line tool for this (CI prunes other dev dependencies) [Backend and DevOps confirm what `migrate deploy` needs at run time].
+
+- **Rotation:** new key pair, update the environment secret, replace the line in `authorized_keys`, delete the old one. Do it when anyone with repository admin leaves.
+- **Later hardening (the owner's call):** reach SSH only through the tunnel behind Cloudflare Access, then close port 22.
 
 ### 9.3 The deploy, step by step (per shop)
 
-1. Unpack into `/srv/sks/<shop>/releases/<sha>/`, `root:root`, read-only. Keep the last 5 releases.
-2. If the release has a migration: take a pre-deploy `pg_dump` of that shop (kept 3 days), then run `prisma migrate deploy` with `migrate.env` (owner role) from the new release. Migrations are additive, so the old code still runs against the new schema.
+1. Spool, validate, extract and verify the manifest as in §9.2. Keep the last 5 releases.
+2. If the release has a migration: take a **pre-deploy `pg_dump` of that shop into a root-only directory** (0700 directory, 0600 file; a timer deletes files older than 3 days), then run the migration step (§9.2 D). Migrations are additive, so the old code still runs against the new schema.
 3. Flip `current` to the new release; `systemctl restart sks@<shop>`.
-4. **Health gate:** read the lock secret from the env file as root and call `GET http://127.0.0.1:<port>/health/ready` with the lock header, every 2 seconds for up to 120 seconds (the erasure sync can take a while). Then `GET /` and one product API read through the same path. Pass = all return 200.
+4. **Health gate.** On loopback the gate reads the lock secret as root and sends **both** `X-SKS-Origin-Lock` and `CF-Connecting-IP: 127.0.0.1`. In `cloudflare` mode a signed request without a client address is refused with 400 (VP-L2), so the second header is required. It calls `GET http://127.0.0.1:<port>/health/ready` every 2 seconds for up to 120 seconds (the erasure sync can take a while), then `GET /` and one product API read with the same headers. Pass = all return 200.
 5. Pass: log "deployed `<sha>`" and finish. Fail: flip `current` back to the previous release, restart, repeat the gate, mark the run **failed** so CI is red, keep the failed release for inspection.
 6. Database rollback is not automatic. Because migrations are additive, rolling the code back is enough. If a migration itself is the problem, restore the pre-deploy dump using §7.5 and tell the owner first.
 7. The migration recovery runbook (`docs/migration-recovery.md`) is written for Render's start command. It must be rewritten for the VPS before the switch (DevOps, with the auditor). Until then it does not apply here.
 
 ## 10. The switch, in order
 
-Same hostname throughout, so Firebase authorized domains, the Turnstile hostname and the Razorpay webhook URL do not change. **Do it while Razorpay is still in test mode and order volume is low.**
+### 10.0 Hostname first (VP-M2)
+
+**Why.** The live site runs on the hosting platform's default address. Cloudflare, Firebase, Turnstile and Razorpay's website check all need the owner's own domain. So change the hostname **once, first, on today's stack**. After that the VPS switch keeps the same hostname and only the DNS target changes (to the tunnel). Do it while Razorpay is still in test mode and order volume is low, in the owner's quiet time. Until the last click, both addresses keep working.
+
+**Owner's clicks, in plain words** (we sit with the owner for each one; nothing starts until the owner says yes to domain work):
+1. **The domain is `srikanagadharasweets.in`.** The owner owns it at Hostinger. It is parked and auto-renew is off. **Turn auto-renew ON** first, so it cannot lapse and let someone else buy it. Write down any email (MX) records it has before anything moves.
+2. **Move the name servers to Cloudflare**, in the owner's registrar page, when Cloudflare shows the two names. Use the owner's existing Cloudflare login if they already have one for Turnstile; otherwise make a free account with authenticator-app 2FA. Cloudflare reads the existing records first; check them against the list from step 1.
+3. **Add a DNS record that points the domain (and `www`) to Vercel, DNS-only** (grey cloud, no proxy), and add the domain to the Vercel project. [verify Vercel's current guidance on putting Cloudflare's proxy in front of a Vercel site; until it is checked, stay DNS-only. At the VPS switch the record changes to the tunnel and is proxied.]
+4. **Run the hostname-change checklist** (below), in order, each with its check.
+5. **Make the platform address redirect-only** (a permanent redirect of every path to the new hostname), only after a clean few days on the new hostname and every item below is ticked. The old Render address is already refused directly by the lock.
+
+**Owner environment step before the B-1 release ships:** on Render, add `ORIGIN_LOCK_EDGE=vercel` explicitly. B-1 makes the setting required with no default, so a missing value would stop the API from starting. The Backend release that ships B-1 waits for the owner to confirm this.
+
+**The hostname-change checklist:**
+
+| Item | Where | Check |
+|---|---|---|
+| Firebase authorized domains | Firebase console, per project | The new hostname is listed; sign-in popup works on it. The old address stays until redirect-only is proven, then is removed |
+| Turnstile hostnames | Cloudflare Turnstile widgets (admin sign-in, enquiries) | New hostname added; admin sign-in box and enquiry form both pass |
+| Razorpay webhook URL | Razorpay dashboard (test mode now) | The URL is the new hostname; a test webhook is accepted. Razorpay KYC's website step then uses the final address |
+| `AUTH_ORIGIN` and `ORIGIN` | API environment on Render | Both are exactly `https://<new hostname>`; sign-in works |
+| SEO canonical origin, sitemap, robots | `VITE_SITE_URL` in the storefront build (`scripts/storefrontSeo.ts` and the shared origin default) | The built pages, `sitemap.xml` and `robots.txt` show the new hostname only |
+| Search Console | The owner's Search Console | New property added and verified; new sitemap submitted |
+| WhatsApp links and message text | WhatsApp templates and any link the sender builds | Links use the new hostname |
+| Release smoke target | `scripts/release-production.mjs`, constant `storefront` | Points to the new hostname; smoke passes |
+| Catalog reconcile origin | `server/reconcileCatalog.ts`, constant `origin` (a literal in its schema) | Changed in the same release; its test passes |
+| Customer and admin sessions | Session cookies belong to the hostname (`__Host-` names) | Tell the owner everyone signs in again once |
+
+### 10.1 The steps
 
 | Step | What | Gate to pass |
 |---|---|---|
+| 0 | §10.0 complete: the shop lives on the owner's domain on today's stack. | Checklist ticked; platform address redirect-only |
 | 1 | Owner buys the VPS and does the §11 steps. DevOps hardens it (§3), builds the units, Postgres, tunnel and scripts. No customer data. | §3 acceptance; `systemd-analyze security` recorded |
-| 2 | **Staging subdomain**, one level deep (`<shop>-staging.<domain>`), its own database, Upstash, Firebase project, Razorpay test keys, lock secret and Turnstile widget. | Staging is up through the tunnel |
-| 3 | **Auditor attack test** and **Tester full run** against staging. The abuse cases in §1.4, a port scan from outside, a secrets sweep of the box, plus the full suites (including Postgres, browser, SEO and checkout). Critical and High findings: fix and retest. | Both sign off in writing |
-| 4 | **Data-copy rehearsal.** First on generated fixture data (the mechanics), then a dump of the live database restored into a **disposable** database on the VPS, checked, started against a throwaway Redis, and dropped. Time every step. Also rehearse the reverse copy (VPS to old stack). Production data goes only into a disposable database, only after the owner agrees, and is deleted afterwards. | Written timings; the `erasure_ledger reapplied=<n>` line seen; reverse copy works |
-| 5 | **Owner's quiet time** (the shop's lowest-traffic hour, announced). Switch checkout off on the old stack (its checkout environment flag; Backend confirms the exact one), final dump of the live database, restore into the shop's real database on the VPS, start the shop, wait for `/health/ready`. | Gate §9.3 passes; smoke checks pass on the staging hostname pointed at the real data |
-| 6 | **DNS switch** (owner, in Cloudflare): change the record for `<host>` to the tunnel. Proxied records take effect within minutes. Re-enable checkout. Watch the first hour (§8). | External monitor green; a test order end to end in test mode; admin sign-in works behind Access |
-| 7 | **Fallback.** Keep Render and Vercel deployed but receiving no traffic for **N days (proposal: 7)**. After the first real writes on the VPS, the old stack's data is stale, so going back means the rehearsed reverse copy, not a simple flip. The fallback's purpose is "VPS is unusable"; for ordinary faults fix forward on the VPS. | Owner agrees N |
-| 8 | **Retire** after N clean days: remove the keep-warm workflow, the Render and Vercel steps in the release script, the Vercel inspect job and `vercel.json` (B-6), the Render and Vercel secrets from GitHub, and the old services. Delete the old database copy after a final dump is stored encrypted, following the retention the owner approves. Rotate any credential that was ever on the old stack. | Checklist signed |
+| 2 | **Staging subdomain**, one level deep (`<shop>-staging.<domain>`), with its own database, Upstash, Firebase project, Razorpay test keys, lock secret and Turnstile widget. | Staging is up through the tunnel |
+| 3 | **Auditor attack test** and **Tester full run** against staging: the abuse cases in §1.4, a port scan from outside (IPv4 and IPv6), a secrets sweep of the box, the full suites with the DML-only role (B-5), a signed-in session's account and order reads showing the cache **bypassed**, and the Google sign-in popup working behind Access. Critical and High findings: fix and retest. | Both sign off in writing |
+| 4 | **Data-copy rehearsal.** First on generated fixture data (the mechanics), then a dump of the live database restored with `--no-owner --no-acl` into a **disposable** database, grants applied (§4.3), started against a throwaway Redis with the newest ledger export loaded, then dropped. Time every step. Also rehearse the reverse copy (VPS to old stack). Production data goes only into a disposable database, only after the owner agrees, and is deleted afterwards. | Written timings; `erasure_ledger reapplied=<n>` with n of at least 1 seen on a seeded case; reverse copy works |
+| 5 | **Owner's quiet time** (the shop's lowest-traffic hour, announced). Switch checkout off on the old stack (its checkout environment flag; Backend confirms the exact one), final dump of the live database, restore into the shop's real database on the VPS, load the newest ledger export, start the shop, wait for `/health/ready`. | Gate §9.3 passes; smoke checks pass on the staging hostname pointed at the real data |
+| 6 | **DNS switch** (owner, in Cloudflare): change the record for `<host>` to the tunnel and turn the proxy on. Re-enable checkout. **At the same moment make the old stack inert (VP-M3):** rotate Render's `ORIGIN_LOCK_SECRET` **without** updating Vercel, so every `/api` call through the old edge gets 403, and make sure the Vercel project redirects every remaining address to the hostname. Keep the old secret value in the owner's password manager until retirement. Watch the first hour (§8). | External monitor green; a test order end to end in test mode; admin sign-in works behind Access; a request to the old address is redirected or refused, never served |
+| 7 | **Fallback.** Keep Render and Vercel deployed but inert for **N days (proposal: 7)**. After the first real writes on the VPS the old data is stale, so the way back is the rehearsed reverse copy, then restoring Render's old lock secret, then flipping DNS back. For ordinary faults fix forward on the VPS. | Owner agrees N |
+| 8 | **Retire** after N clean days: remove the keep-warm workflow, the Render and Vercel steps in the release script, the Vercel inspect job and `vercel.json` (B-6), the Render and Vercel secrets from GitHub, and the old services. Delete the old database copy after a final encrypted dump is stored, following the retention the owner approves. Rotate any credential that was ever on the old stack. | Checklist signed |
 
-Rollback at each step: steps 1 to 5, nothing customer-facing changed. Step 6 within the first hours: flip the DNS record back and run the reverse copy. After that, §7.5.
+Rollback at each step: steps 0 to 5, customers on the old stack keep working (step 0 is reversible by pointing the records back and re-adding the old address). Step 6 within the first hours: flip the DNS record back, restore Render's old lock secret, run the reverse copy. After that, §7.5.
 
 ## 11. Owner-only steps, in plain words
 
-1. **Buy Hostinger VPS KVM 2** (Ubuntu 24.04), in the data centre closest to customers. Turn on **two-step sign-in (2FA)** for the Hostinger account first, and use a strong password that is only for Hostinger. Never share the login; add people as account collaborators if Hostinger allows.
-2. **Add our SSH public key** in hPanel (VPS settings, SSH keys). We send only the public key. You never paste or send a private key, and nobody should ask for one.
-3. **Make a free Cloudflare account** with two-step sign-in. Add the domain **only after you say yes to domain work**, then change the nameservers at the registrar as Cloudflare shows. We guide each click. Nothing else changes until you approve.
-4. **Create the tunnel** in Cloudflare's Zero Trust area (free), copy the token, and type it into the script's hidden prompt on the VPS. Do not paste it in chat.
-5. **Type the live keys yourself** with the script (§5): the shop's database passwords (the script helps generate them), Upstash, Firebase key file, Turnstile secret, Cloudinary, WhatsApp token, and later the Razorpay live keys. Save each in your password manager.
-6. **Cloudflare Access on the admin paths (DK-7):** create an Access application for the admin page path and `/api/v1/admin`, allow only your own and approved admin Google accounts, require one-time code or Google 2-step. Exclude `/api/v1/webhooks/razorpay` and the public API.
-7. **Create the monitoring account** (free uptime service) and give it your email. Open a bucket account for backups when we ask (§12) and create a write-only key; the private recovery key for backups stays offline with you.
-8. **Approve the quiet time** and the number of fallback days (N).
-9. After the switch: tell us if anything looks wrong on your phone first. The monitor will also email you.
+1. **Secure your Hostinger account first, before buying.** Use **authenticator-app 2FA** (not text messages), a **unique password** used nowhere else, keep the **recovery codes on paper or offline**, switch on **login alerts**, and **never share the login** (add people as collaborators if Hostinger allows). Whoever holds this account can reach the server's console, so treat it like the keys to the shop.
+2. **Domain first (§10.0).** Tell us yes or no to domain work. If yes: turn **auto-renew ON** for `srikanagadharasweets.in`; move the name servers to Cloudflare; add the record that points it to Vercel; sign everyone in again once.
+3. **On Render, add the setting `ORIGIN_LOCK_EDGE` with the value `vercel`** when we ask (before the Backend release that makes it required). Type it yourself; it is not a secret.
+4. **Buy Hostinger VPS KVM 2** (Ubuntu 24.04), in the data centre closest to customers.
+5. **Make your SSH key on your own Windows computer** with the built-in tool (`ssh-keygen` in the Claude app's terminal; nothing to install). It makes two files. **Send us or paste into hPanel (VPS settings, SSH keys) only the public one** (the `.pub` file). The private file never leaves your computer, and nobody should ask for it.
+6. **Make a free Cloudflare account** (or use the one you have) with authenticator-app 2FA. Add the domain only after your yes in step 2.
+7. **Create the tunnel** in Cloudflare's Zero Trust area (free), copy the token, and type it into the script's hidden prompt on the VPS. Do not paste it in chat.
+8. **Type the live keys yourself** with the script (§5): the shop's database passwords (the script helps generate them), Upstash, the Firebase key, the Turnstile secret, Cloudinary, the WhatsApp token, and later the Razorpay live keys. The command is one line, run from the Claude app's terminal with the built-in `ssh`; you then type into a hidden prompt. Save each value in your password manager.
+9. **Cloudflare Access on the admin paths (DK-7):** create an Access application covering **every** admin page and admin API route (we list them; there are several mounts), allow only your own and approved admin Google accounts, require one-time code or Google 2-step. Exclude `/api/v1/webhooks/razorpay` and the public API. On staging, check the Google sign-in popup still works behind it.
+10. **Create the monitoring account** (a free uptime service) with your email. Open a bucket account for backups when we ask (§12) and create a **write-only** key. The private backup recovery key stays offline with you.
+11. **Approve the quiet time** and the number of fallback days (N). After the switch, tell us if anything looks wrong; the monitor will also email you.
 
 ## 12. Open questions and risks
 
 Owner decisions:
 - **O1** Data centre location and snapshot add-on.
-- **O2** Backup bucket provider, and how often to dump (nightly, or more often during festivals).
+- **O2** Backup bucket provider, and how often to dump (nightly, or more often during festivals). A quota alert is set on the bucket either way.
 - **O3** Monitoring service and which email.
 - **O4** Fallback days N (proposal: 7).
 - **O5** The two static sites: nginx on the VPS, or Cloudflare Pages.
 - **O6** Whether to close SSH port 22 later and use Access SSH.
+- **O7** Yes or no to domain work now (§10.0), and whether an existing Cloudflare login is used.
+- **O8** The privacy-page wording about backups (task in §13).
 
 Risks and limits:
 - **One VM is one failure point.** Snapshots and nightly dumps cover data, not hours of downtime. A second connector or a warm standby is later work.
 - **Memory on 8 GB** is fine for six small shops; revisit at the fifth shop.
-- **Facts I could not check offline** are marked `[verify]` (Cloudflare plan limits, `cloudflared` flags, Hostinger's snapshot and firewall screens, bucket write-only support). Resolve each on build day, before relying on it.
-- **Migration recovery** and **Cache Rules parity** are rewrites on the VPS and are called out as tasks, not done.
+- **Facts I could not check offline** are marked `[verify]` (Cloudflare plan limits, Vercel's guidance on proxying, `cloudflared` flags, how hPanel's browser terminal logs in, Hostinger's snapshot and firewall screens including IPv6, bucket write-only support, the public compare API response, whether offline attestation verification works). Resolve each on build day, before relying on it.
+- **The hPanel browser terminal** may use root login with a password. If so, §3 turns that off and it stops working; if it is a console it bypasses `sshd`. Either way the Hostinger account is root-equivalent (§11 step 1).
+- **Migration recovery** and **Cache Rules parity** are rewrites on the VPS and are called out as tasks, not done. The only Cache Rules are the listed public reads; any signed-in read must show the cache as bypassed.
 - **Owner time:** each new shop needs about five minutes of dashboard clicks (hostname route and DNS), because we do not hold a Cloudflare API token.
-- **Customer data on one box:** keep the retention, privacy-page wording and deletion tool (R18) consistent with backup retention (§7.3).
+- **Customer data on one box:** keep the retention, the privacy-page wording and the deletion tool (R18) consistent with backup retention (§7.3).
 
 ## 13. Who does what, and the order of work
 
 | Owner of the work | Tasks |
 |---|---|
-| Backend | B-1 to B-7 (§2.5) |
-| Database | Role and grant script (§4.3), confirm the migration owner/app split, confirm the Postgres version |
-| DevOps | Host hardening (§3), units (§4.1), `sks-set-env`, `sks-new-shop`, `sks-deploy-entry`, `sks-hostcheck`, backup timers, the `release-vps` workflow job with actionlint, rewrite of `docs/migration-recovery.md`, retirement list |
-| Frontend | Confirm the Cache Rules list for static assets and the home lists; no source change expected |
-| Security auditor | Review this plan before anything is bought; the staging attack test; the nftables option (§2.4) |
-| Tester | Full run on staging with the runtime DML-only role; the monthly restore drill procedure |
+| Backend | B-1 to B-8 (§2.5); the hostname-change code items in §10.0 (`reconcileCatalog.ts`); the ledger export and load commands (B-8) |
+| Database | Role, grant and restore script (§4.3, including the VP-L1 restore steps), confirm the migration owner and app split, confirm the Postgres version |
+| DevOps | Host hardening (§3), units (§4.1), `sks-set-env`, `sks-new-shop`, `sks-deploy-entry`, `sks-deploy-root`, `sks-hostcheck`, backup timers (with the ledger export), the `release-vps` workflow job with actionlint and the `production` environment settings, the nftables rule (§2.4), rewrite of `docs/migration-recovery.md`, `release-production.mjs` `storefront` constant, retirement list |
+| Frontend | Privacy-page wording: backups kept up to about six months, and a deletion is applied again on any restore (the owner approves the words); the Cache Rules list for static assets and the home lists; `VITE_SITE_URL` for the new hostname |
+| Security auditor | Retest this revision; the staging attack test; review of the deploy scripts before the first deploy |
+| Tester | Full run on staging with the runtime DML-only role; the restore drill including the re-deletion case (§7.4) |
 | Owner | §11 and the decisions in §12 |
 
-Nothing is bought or built until the auditor has reviewed this plan and the owner says yes to the purchase.
+Nothing is bought or built until the owner says yes to the purchase. The deploy path (§9) is not built until its scripts have been reviewed.
+
+## Revision log
+
+- **Rev 1** (`46387ae`): first draft, reviewed by the security auditor: sound, no Critical.
+- **Rev 2:** folds in every VP finding. Where each went: VP-H1 §9.2 (spool, one sudoers line, sandboxed extract, manifest, non-root migrate); VP-M1 §9.2 A; VP-M2 §10.0, §11, §12 O7; VP-M3 §10.1 steps 6 and 7; VP-M4 B-1 and B-2 (§2.5); VP-M5 §5.3, §11 steps 1 and 5, §12; VP-M6 §7.1 to §7.5, B-8, §13; VP-L1 §4.3, §10.1 step 4; VP-L2 §2.3, §5.2, §9.3; VP-L3 §3; VP-L4 §3, §4.1; VP-L5 §4.1, §5.2; VP-L6 §2.2; VP-L7 §2.4. Also: no plain dump on disk (§7.2), pre-deploy dumps root-only and deleted after 3 days (§9.3), bucket quota alert (§7.3), signed Node checksum (§4.2), IPv6 firewall check (§3), Access routes and sign-in popup test (§2.2, §11).
 
 ## Sources inside this repo
 
