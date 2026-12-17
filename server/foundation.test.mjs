@@ -741,6 +741,66 @@ test('production names its origin lock edge and needs its secret on both edges; 
   refused({ TRUSTED_PROXY_IPS: ' ,127.0.0.1' }, 'TRUSTED_PROXY_IPS')
 })
 
+test('CHECKOUT_MODE: staging, live and closing start only with every payment rule; off refuses money keys; no value is printed', () => {
+  // Fake, key-shaped fixtures: never a real key.
+  const testKey = 'rzp_test_' + 'F1xture00', liveKey = 'rzp_live_' + 'F1xture00'
+  const keySecret = 'fixture-key-secret-value', hook = 'W' + 'h'.repeat(31)
+  const base = {
+    NODE_ENV: 'production', APP_MODE: 'foundation', CATALOG_SOURCE: 'postgres', DATABASE_URL: 'postgresql://localhost/sks',
+    REDIS_URL: 'redis://localhost', FIREBASE_PROJECT_ID: 'fixture', SUPER_ADMIN_UID: 'owner',
+    TURNSTILE_SITE_KEY: 'fixture-site', TURNSTILE_SECRET_KEY: 'fixture-secret',
+    ORIGIN_LOCK_EDGE: 'cloudflare', ORIGIN_LOCK_SECRET: 'C1' + 'd'.repeat(38),
+    RAZORPAY_KEY_SECRET: keySecret, RAZORPAY_WEBHOOK_SECRET: hook,
+  }
+  const stagingHost = 'https://shop-staging.example.invalid', liveHost = 'https://shop.example.invalid'
+  const staging = { ...base, CHECKOUT_MODE: 'staging', AUTH_ORIGIN: stagingHost, RAZORPAY_KEY_ID: testKey }
+  const live = { ...base, CHECKOUT_MODE: 'live', AUTH_ORIGIN: liveHost, RAZORPAY_KEY_ID: liveKey }
+  const values = [testKey, liveKey, keySecret, hook, 'rzp_test_short', 'x'.repeat(31)]
+  const refused = (settings, name, label) => assert.throws(() => readEnvironment(settings),
+    error => error.message.includes(name) && values.every(value => !error.message.includes(value)), label + ' → ' + name)
+
+  assert.equal(readEnvironment({}).CHECKOUT_MODE, 'off')
+  assert.equal(readEnvironment(staging).CHECKOUT_MODE, 'staging')
+  assert.equal(readEnvironment(live).CHECKOUT_MODE, 'live')
+  // closing takes its key prefix from the host label.
+  assert.equal(readEnvironment({ ...staging, CHECKOUT_MODE: 'closing' }).CHECKOUT_MODE, 'closing')
+  assert.equal(readEnvironment({ ...live, CHECKOUT_MODE: 'closing' }).CHECKOUT_MODE, 'closing')
+  refused({ ...staging, CHECKOUT_MODE: 'closing', RAZORPAY_KEY_ID: liveKey }, 'RAZORPAY_KEY_ID', 'closing staging host, live key')
+  refused({ ...live, CHECKOUT_MODE: 'closing', RAZORPAY_KEY_ID: testKey }, 'RAZORPAY_KEY_ID', 'closing live host, test key')
+  // The mode and the host label must agree, so a copied env file refuses.
+  refused({ ...staging, AUTH_ORIGIN: liveHost }, 'AUTH_ORIGIN', 'staging on the live host')
+  refused({ ...live, AUTH_ORIGIN: stagingHost }, 'AUTH_ORIGIN', 'live on the staging host')
+  refused({ ...staging, RAZORPAY_KEY_ID: liveKey }, 'RAZORPAY_KEY_ID', 'staging with a live key')
+  refused({ ...live, RAZORPAY_KEY_ID: testKey }, 'RAZORPAY_KEY_ID', 'live with a test key')
+  refused({ ...staging, CHECKOUT_MODE: 'Live' }, 'CHECKOUT_MODE', 'unknown mode')
+
+  for (const [label, settings] of [['staging', staging], ['live', live], ['closing', { ...live, CHECKOUT_MODE: 'closing' }]]) {
+    const prefix = settings.RAZORPAY_KEY_ID.slice(0, 9)
+    refused({ ...settings, CATALOG_SOURCE: 'bundled' }, 'CATALOG_SOURCE', label)
+    refused({ ...settings, ORIGIN_LOCK_EDGE: 'vercel' }, 'ORIGIN_LOCK_EDGE', label)
+    refused({ ...settings, ORDER_TEST_DATA: '1' }, 'ORDER_TEST_DATA', label)
+    refused({ ...settings, PAYMENT_TEST_DATA: '1' }, 'PAYMENT_TEST_DATA', label)
+    refused({ ...settings, AUTH_ORIGIN: undefined }, 'AUTH_ORIGIN', label)
+    refused({ ...settings, RAZORPAY_KEY_ID: undefined }, 'RAZORPAY_KEY_ID', label)
+    refused({ ...settings, RAZORPAY_KEY_ID: 'rzp_test_short' }, 'RAZORPAY_KEY_ID', label + ' short key')
+    refused({ ...settings, RAZORPAY_KEY_ID: prefix + 'a'.repeat(41) }, 'RAZORPAY_KEY_ID', label + ' long key')
+    refused({ ...settings, RAZORPAY_KEY_ID: prefix + 'F1xture-00' }, 'RAZORPAY_KEY_ID', label + ' key with a dash')
+    for (const secret of [undefined, '', '  ', '****']) refused({ ...settings, RAZORPAY_KEY_SECRET: secret }, 'RAZORPAY_KEY_SECRET', label)
+    // The webhook secret is required here, 32 or more letters and digits (PG-L1).
+    for (const secret of [undefined, 'x'.repeat(31), 'W' + 'h'.repeat(30) + '-']) {
+      refused({ ...settings, RAZORPAY_WEBHOOK_SECRET: secret }, 'RAZORPAY_WEBHOOK_SECRET', label)
+    }
+    refused({ ...settings, NODE_ENV: 'development' }, 'CHECKOUT_MODE', label + ' outside production')
+  }
+
+  // off refuses while either money key is set (PG2-M1); the generated webhook secret alone starts.
+  const off = { ...base, AUTH_ORIGIN: liveHost, ORIGIN_LOCK_EDGE: 'vercel', RAZORPAY_KEY_SECRET: undefined }
+  assert.equal(readEnvironment(off).CHECKOUT_MODE, 'off')
+  assert.equal(readEnvironment({ ...off, RAZORPAY_WEBHOOK_SECRET: undefined }).CHECKOUT_MODE, 'off')
+  refused({ ...off, RAZORPAY_KEY_ID: liveKey }, 'RAZORPAY_KEY_ID', 'off with a key id')
+  refused({ ...off, RAZORPAY_KEY_SECRET: keySecret }, 'RAZORPAY_KEY_SECRET', 'off with a key secret')
+})
+
 test('with the origin lock, each signed client has its own Google sign-in limit', async t => {
   const failures = new Map()
   const { router } = identityRoutes({
