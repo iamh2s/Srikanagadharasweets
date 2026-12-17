@@ -30,8 +30,12 @@ export function redisAddress(env: NodeJS.ProcessEnv) {
   return address
 }
 
-export async function exportLedger(redis: Ledger) {
-  return (await redis.sMembers(erasureLedgerKey)).filter(ledgerId).sort().map(id => id + '\n').join('')
+// Members that aren't ledger ids are left out and counted on stderr, so drift shows in the backup log.
+export async function exportLedger(redis: Ledger, log = (line: string) => console.error(line)) {
+  const members = await redis.sMembers(erasureLedgerKey)
+  const ids = members.filter(ledgerId)
+  if (ids.length < members.length) log('erasure_ledger export skipped=' + (members.length - ids.length))
+  return ids.sort().map(id => id + '\n').join('')
 }
 
 // All or nothing, so a damaged file is noticed; the message names the line, never its text. Loading twice is harmless.

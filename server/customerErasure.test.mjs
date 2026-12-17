@@ -85,18 +85,21 @@ test('the ledger export is ids only, and loading the newest one re-applies erasu
   }
   const ids = ['enquiry:6f1c0f7e-4b1a-4c55-9d1e-2a8f0b9c1d23', 'customer:0b2d7c1e-8f3a-4e6b-a1c2-3d4e5f6a7b8c', 'order:9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d']
   // An empty ledger exports nothing and loads nothing.
-  assert.equal(await exportLedger(redis), '')
+  const logged = []
+  assert.equal(await exportLedger(redis, line => logged.push(line)), '')
   assert.equal(await loadLedger(redis, ''), 0)
   assert.equal(sets.size, 0)
   await redis.sAdd(erasureLedgerKey, [...ids, 'stray'])
-  assert.equal(await exportLedger(redis), [...ids].sort().join('\n') + '\n')
+  assert.equal(await exportLedger(redis, line => logged.push(line)), [...ids].sort().join('\n') + '\n')
+  assert.deepEqual(logged, ['erasure_ledger export skipped=1'])
 
   // A restore: the database has an erased enquiry back and no CustomerErasure rows, and Redis starts empty. (Customer
   // and order ids re-apply through the same sync; the PostgreSQL suite covers them.)
   const enquiries = [ids[0], 'enquiry:1d2c3b4a-5f6e-4d7c-8b9a-0f1e2d3c4b5a']
   await redis.del(erasureLedgerKey)
   await redis.sAdd(erasureLedgerKey, enquiries)
-  const exported = await exportLedger(redis)
+  const exported = await exportLedger(redis, line => logged.push(line))
+  assert.equal(logged.length, 1, 'a clean ledger logs nothing')
   const restored = new Set([ids[0].split(':')[1]])
   const tx = { customerEnquiry: { async deleteMany({ where: { id } }) { return { count: Number(restored.delete(id)) } } } }
   const db = { customerErasure: { async findMany() { return [] } }, async $transaction(work) { return work(tx) } }
