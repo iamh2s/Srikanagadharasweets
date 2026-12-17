@@ -117,3 +117,17 @@ test('the ledger export is ids only, and loading the newest one re-applies erasu
     assert.deepEqual(await redis.sMembers(erasureLedgerKey), [])
   }
 })
+
+test('the ledger command takes the Redis address from its systemd credential, else REDIS_URL, and only redis:// or rediss://', async () => {
+  const { mkdtemp, writeFile } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { redisAddress } = await import('./dist/server/erasureLedger.js')
+  const dir = await mkdtemp(join(tmpdir(), 'sks-ledger-'))
+  await writeFile(join(dir, 'redis_url'), 'rediss://default:pw@cache.example.invalid:6379\n')
+  assert.equal(redisAddress({ CREDENTIALS_DIRECTORY: dir, REDIS_URL: 'redis://127.0.0.1:1' }), 'rediss://default:pw@cache.example.invalid:6379')
+  assert.equal(redisAddress({ REDIS_URL: 'redis://127.0.0.1:6379/2' }), 'redis://127.0.0.1:6379/2')
+  for (const env of [{}, { REDIS_URL: '' }, { REDIS_URL: 'http://127.0.0.1:6379' }, { REDIS_URL: 'not a url' }, { REDIS_URL: 'unix:///run/redis.sock' }]) {
+    assert.throws(() => redisAddress(env), error => /^(No Redis address|The Redis address must be)/.test(error.message) && !error.message.includes('127.0.0.1'))
+  }
+})
