@@ -36,6 +36,10 @@ Today an add gives no visible message. The bag drawer opens (or the quick view c
    - The site's font family.
 8. `prefers-reduced-motion: reduce`: no slide or scale, only the instant show and hide.
 9. No new dependencies: lucide's `Check` and `X` are already used. No inline script or style the CSP would block. The CSS is in the component's own file, not `index.css`.
+10. Focus is never hidden by the message (WCAG 2.2 SC 2.4.11 Focus Not Obscured; found at 320 px by the Tester):
+    - While the message shows, a `focusin` on the document whose target is outside the message and whose box overlaps the message's box dismisses the message. Focus stays where it is. The same check runs on scroll, because the page scrolls smoothly and a focused control can slide under the message afterwards. The overlap test is a small pure helper, `rectsOverlap`, with a unit test.
+    - Escape pressed anywhere closes the message without moving focus (focus inside the message still goes back to what had it before). It is harmless if a dialog also handles that Escape.
+    - No `scroll-padding-top` change is needed.
 
 ## Design
 
@@ -52,6 +56,7 @@ Today an add gives no visible message. The bag drawer opens (or the quick view c
 - A render test: the `role="status"` container exists before the first add, empty; with a message, the close button has `aria-label="Close message"`.
 - `server/checkout.browser.test.mjs`: after "Add to cart" on `/special-offers` the drawer does not open, the message shows with its close button, and the test opens the bag with the nav button before "Review checkout". This test needs Postgres; the Tester runs it once Docker is granted.
 - `tsc -b --force`, the unit tests, release-smoke and the Vite build pass.
+- `rectsOverlap` unit test: wholly covered, partly covered, touching edges, far apart, an element with no box.
 - A keyboard pass in the browser: Tab reaches the X, Escape closes the message, focus is not lost after adding from the quick-view modal, and there is no horizontal overflow at 320 px.
 
 ## Boundaries

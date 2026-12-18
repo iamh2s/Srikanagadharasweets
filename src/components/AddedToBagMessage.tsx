@@ -14,6 +14,10 @@ export const addedToBagText = (product: Pick<Product, 'id' | 'name'>, weight: We
 
 const SHOW_MS = 5000
 
+type Edges = { left: number; top: number; right: number; bottom: number }
+/** True when the two boxes share some area; edges that only touch do not count. */
+export const rectsOverlap = (a: Edges, b: Edges) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom
+
 // The first pixel below the sticky nav and the logo that hangs under it; measured, because at the top of the page
 // the announcement bar pushes the nav down.
 function belowHeader() {
@@ -51,6 +55,27 @@ function Box({ text, onClose }: { text: string; onClose: () => void }) {
       window.removeEventListener('scroll', queue)
       window.removeEventListener('resize', queue)
       cancelAnimationFrame(frame)
+    }
+  }, [])
+
+  // A control that takes focus under the message would be hidden by it (WCAG 2.4.11 Focus Not Obscured), so the message
+  // steps aside and leaves focus where it is. The page scrolls smoothly, so a focused control can also slide under it
+  // afterwards: scrolling is checked too. Escape, from anywhere, closes the message without moving focus.
+  useEffect(() => {
+    const stepAside = () => {
+      const focused = document.activeElement
+      const mine = box.current
+      if (!mine || !focused || focused === document.body || mine.contains(focused)) return
+      if (rectsOverlap(focused.getBoundingClientRect(), mine.getBoundingClientRect())) close.current()
+    }
+    const escape = (event: KeyboardEvent) => { if (event.key === 'Escape') close.current() }
+    document.addEventListener('focusin', stepAside)
+    document.addEventListener('keydown', escape)
+    window.addEventListener('scroll', stepAside, { passive: true })
+    return () => {
+      document.removeEventListener('focusin', stepAside)
+      document.removeEventListener('keydown', escape)
+      window.removeEventListener('scroll', stepAside)
     }
   }, [])
 

@@ -94,6 +94,17 @@ test('the added-to-bag status region is rendered empty before the first add; the
   assert.match(shown, /<button[^>]*type="button"[^>]*aria-label="Close message"|<button[^>]*aria-label="Close message"[^>]*type="button"/, 'a real button with its label')
 })
 
+test('a focused control under the added-to-bag message is detected, so the message can step aside (WCAG 2.4.11)', () => {
+  const box = { left: 12, top: 105, right: 308, bottom: 158 }
+  // The Tester's failing case at 320 px: the Quick view button lies wholly inside the message.
+  assert.equal(bagMessage.rectsOverlap({ left: 102, top: 114, right: 218, bottom: 150 }, box), true, 'wholly covered')
+  assert.equal(bagMessage.rectsOverlap({ left: 250, top: 140, right: 340, bottom: 200 }, box), true, 'partly covered')
+  assert.equal(bagMessage.rectsOverlap({ left: 102, top: 158, right: 218, bottom: 200 }, box), false, 'touching the bottom edge is clear')
+  assert.equal(bagMessage.rectsOverlap({ left: 308, top: 114, right: 400, bottom: 150 }, box), false, 'touching the right edge is clear')
+  assert.equal(bagMessage.rectsOverlap({ left: 102, top: 300, right: 218, bottom: 340 }, box), false, 'far below')
+  assert.equal(bagMessage.rectsOverlap({ left: 0, top: 0, right: 0, bottom: 0 }, box), false, 'an element with no box')
+})
+
 test('a focused control is scrolled clear of the sticky header and the welcome panel', () => {
   const header = 145, panelTop = 600
   assert.equal(welcome.focusLift(300, 400, panelTop, header), 0, 'already clear')
