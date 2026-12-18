@@ -1,6 +1,6 @@
-- **Rev 3l:** TM-L1: the reconciler timer also has `OnActiveSec=1min` (the first enable comes long after boot), with a build-day proof step (20b).# Hostinger VPS move and security plan
-- **Rev 3m:** HM-H1 follow-up: gate order fixed (firewall and snapshot before the first SSH; host key read in the browser terminal), every account on the old mailbox checked, general incident rule, ed25519-pinned first connection, one sitting from first SSH to hardening.
-- **Rev 3n:** runbook: reconciler proof window about 4 minutes (random delay also applies to the first pass); one source for the host key fingerprint; Hostinger sign-in must be its own password plus authenticator with no linked social login.Status: **revision 3, for the auditor's retest.** The auditor passed revision 2 (`88585af`, record `80c1337`). Revision 3 folds in VP-M7, VP-L8 to VP-L10, the owner's domain choice, and the edge-switch review items OE-L2 and OE-I1 (revision log at the end). Nothing is bought, installed or changed. Base: main `e434b02`.
+# Hostinger VPS move and security plan
+
+Status: **revision 3, for the auditor's retest.** The auditor passed revision 2 (`88585af`, record `80c1337`). Revision 3 folds in VP-M7, VP-L8 to VP-L10, the owner's domain choice, and the edge-switch review items OE-L2 and OE-I1 (revision log at the end). Nothing is bought, installed or changed. Base: main `e434b02`.
 
 This replaces the Cloud-plan route for the first shop. The Cloud guide on `codex/hostinger-deploy` (`docs/HOSTINGER_DEPLOYMENT.md`) stays as reference. Its MySQL line is parked, not deleted.
 
@@ -638,3 +638,7 @@ Nothing is bought or built until the owner says yes to the purchase. The deploy 
 - **Rev 3i:** the reconciler unit runs `reconcilePayments.js --once` (the script is a loop without it); timer adds `RandomizedDelaySec=60`; interval stays 10 minutes as in the payments spec.
 - **Rev 3j:** reconciler timing from the Backend's worst case (165 s): timeout 300 s stays, interval counted from the end of a run (`OnUnitInactiveSec=10min`); unit comment says non-zero on a failed pass is intended; selftest keeps the timeout between the worst case and the interval.`server/security/originLock.ts`, `server/index.ts`, `server/app.ts`, `server/staticSite.ts`, `server/config/environment.ts`, `server/security/requestLog.ts`, `docs/customer-data-deletion-spec.md` (§9), `docs/ENVIRONMENT_VARIABLES.md`, `docs/migration-recovery.md`, `.github/workflows/security.yml`, `.github/workflows/keep-warm.yml`, and the Cloud guide on `codex/hostinger-deploy`.
 - **Rev 3k:** HM-H1 (account gate): the build-day runbook starts with the account gate and a reinstall from a plain image before any work on the box; the conditional reinstall step is superseded.
+- **Rev 3l:** TM-L1: the reconciler timer also has `OnActiveSec=1min` (the first enable comes long after boot), with a build-day proof step (20b).
+- **Rev 3m:** HM-H1 follow-up: gate order fixed (firewall and snapshot before the first SSH; host key read in the browser terminal), every account on the old mailbox checked, general incident rule, ed25519-pinned first connection, one sitting from first SSH to hardening.
+- **Rev 3n:** runbook: reconciler proof window about 4 minutes (random delay also applies to the first pass); one source for the host key fingerprint; Hostinger sign-in must be its own password plus authenticator with no linked social login.
+- **Rev 3o:** repair: revisions 3l to 3n had overwritten the title and status lines; restored, and moved into this log. No content change.
