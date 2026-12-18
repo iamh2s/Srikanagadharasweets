@@ -95,6 +95,8 @@ check "manifest has CHECKOUT_MODE" grep -q '^CHECKOUT_MODE|text|' "${HERE}/env.m
 rec="${HERE}/systemd/sks-reconcile@.service"
 reconcile_ok() { grep -q 'reconcilePayments' "${rec}" && ! grep -q 'index.js' "${rec}"; }
 check "reconcile unit runs reconcilePayments, never index.js" reconcile_ok
+check "reconcile unit runs one tick (--once), as a bounded one-shot" bash -c "grep -q '^ExecStart=.*reconcilePayments\\.js --once$' '${rec}' && grep -q '^Type=oneshot' '${rec}' && grep -q '^TimeoutStartSec=' '${rec}'"
+check "reconcile timer staggers shops" grep -q '^RandomizedDelaySec=' "${HERE}/systemd/sks-reconcile@.timer"
 # CHECKOUT_MODE accepts exactly off, staging, live and closing (PG-M1).
 # Same split sks-set-env uses: name|kind|argument|description, where the argument may hold "|" and the description follows the LAST "|".
 mode_line="$(grep '^CHECKOUT_MODE|' "${HERE}/env.manifest")"

@@ -5,6 +5,7 @@ Description=SKS payment reconciler for shop %i, every 10 minutes
 OnBootSec=3min
 OnUnitActiveSec=10min
 AccuracySec=30s
+RandomizedDelaySec=60
 
 [Install]
 WantedBy=timers.target

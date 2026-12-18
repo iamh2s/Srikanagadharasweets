@@ -11,7 +11,8 @@ Group=sks-%i
 WorkingDirectory=/srv/sks/%i/current
 EnvironmentFile=/etc/sks/%i/env
 # Fixed command: only the reconcile script. The server entry point is never started here (a second copy would start a second set of loops).
-ExecStart=/opt/node/bin/node server/dist/server/reconcilePayments.js
+ExecStart=/opt/node/bin/node server/dist/server/reconcilePayments.js --once
+# One tick, then exit 0 (the script without --once is a long-running loop that never exits). A stuck tick is killed at the timeout and logged by systemd.
 TimeoutStartSec=300
 UMask=0077
 NoNewPrivileges=yes
