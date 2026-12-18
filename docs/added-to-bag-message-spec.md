@@ -25,7 +25,7 @@ Today an add gives no visible message. The bag drawer opens (or the quick view c
 4. Close button: a visible X, `aria-label="Close message"`, a target of at least 44×44 px, keyboard-focusable. Escape closes the message when focus is inside it.
 5. The message hides itself after about 5 s. The timer pauses while the pointer is over the message or focus is inside it, and starts again from 5 s afterwards. A new add replaces the text and restarts the timer. Messages never stack.
 6. Screen readers:
-   - A container with `role="status"` is always rendered (like the bag drawer's status line), so the first message is announced.
+   - A `role="status"` element is always mounted (like the bag drawer's status line), so the first message is announced. It holds only the message text, inside a keyed span; the close button is in the visible box beside it, so it is not read with every add, and the visible copy of the text is hidden from screen readers.
    - Focus does not move on add.
    - The message is announced once: the product page's own sr-only line is removed. The button's "✓ Added to bag" flip stays.
    - A second add of the same item remounts the message, so it is announced again.

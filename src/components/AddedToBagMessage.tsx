@@ -72,13 +72,18 @@ function Box({ text, onClose }: { text: string; onClose: () => void }) {
     onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); dismiss() } }}
   >
     <Check className="atb-tick" size={20} aria-hidden="true" />
-    <span className="atb-text">{text}</span>
+    {/* Read from the status region, so this copy is hidden from screen readers. */}
+    <span className="atb-text" aria-hidden="true">{text}</span>
     <button type="button" className="atb-close" aria-label="Close message" onClick={dismiss}><X size={20} aria-hidden="true" /></button>
   </div>
 }
 
 export function AddedToBagMessage({ message, onClose }: { message: BagMessage | null; onClose: () => void }) {
-  // The status region is always rendered, so the first message is announced. The key remounts the box on every add:
-  // a new message restarts the time, and the same text again is announced again.
-  return <div className="atb-region" role="status">{message && <Box key={message.id} text={message.text} onClose={onClose} />}</div>
+  // The status region is always mounted, so the first message is announced, and it holds only the text: the close button
+  // sits in the visible box beside it, or it would be read with every add. The key on the text makes the same words
+  // announced again; the key on the box restarts the time.
+  return <div className="atb-region">
+    <p className="sr-only" role="status">{message && <span key={message.id}>{message.text}</span>}</p>
+    {message && <Box key={message.id} text={message.text} onClose={onClose} />}
+  </div>
 }

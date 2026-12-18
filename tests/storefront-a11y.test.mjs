@@ -87,7 +87,10 @@ test('the added-to-bag status region is rendered empty before the first add; the
   assert.doesNotMatch(empty, /<button/, 'nothing to close yet')
   const shown = render({ id: 1, text: 'Mysore Pak, 500g added to your bag' })
   assert.match(shown, /role="status"/)
-  assert.match(shown, /Mysore Pak, 500g added to your bag/)
+  // The announcement is the status region's text alone; the close button sits outside it, so it is not read with every add.
+  const live = shown.match(/<p[^>]*role="status"[^>]*>(.*?)<\/p>/s)?.[1] ?? ''
+  assert.match(live, /Mysore Pak, 500g added to your bag/)
+  assert.doesNotMatch(live, /<button/, 'the close button is not inside the live region')
   assert.match(shown, /<button[^>]*type="button"[^>]*aria-label="Close message"|<button[^>]*aria-label="Close message"[^>]*type="button"/, 'a real button with its label')
 })
 
