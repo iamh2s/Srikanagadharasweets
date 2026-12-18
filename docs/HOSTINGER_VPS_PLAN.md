@@ -1,4 +1,4 @@
-# Hostinger VPS move and security plan
+- **Rev 3l:** TM-L1: the reconciler timer also has `OnActiveSec=1min` (the first enable comes long after boot), with a build-day proof step (20b).# Hostinger VPS move and security plan
 
 Status: **revision 3, for the auditor's retest.** The auditor passed revision 2 (`88585af`, record `80c1337`). Revision 3 folds in VP-M7, VP-L8 to VP-L10, the owner's domain choice, and the edge-switch review items OE-L2 and OE-I1 (revision log at the end). Nothing is bought, installed or changed. Base: main `e434b02`.
 

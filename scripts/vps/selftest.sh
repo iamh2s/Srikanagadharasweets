@@ -103,6 +103,7 @@ rec_timing_ok() {
   [[ "${t}" =~ ^[0-9]+$ && "${i}" =~ ^[0-9]+$ ]] && ((t > 165 && t < i * 60))
 }
 check "reconcile timeout is above the worst-case pass and below the interval (counted from the end of a run)" rec_timing_ok
+check "reconcile timer runs a pass within a minute of every enable (TM-L1)" grep -q '^OnActiveSec=1min$' "${HERE}/systemd/sks-reconcile@.timer"
 check "reconcile timer staggers shops" grep -q '^RandomizedDelaySec=' "${HERE}/systemd/sks-reconcile@.timer"
 # CHECKOUT_MODE accepts exactly off, staging, live and closing (PG-M1).
 # Same split sks-set-env uses: name|kind|argument|description, where the argument may hold "|" and the description follows the LAST "|".
