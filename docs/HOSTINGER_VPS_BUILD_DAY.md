@@ -39,6 +39,10 @@ The key is `~/.ssh/sks_vps_ed25519` on the owner's PC; its public half is `scrip
    ```
    Check the host key fingerprint against the one hPanel shows, then write it down (it becomes `VPS_KNOWN_HOSTS`).
 
+**Conditional, before the first secret:** if the Gmail account that receives Hostinger's codes turns out to have had **no strong second factor** (authenticator app or security key), then once it is fixed, **reinstall the VPS from a fresh image** (hPanel, VPS, OS, reinstall) before any shop secret goes on the box. On an empty box this is cheap. Hardening the empty box can go ahead meanwhile; just repeat it after the reinstall.
+
+**Monarx (owner's choice, 18 Dec: kept on).** Run `sudo scripts/vps/monarx-inventory.sh` at first login, read-only, with the owner present, and check each condition in plan section 3.1. If condition 1 or 3 cannot be met, Monarx comes off before ANY shop secret goes on the box (removing it needs the owner's yes).
+
 ## Build the host (D)
 
 6. **Copy the repo folder** `scripts/vps` to the box (`scp -r`), then on the box:

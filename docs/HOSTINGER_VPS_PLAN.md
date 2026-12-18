@@ -209,6 +209,19 @@ Do this in order on the first login. Keep a second SSH session open until the ne
 9. **sysctl and misc.** Defaults are acceptable. Add `kernel.dmesg_restrict=1`. Do **not** set a global `hidepid` on `/proc` (it can break logind and polkit on Ubuntu). Each shop unit hides other users' processes with `ProtectProc=invisible` and `ProcSubset=pid` (§4.1).
 10. **Acceptance for this section:** key login works, root and password login are refused, `ufw status` is as above, an outside port scan finds only 22, `systemctl list-unit-files --state=enabled` is reviewed and short.
 
+### 3.1 Monarx malware scanner (owner's choice, 18 Dec)
+
+Hostinger's free malware scanner, Monarx, is switched on. The auditor ranks it Medium (SC-M1) and recommends removal: a root-level agent that reads files and talks to a vendor cloud is outside the plan's "no third-party agent on the box" rule. The owner chose to keep it, so it stays only as an **accepted risk with these conditions**, each checked against `scripts/vps/monarx-inventory.sh` at first login. Each is **[verify]** until then; none is met on paper.
+1. **Alert-only.** No auto-remediation or quarantine; otherwise it could change release, env or backup files and break the hash and gate checks. (Hostinger's page says the free add-on detects only and cleanup needs a paid licence **[verify]**.)
+2. **Exclusions.** `/etc/sks`, `/var/lib/sks`, the backup output and any age key or identity file are excluded from scanning **[verify]** that it supports exclusions.
+3. **No file content leaves the box.** Per Monarx's own support article it sends file metadata (name, size, hash) first, uploads a file only if it is unseen and suspicious, and sends attack telemetry (source address, URL, headers) **[verify]**. If uploads cannot be switched off, the exclusions in 2 are mandatory and checked.
+4. **Egress endpoints are recorded.** A new endpoint appearing later is a finding.
+5. **Update path and run-as user are recorded.**
+6. **Memory and CPU fit** beside the shops (add its steady memory to the 8 GB budget).
+7. **The owner re-decides at checklist item 18**, before live keys.
+
+If 1 or 3 cannot be met, it comes off **before any shop secret goes on the box**. Removing it needs the owner's yes. Treating it as an expected service in `harden-host.sh --check` and `sks-hostcheck` (any other new agent is still flagged) waits for the real unit names from the inventory.
+
 ## 4. Per-shop isolation (ready for six shops)
 
 ### 4.1 Pick: one Linux user and one systemd service per shop

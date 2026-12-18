@@ -139,3 +139,13 @@ reconcile_timer_failure_message() {   # <shop> <action>
 reconcile_no_gate_message() {   # <shop>
   printf 'reconcile timer NOT changed (no gate). After the release is installed, run sks-set-env %s again without --no-restart.' "$1"
 }
+
+# env_checkout_mode <env-file>: the CHECKOUT_MODE a shop's env file sets, by a strict one-line parse. The file is never sourced
+# by a root script. No line means off (the manifest default); a first line with any value but the four modes fails and prints nothing.
+env_checkout_mode() {
+  local line
+  [[ -r "$1" ]] || return 1
+  line="$(grep -m1 '^CHECKOUT_MODE=' "$1")" || { printf 'off'; return 0; }
+  line="${line#CHECKOUT_MODE=}"
+  case "${line}" in off|staging|live|closing) printf '%s' "${line}" ;; *) return 1 ;; esac
+}

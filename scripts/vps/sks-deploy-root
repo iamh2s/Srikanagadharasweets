@@ -139,6 +139,14 @@ if /usr/local/sbin/sks-gate "${shop}" 120; then
   for d in "${old[@]}"; do
     [[ "${d}" != "$(readlink -f "/srv/sks/${shop}/current")" && "${d}" != "${previous}" ]] && rm -rf -- "${d}"
   done
+  # The reconciler timer follows the shop's checkout mode (LS-L1), so the first install (env first, then the first release)
+  # needs no extra step. The release is already live: a failure here is loud and non-zero, but nothing is rolled back.
+  if mode="$(env_checkout_mode "${SKS_ETC}/${shop}/env")" && action="$(reconcile_timer_action "${mode}")"; then
+    systemctl "${action}" --now "sks-reconcile@${shop}.timer" || { log "$(reconcile_timer_failure_message "${shop}" "${action}")"; exit 1; }
+    log "reconciler timer: ${action} (CHECKOUT_MODE=${mode})"
+  else
+    log "reconcile timer NOT changed (CHECKOUT_MODE in the env file is unreadable or not one of the four modes); run sks-set-env ${shop} --check"
+  fi
   exit 0
 fi
 log "the health gate failed"

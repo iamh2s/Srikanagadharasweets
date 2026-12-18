@@ -142,6 +142,22 @@ check "sks-hostcheck uses the shared timer check" grep -q 'reconcile_timer_ok' "
 # The Monarx inventory only reads: no installs, downloads, service changes or deletions.
 monarx_readonly() { ! sed 's#/dev/null##g' "${HERE}/monarx-inventory.sh" | grep -qE '(^|[;&| ])(rm|apt|apt-get|dpkg -i|curl|wget|chmod|chown|mv|cp|tee)( |$)|systemctl (stop|start|disable|enable|restart|mask|kill)|> ?/'; }
 check "monarx-inventory.sh is read-only" monarx_readonly
+# Strict one-line parse of CHECKOUT_MODE from an env file (the file is never sourced by a root script).
+mode_of() { local f out rc=0; f="$(mktemp)"; printf '%s\n' "$1" >"${f}"; out="$(env_checkout_mode "${f}")" || rc=$?; rm -f "${f}"; printf '%s' "${out}"; return "${rc}"; }
+mode_is() { [[ "$(mode_of "$1")" == "$2" ]]; }
+mode_rejected() { ! mode_of "$1" >/dev/null; }
+check "env parse: live" mode_is $'PORT=3101\nCHECKOUT_MODE=live\nX=1' live
+check "env parse: closing" mode_is 'CHECKOUT_MODE=closing' closing
+check "env parse: no line means off" mode_is 'PORT=3101' off
+check "env parse: an indented line is not a setting" mode_is ' CHECKOUT_MODE=live' off
+check "env parse: unknown value is refused" mode_rejected 'CHECKOUT_MODE=paused'
+check "env parse: a capital letter is refused" mode_rejected 'CHECKOUT_MODE=Live'
+check "env parse: command text is refused" mode_rejected 'CHECKOUT_MODE=live;id'
+check "env parse: substitution is refused" mode_rejected 'CHECKOUT_MODE=$(id)'
+check "env parse: a trailing space is refused" mode_rejected 'CHECKOUT_MODE=live '
+check "sks-deploy-root sets the timer after its gate" grep -q 'reconcile_timer_action' "${HERE}/sks-deploy-root"
+no_env_sourcing() { ! grep -qE '^[[:space:]]*(source|\.)[[:space:]]+[^#]*/env' "${HERE}"/sks-*; }
+check "no root script sources an env file" no_env_sourcing
 check "no private key text in scripts/vps" test -z "$(grep -rlE 'BEGIN [A-Z ]*PRIVATE KEY' "${HERE}" --exclude=selftest.sh --exclude=harden-host.sh --exclude=sks-set-env 2>/dev/null)"
 
 if ((fails)); then printf '\n%d check(s) failed.\n' "${fails}"; exit 1; fi
