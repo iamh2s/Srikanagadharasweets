@@ -26,7 +26,20 @@ The key is `~/.ssh/sks_vps_ed25519` on the owner's PC; its public half is `scrip
 - Agents use the key only in a Terminal tab where **the owner types the passphrase, with the owner present**.
 - `harden-host.sh` prints the fingerprint of the key it is about to install and asks the owner to confirm it matches; `--expect-fingerprint SHA256:...` makes it check by itself.
 
+## Account gate and reinstall (HM-H1, High): the first steps of the day
+
+The Hostinger account (and the mailbox that receives its codes) gates the first login, any secret and any customer data. **Nothing is done on the box, including the Monarx inventory and the first SSH login, until step 0 is clear and steps 1 to 5 are done.** A box that existed before the gate cleared is treated as untrusted and is reinstalled.
+
+0. **O, gate:** Hostinger sign-in uses an **authenticator app** (not mail codes alone), the password is new, all other sessions are signed out, the mailbox that receives the codes is recovered and cleaned (or Hostinger's email is moved to a mailbox with 2-step and the owner's own recovery options), and the hPanel checks come out clean. D waits for the master's word.
+1. **O, before reinstalling:** in hPanel look at **account-level SSH keys** and **post-install scripts**. Delete any unknown one; both carry into a reinstall. **If anything unknown exists it is an incident: stop and tell the master before deleting, so it is recorded.**
+2. **O, reinstall:** the plain **Ubuntu 24.04** template, **only the owner's key** (`SHA256:81Zlt7y...`, see the admin key section), and a **NEW root password** from the owner's password manager, never typed in chat. **Monarx is the owner's choice again on the form.** Fresh image, not a restore.
+3. **Never restore a snapshot or backup taken before the reinstall.**
+4. **First SSH connection:** compare the host key it shows with the one the owner reads in hPanel's browser terminal (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`). Never accept it blind. The accepted line becomes `VPS_KNOWN_HOSTS`.
+5. **Then:** the firewall (TCP 22 only), the `fresh-ubuntu` snapshot, then `scripts/vps/monarx-inventory.sh` from the cleared commit, with the owner at the Terminal tab. Hardening follows.
+
 ## Buy and first login (O, with D beside)
+
+If the box already exists, the account gate section above comes first (reinstall, host-key check on the first connection, then the firewall and snapshot below); where the two orders differ, the gate section wins.
 
 1. **O:** buy **VPS KVM 2**, Ubuntu 24.04, nearest data centre. Nothing else in the cart (no mail, no extra backup add-on without asking).
 2. **O:** in hPanel, VPS, **SSH keys**: add the public key from `scripts/vps/admin-keys.pub` (the key named `sks-vps-admin`). The private half stays on this PC and is never sent anywhere.
@@ -40,7 +53,7 @@ The key is `~/.ssh/sks_vps_ed25519` on the owner's PC; its public half is `scrip
    ```
    Check the host key fingerprint against the one hPanel shows, then write it down (it becomes `VPS_KNOWN_HOSTS`).
 
-**Conditional, before the first secret:** if the Gmail account that receives Hostinger's codes turns out to have had **no strong second factor** (authenticator app or security key), then once it is fixed, **reinstall the VPS from a fresh image** (hPanel, VPS, OS, reinstall) before any shop secret goes on the box. On an empty box this is cheap. Hardening the empty box can go ahead meanwhile; just repeat it after the reinstall.
+**Superseded by the gate above (HM-H1):** the reinstall is no longer conditional; it is the first step of the day.
 
 **Monarx (owner's choice, 18 Dec: kept on).** Run `sudo scripts/vps/monarx-inventory.sh` at first login, read-only, with the owner present, and check each condition in plan section 3.1. If condition 1 or 3 cannot be met, Monarx comes off before ANY shop secret goes on the box (removing it needs the owner's yes).
 
