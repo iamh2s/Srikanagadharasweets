@@ -386,7 +386,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   await wait("[...document.querySelectorAll('button')].some(button => button.textContent.trim() === 'Add to cart')")
   await click('Add to cart')
   // Adding no longer opens the bag drawer: a dark message with a close button shows, and the nav bag button opens the bag.
-  await wait("document.querySelector('.atb-region [aria-label=\"Close message\"]')")
+  await wait("Boolean(document.querySelector('.atb-region [aria-label=\"Close message\"]'))")
   assert.equal(await run("document.querySelector('.atb-region [role=status]').textContent"), 'ASSORTED SWEETS added to your bag')
   assert.equal(await run("Boolean(document.querySelector('.cart-drawer'))"), false, 'the bag drawer stays closed after an add')
   await run("document.querySelector('[aria-label^=\"Open cart\"]').click()")
