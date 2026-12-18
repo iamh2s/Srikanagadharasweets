@@ -48,11 +48,13 @@ grep -rih monarx /etc/apt/sources.list /etc/apt/sources.list.d 2>/dev/null | sed
 section "files and directories it owns (names only)"
 ls -ld /etc/monarx* /opt/monarx* /var/lib/monarx* /var/log/monarx* 2>/dev/null
 section "configured server host NAMES (names only, no paths or values)"
-# The authority part only; anything with a user or password in it (an at sign) is skipped, and a port is dropped.
+# The authority part only: it stops at a slash, query, fragment, space or quote. Anything with a user or password (an at sign)
+# is skipped and a port is dropped.
+monarx_hosts() { grep -ohE "https?://[^/?#[:space:]\"']+" | grep -v '@' | sed -E 's#^https?://##; s#:[0-9]*$##'; }
 for f in "${configs[@]}"; do
-  [[ -d "${f}" ]] && { grep -rohE 'https?://[^/[:space:]"]+' "${f}" 2>/dev/null; continue; }
-  [[ -f "${f}" ]] && grep -ohE 'https?://[^/[:space:]"]+' "${f}" 2>/dev/null
-done | grep -v '@' | sed -E 's#^https?://##; s#:[0-9]*$##' | sort -u
+  [[ -d "${f}" ]] && { grep -rh '' "${f}" 2>/dev/null; continue; }
+  [[ -f "${f}" ]] && cat "${f}" 2>/dev/null
+done | monarx_hosts | sort -u
 
 section "effective scan scope and settings: lines about scope, paths, exclusions, quarantine, deletion or mode"
 for f in /etc/monarx*/* /etc/monarx*; do

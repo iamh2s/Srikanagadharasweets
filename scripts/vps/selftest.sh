@@ -168,6 +168,13 @@ check "unreadable-mode finding names the shop" unreadable_msg_ok
 check "sks-hostcheck reports an unreadable mode" grep -q 'checkout_mode_unreadable_message' "${HERE}/sks-hostcheck"
 # Inventory nits: host names never include a user or password part; kernel modules and a LiteSpeed outside dpkg are looked for.
 inv_has() { grep -qF -- "$1" "${HERE}/monarx-inventory.sh"; }
+eval "$(sed -n '/^monarx_hosts()/p' "${HERE}/monarx-inventory.sh")"
+hosts_of() { printf '%s\n' "$1" | monarx_hosts | tr '\n' ' '; }
+hosts_are() { [[ "$(hosts_of "$1")" == "$2" ]]; }
+check "inventory host filter: a credentialed URL prints nothing" hosts_are 'x=https://user:pw@evil.example/p' ''
+check "inventory host filter: a query is never printed" hosts_are 'x=https://host.example?token=abc' 'host.example '
+check "inventory host filter: a single-quoted URL loses its quote" hosts_are "x='https://host.example'" 'host.example '
+check "inventory host filter: a fragment and a port are dropped" hosts_are 'x=https://h.example:8443#frag' 'h.example '
 check "inventory skips URLs with a user or password part" inv_has "grep -v '@'"
 check "inventory looks for kernel modules" inv_has "lsmod"
 check "inventory looks for LiteSpeed outside dpkg" inv_has "/usr/local/lsws"
