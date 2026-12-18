@@ -1,5 +1,5 @@
 - **Rev 3l:** TM-L1: the reconciler timer also has `OnActiveSec=1min` (the first enable comes long after boot), with a build-day proof step (20b).# Hostinger VPS move and security plan
-
+- **Rev 3m:** HM-H1 follow-up: gate order fixed (firewall and snapshot before the first SSH; host key read in the browser terminal), every account on the old mailbox checked, general incident rule, ed25519-pinned first connection, one sitting from first SSH to hardening.
 Status: **revision 3, for the auditor's retest.** The auditor passed revision 2 (`88585af`, record `80c1337`). Revision 3 folds in VP-M7, VP-L8 to VP-L10, the owner's domain choice, and the edge-switch review items OE-L2 and OE-I1 (revision log at the end). Nothing is bought, installed or changed. Base: main `e434b02`.
 
 This replaces the Cloud-plan route for the first shop. The Cloud guide on `codex/hostinger-deploy` (`docs/HOSTINGER_DEPLOYMENT.md`) stays as reference. Its MySQL line is parked, not deleted.

@@ -30,16 +30,23 @@ The key is `~/.ssh/sks_vps_ed25519` on the owner's PC; its public half is `scrip
 
 The Hostinger account (and the mailbox that receives its codes) gates the first login, any secret and any customer data. **Nothing is done on the box, including the Monarx inventory and the first SSH login, until step 0 is clear and steps 1 to 5 are done.** A box that existed before the gate cleared is treated as untrusted and is reinstalled.
 
-0. **O, gate:** Hostinger sign-in uses an **authenticator app** (not mail codes alone), the password is new, all other sessions are signed out, the mailbox that receives the codes is recovered and cleaned (or Hostinger's email is moved to a mailbox with 2-step and the owner's own recovery options), and the hPanel checks come out clean. D waits for the master's word.
-1. **O, before reinstalling:** in hPanel look at **account-level SSH keys** and **post-install scripts**. Delete any unknown one; both carry into a reinstall. **If anything unknown exists it is an incident: stop and tell the master before deleting, so it is recorded.**
+0. **O, account gate:** Hostinger sign-in uses an **authenticator app** (not mail codes alone), the password is new, all other sessions are signed out, and the hPanel checks come out clean. The mailbox that receives the codes is recovered and cleaned (or Hostinger's email is moved to a mailbox with 2-step and the owner's own recovery options). Then:
+   - **Every other account that signs in or recovers with the old mailbox gets the same check.** Cloudflare first (it runs the zone), then the domain company, Render, Vercel, GitHub and Razorpay if they use it.
+   - The owner searches that mailbox's **All Mail, Spam and Trash** for Hostinger codes and for reset or new-login mails they did not trigger.
+   - D waits for the master's word.
+1. **O, before reinstalling:** in hPanel look at **account-level SSH keys** and **post-install scripts**. Delete any unknown one (both carry into a reinstall). **ANY sign of use by someone else (an unknown key or script, a code or reset mail nobody asked for, an unknown session or login) is an incident: stop and tell the master before deleting anything, so it is recorded.**
 2. **O, reinstall:** the plain **Ubuntu 24.04** template, **only the owner's key** (`SHA256:81Zlt7y...`, see the admin key section), and a **NEW root password** from the owner's password manager, never typed in chat. **Monarx is the owner's choice again on the form.** Fresh image, not a restore.
 3. **Never restore a snapshot or backup taken before the reinstall.**
-4. **First SSH connection:** compare the host key it shows with the one the owner reads in hPanel's browser terminal (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`). Never accept it blind. The accepted line becomes `VPS_KNOWN_HOSTS`.
-5. **Then:** the firewall (TCP 22 only), the `fresh-ubuntu` snapshot, then `scripts/vps/monarx-inventory.sh` from the cleared commit, with the owner at the Terminal tab. Hardening follows.
+4. **O:** attach the **firewall** (TCP 22 only, IPv4 and IPv6), then take the **`fresh-ubuntu` snapshot**. If the Monarx install makes screens busy, wait (it can take up to 60 minutes).
+5. **O, "VPS ready":** read the host key fingerprint in hPanel's **browser terminal** (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`) and send it with the overview screenshot. A host key fingerprint is not secret.
+6. **D with the owner, first SSH in the Terminal tab:** pin the key type so a different key type cannot be explained away: `ssh -o HostKeyAlgorithms=ssh-ed25519 -i $HOME\.ssh\sks_vps_ed25519 root@<server address from hPanel>`. Compare the fingerprint it shows with the one from step 5; **never accept it blind**. The accepted line becomes `VPS_KNOWN_HOSTS`.
+7. **D:** `scripts/vps/monarx-inventory.sh` from the cleared commit, then hardening.
+
+**One sitting (HM-H1):** from the reinstall until hardening finishes, the template's sshd may still accept root password logins. So steps 6 and 7 (first SSH, inventory, hardening) happen in **one sitting, never overnight between the inventory and the hardening**. Plan for about **90 minutes** with the owner at the Terminal tab: first connection and fingerprint check about 10 minutes, inventory about 5 minutes (it samples for 60 seconds) plus reading the output, and the hardening run about 30 to 45 minutes including the package installs and the owner confirming the key fingerprint. If the inventory shows a failing Monarx condition (plan section 3.1), the decision on it is taken inside the same sitting or the hardening is finished first and the shop secrets wait. `[verify]` the real duration on the day.
 
 ## Buy and first login (O, with D beside)
 
-If the box already exists, the account gate section above comes first (reinstall, host-key check on the first connection, then the firewall and snapshot below); where the two orders differ, the gate section wins.
+If the box already exists, the account gate section above comes first; the steps below then happen in the same order as in it.
 
 1. **O:** buy **VPS KVM 2**, Ubuntu 24.04, nearest data centre. Nothing else in the cart (no mail, no extra backup add-on without asking).
 2. **O:** in hPanel, VPS, **SSH keys**: add the public key from `scripts/vps/admin-keys.pub` (the key named `sks-vps-admin`). The private half stays on this PC and is never sent anywhere.
@@ -49,7 +56,7 @@ If the box already exists, the account gate section above comes first (reinstall
 5. **D:** first login as root with the key. `[verify]` how hPanel's browser terminal logs in; the SSH key is the preferred path.
 
    ```powershell
-   ssh -i $HOME\.ssh\sks_vps_ed25519 root@<server address from hPanel>
+   ssh -o HostKeyAlgorithms=ssh-ed25519 -i $HOME\.ssh\sks_vps_ed25519 root@<server address from hPanel>
    ```
    Check the host key fingerprint against the one hPanel shows, then write it down (it becomes `VPS_KNOWN_HOSTS`).
 
