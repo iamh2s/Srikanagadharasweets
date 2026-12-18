@@ -211,16 +211,24 @@ Do this in order on the first login. Keep a second SSH session open until the ne
 
 ### 3.1 Monarx malware scanner (owner's choice, 18 Dec)
 
-Hostinger's free malware scanner, Monarx, is switched on. The auditor ranks it Medium (SC-M1) and recommends removal: a root-level agent that reads files and talks to a vendor cloud is outside the plan's "no third-party agent on the box" rule. The owner chose to keep it, so it stays only as an **accepted risk with these conditions**, each checked against `scripts/vps/monarx-inventory.sh` at first login. Each is **[verify]** until then; none is met on paper.
-1. **Alert-only.** No auto-remediation or quarantine; otherwise it could change release, env or backup files and break the hash and gate checks. (Hostinger's page says the free add-on detects only and cleanup needs a paid licence **[verify]**.)
-2. **Exclusions.** `/etc/sks`, `/var/lib/sks`, the backup output and any age key or identity file are excluded from scanning **[verify]** that it supports exclusions.
-3. **No file content leaves the box.** Per Monarx's own support article it sends file metadata (name, size, hash) first, uploads a file only if it is unseen and suspicious, and sends attack telemetry (source address, URL, headers) **[verify]**. If uploads cannot be switched off, the exclusions in 2 are mandatory and checked.
-4. **Egress endpoints are recorded.** A new endpoint appearing later is a finding.
+**Decision.** Hostinger's free malware scanner, Monarx, is switched on for the VPS. The fork advised off once, because the plan has no third-party agent on the box; the owner chose to keep it on (18 Dec). It is their call, so nothing here removes it without their yes.
+
+**Ranking.** The auditor's finding SC-M1 is **Medium** and recommends **removal**: a root-level agent that reads files and talks to a vendor cloud sits outside the plan's no-third-party-agent rule. Keeping it is an **owner-accepted risk**, and only while the conditions below hold. Wording for the owner: "We keep it because you asked. It can only warn, it must not see our secrets or customer data, and if we cannot prove that on the box it comes off before any shop secret is stored. You decide again before live keys."
+
+**What it does, from the vendor's and Hostinger's public pages, not yet checked on the box [verify on box].** It scans files on the disk, typically under `/home/`, not database contents. It first sends file metadata (name, size, hash). It uploads a file to the vendor's cloud storage only if the file is unseen and suspicious. When a site is attacked it sends attack telemetry (source address, URL, request headers). Installing it gives detection only; automatic cleanup needs a paid licence. Its release notes show frequent agent updates and polling of the vendor's cloud for commands. No public CPU or memory figures. Install can take up to 60 minutes and blocks VPS management meanwhile.
+
+**Checked once, at first login, by `scripts/vps/monarx-inventory.sh`.** Read-only (a selftest guard keeps it so; it prints names, states and numbers, and leaves out any line that looks like a secret). It prints: package, unit and run-as user; memory and outbound addresses in three snapshots over 60 seconds; listening sockets; request-path hooks; its update source; its server host names; its configured scan scope and exclusions; which sensitive paths its configuration mentions; and secret-looking file names under `/home`. It runs only after the auditor has cleared it, with the owner at the Terminal tab.
+
+**Conditions, each [verify on box] until the inventory is in; none is met yet.**
+1. **Alert-only.** No auto-remediation or quarantine, or it could change release, env or backup files and break the hash and gate checks.
+2. **Exclusions.** If it supports them, `/etc/sks`, `/var/lib/sks`, the backup output (`/var/backups/sks`), the **plaintext pre-deploy dump directory `/var/backups/sks-predeploy`** (customer data), `/run` (the ledger credential files) and any age key or identity file are excluded.
+3. **No file content leaves the box. Judged by scope, verified on the box.** Inside its effective scan scope there must be none of: `/etc/sks`, `/var/lib/sks`, `/var/backups/sks-predeploy`, or anything secret under `/home`. A scope of the whole disk with no exclusions **fails**. Encrypted (age) backups being flagged is acceptable. **Any request-path hook fails it outright**: a web-server or PHP module that mentions it, an entry in `/etc/ld.so.preload`, or `LD_PRELOAD` in a shop unit. It must not be able to see customer cookies or request headers of our traffic. If it fails, it comes off **before any shop secret or shop runs**.
+4. **Egress endpoints are recorded** (from the inventory). A new endpoint appearing later is a finding.
 5. **Update path and run-as user are recorded.**
-6. **Memory and CPU fit** beside the shops (add its steady memory to the 8 GB budget).
+6. **Memory and CPU fit** beside the shops: its steady memory is added to the 8 GB budget (section 4).
 7. **The owner re-decides at checklist item 18**, before live keys.
 
-If 1 or 3 cannot be met, it comes off **before any shop secret goes on the box**. Removing it needs the owner's yes. Treating it as an expected service in `harden-host.sh --check` and `sks-hostcheck` (any other new agent is still flagged) waits for the real unit names from the inventory.
+If 1 or 3 cannot be met, Monarx comes off **before ANY shop secret goes on the box**; removing it needs the owner's yes (hPanel, Security, Malware Scanner, Uninstall). Treating it as an expected service in `harden-host.sh --check` and `sks-hostcheck` (any other new agent is still flagged) waits for the real unit names from the inventory. **This subsection is updated after the on-box inventory, or if the owner removes it.**
 
 ## 4. Per-shop isolation (ready for six shops)
 
@@ -626,6 +634,6 @@ Nothing is bought or built until the owner says yes to the purchase. The deploy 
 - **Rev 3e:** §12 O9 added: payments for each later shop (one provider account per shop ranked first; the conditions for a shared account).
 - **Rev 3f:** PG2-L1: `sks-set-env <shop> --leave-payments`, the supported closing-to-off step (one write, confirmation, gate, reconciler timer disabled).
 - **Rev 3g:** LS-L1: the reconciler timer follows the mode `sks-set-env` just wrote (on for staging, live, closing; off for off); re-entering payments is a full run with the mode and both keys.
-## Sources inside this repo
+- **Rev 3h:** §3.1 Monarx (owner's choice 18 Dec, auditor SC-M1, conditions 1 to 7, scope-based test for condition 3); runbook: reinstall step if the codes mailbox lacked a strong second factor.## Sources inside this repo
 
 `server/security/originLock.ts`, `server/index.ts`, `server/app.ts`, `server/staticSite.ts`, `server/config/environment.ts`, `server/security/requestLog.ts`, `docs/customer-data-deletion-spec.md` (§9), `docs/ENVIRONMENT_VARIABLES.md`, `docs/migration-recovery.md`, `.github/workflows/security.yml`, `.github/workflows/keep-warm.yml`, and the Cloud guide on `codex/hostinger-deploy`.

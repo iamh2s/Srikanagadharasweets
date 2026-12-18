@@ -30,6 +30,7 @@ The key is `~/.ssh/sks_vps_ed25519` on the owner's PC; its public half is `scrip
 
 1. **O:** buy **VPS KVM 2**, Ubuntu 24.04, nearest data centre. Nothing else in the cart (no mail, no extra backup add-on without asking).
 2. **O:** in hPanel, VPS, **SSH keys**: add the public key from `scripts/vps/admin-keys.pub` (the key named `sks-vps-admin`). The private half stays on this PC and is never sent anywhere.
+   **Wait, nothing is wrong:** Monarx's install can take up to 60 minutes and blocks VPS management meanwhile. If the Firewall or Snapshot screen is busy, wait and try again.
 3. **O:** in hPanel, VPS, **Firewall**: create a rule set that allows **TCP 22 only** (IPv4 and IPv6) and drops everything else; attach it to the server. `[verify]` the screens and whether IPv6 is covered; if not, the box firewall (step 5) still blocks it.
 4. **O:** take a **snapshot** in hPanel (name it `fresh-ubuntu`). `[verify]` where snapshots live and how many are kept.
 5. **D:** first login as root with the key. `[verify]` how hPanel's browser terminal logs in; the SSH key is the preferred path.

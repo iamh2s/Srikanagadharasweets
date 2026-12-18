@@ -140,7 +140,7 @@ no_gate_msg_ok() { [[ "$(reconcile_no_gate_message demo)" == *"reconcile timer N
 check "no-gate line says what to run" no_gate_msg_ok
 check "sks-hostcheck uses the shared timer check" grep -q 'reconcile_timer_ok' "${HERE}/sks-hostcheck"
 # The Monarx inventory only reads: no installs, downloads, service changes or deletions.
-monarx_readonly() { ! sed 's#/dev/null##g' "${HERE}/monarx-inventory.sh" | grep -qE '(^|[;&| ])(rm|apt|apt-get|dpkg -i|curl|wget|chmod|chown|mv|cp|tee)( |$)|systemctl (stop|start|disable|enable|restart|mask|kill)|> ?/'; }
+monarx_readonly() { ! sed 's#/dev/null##g' "${HERE}/monarx-inventory.sh" | grep -qE '(^|[;&| ])(rm|apt|apt-get|dpkg -i|curl|wget|chmod|chown|mv|cp|tee)( |$)|systemctl (stop|start|disable|enable|restart|mask|kill)|-delete|-exec|> ?/'; }
 check "monarx-inventory.sh is read-only" monarx_readonly
 # Strict one-line parse of CHECKOUT_MODE from an env file (the file is never sourced by a root script).
 mode_of() { local f out rc=0; f="$(mktemp)"; printf '%s\n' "$1" >"${f}"; out="$(env_checkout_mode "${f}")" || rc=$?; rm -f "${f}"; printf '%s' "${out}"; return "${rc}"; }
