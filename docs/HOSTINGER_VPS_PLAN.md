@@ -676,3 +676,4 @@ Nothing is bought or built until the owner says yes to the purchase. The deploy 
 - **Rev 3t:** HM-H1 gate update: six look-only hPanel screenshots start the sitting; HM-H4 (Medium, owner-accepted, auditor 3c022c7) no authenticator for now, re-offered before live payments and before a second shop; the old-mailbox search moved to before live payments (auditor e15e819).
 - **Rev 3u:** HM-H3 (old-mailbox account sweep) does not block the reinstall; timings: GitHub today, Cloudflare before the hostname flip and first app deploy, Render, Vercel and Razorpay before live payments.
 - **Rev 3v:** account gates added as 10.0a: Cloudflare 2FA before the hostname flip (auditor 0b7f978), Razorpay look and 2-step before new test keys (HIGH, b963ed0), the hard live-payments list, optional Advanced Protection.
+- **Rev 3w:** the HM-H3 timing for Razorpay is before the new test keys (HIGH), not only before live payments.
