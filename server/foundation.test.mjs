@@ -849,6 +849,8 @@ test('checkout modes: each service holds only the key of its mode; closing refus
   const quotes = deliveryQuoteService(refused, {}, async () => 'unknown', Date.now, true)
   assert.deepEqual(await quotes.requestQuote(randomUUID(), { version: 1, deliveryPaise: 5000, send: 'now' }, randomUUID(),
     { uid: 'owner', requestId: randomUUID() }), { status: 503, code: 'CHECKOUT_CLOSED' })
+  // So does sending a link out again: closing cancels every open link (auditor CL-L1).
+  assert.deepEqual(await quotes.resend(randomUUID(), 1, { uid: 'owner', requestId: randomUUID() }), { status: 503, code: 'CHECKOUT_CLOSED' })
 
   const customer = (_req, res, next) => { res.locals.customerUid = 'fixture-customer'; next() }
   const fresh = randomUUID(), opened = randomUUID()
@@ -889,6 +891,18 @@ test('the payment reconciler exits 0 with one line while checkout is off', () =>
     { env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot }, encoding: 'utf8', timeout: 120_000 })
   assert.equal(run.status, 0, run.stderr)
   assert.equal(run.stdout.trim(), 'payment_reconcile skipped mode=off')
+})
+
+test('the payment reconciler with --once runs one tick and exits, 1 when the tick failed', () => {
+  // A local test-payments setup whose database refuses connections: the loop would wait a minute and try again.
+  const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, APP_MODE: 'foundation', CATALOG_SOURCE: 'postgres',
+    DATABASE_URL: 'postgresql://fixture@127.0.0.1:1/sks_none', REDIS_URL: 'redis://127.0.0.1:1', FIREBASE_PROJECT_ID: 'fixture-project',
+    SUPER_ADMIN_UID: 'fixture-owner', AUTH_ORIGIN: 'http://127.0.0.1:5173', ORDER_TEST_DATA: '1', PAYMENT_TEST_DATA: '1',
+    RAZORPAY_KEY_ID: 'rzp_test_fixture', RAZORPAY_KEY_SECRET: 'fixture-secret' }
+  const run = spawnSync(process.execPath, ['server/dist/server/reconcilePayments.js', '--once'], { env, encoding: 'utf8', timeout: 50_000 })
+  assert.equal(run.signal, null, 'still running after one tick')
+  assert.equal(run.status, 1, run.stderr)
+  assert.deepEqual(run.stderr.trim().split(/\r?\n/).map(line => JSON.parse(line).event), ['payment_reconcile_unavailable'])
 })
 
 

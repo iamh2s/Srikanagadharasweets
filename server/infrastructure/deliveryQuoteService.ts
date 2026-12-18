@@ -296,6 +296,8 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
   }
 
   async function resend(orderId: string, version: number, actor: Actor): Promise<Refusal | { status: 200, data: { sms: boolean, email: boolean } }> {
+    // Closing cancels every open link, so the shop does not send one out again.
+    if (closing) return refusal('CHECKOUT_CLOSED', 503)
     const claimed = await db.$transaction(async tx => {
       const order = await lockOrder(tx, orderId)
       if (!order) return refusal('ORDER_NOT_FOUND', 404)
@@ -574,18 +576,26 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
 
   // CHECKOUT_MODE=closing (payments-golive-spec §3.3): each ACTIVE link is cancelled at Razorpay; a paid answer is applied
   // as any other, and the order then ends at its heldUntil like every order with no live link.
-  // shortcut: oldest 10 per sweep, so a link Razorpay keeps refusing to cancel delays the rest; fine at a shop's volume.
+  // shortcut: 10 per sweep, least recently tried first, so a link Razorpay keeps refusing goes to the back; fine at a shop's volume.
   async function closeLinks(batch: number, counts: { closed: number, failed: number }) {
-    for (const row of await db.deliveryQuote.findMany({ where: { state: 'ACTIVE' }, orderBy: { id: 'asc' }, take: batch })) {
+    const rows = await db.deliveryQuote.findMany({ where: { state: 'ACTIVE' },
+      orderBy: [{ lastCheckedAt: { sort: 'asc', nulls: 'first' } }, { id: 'asc' }], take: batch })
+    for (const row of rows) {
+      let failed = false
       try {
         const result = await cancelLink(row.linkId!)
         if (result.outcome === 'paid') await applyLinkPayment(row, result.link)
         else if (result.outcome === 'dead') {
           await settleRow(row)
           counts.closed++
-        } else counts.failed++
+        } else failed = true
       } catch {
+        failed = true
+      }
+      // A link that failed goes to the back of the next closing sweep.
+      if (failed) {
         counts.failed++
+        await db.deliveryQuote.update({ where: { id: row.id }, data: { lastCheckedAt: new Date(now()) } }).catch(() => {})
       }
     }
   }

@@ -12,6 +12,8 @@ async function run() {
   const db = new PrismaClient({ adapter: new PrismaPg({
     connectionString: env.DATABASE_URL, max: 3, connectionTimeoutMillis: 1500, statement_timeout: 3000,
   }) })
+  // --once runs one tick and exits, for a timer-started unit that must see setting changes on its next start.
+  const once = process.argv.includes('--once')
   const worker = createCommercePaymentService(db, { keyId: env.RAZORPAY_KEY_ID!, keySecret: env.RAZORPAY_KEY_SECRET!, mode })
   const shutdown = new AbortController()
   for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => shutdown.abort())
@@ -21,7 +23,9 @@ async function run() {
         console.log(JSON.stringify({ event: 'payment_reconcile_tick', ...await worker.reconcileDue() }))
       } catch {
         console.error(JSON.stringify({ event: 'payment_reconcile_unavailable' }))
+        if (once) process.exitCode = 1
       }
+      if (once) break
       await setTimeout(60_000, undefined, { signal: shutdown.signal }).catch(error => {
         if (!shutdown.signal.aborted) throw error
       })

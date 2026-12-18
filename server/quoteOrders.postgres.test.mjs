@@ -1123,7 +1123,8 @@ test('closing: no new orders or quotes, a link paid during closing is recorded, 
   const paidDuring = await placeOrder(buyer)
   const unpaid = await placeOrder(await newBuyer())
   const waiting = await placeOrder(await newBuyer())
-  for (const placed of [paidDuring, unpaid]) assert.equal((await quote(placed.id, soonQuote(0))).status, 200)
+  const stuck = await placeOrder(await newBuyer())
+  for (const placed of [paidDuring, unpaid, stuck]) assert.equal((await quote(placed.id, soonQuote(0))).status, 200)
   await useShop(t, 'live', true)
 
   const refusedOrder = await orderRequest(buyer)
@@ -1139,8 +1140,13 @@ test('closing: no new orders or quotes, a link paid during closing is recorded, 
 
   // The sweep cancels the link nobody paid; the order then waits out its heldUntil like any order with no live link.
   const open = linkFor(unpaid.id, 1)
+  // A link Razorpay will not cancel stays payable and does not hold up the rest (auditor CL-L2).
+  const refusing = 'payment_links/' + linkFor(stuck.id, 1).id + '/cancel'
+  razorpay.down.add(refusing)
+  t.after(() => razorpay.down.delete(refusing))
   await sweepUntil(async () => razorpay.links.get(open.id).status === 'cancelled')
   assert.deepEqual(await states(unpaid.id), [[1, 'CANCELLED']])
+  assert.deepEqual(await states(stuck.id), [[1, 'ACTIVE']])
   // Refunds stay mounted while closing.
   const refused = await refund({ orderId: paidDuring.id, reason: 'DUPLICATE_CHARGE', amountPaise: 100, providerPaymentId: 'pay_R16CLOSE404' })
   assert.equal(refused.body.error.code, 'PAYMENT_UNAVAILABLE')
