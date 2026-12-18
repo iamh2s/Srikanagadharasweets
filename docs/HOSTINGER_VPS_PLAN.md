@@ -653,3 +653,4 @@ Nothing is bought or built until the owner says yes to the purchase. The deploy 
 - **Rev 3r:** retention fixed as lock = keep = 30 days (compliance mode; no unlocked window), tiers removed, history 30 days; O10 per-shop backup key before shop #2.
 - **Rev 3s:** O10 is a gate before shop #2 (auditor 57fd7a9); build-day step 21 expects a second same-name upload to make a new version, not fail.
 - **Rev 3t:** HM-H1 gate update: six look-only hPanel screenshots start the sitting; HM-H4 (Medium, owner-accepted, auditor 3c022c7) no authenticator for now, re-offered before live payments and before a second shop; the old-mailbox search moved to before live payments (auditor e15e819).
+- **Rev 3u:** HM-H3 (old-mailbox account sweep) does not block the reinstall; timings: GitHub today, Cloudflare before the hostname flip and first app deploy, Render, Vercel and Razorpay before live payments.
