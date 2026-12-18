@@ -65,7 +65,7 @@ jobs:
         run: |
           set -euo pipefail
           git merge-base --is-ancestor "${SHA}" origin/main || { echo "${SHA} is not on main."; exit 1; }
-          ok="$(gh run list --repo "${REPO}" --workflow security.yml --commit "${SHA}" --status success --json conclusion --jq 'length')"
+          ok="$(gh run list --repo "${REPO}" --workflow security.yml --event push --commit "${SHA}" --status success --json conclusion --jq 'length')"
           [[ "${ok}" -ge 1 ]] || { echo "No successful Security checks run exists for ${SHA}."; exit 1; }
 
       - uses: actions/setup-node@v6
@@ -120,7 +120,7 @@ jobs:
     environment: ${{ inputs.environment }}
     permissions: {}
     steps:
-      - uses: actions/download-artifact@v6
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0 (pinned by commit: this job holds the deploy key)
         with:
           name: release-${{ needs.build.outputs.sha }}
           path: ${{ runner.temp }}/in
