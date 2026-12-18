@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Nightly encrypted backup of one shop (docs/HOSTINGER_VPS_PLAN.md section 7.2, VP-M6).
+# Encrypted backup of one shop, run every 6 hours (docs/HOSTINGER_VPS_PLAN.md section 7.2, VP-M6).
 #   sudo sks-backup <shop> [--dry-run]       run by the sks-backup@<shop>.timer
 # Two encrypted objects with one timestamp make the bundle:
 #   <shop>-<UTC time>.ledger.age   the erasure-ledger export (ids only, no personal data), taken FIRST

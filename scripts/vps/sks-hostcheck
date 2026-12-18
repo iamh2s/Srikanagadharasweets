@@ -35,7 +35,7 @@ if [[ -f "${SKS_ETC}/shops.list" ]]; then
     reconcile_timer_ok "${mode}" "${timer_state:-inactive}" || note "reconcile timer of ${shop} is ${timer_state:-inactive} but CHECKOUT_MODE=${mode}"
     if [[ -f "${SKS_ETC}/backup.conf" ]]; then
       stamp="$(cat "/var/lib/sks/backup-${shop}.ok" 2>/dev/null || echo 0)"
-      (( $(date +%s) - stamp > 26 * 3600 )) && note "newest backup of ${shop} is older than 26 hours"
+      (( $(date +%s) - stamp > 8 * 3600 )) && note "newest backup of ${shop} is older than 8 hours"
     fi
   done <"${SKS_ETC}/shops.list"
 fi

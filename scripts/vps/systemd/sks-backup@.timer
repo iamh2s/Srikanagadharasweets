@@ -1,9 +1,9 @@
 [Unit]
-Description=Nightly backup of shop %i
+Description=Backup of shop %i, every 6 hours
 
 [Timer]
-# 20:30 UTC = 02:00 IST, a quiet hour; the random delay spreads shops apart.
-OnCalendar=*-*-* 20:30:00 UTC
+# Every 6 hours (O2): 20:30 UTC is 02:00 IST, the old quiet hour, and the other three slots follow at 6-hour steps. The random delay spreads shops apart.
+OnCalendar=*-*-* 02,08,14,20:30:00 UTC
 RandomizedDelaySec=15min
 Persistent=true
 

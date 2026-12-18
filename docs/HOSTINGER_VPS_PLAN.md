@@ -21,7 +21,7 @@ Target: **Hostinger VPS KVM 2** (2 vCPU, 8 GB, 100 GB NVMe, Ubuntu 24.04). It la
 | D5 | Database | PostgreSQL 16 on the same host, **localhost only**, one database and two roles per shop. | Keeps the tested stack. Roles stop one shop reading another (§4.3). |
 | D6 | Secrets | **A guided prompt script on the VPS** with hidden input. No panel. | Smallest safe thing. Coolify-style panels hold every shop's secrets behind a web login (§5). |
 | D7 | Background work | Keep the loops in the API process. systemd restarts it. No cron conversion. | One process per shop; two copies would double-send (§6). |
-| D8 | Backups | Hostinger snapshots **plus** a nightly encrypted `pg_dump` per shop to a bucket the server can write to but not delete from. | A hacked server cannot erase its own backups (§7). |
+| D8 | Backups | Hostinger snapshots **plus** an encrypted `pg_dump` per shop every 6 hours to a bucket the server can write to but not delete from. | A hacked server cannot erase its own backups (§7). |
 | D9 | Deploys | CI builds once; the VPS never runs `npm`. A forced command that only spools a file, one root script that validates everything, sandboxed extraction, a health gate, a symlink rollback. | No build tools or broad tokens on the production host (§9). |
 | D10 | Switch | **Hostname first** on today's stack (§10.0), then staging subdomain, auditor attack test, Tester full run, data rehearsal, quiet time, DNS flip, old stack kept N days. | Reversible at every step (§10). |
 
@@ -404,20 +404,20 @@ Therefore on the VPS:
 | Layer | What | Frequency | Held where | Restores |
 |---|---|---|---|---|
 | Hostinger snapshot | Whole VM, crash-consistent | Automatic if the plan offers it [verify], and by hand before every OS upgrade and before the cutover | Hostinger | Fast return to a known box. Not the data backup of record |
-| Nightly dump | `pg_dump -Fc` per shop, streamed into `age`, bundled with an erasure-ledger export (VP-M6) | Nightly at about 23:00 IST, plus one before every deploy that has a migration | Off-server bucket (§7.3) | Data. RPO about 24 hours (owner may choose more often; the database is small) |
+| Dump every 6 hours | `pg_dump -Fc` per shop, streamed into `age`, bundled with an erasure-ledger export (VP-M6) | Every 6 hours (02:00, 08:00, 14:00 and 20:00 IST, which is 20:30, 02:30, 08:30 and 14:30 UTC, each with up to 15 minutes of random delay), plus one before every deploy that has a migration | Off-server bucket (§7.3) | Data. RPO about 6 hours (O2) |
 | Redis (Upstash) | Rate limits, the erasure ledger | Provider's own persistence | Upstash | The ledger is also refilled from the database's `CustomerErasure` rows at startup, and from the newest ledger export on a restore (VP-M6) |
 
-### 7.2 The nightly job (systemd timer, one unit per shop)
+### 7.2 The backup job (systemd timer every 6 hours, one unit per shop)
 
 1. Take the **ledger export first** (B-8: ids only, no personal data), then stream `pg_dump -Fc <shop>` as the `postgres` OS user (peer auth) **straight into `age`** (a pipe: no plain dump ever touches disk). **VP-L10:** the env file is `root:root` 0600, so `postgres` cannot read `REDIS_URL`. The export therefore runs in **its own sandboxed unit** (a transient `systemd-run` service as the shop's user, no privileges to gain, no files writable), and `REDIS_URL` reaches it **as a systemd credential** that the script writes to a root-only file in `/run` just before and removes right after. The export's output is piped into `age` too. Order stays export first, then dump, so the export is at least as new as the dump. **Take the export while the API is running:** it reads Redis only, and erasures that are in the database but missing from Redis are refilled at each API start, so a running API's Redis covers them all; an export taken while the API is stopped can miss some.
 2. Both go into one bundle encrypted to **two recipients**, public keys only on the server: the owner's key (private half offline, in the owner's password manager) and the operator's restore-test key (private half on the operator's machine, never on the server). **A restore loads the NEWEST ledger export**, not only the one in the bundle it restores from.
-3. Name: `<shop>-<UTC date>.dump.age`. Keep 3 days locally in `/var/backups/sks/` (0700, `postgres`).
+3. Name: `<shop>-<UTC time>.dump.age` (to the second, so four a day never collide). Keep 3 days locally in `/var/backups/sks/` (0700, `postgres`): about 12 dumps and 12 ledger exports per shop, small next to the disk. The size-drop check compares with the previous dump (half of it), which still means the same at 6-hour steps.
 4. Upload with `rclone` using a key that can **create but not delete or overwrite** (write-only). The bucket has versioning or object lock and lifecycle rules do the expiry, so a stolen server key cannot erase history.
 5. Sanity: refuse and alert if the dump is smaller than half of yesterday's or the upload fails. The timer's success pings the heartbeat monitor (§8.1).
 
 ### 7.3 Retention (set as bucket lifecycle rules)
 
-7 daily, 4 weekly, 6 monthly per shop. Backups are kept up to about six months, and a deletion is applied again on any restore (the ledger export, VP-M6). Frontend adds that wording to the privacy page and the owner approves the words (§13). Set a **bucket quota alert** so a runaway upload or a full bucket is caught. Bucket provider is an owner decision (§12); it must support write-only keys and versioning or object lock [verify].
+7 daily, 4 weekly, 6 monthly per shop. Backups are kept up to about six months, and a deletion is applied again on any restore (the ledger export, VP-M6). Frontend adds that wording to the privacy page and the owner approves the words (§13). Set a **bucket quota alert** so a runaway upload or a full bucket is caught. Bucket provider: **Backblaze B2** (O2); it must support write-only keys and object lock [verify, build-day checklist]. **B2 lifecycle rules work by file age only**, so the 7/4/6 tiers above cannot be a lifecycle rule; a tiered prune would need a key that can delete, kept off the server. Proposed instead (owner confirms in O2): Object Lock default retention 7 days, and a lifecycle rule that hides files after 90 days and deletes the hidden version a day later, every dump kept for those 90 days. That is shorter than "about six months", so the privacy wording (§13) says 90 days instead.
 
 ### 7.4 Monthly restore test (operator, on a disposable database)
 
@@ -583,7 +583,7 @@ Rollback at each step: steps 0 to 5, customers on the old stack keep working (st
 
 Owner decisions:
 - **O1** Data centre location and snapshot add-on.
-- **O2** Backup bucket provider, and how often to dump (nightly, or more often during festivals). A quota alert is set on the bucket either way.
+- **O2** **Decided:** the backup bucket is **Backblaze B2** (the owner chose it; the Backend recommended it, with Cloudflare R2 second because R2 tokens cannot be add-only and it would share an account with the front). Dump **every 6 hours, all year** (the master's default; the owner may change it): at most 6 hours of orders at risk, and no festival switch. A quota alert is set on the bucket. Prices and limits are `[verify]`. The checklist is in the build-day runbook ("Backblaze B2 backup bucket checklist"). Still open for the owner: how long backups are kept (7.3).
 - **O3** Monitoring service and which email.
 - **O4** Fallback days N (proposal: 7).
 - **O5** The two static sites: nginx on the VPS, or Cloudflare Pages.
@@ -600,7 +600,7 @@ Owner decisions:
     - every shop's host is on the account's approved websites.
 
 Risks and limits:
-- **One VM is one failure point.** Snapshots and nightly dumps cover data, not hours of downtime. A second connector or a warm standby is later work.
+- **One VM is one failure point.** Snapshots and the 6-hourly dumps cover data, not hours of downtime. A second connector or a warm standby is later work.
 - **Memory on 8 GB** is fine for six small shops; revisit at the fifth shop.
 - **Facts I could not check offline** are marked `[verify]` (Cloudflare plan limits, Vercel's guidance on proxying, `cloudflared` flags, how hPanel's browser terminal logs in, Hostinger's snapshot and firewall screens including IPv6, bucket write-only support, the public compare API response, whether offline attestation verification works). Resolve each on build day, before relying on it.
 - **The hPanel browser terminal** may use root login with a password. If so, §3 turns that off and it stops working; if it is a console it bypasses `sshd`. Either way the Hostinger account is root-equivalent (§11 step 1).
@@ -642,3 +642,4 @@ Nothing is bought or built until the owner says yes to the purchase. The deploy 
 - **Rev 3m:** HM-H1 follow-up: gate order fixed (firewall and snapshot before the first SSH; host key read in the browser terminal), every account on the old mailbox checked, general incident rule, ed25519-pinned first connection, one sitting from first SSH to hardening.
 - **Rev 3n:** runbook: reconciler proof window about 4 minutes (random delay also applies to the first pass); one source for the host key fingerprint; Hostinger sign-in must be its own password plus authenticator with no linked social login.
 - **Rev 3o:** repair: revisions 3l to 3n had overwritten the title and status lines; restored, and moved into this log. No content change.
+- **Rev 3p:** O2 decided: Backblaze B2, dump every 6 hours (timer 20:30, 02:30, 08:30, 14:30 UTC; hostcheck alarm at 8 hours); retention proposal (age-only, 90 days) replaces the 7/4/6 tiers; B2 build-day checklist; today's scripts hold one backup key for all shops (per-shop remote is code work before a second shop).

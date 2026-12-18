@@ -104,6 +104,10 @@ rec_timing_ok() {
 }
 check "reconcile timeout is above the worst-case pass and below the interval (counted from the end of a run)" rec_timing_ok
 check "reconcile timer runs a pass within a minute of every enable (TM-L1)" grep -q '^OnActiveSec=1min$' "${HERE}/systemd/sks-reconcile@.timer"
+# O2: backups every 6 hours. The random delay must stay well below the interval and the staleness alarm above interval plus delay.
+backup_timer_ok() { local t="${HERE}/systemd/sks-backup@.timer"; grep -qE '^OnCalendar=\*-\*-\* [0-9]{2}(,[0-9]{2}){3}:[0-9]{2}:00 UTC$' "${t}" && grep -q '^RandomizedDelaySec=15min$' "${t}"; }
+check "backup timer runs four times a day with a random delay (O2)" backup_timer_ok
+check "hostcheck flags a backup older than 8 hours (6-hour interval plus delay and slack)" grep -q 'stamp > 8 \* 3600' "${HERE}/sks-hostcheck"
 check "reconcile timer staggers shops" grep -q '^RandomizedDelaySec=' "${HERE}/systemd/sks-reconcile@.timer"
 # CHECKOUT_MODE accepts exactly off, staging, live and closing (PG-M1).
 # Same split sks-set-env uses: name|kind|argument|description, where the argument may hold "|" and the description follows the LAST "|".
