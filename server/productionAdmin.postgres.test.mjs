@@ -614,7 +614,7 @@ test('the category picture migration applies to a fresh database and to one at t
     const schema = 'category_image_' + randomUUID().replaceAll('-', '')
     const client = new pg.Client({ connectionString: url.href, options: '-c search_path=' + schema })
     await client.connect()
-    t.after(async () => { await client.query('DROP SCHEMA "' + schema + '" CASCADE'); await client.end() })
+    t.after(async () => { try { await client.query('DROP SCHEMA IF EXISTS "' + schema + '" CASCADE') } finally { await client.end() } })
     await client.query('CREATE SCHEMA "' + schema + '"')
     for (const revision of revisions.slice(0, -1)) await client.query(await sql(revision))
     if (previous) {
@@ -643,7 +643,7 @@ test('the owner price list migration sets the 12 listed products and keeps every
   const schema = 'owner_prices_' + randomUUID().replaceAll('-', '')
   const client = new pg.Client({ connectionString: url.href, options: '-c search_path=' + schema })
   await client.connect()
-  t.after(async () => { await client.query('DROP SCHEMA "' + schema + '" CASCADE'); await client.end() })
+  t.after(async () => { try { await client.query('DROP SCHEMA IF EXISTS "' + schema + '" CASCADE') } finally { await client.end() } })
   await client.query('CREATE SCHEMA "' + schema + '"')
   for (const revision of previous) await client.query(await sql(revision))
   // The live catalog before the change: rupees for 250 g, 500 g and 1 kg.
@@ -809,7 +809,7 @@ test('the delivery zones migration seeds five closed zones and leaves earlier or
     const schema = 'delivery_zones_' + randomUUID().replaceAll('-', '')
     const client = new pg.Client({ connectionString: url.href, options: '-c search_path=' + schema })
     await client.connect()
-    t.after(async () => { await client.query('DROP SCHEMA "' + schema + '" CASCADE'); await client.end() })
+    t.after(async () => { try { await client.query('DROP SCHEMA IF EXISTS "' + schema + '" CASCADE') } finally { await client.end() } })
     await client.query('CREATE SCHEMA "' + schema + '"')
     for (const revision of revisions.slice(0, -1)) await client.query(await sql(revision))
     const orderId = randomUUID()
@@ -980,7 +980,7 @@ test('the delivery quotes migration backfills zone modes, keeps R15 orders and r
     const schema = 'delivery_quotes_' + randomUUID().replaceAll('-', '')
     const client = new pg.Client({ connectionString: url.href, options: '-c search_path=' + schema })
     await client.connect()
-    t.after(async () => { await client.query('DROP SCHEMA "' + schema + '" CASCADE'); await client.end() })
+    t.after(async () => { try { await client.query('DROP SCHEMA IF EXISTS "' + schema + '" CASCADE') } finally { await client.end() } })
     await client.query('CREATE SCHEMA "' + schema + '"')
     for (const revision of revisions.slice(0, -1)) await client.query(await sql(revision))
     // R15's shape: a charged local zone, and a paid order with its payment and two refunds (one not yet confirmed).

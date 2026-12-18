@@ -1117,3 +1117,91 @@ test('an offer on a quote order: the shop sets the charge, the coupon skips the 
   assert.deepEqual([(await order(boxes.id)).paymentState, (await order(boxes.id)).payment.state], ['PAID', 'CAPTURED'])
   assert.equal(await stock(days[1]), units - 1)
 })
+
+test('closing: no new orders or quotes, a link paid during closing is recorded, the sweep cancels open links, refunds stay', async t => {
+  const buyer = await newBuyer()
+  const paidDuring = await placeOrder(buyer)
+  const unpaid = await placeOrder(await newBuyer())
+  const waiting = await placeOrder(await newBuyer())
+  const stuck = await placeOrder(await newBuyer())
+  for (const placed of [paidDuring, unpaid, stuck]) assert.equal((await quote(placed.id, soonQuote(0))).status, 200)
+  await useShop(t, 'live', true)
+
+  const refusedOrder = await orderRequest(buyer)
+  assert.deepEqual([refusedOrder.status, refusedOrder.body.error.code], [503, 'CHECKOUT_CLOSED'])
+  const refusedQuote = await quote(waiting.id, soonQuote(0))
+  assert.deepEqual([refusedQuote.status, refusedQuote.body.error.code], [503, 'CHECKOUT_CLOSED'])
+
+  // A buyer pays an open link while the shop is closing: the webhook still applies it, never lost and never 404.
+  const link = linkFor(paidDuring.id, 1)
+  const payment = razorpay.pay(link.id, 'pay_R16CLOSE1')
+  assert.equal((await webhook('payment_link.paid', { payment_link: razorpay.links.get(link.id), payment })).status, 204)
+  assert.deepEqual([(await order(paidDuring.id)).paymentState, await capture('pay_R16CLOSE1')], ['PAID', 'APPLIED'])
+
+  // The sweep cancels the link nobody paid; the order then waits out its heldUntil like any order with no live link.
+  const open = linkFor(unpaid.id, 1)
+  // A link Razorpay will not cancel stays payable and does not hold up the rest (auditor CL-L2).
+  const refusing = 'payment_links/' + linkFor(stuck.id, 1).id + '/cancel'
+  razorpay.down.add(refusing)
+  t.after(() => razorpay.down.delete(refusing))
+  await sweepUntil(async () => razorpay.links.get(open.id).status === 'cancelled')
+  assert.deepEqual(await states(unpaid.id), [[1, 'CANCELLED']])
+  assert.deepEqual(await states(stuck.id), [[1, 'ACTIVE']])
+  // Refunds stay mounted while closing.
+  const refused = await refund({ orderId: paidDuring.id, reason: 'DUPLICATE_CHARGE', amountPaise: 100, providerPaymentId: 'pay_R16CLOSE404' })
+  assert.equal(refused.body.error.code, 'PAYMENT_UNAVAILABLE')
+})
+
+// Points the helpers at a second shop on the same database, Razorpay fake and webhook secret, with a fake key of the
+// given mode (payments-golive-spec §3), until the test ends.
+async function useShop(t, mode, closing) {
+  const customer = (req, res, next) => {
+    const uid = req.get('X-Order-Test-Actor')
+    if (!uid) return res.sendStatus(401)
+    res.locals.customerUid = uid
+    next()
+  }
+  const shopAdmin = (req, res, next) => {
+    if (req.get('X-Order-Test-Admin') !== 'fixture-admin') return res.sendStatus(403)
+    res.locals.adminUid = 'fixture-admin'
+    next()
+  }
+  const shopPayments = commercePaymentRoutes(db, customer, { keyId: 'rzp_' + mode + '_fixture', keySecret: randomUUID(), webhookSecret, mode },
+    razorpay.request, () => now, shopAdmin, closing)
+  const shop = createApp(undefined, catalog, false, undefined, async () => true, undefined, undefined,
+    customerOrderRoutes(db, customer, () => now, true, undefined, false, false, undefined, closing), shopPayments).listen(0, '127.0.0.1')
+  await once(shop, 'listening')
+  const openApi = api, openPayments = payments
+  api = 'http://127.0.0.1:' + shop.address().port + '/api/v1'
+  payments = shopPayments
+  t.after(async () => {
+    api = openApi
+    payments = openPayments
+    await new Promise(resolve => shop.close(resolve))
+  })
+}
+
+test('live mode (§3.5): a capture not ours is 204, ours is 503 inside 30 minutes and 204 after, a bad signature is 400', async t => {
+  const placed = await placeOrder(await newBuyer())
+  assert.equal((await quote(placed.id, dateQuote(0))).status, 200)
+  await useShop(t, 'live', false)
+  const stranger = { id: 'pay_R16LIVE0', order_id: 'order_R16LIVE0', amount: 100, currency: 'INR', status: 'captured',
+    created_at: Math.floor(now / 1000) }
+  assert.equal((await webhook('payment.captured', { payment: stranger })).status, 204)
+  assert.equal(await capture('pay_R16LIVE0'), undefined)
+
+  const link = linkFor(placed.id, 1)
+  const payment = razorpay.pay(link.id, 'pay_R16LIVE1')
+  const unreachable = ['payment_links/' + link.id, 'payments/pay_R16LIVE1']
+  for (const path of unreachable) razorpay.down.add(path)
+  t.after(() => { for (const path of unreachable) razorpay.down.delete(path) })
+  const entities = { payment_link: razorpay.links.get(link.id), payment }
+  assert.equal((await webhook('payment_link.paid', entities)).status, 503)
+  now += 31 * minute
+  assert.equal((await webhook('payment_link.paid', entities)).status, 204)
+  assert.equal(await capture('pay_R16LIVE1'), 'UNVERIFIED')
+
+  const unsigned = JSON.stringify({ entity: 'event', event: 'payment.captured', created_at: Math.floor(now / 1000),
+    payload: { payment: { entity: stranger } } })
+  assert.equal((await deliver(unsigned, 'evt' + randomUUID().replaceAll('-', ''), '0'.repeat(64))).status, 400)
+})

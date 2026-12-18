@@ -4,6 +4,8 @@ import { postgresAdminRoutes } from './dist/server/infrastructure/postgresAdmin.
 import { postgresEnquiries } from './dist/server/infrastructure/postgresEnquiries.js'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
+import { spawn } from 'node:child_process'
+import { reconcilePass } from './dist/server/reconcilePayments.js'
 import { readFile, readdir } from 'node:fs/promises'
 import pg from 'pg'
 import { createServer } from 'node:net'
@@ -19,6 +21,25 @@ import { catalogDatabase } from './dist/server/catalogDatabase.js'
 import { customerOrderRoutes } from './dist/server/infrastructure/customerOrders.js'
 import { deliveryZoneStore } from './dist/server/infrastructure/deliveryZoneStore.js'
 import { commercePaymentRoutes, createCommercePaymentService } from './dist/server/infrastructure/commercePayments.js'
+
+// First, while the database is still empty, so the pass has nothing due and calls no one.
+test('the payment reconciler with --once runs one pass on a reachable database and exits 0', async () => {
+  const connectionString = process.env.SKS_ORDER_TEST_DATABASE_URL ?? ''
+  assert.match(new URL(connectionString).pathname, /^\/sks_order_test_[a-z0-9]+$/)
+  const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, APP_MODE: 'foundation', CATALOG_SOURCE: 'postgres',
+    DATABASE_URL: connectionString, REDIS_URL: 'redis://127.0.0.1:1', FIREBASE_PROJECT_ID: 'fixture-project',
+    SUPER_ADMIN_UID: 'fixture-owner', AUTH_ORIGIN: 'http://127.0.0.1:5173', ORDER_TEST_DATA: '1', PAYMENT_TEST_DATA: '1',
+    RAZORPAY_KEY_ID: 'rzp_test_fixture', RAZORPAY_KEY_SECRET: 'fixture-secret' }
+  const child = spawn(process.execPath, ['server/dist/server/reconcilePayments.js', '--once'], { env })
+  let stdout = ''
+  child.stdout.on('data', chunk => { stdout += chunk })
+  const timer = setTimeout(() => child.kill(), 60_000)
+  const [status] = await once(child, 'exit')
+  clearTimeout(timer)
+  assert.equal(status, 0)
+  assert.deepEqual(JSON.parse(stdout.trim()), { event: 'payment_reconcile_tick', checked: 0, paid: 0, review: 0, pending: 0,
+    unchanged: 0, failed: 0 })
+})
 
 test('PostgreSQL serializes stock holds and applies verified Razorpay captures once', async t => {
   const connectionString = process.env.SKS_ORDER_TEST_DATABASE_URL ?? ''
@@ -137,7 +158,8 @@ test('PostgreSQL serializes stock holds and applies verified Razorpay captures o
   assert.equal((await historyRequest(owner.uid, '/orders', 'POST')).status, 404)
   assert.equal((await historyRequest(owner.uid, '/pincodes/600001')).status, 404)
 
-  const api = endpoint.replace(/\/orders$/, '')
+  let api = endpoint.replace(/\/orders$/, '')
+  const openApi = api
   const pay = (path, uid, body) => fetch(api + '/payments/' + path, {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Order-Test-Actor': uid }, body: JSON.stringify(body),
   })
@@ -164,6 +186,19 @@ test('PostgreSQL serializes stock holds and applies verified Razorpay captures o
   assert.equal(attempt.amountPaise, 23000)
   assert.equal((await pay('attempts', owner.uid, { orderId: selected.id })).status, 200)
   assert.equal(attemptsCreated, 1)
+  // PG2-L2: this attempt was opened before the shop switched to closing, and completes after it. The same database and
+  // Razorpay behind a closing shop: the attempt answers with its Razorpay order, and the callback and webhook confirm it.
+  const closingServer = createApp(undefined, catalog, false, undefined, async () => true, undefined, undefined,
+    customerOrderRoutes(db, fixtureCustomer, () => now, true, undefined, false, false, undefined, true),
+    commercePaymentRoutes(db, fixtureCustomer, { keyId: 'rzp_test_fixture', keySecret: secret, webhookSecret }, provider, () => now,
+      undefined, true)).listen(0, '127.0.0.1')
+  await once(closingServer, 'listening')
+  t.after(() => new Promise(resolve => closingServer.close(resolve)))
+  api = 'http://127.0.0.1:' + closingServer.address().port + '/api/v1'
+  const reopened = await pay('attempts', owner.uid, { orderId: selected.id })
+  assert.equal(reopened.status, 200)
+  assert.equal((await reopened.json()).data.providerOrderId, attempt.providerOrderId)
+  assert.equal(attemptsCreated, 1)
   // created_at (Unix seconds) judges the hold; the webhook always fetches the payment again (docs/delivery-quotes-spec.md §4).
   const captured = { id: 'pay_fixture1', order_id: attempt.providerOrderId, amount: attempt.amountPaise, currency: 'INR', status: 'captured',
     created_at: Math.floor(now / 1000) }
@@ -178,6 +213,7 @@ test('PostgreSQL serializes stock holds and applies verified Razorpay captures o
   assert.equal((await racing[0].json()).data.status, 'PAID')
   assert.equal(racing[1].status, 204)
   assert.equal((await webhook(captured, 'test_event_1')).status, 204)
+  api = openApi
   assert.equal(await db.commercePaymentEvent.count(), 1)
   assert.equal((await db.inventoryDay.findFirst()).stock, 0)
   assert.equal((await post(other.uid, randomUUID())).status, 409)
@@ -288,6 +324,22 @@ test('PostgreSQL serializes stock holds and applies verified Razorpay captures o
       payment.providerPaymentId === id, await capturedRow(id)], [state, reviewReason, false, 'DUPLICATE_CAPTURE'], id)
   }
   assert.equal((await db.inventoryDay.findFirst()).stock, 1)
+
+  // A --once pass exits 1 only when every due check failed (auditor RC-L2): two due payments, Razorpay refusing both,
+  // then refusing one of them.
+  await db.inventoryDay.update({ where: { variantId_dispatchDate: { variantId: inventory.variantId, dispatchDate: day } }, data: { stock: 3 } })
+  const due = []
+  for (let i = 0; i < 2; i++) due.push((await createPayment((await createOrder()).id)).providerOrderId)
+  assert.equal(await db.commercePayment.count({ where: { state: 'PENDING' } }), 2)
+  for (const id of due) failingProvider.add(id)
+  now += 10 * 60_000
+  assert.equal(await reconcilePass(schedule), 1)
+  failingProvider.delete(due[1])
+  now += 15 * 60_000
+  assert.equal(await reconcilePass(schedule), 0)
+  // Both were claimed again, so the 0 is a pass with one failure, not an empty pass.
+  assert.deepEqual((await db.commercePayment.findMany({ where: { providerOrderId: { in: due } } })).map(row => row.reconcileChecks), [2, 2])
+  failingProvider.delete(due[0])
 })
 
 // On a slow machine the first retry after a lock holder commits can still hit these tests' 300 ms statement timeout:

@@ -16,6 +16,10 @@ import { canonicalGmail, normaliseAdminEmail } from './dist/server/infrastructur
 import { turnstile } from './dist/server/security/turnstile.js'
 import { isDependencyUnavailable } from './dist/server/infrastructure/dependencyUnavailable.js'
 import { diagnosticErrorCode } from './dist/server/security/authDiagnostics.js'
+import { spawnSync } from 'node:child_process'
+import { createCommercePaymentService } from './dist/server/infrastructure/commercePayments.js'
+import { commerceRefundRoutes } from './dist/server/infrastructure/commerceRefunds.js'
+import { deliveryQuoteService } from './dist/server/infrastructure/deliveryQuoteService.js'
 
 test('database errors that end before COMMIT get a 503 retry and a log-safe code', () => {
   const coded = (code, originalCode) => Object.assign(new Error('fixture'), { code },
@@ -64,7 +68,7 @@ test('production Firebase sign-in requires both CAPTCHA keys', () => {
   const production = {
     NODE_ENV: 'production', APP_MODE: 'foundation', DATABASE_URL: 'postgresql://localhost/sks',
     REDIS_URL: 'redis://localhost', FIREBASE_PROJECT_ID: 'fixture', SUPER_ADMIN_UID: 'owner',
-    AUTH_ORIGIN: 'https://store.example.invalid',
+    AUTH_ORIGIN: 'https://store.example.invalid', ORIGIN_LOCK_EDGE: 'vercel', ORIGIN_LOCK_SECRET: 'E1' + 'f'.repeat(38),
   }
   assert.throws(() => readEnvironment(production), /TURNSTILE_SITE_KEY, TURNSTILE_SECRET_KEY/)
   assert.equal(readEnvironment({ ...production, TURNSTILE_SITE_KEY: 'fixture-site', TURNSTILE_SECRET_KEY: 'fixture-secret' }).TURNSTILE_SITE_KEY, 'fixture-site')
@@ -710,6 +714,97 @@ test('start-up refuses a malformed origin lock secret or report-only flag and ne
   }
 })
 
+test('production names its origin lock edge and needs its secret on both edges; the Cloudflare edge fails closed', () => {
+  const secret = 'C1' + 'd'.repeat(38)
+  const production = {
+    NODE_ENV: 'production', APP_MODE: 'foundation', DATABASE_URL: 'postgresql://localhost/sks', REDIS_URL: 'redis://localhost',
+    FIREBASE_PROJECT_ID: 'fixture', SUPER_ADMIN_UID: 'owner', AUTH_ORIGIN: 'https://store.example.invalid',
+    TURNSTILE_SITE_KEY: 'fixture-site', TURNSTILE_SECRET_KEY: 'fixture-secret',
+  }
+  // No default in production: a shop started without the variable must not guess its edge.
+  for (const edge of [undefined, '', 'auto', 'Vercel']) {
+    assert.throws(() => readEnvironment({ ...production, ...(edge === undefined ? {} : { ORIGIN_LOCK_EDGE: edge }) }), /ORIGIN_LOCK_EDGE/, String(edge))
+  }
+  // Without the secret the lock would be off and every client would share one limit, so neither edge starts.
+  for (const edge of ['vercel', 'cloudflare']) {
+    assert.throws(() => readEnvironment({ ...production, ORIGIN_LOCK_EDGE: edge }), /ORIGIN_LOCK_SECRET/, edge)
+  }
+  const vercel = { ...production, ORIGIN_LOCK_EDGE: 'vercel', ORIGIN_LOCK_SECRET: secret }
+  assert.equal(readEnvironment(vercel).ORIGIN_LOCK_EDGE, 'vercel')
+  // Report-only stays the storefront edge's rollback lever.
+  assert.equal(readEnvironment({ ...vercel, ORIGIN_LOCK_REPORT_ONLY: '1' }).ORIGIN_LOCK_REPORT_ONLY, '1')
+  assert.equal(readEnvironment({}).ORIGIN_LOCK_EDGE, undefined)
+  const cloudflare = { ...production, ORIGIN_LOCK_EDGE: 'cloudflare', ORIGIN_LOCK_SECRET: secret }
+  assert.equal(readEnvironment(cloudflare).ORIGIN_LOCK_EDGE, 'cloudflare')
+  assert.equal(readEnvironment({ ...cloudflare, TRUSTED_PROXY_IPS: ' , ' }).ORIGIN_LOCK_EDGE, 'cloudflare')
+  const refused = (change, name) => assert.throws(() => readEnvironment({ ...cloudflare, ...change }),
+    error => error.message.includes(name) && !error.message.includes(secret), name)
+  refused({ ORIGIN_LOCK_SECRET: undefined }, 'ORIGIN_LOCK_SECRET')
+  refused({ ORIGIN_LOCK_REPORT_ONLY: '1' }, 'ORIGIN_LOCK_REPORT_ONLY')
+  refused({ TRUSTED_PROXY_IPS: '10.0.0.1' }, 'TRUSTED_PROXY_IPS')
+  refused({ TRUSTED_PROXY_IPS: ' ,127.0.0.1' }, 'TRUSTED_PROXY_IPS')
+})
+
+test('CHECKOUT_MODE: staging, live and closing start only with every payment rule; off refuses money keys; no value is printed', () => {
+  // Fake, key-shaped fixtures: never a real key.
+  const testKey = 'rzp_test_' + 'F1xture00', liveKey = 'rzp_live_' + 'F1xture00'
+  const keySecret = 'FixtureKeySecret0', hook = 'W' + 'h'.repeat(31)
+  const base = {
+    NODE_ENV: 'production', APP_MODE: 'foundation', CATALOG_SOURCE: 'postgres', DATABASE_URL: 'postgresql://localhost/sks',
+    REDIS_URL: 'redis://localhost', FIREBASE_PROJECT_ID: 'fixture', SUPER_ADMIN_UID: 'owner',
+    TURNSTILE_SITE_KEY: 'fixture-site', TURNSTILE_SECRET_KEY: 'fixture-secret',
+    ORIGIN_LOCK_EDGE: 'cloudflare', ORIGIN_LOCK_SECRET: 'C1' + 'd'.repeat(38),
+    RAZORPAY_KEY_SECRET: keySecret, RAZORPAY_WEBHOOK_SECRET: hook,
+  }
+  const stagingHost = 'https://shop-staging.example.invalid', liveHost = 'https://shop.example.invalid'
+  const staging = { ...base, CHECKOUT_MODE: 'staging', AUTH_ORIGIN: stagingHost, RAZORPAY_KEY_ID: testKey }
+  const live = { ...base, CHECKOUT_MODE: 'live', AUTH_ORIGIN: liveHost, RAZORPAY_KEY_ID: liveKey }
+  const values = [testKey, liveKey, keySecret, hook, 'rzp_test_short', 'x'.repeat(31)]
+  const refused = (settings, name, label) => assert.throws(() => readEnvironment(settings),
+    error => error.message.includes(name) && values.every(value => !error.message.includes(value)), label + ' → ' + name)
+
+  assert.equal(readEnvironment({}).CHECKOUT_MODE, 'off')
+  assert.equal(readEnvironment(staging).CHECKOUT_MODE, 'staging')
+  assert.equal(readEnvironment(live).CHECKOUT_MODE, 'live')
+  // closing takes its key prefix from the host label.
+  assert.equal(readEnvironment({ ...staging, CHECKOUT_MODE: 'closing' }).CHECKOUT_MODE, 'closing')
+  assert.equal(readEnvironment({ ...live, CHECKOUT_MODE: 'closing' }).CHECKOUT_MODE, 'closing')
+  refused({ ...staging, CHECKOUT_MODE: 'closing', RAZORPAY_KEY_ID: liveKey }, 'RAZORPAY_KEY_ID', 'closing staging host, live key')
+  refused({ ...live, CHECKOUT_MODE: 'closing', RAZORPAY_KEY_ID: testKey }, 'RAZORPAY_KEY_ID', 'closing live host, test key')
+  // The mode and the host label must agree, so a copied env file refuses.
+  refused({ ...staging, AUTH_ORIGIN: liveHost }, 'AUTH_ORIGIN', 'staging on the live host')
+  refused({ ...live, AUTH_ORIGIN: stagingHost }, 'AUTH_ORIGIN', 'live on the staging host')
+  refused({ ...staging, RAZORPAY_KEY_ID: liveKey }, 'RAZORPAY_KEY_ID', 'staging with a live key')
+  refused({ ...live, RAZORPAY_KEY_ID: testKey }, 'RAZORPAY_KEY_ID', 'live with a test key')
+  refused({ ...staging, CHECKOUT_MODE: 'Live' }, 'CHECKOUT_MODE', 'unknown mode')
+
+  for (const [label, settings] of [['staging', staging], ['live', live], ['closing', { ...live, CHECKOUT_MODE: 'closing' }]]) {
+    const prefix = settings.RAZORPAY_KEY_ID.slice(0, 9)
+    refused({ ...settings, CATALOG_SOURCE: 'bundled' }, 'CATALOG_SOURCE', label)
+    refused({ ...settings, ORIGIN_LOCK_EDGE: 'vercel' }, 'ORIGIN_LOCK_EDGE', label)
+    refused({ ...settings, ORDER_TEST_DATA: '1' }, 'ORDER_TEST_DATA', label)
+    refused({ ...settings, PAYMENT_TEST_DATA: '1' }, 'PAYMENT_TEST_DATA', label)
+    refused({ ...settings, AUTH_ORIGIN: undefined }, 'AUTH_ORIGIN', label)
+    refused({ ...settings, RAZORPAY_KEY_ID: undefined }, 'RAZORPAY_KEY_ID', label)
+    refused({ ...settings, RAZORPAY_KEY_ID: 'rzp_test_short' }, 'RAZORPAY_KEY_ID', label + ' short key')
+    refused({ ...settings, RAZORPAY_KEY_ID: prefix + 'a'.repeat(41) }, 'RAZORPAY_KEY_ID', label + ' long key')
+    refused({ ...settings, RAZORPAY_KEY_ID: prefix + 'F1xture-00' }, 'RAZORPAY_KEY_ID', label + ' key with a dash')
+    for (const secret of [undefined, '', '  ', '****', 'Fixture Key0', 'x'.repeat(9), 'x'.repeat(61)]) refused({ ...settings, RAZORPAY_KEY_SECRET: secret }, 'RAZORPAY_KEY_SECRET', label)
+    // The webhook secret is required here, 32 or more letters and digits (PG-L1).
+    for (const secret of [undefined, 'x'.repeat(31), 'W' + 'h'.repeat(30) + '-']) {
+      refused({ ...settings, RAZORPAY_WEBHOOK_SECRET: secret }, 'RAZORPAY_WEBHOOK_SECRET', label)
+    }
+    refused({ ...settings, NODE_ENV: 'development' }, 'CHECKOUT_MODE', label + ' outside production')
+  }
+
+  // off refuses while either money key is set (PG2-M1); the generated webhook secret alone starts.
+  const off = { ...base, AUTH_ORIGIN: liveHost, ORIGIN_LOCK_EDGE: 'vercel', RAZORPAY_KEY_SECRET: undefined }
+  assert.equal(readEnvironment(off).CHECKOUT_MODE, 'off')
+  assert.equal(readEnvironment({ ...off, RAZORPAY_WEBHOOK_SECRET: undefined }).CHECKOUT_MODE, 'off')
+  refused({ ...off, RAZORPAY_KEY_ID: liveKey }, 'RAZORPAY_KEY_ID', 'off with a key id')
+  refused({ ...off, RAZORPAY_KEY_SECRET: keySecret }, 'RAZORPAY_KEY_SECRET', 'off with a key secret')
+})
+
 test('with the origin lock, each signed client has its own Google sign-in limit', async t => {
   const failures = new Map()
   const { router } = identityRoutes({
@@ -735,4 +830,99 @@ test('with the origin lock, each signed client has its own Google sign-in limit'
   assert.equal(await signIn('192.0.2.1'), 429)
   assert.equal(await signIn('192.0.2.2'), 401)
   assert.equal(failures.size, 2)
+})
+
+test('checkout modes: each service holds only the key of its mode; closing refuses only new orders, quotes and attempts', async t => {
+  const secret = 'FixtureKeySecret0', testKey = 'rzp_test_' + 'F1xture00', liveKey = 'rzp_live_' + 'F1xture00'
+  // Any database use the test did not plan for fails it: closing must answer before reading.
+  const refused = new Proxy({}, { get: (_target, key) => { throw new Error('database read ' + String(key)) } })
+  const pass = (_req, _res, next) => next()
+  // The second, independent key check (payments-golive-spec §3.2): a key of the other mode never constructs a service.
+  assert.throws(() => createCommercePaymentService(refused, { keyId: liveKey, keySecret: secret }), /test credentials/)
+  assert.throws(() => createCommercePaymentService(refused, { keyId: testKey, keySecret: secret, mode: 'live' }), /live credentials/)
+  assert.ok(createCommercePaymentService(refused, { keyId: liveKey, keySecret: secret, mode: 'live' }))
+  assert.throws(() => commerceRefundRoutes(refused, pass, liveKey, secret), /test credentials/)
+  assert.throws(() => commerceRefundRoutes(refused, pass, testKey, secret, fetch, Date.now, 'live'), /live credentials/)
+  assert.ok(commerceRefundRoutes(refused, pass, liveKey, secret, fetch, Date.now, 'live'))
+
+  // A new quote charge refuses before any read.
+  const quotes = deliveryQuoteService(refused, {}, async () => 'unknown', Date.now, true)
+  assert.deepEqual(await quotes.requestQuote(randomUUID(), { version: 1, deliveryPaise: 5000, send: 'now' }, randomUUID(),
+    { uid: 'owner', requestId: randomUUID() }), { status: 503, code: 'CHECKOUT_CLOSED' })
+  // So does sending a link out again: closing cancels every open link (auditor CL-L1).
+  assert.deepEqual(await quotes.resend(randomUUID(), 1, { uid: 'owner', requestId: randomUUID() }), { status: 503, code: 'CHECKOUT_CLOSED' })
+
+  const customer = (_req, res, next) => { res.locals.customerUid = 'fixture-customer'; next() }
+  const fresh = randomUUID(), opened = randomUUID()
+  const order = id => ({ id, totalPaise: 50000, heldUntil: new Date(Date.now() + 600_000), expiresAt: new Date(Date.now() + 3_600_000),
+    paymentState: 'UNPAID', quoteState: null, payment: id === opened ? { providerOrderId: 'order_F1xture00', state: 'PENDING' } : null })
+  const db = { commerceOrder: { findFirst: async ({ where }) => order(where.id) } }
+  const payments = commercePaymentRoutes(db, customer, { keyId: liveKey, keySecret: secret, webhookSecret: 'W'.repeat(32), mode: 'live' },
+    async () => { throw new Error('Razorpay called') }, Date.now, undefined, true)
+  const orders = customerOrderRoutes(refused, customer, Date.now, true, undefined, false, false, undefined, true)
+  const server = createApp(undefined, catalogDatabase(':memory:'), false, undefined, async () => true, undefined, undefined, orders, payments,
+    undefined, false, customer, undefined, true, undefined, undefined, undefined, undefined, undefined, { open: false, closing: true })
+    .listen(0, '127.0.0.1')
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  await once(server, 'listening')
+  const api = 'http://127.0.0.1:' + server.address().port + '/api/v1'
+  const post = (path, body, headers = {}) => fetch(api + path, { method: 'POST', body: JSON.stringify(body),
+    headers: { 'Content-Type': 'application/json', ...headers } })
+
+  const placed = await post('/orders', { items: [] }, { 'Idempotency-Key': randomUUID() })
+  assert.equal(placed.status, 503)
+  assert.equal((await placed.json()).error.code, 'CHECKOUT_CLOSED')
+  const attempt = await post('/payments/attempts', { orderId: fresh })
+  assert.equal(attempt.status, 503)
+  assert.equal((await attempt.json()).error.code, 'CHECKOUT_CLOSED')
+  // An attempt opened before closing is not new: it answers with its Razorpay order, so the buyer can still pay (PG2-L2).
+  const reopened = await post('/payments/attempts', { orderId: opened })
+  assert.equal(reopened.status, 200)
+  assert.equal((await reopened.json()).data.providerOrderId, 'order_F1xture00')
+
+  const status = await fetch(api + '/checkout/status')
+  assert.equal(status.status, 200)
+  assert.equal(status.headers.get('cache-control'), 'public, max-age=60')
+  assert.deepEqual(await status.json(), { data: { open: false, closing: true } })
+})
+
+test('the payment reconciler exits 0 with one line while checkout is off', () => {
+  const run = spawnSync(process.execPath, ['server/dist/server/reconcilePayments.js'],
+    { env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot }, encoding: 'utf8', timeout: 120_000 })
+  assert.equal(run.status, 0, run.stderr)
+  assert.equal(run.stdout.trim(), 'payment_reconcile skipped mode=off')
+})
+
+test('the payment reconciler with --once runs one tick and exits, 1 when the tick failed', () => {
+  // A local test-payments setup whose database refuses connections: the loop would wait a minute and try again.
+  const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, APP_MODE: 'foundation', CATALOG_SOURCE: 'postgres',
+    DATABASE_URL: 'postgresql://fixture@127.0.0.1:1/sks_none', REDIS_URL: 'redis://127.0.0.1:1', FIREBASE_PROJECT_ID: 'fixture-project',
+    SUPER_ADMIN_UID: 'fixture-owner', AUTH_ORIGIN: 'http://127.0.0.1:5173', ORDER_TEST_DATA: '1', PAYMENT_TEST_DATA: '1',
+    RAZORPAY_KEY_ID: 'rzp_test_fixture', RAZORPAY_KEY_SECRET: 'fixture-secret' }
+  const run = spawnSync(process.execPath, ['server/dist/server/reconcilePayments.js', '--once'], { env, encoding: 'utf8', timeout: 50_000 })
+  assert.equal(run.signal, null, 'still running after one tick')
+  assert.equal(run.status, 1, run.stderr)
+  assert.deepEqual(run.stderr.trim().split(/\r?\n/).map(line => JSON.parse(line).event), ['payment_reconcile_unavailable'])
+})
+
+
+test('live mode behind the Cloudflare edge: an unsigned webhook reaches the handler and is judged only by its signature', async t => {
+  const refused = new Proxy({}, { get: (_target, key) => { throw new Error('database read ' + String(key)) } })
+  const payments = commercePaymentRoutes(refused, (_req, res) => res.sendStatus(401), { keyId: 'rzp_live_' + 'F1xture00',
+    keySecret: 'FixtureKeySecret0', webhookSecret: 'W'.repeat(32), mode: 'live' }, async () => { throw new Error('Razorpay called') })
+  const lock = originLock({ secret: 'C1' + 'd'.repeat(38), edge: 'cloudflare' }, () => {})
+  const server = createApp(undefined, catalogDatabase(':memory:'), false, undefined, async () => true, undefined, undefined, undefined,
+    payments, undefined, false, undefined, { originLock: lock }).listen(0, '127.0.0.1')
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  await once(server, 'listening')
+  const api = 'http://127.0.0.1:' + server.address().port + '/api/v1'
+  const post = (path, headers = {}) => fetch(api + path, { method: 'POST', body: '{}', headers: { 'Content-Type': 'application/json', ...headers } })
+  // No lock signature: the webhook path is exempt, so its own signature check answers.
+  const hook = await post('/webhooks/razorpay', { 'X-Razorpay-Signature': '0'.repeat(64) })
+  assert.equal(hook.status, 400)
+  assert.equal((await hook.json()).error.code, 'INVALID_SIGNATURE')
+  // Every other path stays locked.
+  const attempt = await post('/payments/attempts')
+  assert.equal(attempt.status, 403)
+  assert.equal((await attempt.json()).error.code, 'ORIGIN_LOCKED')
 })

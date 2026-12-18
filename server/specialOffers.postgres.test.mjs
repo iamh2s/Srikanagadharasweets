@@ -88,7 +88,7 @@ test('the assorted sweets migration archives the earlier offers, adds the one of
     const schema = 'assorted_' + randomUUID().replaceAll('-', '')
     const client = new pg.Client({ connectionString: url.href, options: '-c search_path=' + schema })
     await client.connect()
-    t.after(async () => { await client.query('DROP SCHEMA "' + schema + '" CASCADE'); await client.end() })
+    t.after(async () => { try { await client.query('DROP SCHEMA IF EXISTS "' + schema + '" CASCADE') } finally { await client.end() } })
     await client.query('CREATE SCHEMA "' + schema + '"')
     for (const revision of revisions.slice(0, -1)) await client.query(await sql(revision))
     if (live) {

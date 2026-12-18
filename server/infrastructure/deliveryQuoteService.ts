@@ -14,7 +14,7 @@ import { enqueueMessage } from './whatsapp.js'
 // Lock order everywhere: the order row, then its DeliveryQuote rows, then InventoryDay rows.
 
 export type Actor = { uid: string, requestId: string }
-export type Refusal = { status: 400 | 404 | 409 | 502, code: string }
+export type Refusal = { status: 400 | 404 | 409 | 502 | 503, code: string }
 // The fixed system actors of the audit rows the server writes on its own (§12, as provisionAdmin.ts does).
 export const systemActor = (uid: 'payment-sweep' | 'payment-webhook' = 'payment-sweep'): Actor => ({ uid, requestId: randomUUID() })
 const sweepActor = () => systemActor()
@@ -43,7 +43,8 @@ export async function heldByOthers(tx: Prisma.TransactionClient, orderId: string
   return new Map(held.map(row => [row.variantId, row._sum.quantity ?? 0]))
 }
 
-export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient, applyCapture: ApplyCapture, now = Date.now) {
+export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient, applyCapture: ApplyCapture, now = Date.now,
+  closing = false) {
   const lockOrder = async (tx: Prisma.TransactionClient, id: string) => (await tx.$queryRaw<LockedOrder[]>`
     SELECT "id", "customerId", "quoteState", "quoteVersion", "paymentState"::text AS "paymentState", "heldUntil", "expiresAt",
       "subtotalPaise", "dispatchDate", "couponPercent", "offerPaise"
@@ -229,6 +230,7 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
 
   async function requestQuote(orderId: string, input: QuoteInput, key: string, actor: Actor)
     : Promise<Refusal | { status: 200, data: ReturnType<typeof describe> }> {
+    if (closing) return refusal('CHECKOUT_CLOSED', 503)
     if (!sendPlan(input.send, now())) return refusal('INVALID_INPUT', 400)
     const hash = quoteIntentHash(input)
     let claimed: Claim | undefined
@@ -294,6 +296,8 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
   }
 
   async function resend(orderId: string, version: number, actor: Actor): Promise<Refusal | { status: 200, data: { sms: boolean, email: boolean } }> {
+    // Closing cancels every open link, so the shop does not send one out again.
+    if (closing) return refusal('CHECKOUT_CLOSED', 503)
     const claimed = await db.$transaction(async tx => {
       const order = await lockOrder(tx, orderId)
       if (!order) return refusal('ORDER_NOT_FOUND', 404)
@@ -523,7 +527,7 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
   // order at a time, so one bad order can't jam the batch (M6).
   async function sweep(batch = 10) {
     const instant = new Date(now())
-    const counts = { orders: 0, ended: 0, verified: 0, failed: 0 }
+    const counts = { orders: 0, ended: 0, verified: 0, closed: 0, failed: 0 }
     const due = await db.$queryRaw<{ orderId: string }[]>`
       WITH due AS (
         -- SKIP LOCKED is on the order row, which is always locked before its quote rows (auditor checklist).
@@ -566,7 +570,34 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
         counts.failed++
       }
     }
+    if (closing) await closeLinks(batch, counts)
     return counts
+  }
+
+  // CHECKOUT_MODE=closing (payments-golive-spec §3.3): each ACTIVE link is cancelled at Razorpay; a paid answer is applied
+  // as any other, and the order then ends at its heldUntil like every order with no live link.
+  // shortcut: 10 per sweep, least recently tried first, so a link Razorpay keeps refusing goes to the back; fine at a shop's volume.
+  async function closeLinks(batch: number, counts: { closed: number, failed: number }) {
+    const rows = await db.deliveryQuote.findMany({ where: { state: 'ACTIVE' },
+      orderBy: [{ lastCheckedAt: { sort: 'asc', nulls: 'first' } }, { id: 'asc' }], take: batch })
+    for (const row of rows) {
+      let failed = false
+      try {
+        const result = await cancelLink(row.linkId!)
+        if (result.outcome === 'paid') await applyLinkPayment(row, result.link)
+        else if (result.outcome === 'dead') {
+          await settleRow(row)
+          counts.closed++
+        } else failed = true
+      } catch {
+        failed = true
+      }
+      // A link that failed goes to the back of the next closing sweep.
+      if (failed) {
+        counts.failed++
+        await db.deliveryQuote.update({ where: { id: row.id }, data: { lastCheckedAt: new Date(now()) } }).catch(() => {})
+      }
+    }
   }
 
   // A webhook for one of our links (§4): resolve the order's unfinished rows first, then the re-fetched link decides.

@@ -25,11 +25,11 @@ const refundData = ({ id, orderId, amountPaise, reason, state, providerRefundId,
   ({ id, orderId, amountPaise, reason, state, providerRefundId, createdAt })
 
 export function commerceRefundRoutes(db: PrismaClient, adminOnly: RequestHandler,
-  keyId: string, keySecret: string, request = fetch, now = Date.now,
+  keyId: string, keySecret: string, request = fetch, now = Date.now, mode: 'test' | 'live' = 'test',
 ) {
   const routes = Router()
-  if (!/^rzp_test_[A-Za-z0-9]+$/.test(keyId) || !keySecret.trim() || /^\*+$/.test(keySecret.trim())) {
-    throw new Error('Razorpay test credentials are required.')
+  if (!new RegExp('^rzp_' + mode + '_[A-Za-z0-9]+$').test(keyId) || !keySecret.trim() || /^\*+$/.test(keySecret.trim())) {
+    throw new Error('Razorpay ' + mode + ' credentials are required.')
   }
   const fail = (res: Response, status: number, code: string, message: string) =>
     res.status(status).json({ error: { code, message }, requestId: res.locals.requestId })

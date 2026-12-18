@@ -6,6 +6,8 @@ import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { readFile, readdir } from 'node:fs/promises'
+import { spawnSync } from 'node:child_process'
+import { fileURLToPath } from 'node:url'
 import { after, test } from 'node:test'
 import pg from 'pg'
 import { PrismaPg } from '@prisma/adapter-pg'
@@ -42,14 +44,17 @@ async function freshSchema() {
   const schema = 'qa_erasure_' + randomUUID().replaceAll('-', '')
   const client = new pg.Client({ connectionString: url.href, options: '-c search_path=' + schema })
   await client.connect()
+  let db
+  // Registered before any DDL and closed in finally, so a failed fixture never leaks a connection; the runner's --test-force-exit is only a backstop.
+  cleanup.push(async () => {
+    try {
+      await db?.$disconnect()
+      await client.query('DROP SCHEMA IF EXISTS "' + schema + '" CASCADE')
+    } finally { await client.end() }
+  })
   await client.query('CREATE SCHEMA "' + schema + '"')
   for (const revision of revisions) await client.query(await readFile(new URL(revision + '/migration.sql', migrations), 'utf8'))
-  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: url.href, options: '-c search_path=' + schema }, { schema }) })
-  cleanup.push(async () => {
-    await db.$disconnect()
-    await client.query('DROP SCHEMA "' + schema + '" CASCADE')
-    await client.end()
-  })
+  db = new PrismaClient({ adapter: new PrismaPg({ connectionString: url.href, options: '-c search_path=' + schema }, { schema }) })
   return { schema, client, db }
 }
 
@@ -678,6 +683,15 @@ test('17. the ledger re-applies erasures after a restore, holds every route and 
   const answer = (await (await h.erase(staff, 'priya.r@gmail.com', await h.preview(staff, 'priya.r@gmail.com'))).json()).data
   const ids = await redis.sMembers(erasureLedgerKey)
   assert.deepEqual(ids.sort(), ['customer:' + person.id, 'enquiry:' + person.enquiry, ...person.orders.map(id => 'order:' + id)].sort())
+  // The backup's ledger export, through the command the host's backup runs.
+  const ledger = (mode, input) => {
+    const run = spawnSync(process.execPath, [fileURLToPath(new URL('./dist/server/erasureLedger.js', import.meta.url)), mode],
+      { input, encoding: 'utf8', env: { ...process.env, REDIS_URL: redisUrl.href } })
+    assert.equal(run.status, 0, run.stderr)
+    return run
+  }
+  const exported = ledger('export').stdout
+  assert.equal(exported, ids.sort().join('\n') + '\n')
   await h.client.query(`
     UPDATE "Customer" c SET "name" = s."name", "email" = s."email", "phone" = s."phone", "checkoutDetails" = s."checkoutDetails",
       "status" = s."status", "firebaseUid" = s."firebaseUid", "erasedAt" = s."erasedAt" FROM "snap_Customer" s WHERE s."id" = c."id";
@@ -690,6 +704,9 @@ test('17. the ledger re-applies erasures after a restore, holds every route and 
     DELETE FROM "CustomerErasureAccount"; DELETE FROM "CustomerErasure";
     DROP TABLE "snap_Customer", "snap_CustomerAddress", "snap_CommerceOrder", "snap_CustomerEnquiry", "snap_CommerceNotification", "snap_DeliveryQuote";`)
   assert.match(await h.dump(), personal)
+  // The restore loads the newest export into an emptied Redis; the sync below then finds every id.
+  await redis.del(erasureLedgerKey)
+  assert.equal(ledger('load', exported).stderr.trim(), 'erasure_ledger loaded=' + ids.length)
   const lines = []
   assert.equal(await syncErasureLedger(h.db, redis, line => lines.push(line)), 5)
   assert.deepEqual(lines, ['erasure_ledger reapplied=5'])

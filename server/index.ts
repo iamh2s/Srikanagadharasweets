@@ -6,7 +6,7 @@ import { adminManagement } from './adminSession.js'
 import { mkdirSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { catalogDatabase } from './catalogDatabase.js'
-import { readEnvironment } from './config/environment.js'
+import { paymentModeOf, readEnvironment } from './config/environment.js'
 import { createFoundation } from './infrastructure/foundation.js'
 import { foundationSpecialOfferStore } from './infrastructure/foundationSpecialOffers.js'
 import { getAuth } from 'firebase-admin/auth'
@@ -52,6 +52,13 @@ const enableTestPayments =
 
 const enableLocalAdmin =
   env.LOCAL_FIREBASE_ADMIN === '1'
+
+// CHECKOUT_MODE (payments-golive-spec §3): staging, live and closing run Razorpay on the VPS; off leaves only the
+// loopback flags. closing takes no new orders, quotes or attempts, while payments in flight still settle.
+const checkoutOn = env.CHECKOUT_MODE !== 'off'
+const closing = env.CHECKOUT_MODE === 'closing'
+const paymentMode = enableTestPayments ? 'test' : paymentModeOf(env)
+if (checkoutOn) console.log('checkout mode=' + env.CHECKOUT_MODE)
 
 // ======================================================
 // POSTGRESQL AND REDIS
@@ -169,11 +176,12 @@ const orders =
         foundation.prisma,
         identity.customerOnly,
         Date.now,
-        enableTestOrders,
+        enableTestOrders || checkoutOn,
         enableLocalAdmin ? catalog.testPayments().customerHistory : undefined,
         Boolean(whatsapp),
         Boolean(quoteMessages?.shopAlert),
         rateLimitStore('sks:rate:coupons:'),
+        closing,
       )
     : undefined
 
@@ -184,7 +192,7 @@ const orders =
 const payments =
   foundation &&
   identity &&
-  enableTestPayments
+  (enableTestPayments || checkoutOn)
     ? commercePaymentRoutes(
         foundation.prisma,
         identity.customerOnly,
@@ -193,10 +201,12 @@ const payments =
           keySecret: env.RAZORPAY_KEY_SECRET!,
           webhookSecret:
             env.RAZORPAY_WEBHOOK_SECRET,
+          mode: paymentMode,
         },
         fetch,
         Date.now,
         identity.adminOnly,
+        closing,
       )
     : undefined
 
@@ -255,14 +265,17 @@ const localAdmin =
 // Trust only controlled proxies that normalize forwarding headers.
 const trustedProxies = (process.env.TRUSTED_PROXY_IPS ?? '').split(',').map(value => value.trim()).filter(Boolean)
 if (trustedProxies.some(address => !isIP(address))) throw new Error('TRUSTED_PROXY_IPS requires explicit IP addresses.')
+// Production always names its edge (environment.ts); outside production the storefront edge is the default.
+const lockEdge = env.ORIGIN_LOCK_EDGE ?? 'vercel'
 const lock = env.ORIGIN_LOCK_SECRET
-  ? originLock({ secret: env.ORIGIN_LOCK_SECRET, reportOnly: env.ORIGIN_LOCK_REPORT_ONLY === '1', edge: 'vercel' })
+  ? originLock({ secret: env.ORIGIN_LOCK_SECRET, reportOnly: env.ORIGIN_LOCK_REPORT_ONLY === '1', edge: lockEdge })
   : undefined
 if (lock) setInterval(lock.flush, 15 * 60_000).unref()
 
 const persistentManagement = foundation && identity && env.POSTGRES_ADMIN_ENABLED === '1' && env.AUTH_ORIGIN
   ? { admin: postgresAdminRoutes(foundation.prisma, catalog.specialOffers(), identity.adminOnly, undefined, googleDirectory, {
-        catalogSource: env.CATALOG_SOURCE, checkoutMode: enableTestPayments ? 'razorpay_test' : 'disabled',
+        catalogSource: env.CATALOG_SOURCE, checkoutMode: enableTestPayments || env.CHECKOUT_MODE === 'staging' ? 'razorpay_test'
+          : env.CHECKOUT_MODE === 'live' ? 'razorpay_live' : closing ? 'closing' : 'disabled',
       }, firebaseAccounts && customerErasureRoutes(foundation.prisma, foundation.redis, firebaseAccounts, identity.adminOnly, rateLimitStore)),
       enquiries: postgresEnquiries(foundation.prisma), origin: env.AUTH_ORIGIN }
   : undefined
@@ -281,12 +294,13 @@ const app = createApp(
   false,
   identity?.customerOnly,
   { store: rateLimitStore('sks:rate:api:'), trustedProxies, originLock: lock },
-  enableTestOrders,
+  enableTestOrders || checkoutOn,
   { captcha, store: rateLimitStore('sks:rate:inquiries:') },
   persistentManagement,
   foundation ? announcementStore(foundation.prisma) : undefined,
   foundation ? deliveryZoneStore(foundation.prisma).find : undefined,
   startup?.starting,
+  { open: enableTestOrders || env.CHECKOUT_MODE === 'staging' || env.CHECKOUT_MODE === 'live', closing },
 )
 
 // ======================================================
@@ -362,7 +376,7 @@ const server = app.listen(
 
     console.log('========================================\n')
     // Never log the secret.
-    console.log(lock ? 'origin_lock ' + (env.ORIGIN_LOCK_REPORT_ONLY ? 'report_only' : 'enabled') : 'origin_lock disabled: no secret')
+    console.log(lock ? 'origin_lock ' + (env.ORIGIN_LOCK_REPORT_ONLY ? 'report_only' : 'enabled') + ' edge=' + lockEdge : 'origin_lock disabled: no secret')
 
     if (
       isFoundation &&

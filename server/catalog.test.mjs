@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHmac, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
+import { request } from 'node:http'
 import { after, before, test } from 'node:test'
 import { MemoryStore } from 'express-rate-limit'
 import { redisRateLimitStore } from './dist/server/infrastructure/redisRateLimitStore.js'
@@ -518,28 +519,41 @@ test('the origin lock admits only edge-signed requests and keys limits by CF-Con
   const secret = lockSecret
   const payments = lockPayments()
   const locked = createApp(2, undefined, false, undefined, undefined, undefined, undefined, undefined, payments, undefined, false,
-    undefined, { trustedProxies: ['127.0.0.1'], originLock: originLock({ secret, edge: 'cloudflare' }, quiet) }).listen(0, '127.0.0.1')
+    undefined, { originLock: originLock({ secret, edge: 'cloudflare' }, quiet) }).listen(0, '127.0.0.1')
   try {
     await once(locked, 'listening')
     const base = 'http://127.0.0.1:' + locked.address().port
     const get = (headers, path = '/api/v1/categories') => fetch(base + path, { headers })
     const signed = (address, extra = {}) => ({ 'X-SKS-Origin-Lock': secret, 'CF-Connecting-IP': address, ...extra })
     for (const headers of [{}, { 'X-SKS-Origin-Lock': secret.slice(0, -1) + 'b' }, { 'X-SKS-Origin-Lock': 'short' },
-      { 'X-SKS-Origin-Lock': '' }, { 'CF-Connecting-IP': '192.0.2.9' }, { 'X-Forwarded-For': '192.0.2.9' }]) {
+      { 'X-SKS-Origin-Lock': '' }, { 'CF-Connecting-IP': '192.0.2.9' }, { 'X-Forwarded-For': '192.0.2.9' },
+      { 'X-Vercel-Proxied-For': '192.0.2.9' }, { 'X-SKS-Origin-Lock': 'wrong', 'CF-Connecting-IP': '192.0.2.9' }]) {
       const refused = await get(headers)
       assert.equal(refused.status, 403)
       const text = await refused.text()
       assert.equal(JSON.parse(text).error.code, 'ORIGIN_LOCKED')
       assert.ok(!text.includes(secret) && !JSON.stringify([...refused.headers]).includes(secret))
     }
+    // /health/ready is not exempt on this edge, signed or not, without a client address.
     assert.equal((await get({}, '/health/ready')).status, 403)
+    assert.equal((await get({ 'X-SKS-Origin-Lock': secret }, '/health/ready')).status, 400)
+    assert.equal((await get(signed('192.0.2.50'), '/health/ready')).status, 200)
+    // The other edge's header and the forwarding headers never name the client here.
+    assert.equal((await get({ 'X-SKS-Origin-Lock': secret, 'X-Vercel-Proxied-For': '192.0.2.9', 'X-Forwarded-For': '192.0.2.9', 'X-Real-IP': '192.0.2.9' })).status, 400)
     assert.equal((await get(signed('not-an-address'))).status, 400)
     assert.equal((await get({ 'X-SKS-Origin-Lock': secret })).status, 400)
-    // Two requests a minute per client: a forged X-Forwarded-For changes nothing, CF-Connecting-IP picks the bucket.
-    assert.equal((await get(signed('192.0.2.1', { 'X-Forwarded-For': '198.51.100.1' }))).status, 200)
-    assert.equal((await get(signed('192.0.2.1', { 'X-Forwarded-For': '198.51.100.2' }))).status, 200)
-    assert.equal((await get(signed('192.0.2.1', { 'X-Forwarded-For': '198.51.100.3' }))).status, 429)
+    // Two requests a minute per client: forged forwarding headers change nothing, CF-Connecting-IP picks the bucket.
+    const forged = n => ({ 'X-Forwarded-For': '198.51.100.' + n, 'X-Vercel-Proxied-For': '198.51.100.' + n, 'X-Real-IP': '198.51.100.' + n })
+    assert.equal((await get(signed('192.0.2.1', forged(1)))).status, 200)
+    assert.equal((await get(signed('192.0.2.1', forged(2)))).status, 200)
+    assert.equal((await get(signed('192.0.2.1', forged(3)))).status, 429)
     assert.equal((await get(signed('2001:db8::1'))).status, 200)
+    const duplicated = await new Promise((resolve, reject) => {
+      const sent = request(base + '/api/v1/categories', { headers: { 'X-SKS-Origin-Lock': secret } }, response => { response.resume(); resolve(response.statusCode) })
+      sent.setHeader('CF-Connecting-IP', ['192.0.2.60', '192.0.2.61'])
+      sent.on('error', reject).end()
+    })
+    assert.equal(duplicated, 400)
 
     const live = await get({}, '/health/live')
     assert.equal(live.status, 200)
@@ -692,6 +706,24 @@ test('origin lock evidence stays bounded: about 50 routes then other, unknown me
   assert.equal(evidenceRoute('/x%2Fy/a_b'), '/:x/:x')
 })
 
+test('on the Cloudflare edge the client is the one address in CF-Connecting-IP, never a forwarding header', () => {
+  const lock = originLock({ secret: lockSecret, edge: 'cloudflare' }, () => {})
+  const read = headers => {
+    const req = { method: 'GET', path: '/api/v1/categories', headers: { 'x-sks-origin-lock': lockSecret, ...headers } }
+    const res = { locals: {} }
+    lock.read(req, res, () => {})
+    return { ip: req.ip, refusal: res.locals.originLockRefusal, headers: Object.keys(req.headers) }
+  }
+  const forged = { 'x-forwarded-for': '203.0.113.9, 10.1.2.3', 'x-vercel-proxied-for': '203.0.113.10', 'x-real-ip': '203.0.113.11' }
+  for (const client of ['10.1.2.3', '2001:db8::5']) {
+    assert.deepEqual(read({ ...forged, 'cf-connecting-ip': client }), { ip: client, refusal: undefined, headers: [] })
+  }
+  for (const value of [undefined, '10.1.2.3, 10.1.2.4', '10.1.2.3:443', '[2001:db8::5]', '[2001:db8::5]:443', 'unknown', '', ' ']) {
+    const result = read(value === undefined ? forged : { ...forged, 'cf-connecting-ip': value })
+    assert.deepEqual(result, { ip: undefined, refusal: 'signed_no_address', headers: [] }, String(value))
+  }
+})
+
 test('on the storefront edge the client is the one address in x-vercel-proxied-for, never a forwarding header', () => {
   const lines = []
   const lock = originLock({ secret: lockSecret, edge: 'vercel' }, line => lines.push(line))
@@ -731,7 +763,8 @@ test('the lock and client headers never reach a route handler, with the lock enf
   const probe = Router().get('/headers', (req, res) => { seen.push(Object.keys(req.headers)); res.json({}) })
   const headers = { 'X-SKS-Origin-Lock': lockSecret, 'X-Forwarded-For': '192.0.2.1, 10.0.0.1', 'X-Real-IP': '192.0.2.1', 'CF-Connecting-IP': '192.0.2.1',
     'X-Vercel-Forwarded-For': '192.0.2.1', 'X-Vercel-Proxied-For': '192.0.2.1' }
-  for (const lock of [originLock({ secret: lockSecret, edge: 'vercel' }, quiet), originLock({ secret: lockSecret, edge: 'vercel', reportOnly: true }, quiet), undefined]) {
+  for (const lock of [originLock({ secret: lockSecret, edge: 'vercel' }, quiet), originLock({ secret: lockSecret, edge: 'vercel', reportOnly: true }, quiet),
+    originLock({ secret: lockSecret, edge: 'cloudflare' }, quiet), undefined]) {
     const server = createApp(undefined, undefined, false, undefined, undefined, probe, undefined, undefined, undefined, undefined, false,
       undefined, { originLock: lock }).listen(0, '127.0.0.1')
     t.after(() => new Promise(resolve => server.close(resolve)))

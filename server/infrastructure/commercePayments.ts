@@ -25,7 +25,7 @@ export type ReviewReason = 'MULTIPLE_CAPTURES' | 'AMOUNT_OR_CURRENCY'
 export type CaptureOutcome = 'unknown' | 'duplicate' | 'conflict' | 'recorded' | 'review' | 'paid'
 export type ApplyCapture = (gateway: LinkedPayment, event?: CaptureEvent, forcedReview?: ReviewReason,
   target?: CaptureTarget, actor?: string) => Promise<CaptureOutcome>
-type Credentials = { keyId: string; keySecret: string; webhookSecret?: string }
+type Credentials = { keyId: string; keySecret: string; webhookSecret?: string; mode?: 'test' | 'live' }
 const orderSelect = { id: true, totalPaise: true, heldUntil: true, expiresAt: true, paymentState: true, quoteState: true, payment: true } as const
 const firstReconcileDelay = 10 * 60_000
 const reconcileInterval = 15 * 60_000
@@ -37,9 +37,11 @@ const retryWindow = 30 * 60_000
 const linkEvents = new Set(['payment_link.paid', 'payment_link.partially_paid', 'payment_link.expired', 'payment_link.cancelled'])
 const webhookLink = providerLink.pick({ id: true, reference_id: true })
 
-export function createCommercePaymentService(db: PrismaClient, { keyId, keySecret }: Credentials, request = fetch, now = Date.now) {
-  if (!/^rzp_test_[A-Za-z0-9]+$/.test(keyId) || !keySecret.trim() || /^\*+$/.test(keySecret.trim())) {
-    throw new Error('Razorpay test credentials are required.')
+export function createCommercePaymentService(db: PrismaClient, { keyId, keySecret, mode = 'test' }: Credentials, request = fetch,
+  now = Date.now) {
+  // The second, independent check of environment.ts: a key of the other mode never constructs a service.
+  if (!new RegExp('^rzp_' + mode + '_[A-Za-z0-9]+$').test(keyId) || !keySecret.trim() || /^\*+$/.test(keySecret.trim())) {
+    throw new Error('Razorpay ' + mode + ' credentials are required.')
   }
   const provider = (path: string, body?: object) => requestRazorpay(request, keyId, keySecret, path, body)
 
@@ -194,14 +196,14 @@ export function createCommercePaymentService(db: PrismaClient, { keyId, keySecre
 
 export function commercePaymentRoutes(
   db: PrismaClient, customerOnly: RequestHandler, credentials: Credentials,
-  request = fetch, now = Date.now, adminOnly?: RequestHandler,
+  request = fetch, now = Date.now, adminOnly?: RequestHandler, closing = false,
 ) {
   const routes = Router()
   const parser = json({ limit: '4kb', inflate: false })
   const { keyId, keySecret, webhookSecret } = credentials
   const { provider, applyCapture, recordUnverified, reconcile } = createCommercePaymentService(db, credentials, request, now)
   const links = paymentLinkClient(request, keyId, keySecret)
-  const quotes = deliveryQuoteService(db, links, applyCapture, now)
+  const quotes = deliveryQuoteService(db, links, applyCapture, now, closing)
   const fail = (res: Response, status: number, code: string, message: string) =>
     res.status(status).json({ error: { code, message }, requestId: res.locals.requestId })
   const owned = (id: string, uid: string) => db.commerceOrder.findFirst({
@@ -222,6 +224,8 @@ export function commercePaymentRoutes(
     // A quote order is paid only through the link the shop sends (docs/delivery-quotes-spec.md §2).
     if (order.quoteState) return fail(res, 409, 'QUOTE_ORDER', 'This order is paid with the link the shop sends. Open it from My orders.')
     if (order.payment?.providerOrderId) return res.json({ data: describe(order) })
+    // Closing refuses only a new attempt; one opened before it answers above, so its buyer can still pay (PG2-L2).
+    if (closing) return fail(res, 503, 'CHECKOUT_CLOSED', quoteMessages.CHECKOUT_CLOSED)
     if (order.heldUntil.getTime() <= now()) return fail(res, 409, 'HOLD_EXPIRED', 'This stock hold has expired.')
     const fresh = (await db.commercePayment.createMany({ data: { orderId: order.id }, skipDuplicates: true })).count === 1
     // Until an order is bound, nextReconcileAt is the creation lease (the reconciler reads only PENDING rows). Only its
@@ -374,7 +378,7 @@ export function commercePaymentRoutes(
     fail(res, result.status, result.code, quoteMessages[result.code] ?? 'Order unavailable.')
   })
   if (adminOnly) {
-    routes.use('/admin/refunds', commerceRefundRoutes(db, adminOnly, keyId, keySecret, request, now))
+    routes.use('/admin/refunds', commerceRefundRoutes(db, adminOnly, keyId, keySecret, request, now, credentials.mode))
     routes.get('/admin/payment-review', adminOnly, async (_req, res) => {
       const queue = await db.commercePayment.findMany({
         where: { OR: [{ state: { in: ['CREATING', 'PENDING', 'REVIEW'] } }, { reviewReason: { not: null } }] },
