@@ -63,6 +63,7 @@ if ((size < 1024)) || { ((last > 10240)) && ((size * 2 < last)); }; then
 fi
 
 # 4. Upload with the write-only key. [verify on build day: the exact rclone flags for a bucket that forbids listing]
+# shortcut: one rclone remote for all shops, split per shop before shop #2 (plan 12, O10).
 for f in "${dump}" "${out}/${shop}-${stamp}.ledger.age"; do
   [[ -f "${f}" ]] || continue
   rclone copyto --config "${SKS_ETC}/rclone.conf" --immutable --no-check-dest --s3-no-head "${f}" "${remote}/${shop}/$(basename "${f}")" \

@@ -415,9 +415,14 @@ Therefore on the VPS:
 4. Upload with `rclone` using a key that can **create but not delete or overwrite** (write-only). The bucket has versioning or object lock and lifecycle rules do the expiry, so a stolen server key cannot erase history.
 5. Sanity: refuse and alert if the dump is smaller than half of yesterday's or the upload fails. The timer's success pings the heartbeat monitor (§8.1).
 
-### 7.3 Retention (set as bucket lifecycle rules)
+### 7.3 Retention (bucket Object Lock plus one lifecycle rule)
 
-7 daily, 4 weekly, 6 monthly per shop. Backups are kept up to about six months, and a deletion is applied again on any restore (the ledger export, VP-M6). Frontend adds that wording to the privacy page and the owner approves the words (§13). Set a **bucket quota alert** so a runaway upload or a full bucket is caught. Bucket provider: **Backblaze B2** (O2); it must support write-only keys and object lock [verify, build-day checklist]. **B2 lifecycle rules work by file age only**, so the 7/4/6 tiers above cannot be a lifecycle rule; a tiered prune would need a key that can delete, kept off the server. Auditor (58a188d) requirements, which replace my first proposal: **Object Lock in compliance mode** (governance can be bypassed), a **default retention of about 30 days** (compliance cannot be shortened, so modest), lifecycle **upload to hide at the retention age, hide to delete after 1 day**, so every dump is kept about 30 days. Lifecycle never deletes a locked version, and the protection counts from upload. That is shorter than "about six months", so the privacy wording (§13, O8) says 30 days and names Backblaze (B2) as a processor. The owner confirms the 30 days in O2.
+**Every dump is kept 30 days, and every kept dump is locked.** RPO about 6 hours (§7.1), history 30 days. The old 7 daily / 4 weekly / 6 monthly tiers are **gone**: B2 lifecycle works by file age only, and tiers would need a key that can delete, which we will not have on or near the server.
+- **Object Lock in COMPLIANCE mode** from the bucket's creation (governance mode can be bypassed by any key with `bypassGovernance`), **default retention 30 days**. Compliance cannot be shortened, so the number stays modest.
+- **Lifecycle: hide 30 days after upload, delete 1 day after hiding.** Lifecycle never deletes a locked version, and the protection counts from upload.
+- **Why lock = keep = 30 (one number):** with a shorter lock and a longer keep (say lock 7, keep 90), the server's add-only key can *hide* any dump older than the lock, and delete-after-hide then removes it the next day, so only the lock window would really be protected. With lock = keep there is no unlocked window.
+- A deletion is applied again on any restore (the ledger export, VP-M6). The privacy page says **about 30 days** and names Backblaze (B2) as a processor (§13, O8; a Frontend task later, the owner approves the words).
+- Set a **bucket quota alert** so a runaway upload or a full bucket is caught. Bucket provider: **Backblaze B2** (O2); it must support write-only keys and Object Lock [verify, build-day checklist]. The owner confirms the 30 days in O2.
 
 ### 7.4 Monthly restore test (operator, on a disposable database)
 
@@ -590,6 +595,7 @@ Owner decisions:
 - **O6** Whether to close SSH port 22 later and use Access SSH.
 - **O7** Yes or no to domain work now (§10.0), whether the domain has email on it, and whether an existing Cloudflare login is used.
 - **O8** The privacy-page wording about backups (task in §13).
+- **O10 Backup key per shop (before the second shop).** Today `sks-backup` and `sks-set-env --backup` hold **one** rclone remote and **one** B2 key for all shops (restricted to the first shop's prefix). Before shop #2 goes on the box: one remote and one `writeFiles`-only key **per shop**, each restricted to that shop's `<shop>/` prefix (code work in both scripts, then the build-day B2 checklist again for the new key).
 - **O9 Payments for each later shop** (decide before a second shop takes payments). The owner checks with the payment provider whether several brands may share one account.
   - **Ranked first: one payment-provider account per shop.** A key pair can capture, refund and read every payment and customer contact in its account, so sharing one undoes the per-shop isolation.
   - **A shared account is acceptable only with the owner's written acceptance AND all of these:**
@@ -644,3 +650,4 @@ Nothing is bought or built until the owner says yes to the purchase. The deploy 
 - **Rev 3o:** repair: revisions 3l to 3n had overwritten the title and status lines; restored, and moved into this log. No content change.
 - **Rev 3p:** O2 decided: Backblaze B2, dump every 6 hours (timer 20:30, 02:30, 08:30, 14:30 UTC; hostcheck alarm at 8 hours); retention proposal (age-only, 90 days) replaces the 7/4/6 tiers; B2 build-day checklist; today's scripts hold one backup key for all shops (per-shop remote is code work before a second shop).
 - **Rev 3q:** B2 requirements from the auditor (58a188d): compliance-mode Object Lock with a 30-day default retention (replaces my 7-day governance / 90-day proposal), account hygiene, proofs with the real key (a to f), offline read key and age identity, weekly off-server check, poisoning note, B2 named in the privacy page task.
+- **Rev 3r:** retention fixed as lock = keep = 30 days (compliance mode; no unlocked window), tiers removed, history 30 days; O10 per-shop backup key before shop #2.
