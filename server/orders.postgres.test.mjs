@@ -337,6 +337,8 @@ test('PostgreSQL serializes stock holds and applies verified Razorpay captures o
   failingProvider.delete(due[1])
   now += 15 * 60_000
   assert.equal(await reconcilePass(schedule), 0)
+  // Both were claimed again, so the 0 is a pass with one failure, not an empty pass.
+  assert.deepEqual((await db.commercePayment.findMany({ where: { providerOrderId: { in: due } } })).map(row => row.reconcileChecks), [2, 2])
   failingProvider.delete(due[0])
 })
 
