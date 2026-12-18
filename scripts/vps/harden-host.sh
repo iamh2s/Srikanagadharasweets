@@ -40,7 +40,7 @@ ok() { printf 'PASS  %s\n' "$*"; }
 bad() { printf 'FAIL  %s\n' "$*"; fails=$((fails + 1)); }
 expect() { local label="$1"; shift; if "$@" >/dev/null 2>&1; then ok "${label}"; else bad "${label}"; fi; }
 
-sshd_value() { sshd -T -C "user=$1,host=localhost,addr=127.0.0.1" 2>/dev/null | awk -v k="$2" '$1 == k { $1 = ""; sub(/^ /, ""); print; exit }'; }
+sshd_value() { sshd -T -C "user=$1,host=localhost,addr=127.0.0.1" 2>/dev/null | join_key_lines "$2"; }
 
 check_all() {
   need_root

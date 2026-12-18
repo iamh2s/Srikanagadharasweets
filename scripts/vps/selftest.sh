@@ -52,7 +52,17 @@ printf 'x\n' | install_text "${target}" 0640 "$(id -un):$(id -gn)" >/dev/null 2>
 check "install_text writes" test -f "${target}"
 no_change() { ! printf 'x\n' | install_text "${target}" 0640 "$(id -un):$(id -gn)" >/dev/null 2>&1; }
 if [[ "$(uname -s)" == Linux ]]; then check "install_text is idempotent" no_change; else echo "SKIP  install_text idempotence (needs Linux file modes and owners)"; fi
+# Dry run into a directory that does not exist yet (fresh box, step 2/9 of harden-host.sh) must not abort, and must write nothing.
+dry_missing_dir() { printf 'x\n' | DRY_RUN=1 install_text "${tmp}/no/such/dir/file" 0600 "$(id -un):$(id -gn)" >/dev/null 2>&1 && [[ ! -e "${tmp}/no" ]]; }
+check "install_text dry run survives a missing directory" dry_missing_dir
 rm -rf "${tmp}"
+
+# join_key_lines: sshd -T prints allowusers one name per line (OpenSSH 9.6); the check needs the joined list.
+sample=$'permitrootlogin no\nallowusers sksadmin\nallowusers deploy\nauthenticationmethods publickey'
+check "join_key_lines joins one-name-per-line allowusers" test "$(printf '%s\n' "${sample}" | join_key_lines allowusers)" = "sksadmin deploy"
+check "join_key_lines keeps a single-line key" test "$(printf '%s\n' "${sample}" | join_key_lines permitrootlogin)" = no
+check "join_key_lines does not match a longer key name" test -z "$(printf 'allowusersx a\n' | join_key_lines allowusers)"
+check "join_key_lines prints nothing for a missing key" test -z "$(printf '%s\n' "${sample}" | join_key_lines denyusers)"
 
 # The manifest must parse: every line has four fields, names are unique, and nothing forbidden is missing.
 dups="$(grep -vE '^(#|$)' "${HERE}/env.manifest" | cut -d'|' -f1 | sort | uniq -d)"

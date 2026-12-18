@@ -18,6 +18,13 @@ valid_sha() { [[ "${1:-}" =~ ^[0-9a-f]{40}$ ]]; }
 shop_listed() { valid_shop "${1:-}" && [[ -f "${SKS_ETC}/shops.list" ]] && grep -Fxq -- "$1" "${SKS_ETC}/shops.list"; }
 shop_port() { awk -v s="$1" '$1 == s { print $2 }' "${SKS_ETC}/ports.list" 2>/dev/null; }
 
+# join_key_lines <key>  (sshd -T output on stdin)
+# Prints the value of <key> with every matching line joined by a space. sshd -T prints list keys such as allowusers one name per
+# line, so reading only the first line (the old behaviour) saw one name and could never match the full list.
+join_key_lines() {
+  awk -v k="$1" '$1 == k { $1 = ""; sub(/^ /, ""); v = (v == "" ? $0 : v " " $0) } END { if (v != "") print v }'
+}
+
 # DRY_RUN=1 prints the command instead of running it.
 run() {
   if [[ "${DRY_RUN:-0}" == 1 ]]; then log "dry-run: $*"; else "$@"; fi
@@ -26,8 +33,10 @@ run() {
 # install_text <path> <mode> <owner:group>   (content on stdin)
 # Writes the file only when the content differs, so a re-run changes nothing. Returns 0 when it changed something.
 install_text() {
-  local path="$1" mode="$2" owner="$3" tmp
-  tmp="$(mktemp "${path}.XXXXXX.tmp")" || die "cannot create a temporary file next to ${path}"
+  local path="$1" mode="$2" owner="$3" tmp tmpl="$1.XXXXXX.tmp"
+  # A dry run creates nothing, so the target's directory may not exist yet (a fresh box): compare from /tmp instead.
+  if [[ "${DRY_RUN:-0}" == 1 ]]; then tmpl="${TMPDIR:-/tmp}/sks-dry.XXXXXX"; fi
+  tmp="$(mktemp "${tmpl}")" || die "cannot create a temporary file for ${path}"
   cat >"${tmp}"
   if [[ -f "${path}" ]] && cmp -s "${tmp}" "${path}" \
      && [[ "$(stat -c '%a %U:%G' "${path}")" == "${mode#0} ${owner}" ]]; then
