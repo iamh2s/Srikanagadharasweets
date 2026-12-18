@@ -71,8 +71,12 @@ export function HomePage({
   const visibleVideoIds = useRef(new Set<number>())
   const prefersReducedMotion = usePrefersReducedMotion()
 
+  // What had focus when the quick view opened. Adding to the bag no longer opens the bag drawer, which used to take
+  // focus, so the add button going away would drop focus to the top of the page.
+  const quickViewOpener = useRef<HTMLElement | null>(null)
   const openProduct = (product: Product) => {
     if (visibleBestSellers.some((item) => item.id === product.id)) {
+      quickViewOpener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
       setModalWeight(weights[product.id] ?? '250g')
       setVideoQuickViewId(product.id)
     } else {
@@ -587,7 +591,12 @@ export function HomePage({
                   </div>
                   <strong className="ks-video-modal-price">{formatPrice(videoQuickView.prices[modalWeight])}</strong>
                   <button className="ks-video-modal-add" disabled={videoQuickView.inStock === false}
-                    onClick={() => { addToCart(videoQuickView, modalWeight); setVideoQuickViewId(null) }}>
+                    onClick={() => {
+                      addToCart(videoQuickView, modalWeight)
+                      setVideoQuickViewId(null)
+                      const back = quickViewOpener.current
+                      requestAnimationFrame(() => { if (back?.isConnected) back.focus() })
+                    }}>
                     <ShoppingBag size={18} /> {videoQuickView.inStock === false ? 'Out of stock' : 'Add to bag'}
                   </button>
                 </div>

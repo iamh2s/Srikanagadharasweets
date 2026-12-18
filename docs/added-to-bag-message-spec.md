@@ -43,6 +43,7 @@ Today an add gives no visible message. The bag drawer opens (or the quick view c
 - `src/components/AddedToBagMessage.css` (new) holds all its styles.
 - `src/App.tsx`: one `useState` for the message, set in `addToCart` after the early return. `setCartOpen(true)` is removed from `addToCart`. The nav's `onCartOpen` also clears the message. The component is rendered once, outside every dialog, next to `ShoppingOverlays`.
 - `src/pages/ProductDetailPage.tsx`: the duplicate sr-only line is removed.
+- `src/pages/HomePage.tsx`: the home quick view remembers what had focus when it opened and gives focus back after an add. The bag drawer used to take focus on add; without it, removing the focused Add button would drop focus to the top of the page. Closing the quick view with its X or the backdrop is unchanged.
 - Server, API, prices, totals, checkout: untouched.
 
 ## Success criteria
