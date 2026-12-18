@@ -93,9 +93,7 @@ If the box already exists, the account gate section above comes first; the steps
 
 **Monarx (owner's choice, 18 Dec: kept on).** Run `sudo scripts/vps/monarx-inventory.sh` at first login, read-only, with the owner present, and check each condition in plan section 3.1. If condition 1 or 3 cannot be met, Monarx comes off before ANY shop secret goes on the box (removing it needs the owner's yes). **What the 18 Dec inventory showed (LOW, provider; detail in plan section 3.1):** hPanel's own provisioning installs Monarx on the fresh box, it runs as root without a systemd sandbox, and a root cron (`/etc/cron.d/monarx-update`, Wednesdays) runs `apt-get install` from `repository.monarx.com` every week. Its configuration states no scan scope, so condition 3 stays open until shops exist.
 
-**SC-M1 look (auditor; at the START of the next owner sitting, before the first shop secret is written).** Two pastes through the `sksadmin` session, flush-left, one at a time. Part A only reads and prints names, paths and public key fingerprints (secret-looking lines are filtered out by name). Part B writes four harmless canary files and is the only part that changes anything; run it only with the auditor's go.
-
-Part A, read-only (the Monarx apt key fingerprint and what the agent touches):
+**SC-M1 look (auditor; at the START of the next owner sitting, before the first shop secret is written).** One paste through the `sksadmin` session, flush-left. It only reads and prints names, paths and public key fingerprints (secret-looking lines are filtered out by name); `gpg` runs in a throwaway home so nothing is written under `/root`. It shows the Monarx apt key fingerprint and what the agent touches.
 
 ```bash
 sudo bash <<'EOF'
@@ -123,27 +121,7 @@ echo "== done =="
 EOF
 ```
 
-Part B, canary files (only with the auditor's go, **one-way evidence only**; the files hold the words "not a secret"): the agent's scope is not stated in its configuration, so this tests it by reading. Each canary gets an access time in 2020; if Monarx (or anything) reads the file later, the access time moves. Run it **once the shop folders exist and before the first shop secret is written**. Absent folders are skipped. It works only while the root filesystem is not mounted `noatime` (the first command prints the options; Ubuntu's default `relatime` does move a 2020 access time on the first read). Two **positive controls** sit where any scanner would look (`/tmp` and `/root`), so a quiet result can be told from "no scan happened".
-
-```bash
-sudo bash <<'EOF'
-findmnt -no OPTIONS / | tr ',' '\n' | grep -E '^(noatime|relatime|strictatime)$'
-for d in /etc/sks /var/lib/sks /var/backups/sks-predeploy /home/sksadmin /tmp /root; do
-  [ -d "$d" ] || { echo "skip $d (absent)"; continue; }
-  case "$d" in /tmp|/root) f="$d/.sks-scope-control" ;; *) f="$d/.sks-scope-canary" ;; esac
-  printf 'not a secret: scope canary\n' > "$f"; chmod 600 "$f"; touch -a -d '2020-01-01 00:00:00' "$f"
-  stat -c '%n  atime=%x' "$f"
-done
-EOF
-```
-
-Read the result at least a day later (a scan may run only now and then): `sudo stat -c '%n  atime=%x' /etc/sks/.sks-scope-canary /var/lib/sks/.sks-scope-canary /var/backups/sks-predeploy/.sks-scope-canary /home/sksadmin/.sks-scope-canary /tmp/.sks-scope-control /root/.sks-scope-control` (`stat` does not change the access time; `sks-predeploy-clean` uses `-mtime`, so the canary survives and its `find` does not touch the access time). Reading it:
-1. **Controls moved, protected canaries still 2020:** "scanned, protected paths not read so far". Still **not** proof of scope (the agent may read as root without updating access times, or scan only on a file change).
-2. **Nothing moved:** "no scan observed". It says nothing about scope.
-3. **A protected canary moved:** attribute it to Monarx **only if none of our own jobs or people read that path in the window** (no `sks-deploy`, hostcheck, backup or `monarx-inventory` content read, no `grep -r` by an operator). If none did, Monarx comes off before any shop secret, with the owner's yes.
-4. Afterwards remove every canary and control by its full path with `sudo rm -f`.
-
-**Decision rule (plan 3.1, condition 3 is "verified on the box"):** with no stated scope, condition 3 stays **unproven even if the canaries are quiet**. So before the first shop secret Monarx comes off **unless the scope is stated** (Monarx or Hostinger documents or support, or an explicit scope plus exclusions in its configuration) **and verified**. The owner chooses. The Monarx weekly cron stays as it is until the owner and the auditor decide it together with this look.
+**Decision by plan line 233:** with no stated, verified scope, Monarx comes off before the first shop secret (owner's yes). Keeping it needs the vendor's written scope plus an auditd read-watch on canary files for at least 7 days (a plan change, auditor-reviewed). The Monarx weekly cron stays as it is until that decision.
 
 ## Build the host (D)
 
