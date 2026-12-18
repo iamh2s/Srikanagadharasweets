@@ -891,3 +891,24 @@ test('the payment reconciler exits 0 with one line while checkout is off', () =>
   assert.equal(run.stdout.trim(), 'payment_reconcile skipped mode=off')
 })
 
+
+test('live mode behind the Cloudflare edge: an unsigned webhook reaches the handler and is judged only by its signature', async t => {
+  const refused = new Proxy({}, { get: (_target, key) => { throw new Error('database read ' + String(key)) } })
+  const payments = commercePaymentRoutes(refused, (_req, res) => res.sendStatus(401), { keyId: 'rzp_live_' + 'F1xture00',
+    keySecret: 'FixtureKeySecret0', webhookSecret: 'W'.repeat(32), mode: 'live' }, async () => { throw new Error('Razorpay called') })
+  const lock = originLock({ secret: 'C1' + 'd'.repeat(38), edge: 'cloudflare' }, () => {})
+  const server = createApp(undefined, catalogDatabase(':memory:'), false, undefined, async () => true, undefined, undefined, undefined,
+    payments, undefined, false, undefined, { originLock: lock }).listen(0, '127.0.0.1')
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  await once(server, 'listening')
+  const api = 'http://127.0.0.1:' + server.address().port + '/api/v1'
+  const post = (path, headers = {}) => fetch(api + path, { method: 'POST', body: '{}', headers: { 'Content-Type': 'application/json', ...headers } })
+  // No lock signature: the webhook path is exempt, so its own signature check answers.
+  const hook = await post('/webhooks/razorpay', { 'X-Razorpay-Signature': '0'.repeat(64) })
+  assert.equal(hook.status, 400)
+  assert.equal((await hook.json()).error.code, 'INVALID_SIGNATURE')
+  // Every other path stays locked.
+  const attempt = await post('/payments/attempts')
+  assert.equal(attempt.status, 403)
+  assert.equal((await attempt.json()).error.code, 'ORIGIN_LOCKED')
+})

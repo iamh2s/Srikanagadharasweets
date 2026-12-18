@@ -1174,3 +1174,28 @@ async function useShop(t, mode, closing) {
     await new Promise(resolve => shop.close(resolve))
   })
 }
+
+test('live mode (§3.5): a capture not ours is 204, ours is 503 inside 30 minutes and 204 after, a bad signature is 400', async t => {
+  const placed = await placeOrder(await newBuyer())
+  assert.equal((await quote(placed.id, dateQuote(0))).status, 200)
+  await useShop(t, 'live', false)
+  const stranger = { id: 'pay_R16LIVE0', order_id: 'order_R16LIVE0', amount: 100, currency: 'INR', status: 'captured',
+    created_at: Math.floor(now / 1000) }
+  assert.equal((await webhook('payment.captured', { payment: stranger })).status, 204)
+  assert.equal(await capture('pay_R16LIVE0'), undefined)
+
+  const link = linkFor(placed.id, 1)
+  const payment = razorpay.pay(link.id, 'pay_R16LIVE1')
+  const unreachable = ['payment_links/' + link.id, 'payments/pay_R16LIVE1']
+  for (const path of unreachable) razorpay.down.add(path)
+  t.after(() => { for (const path of unreachable) razorpay.down.delete(path) })
+  const entities = { payment_link: razorpay.links.get(link.id), payment }
+  assert.equal((await webhook('payment_link.paid', entities)).status, 503)
+  now += 31 * minute
+  assert.equal((await webhook('payment_link.paid', entities)).status, 204)
+  assert.equal(await capture('pay_R16LIVE1'), 'UNVERIFIED')
+
+  const unsigned = JSON.stringify({ entity: 'event', event: 'payment.captured', created_at: Math.floor(now / 1000),
+    payload: { payment: { entity: stranger } } })
+  assert.equal((await deliver(unsigned, 'evt' + randomUUID().replaceAll('-', ''), '0'.repeat(64))).status, 400)
+})
