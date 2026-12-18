@@ -385,7 +385,13 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   await send('Page.navigate', { url: origin + '/special-offers' })
   await wait("[...document.querySelectorAll('button')].some(button => button.textContent.trim() === 'Add to cart')")
   await click('Add to cart')
+  // Adding no longer opens the bag drawer: a dark message with a close button shows, and the nav bag button opens the bag.
+  await wait("document.querySelector('.atb-region [aria-label=\"Close message\"]')")
+  assert.equal(await run("document.querySelector('.atb-region').textContent"), 'ASSORTED SWEETS added to your bag')
+  assert.equal(await run("Boolean(document.querySelector('.cart-drawer'))"), false, 'the bag drawer stays closed after an add')
+  await run("document.querySelector('[aria-label^=\"Open cart\"]').click()")
   await wait("[...document.querySelectorAll('a')].some(link => link.textContent.trim().startsWith('Review checkout'))")
+  assert.equal(await run("Boolean(document.querySelector('.atb-region [aria-label=\"Close message\"]'))"), false, 'opening the bag dismisses the message')
   await run("[...document.querySelectorAll('a')].find(link => link.textContent.trim().startsWith('Review checkout')).click()")
   await wait("location.pathname==='/checkout' && document.body?.innerText.includes('Fill sample details')")
   const boxOrdersBefore = await db.commerceOrder.count()

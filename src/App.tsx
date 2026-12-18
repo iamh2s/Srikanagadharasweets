@@ -29,6 +29,7 @@ import {
 } from './components/ShoppingOverlays'
 
 import { StoreWelcome } from './components/StoreWelcome'
+import { AddedToBagMessage, addedToBagText, type BagMessage } from './components/AddedToBagMessage'
 import { SiteFooter } from './components/SiteFooter'
 import { catalogSlug } from '../shared/catalogSlug'
 import { fetchSpecialOffers, offerCartProduct, type StorefrontOffers } from './data/specialOfferClient'
@@ -284,6 +285,7 @@ function App() {
     useState<number[]>(loadWishlist)
 
   const [cartOpen, setCartOpen] = useState(false)
+  const [bagMessage, setBagMessage] = useState<BagMessage | null>(null)
   const [savedItemsReview, setSavedItemsReview] = useState(needsSavedItemsReview)
   const [searchOpen, setSearchOpen] = useState(false)
 
@@ -436,7 +438,8 @@ function App() {
       ]
     })
 
-    setCartOpen(true)
+    // The bag no longer opens on add (its modal drawer would cover the message); the nav bag button opens it.
+    setBagMessage(current => ({ id: (current?.id ?? 0) + 1, text: addedToBagText(currentProduct, weight) }))
     setActiveProduct(null)
   }
 
@@ -547,7 +550,7 @@ function App() {
           onCartOpen={() =>
             page === 'cart'
               ? window.scrollTo({ top: 0 })
-              : setCartOpen(true)
+              : (setBagMessage(null), setCartOpen(true))
           }
         />
 
@@ -668,6 +671,8 @@ function App() {
         <StoreWelcome page={page} />
 
         <ContactShortcut footerRef={footerRef} onNavigate={navigate} />
+
+        <AddedToBagMessage message={bagMessage} onClose={() => setBagMessage(null)} />
 
         <ShoppingOverlays
           cartOpen={cartOpen}

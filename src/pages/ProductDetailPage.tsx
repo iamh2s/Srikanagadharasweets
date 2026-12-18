@@ -67,7 +67,6 @@ function ProductDetails({ product, weight, onWeightChange, onAdd }: Props) {
           <button type="button" className={`button button-primary modal-add${justAdded ? ' is-added' : ''}`} onClick={handleAdd} disabled={product.inStock === false}>
             {product.inStock === false ? 'Out of stock' : justAdded ? <><Check size={21} /> Added to bag</> : <><ShoppingBag size={20} /><span>Add to bag</span><span className="pd-button-price">{formatPrice(product.prices[weight])}</span><ArrowRight size={19} /></>}
           </button>
-          <span className="sr-only" aria-live="polite">{justAdded ? `${product.name} added to bag` : ''}</span>
           <div className="pd-service-row">
             <Link to="/contact"><PackageCheck size={22} /><span>Product enquiries<small>Contact our shop</small></span></Link>
             <Link to="/shipping"><Truck size={22} /><span>Delivery information<small>Check availability</small></span></Link>

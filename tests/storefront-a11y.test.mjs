@@ -9,6 +9,7 @@ let vite
 let hero
 let categories
 let shopping
+let bagMessage
 let announcements
 let welcome
 let loading
@@ -26,6 +27,7 @@ before(async () => {
   hero = await vite.ssrLoadModule('/src/components/ui/portal-carousel.tsx')
   categories = await vite.ssrLoadModule('/src/components/ui/card-carousel.tsx')
   shopping = await vite.ssrLoadModule('/src/components/ShoppingOverlays.tsx')
+  bagMessage = await vite.ssrLoadModule('/src/components/AddedToBagMessage.tsx')
   announcements = await vite.ssrLoadModule('/src/components/AnnouncementBar.tsx')
   welcome = await vite.ssrLoadModule('/src/components/StoreWelcome.tsx')
   loading = await vite.ssrLoadModule('/src/components/StoreLoading.tsx')
@@ -71,6 +73,22 @@ test('cart quantity changes are announced with the new quantity and subtotal', (
     standalone: true, cart, cartCount: 2, cartTotal: 360, onClose: () => {}, onUpdateQuantity: () => {}, onBrowse: () => {},
   })))
   assert.match(html, /<p class="sr-only" role="status"><\/p>/, 'the live region is present before any change')
+})
+
+test('the added-to-bag message names the product and weight, and an offer box has no gram weight', () => {
+  assert.equal(bagMessage.addedToBagText({ id: 7, name: 'Mysore Pak' }, '500g'), 'Mysore Pak, 500g added to your bag')
+  assert.equal(bagMessage.addedToBagText({ id: -3, name: 'ASSORTED SWEETS' }, '250g'), 'ASSORTED SWEETS added to your bag')
+})
+
+test('the added-to-bag status region is rendered empty before the first add; the message has a labelled close button', () => {
+  const render = message => renderToString(createElement(bagMessage.AddedToBagMessage, { message, onClose: () => {} }))
+  const empty = render(null)
+  assert.match(empty, /role="status"/, 'the live region exists before any add')
+  assert.doesNotMatch(empty, /<button/, 'nothing to close yet')
+  const shown = render({ id: 1, text: 'Mysore Pak, 500g added to your bag' })
+  assert.match(shown, /role="status"/)
+  assert.match(shown, /Mysore Pak, 500g added to your bag/)
+  assert.match(shown, /<button[^>]*type="button"[^>]*aria-label="Close message"|<button[^>]*aria-label="Close message"[^>]*type="button"/, 'a real button with its label')
 })
 
 test('a focused control is scrolled clear of the sticky header and the welcome panel', () => {
