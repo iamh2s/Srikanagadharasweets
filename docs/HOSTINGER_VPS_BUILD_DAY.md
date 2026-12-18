@@ -121,7 +121,7 @@ echo "== done =="
 EOF
 ```
 
-**Decision by plan line 233:** with no stated, verified scope, Monarx comes off before the first shop secret (owner's yes). Keeping it needs the vendor's written scope plus an auditd read-watch on canary files for at least 7 days (a plan change, auditor-reviewed). The Monarx weekly cron stays as it is until that decision.
+**Decision by plan line 233:** with no stated, verified scope, Monarx comes off before the first shop secret, once the owner says yes to the uninstall. The only path to keep it: (a) Monarx or Hostinger state the scan scope in writing, and (b) an auditd read-watch (`auditctl -w <canary> -p r -k sks-canary`) on canaries in `/etc/sks`, `/var/lib/sks`, `/var/backups/sks-predeploy` and `/home` for at least 7 days with no Monarx reads. That path is a plan change (the `auditd` package), auditor-reviewed before use, and it delays the first shop secret. The Monarx weekly cron stays as it is until that decision.
 
 ## Build the host (D)
 
