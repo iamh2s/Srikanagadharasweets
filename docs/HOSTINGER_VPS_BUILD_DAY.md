@@ -16,7 +16,7 @@ Rules that hold all day: no secret in chat, files, commits, shell history or log
 | P4 | D | Run `scripts/vps/selftest.sh` on a Linux machine with `shellcheck` installed (or in CI). Fix everything it reports. | All PASS, shellcheck runs |
 | P5 | A | Review `scripts/vps/` and `.github/workflows/release-vps.yml`. | Verdict recorded |
 | P6 | O | Hostname-first (plan 10.0) is done on today's stack: `<zone>` is Active in Cloudflare after the **zone onboarding checklist** (plan 10.0: list every record first; keep every existing record DNS-only; check CAA and DNSSEC; test mail both ways; apex site still loads; 2FA and DNS change notifications on, zone-wide HSTS off; **last**, DNSSEC ON with its DS at the registrar (owner permission; any future name-server move removes the DS first); tell whoever runs the zone's other services before the change), and `<host>` serves the shop. Every site host stays one label under its zone. A later zone gets the same checklist and its own Access, WAF, rate and lock-header rules ("repeat for each new zone"). | Checklist ticked; the **zone hygiene checklist** (plan 10.0) is ticked: mail locked down before the hostname switch, apex and `www` under the owner's control before live payments |
-| P7 | O | Secure the Hostinger account (plan 11, item 1). | 2FA on, recovery codes on paper |
+| P7 | O | Secure the Hostinger account (plan 11, item 1). | Own password, shop mailbox, email codes and new-device verification on; the authenticator is re-offered before live payments (HM-H4) |
 
 ## The admin key (VB-M1)
 
@@ -28,13 +28,23 @@ The key is `~/.ssh/sks_vps_ed25519` on the owner's PC; its public half is `scrip
 
 ## Account gate and reinstall (HM-H1, High): the first steps of the day
 
-The Hostinger account (and the mailbox that receives its codes) gates the first login, any secret and any customer data. **Nothing is done on the box, including the Monarx inventory and the first SSH login, until step 0 is clear and steps 1 to 5 are done.** A box that existed before the gate cleared is treated as untrusted and is reinstalled.
+The Hostinger account (and the mailbox that receives its codes) gates the first login, any secret and any customer data. **Nothing is done on the box, including the Monarx inventory and the first SSH login, until the six looks and step 0 are clear and steps 1 to 5 are done.** A box that existed before the gate cleared is treated as untrusted and is reinstalled.
 
-0. **O, account gate:** Hostinger signs in with **its own password plus the authenticator app, with no social (Google) login linked** (the account had no password of its own, only a linked Google login), not mail codes alone; the password is new, all other sessions are signed out, and the hPanel checks come out clean. The mailbox that receives the codes is recovered and cleaned (or Hostinger's email is moved to a mailbox with 2-step and the owner's own recovery options). Then:
+**The sitting starts with six look-only screenshots (hPanel; nothing is clicked, changed or deleted in this part).** The owner sends each one (nothing secret shows in them):
+- **L0.** Account settings and the 2-step page: the account email is the **shop mailbox**, **email codes are ON**, **new-device verification is ON**.
+- **L1.** Account sharing, "Give access": **nobody**.
+- **L2.** Account-level **SSH keys**: only `sks-vps-admin`, or empty.
+- **L3.** **Post-install scripts**: none.
+- **L4.** **API tokens**: none.
+- **L5.** **Snapshots and backups** and the **firewall**: just noted (what exists, with dates); an old one is **never restored**.
+
+For L1 to L4, anything unexpected: write down its **name and date**, tell the master, then revoke. **An unknown key, script or token created on 17 or 18 Dec is CRITICAL:** stop and tell the master before touching anything, so it is recorded. Then steps 0 to 7.
+
+0. **O, account gate (HM-H1):** Hostinger signs in with **its own password and no social (Google) login linked** (the account once had no password of its own, only a linked Google login); the password is new, all other sessions are signed out, and the account email is the shop mailbox with email codes and new-device verification on. **HM-H4 (Medium, owner-accepted, auditor 3c022c7): there is no authenticator on the account for now.** Re-offer the authenticator **before live payments on the VPS and before a second shop**.
    - **Every other account that signs in or recovers with the old mailbox gets the same check.** Cloudflare first (it runs the zone), then the domain company, Render, Vercel, GitHub and Razorpay if they use it.
-   - The owner searches that mailbox's **All Mail, Spam and Trash** for Hostinger codes and for reset or new-login mails they did not trigger.
+   - **Before live payments** (moved there by the auditor, e15e819): the owner searches the old mailbox's **All Mail, Spam and Trash** for Hostinger codes and for reset or new-login mails they did not trigger.
    - D waits for the master's word.
-1. **O, before reinstalling:** in hPanel look at **account-level SSH keys** and **post-install scripts**. Delete any unknown one (both carry into a reinstall). **ANY sign of use by someone else (an unknown key or script, a code or reset mail nobody asked for, an unknown session or login) is an incident: stop and tell the master before deleting anything, so it is recorded.**
+1. **O, before reinstalling:** act on what L2 and L3 showed: delete any unknown account-level SSH key or post-install script (both carry into a reinstall), after telling the master. **ANY sign of use by someone else (an unknown key, script or token, a code or reset mail nobody asked for, an unknown session or login) is an incident: stop and tell the master before deleting anything, so it is recorded.**
 2. **O, reinstall:** the plain **Ubuntu 24.04** template, **only the owner's key** (`SHA256:81Zlt7y...`, see the admin key section), and a **NEW root password** from the owner's password manager, never typed in chat. **Monarx is the owner's choice again on the form.** Fresh image, not a restore.
 3. **Never restore a snapshot or backup taken before the reinstall.**
 4. **O:** attach the **firewall** (TCP 22 only, IPv4 and IPv6), then take the **`fresh-ubuntu` snapshot**. If the Monarx install makes screens busy, wait (it can take up to 60 minutes).
