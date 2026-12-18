@@ -5,6 +5,7 @@ import { postgresEnquiries } from './dist/server/infrastructure/postgresEnquirie
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { spawn } from 'node:child_process'
+import { reconcilePass } from './dist/server/reconcilePayments.js'
 import { readFile, readdir } from 'node:fs/promises'
 import pg from 'pg'
 import { createServer } from 'node:net'
@@ -323,6 +324,20 @@ test('PostgreSQL serializes stock holds and applies verified Razorpay captures o
       payment.providerPaymentId === id, await capturedRow(id)], [state, reviewReason, false, 'DUPLICATE_CAPTURE'], id)
   }
   assert.equal((await db.inventoryDay.findFirst()).stock, 1)
+
+  // A --once pass exits 1 only when every due check failed (auditor RC-L2): two due payments, Razorpay refusing both,
+  // then refusing one of them.
+  await db.inventoryDay.update({ where: { variantId_dispatchDate: { variantId: inventory.variantId, dispatchDate: day } }, data: { stock: 3 } })
+  const due = []
+  for (let i = 0; i < 2; i++) due.push((await createPayment((await createOrder()).id)).providerOrderId)
+  assert.equal(await db.commercePayment.count({ where: { state: 'PENDING' } }), 2)
+  for (const id of due) failingProvider.add(id)
+  now += 10 * 60_000
+  assert.equal(await reconcilePass(schedule), 1)
+  failingProvider.delete(due[1])
+  now += 15 * 60_000
+  assert.equal(await reconcilePass(schedule), 0)
+  failingProvider.delete(due[0])
 })
 
 // On a slow machine the first retry after a lock holder commits can still hit these tests' 300 ms statement timeout:
