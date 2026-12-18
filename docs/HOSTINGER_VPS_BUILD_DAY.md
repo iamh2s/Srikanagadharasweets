@@ -130,15 +130,43 @@ If the box already exists, the account gate section above comes first; the steps
 
 ## Backblaze B2 backup bucket checklist (O2; owner makes, DevOps and the auditor check, all before the first backup)
 
-Provider: **Backblaze B2** through its S3-compatible endpoint (`https://s3.<region>.backblazeb2.com`). Prices and limits `[verify]` on the day. Every step marked `[verify]` is proved on the staging box, not assumed.
+Provider: **Backblaze B2** through its S3-compatible endpoint (`https://s3.<region>.backblazeb2.com`). Prices and limits `[verify]` on the day. Every step marked `[verify]` is proved with the real key on the staging box, not assumed. What B2's documents say, which shapes this list: a key with `writeFiles` **can hide files** (`b2_hide_file`, and an S3 `DeleteObject` without a version id makes a hide marker) `[verify with the key]`; hiding leaves the old versions in place; **lifecycle rules do not delete a version that is under Object Lock**, and the protection counts from **upload**, not from hiding.
 
-1. **Bucket with Object Lock from the start.** Create the bucket with **Object Lock enabled** (private, no public access). `[verify]` whether Object Lock can be added to an existing bucket (assume it cannot). Set a **default retention** in governance mode (proposed: 7 days; compliance mode cannot be undone, so not without the owner's explicit choice) `[verify]` that the retention applies to files uploaded with a key that lacks the retention capability.
-2. **A lifecycle rule that fits the retention.** B2 lifecycle works by file age only, and the delete age must be **longer than the lock retention**. Proposed (plan 7.3): hide after 90 days, delete the hidden version one day later `[verify]` the exact settings. The 7 daily / 4 weekly / 6 monthly tiers are not possible by age alone (they need a prune that can delete, held off the server); this is the owner's choice in O2.
-3. **One application key per shop**, owner-made, **restricted to this one bucket and to that shop's name prefix `<shop>/`**, with the **`writeFiles` capability only**: no `deleteFiles`, no `listFiles`, no `readFiles`, no `listBuckets` `[verify]` that `writeFiles` alone is accepted by the S3 endpoint for a plain PUT. The web screen may offer only bucket restriction and "Write Only"; if it cannot set the name prefix, the owner creates the key with Backblaze's command-line tool or API on their own machine `[verify]`. The key id and secret are typed **only into the server's hidden prompt** (`sudo sks-set-env --backup`), never into chat, a file or a shell line. **Today the scripts hold ONE key and ONE `[sksbackup]` remote for all shops**; with a single shop that key restricted to the shop's prefix works as is (the upload path is `<remote>/<shop>/...`). A per-shop remote is code work before a second shop is added.
-4. **Prove the upload flags against a write-only key.** `sks-backup` uploads with `rclone copyto --immutable --no-check-dest --s3-no-head` and the config carries `no_check_bucket = true`. With a throwaway file and the real key: the first upload succeeds; a second upload of the **same name** does not replace the first (B2 may keep it as another version, which is fine, but the first version must still be there) `[verify]`; listing, reading and deleting with that key all fail `[verify]`. Fix the flags if rclone needs a call the key cannot make.
-5. **Quota alert** on the account or bucket (cap and email) so a runaway upload is caught.
-6. **Restore drill with a SEPARATE read key that is NOT on the server.** The owner makes a second key (read-only, same bucket) and uses it only on the operator's machine, with the operator's age key. It is revoked, or kept offline, afterwards.
-7. **Then** run `sudo systemctl start sks-backup@<shop>` once by hand and check the object exists, its size, and `hostcheck` stays quiet. The timer runs every 6 hours; `hostcheck` flags a backup older than 8 hours.
+**1. Account**
+- The B2 login uses the **shop mailbox with 2-step and an authenticator app, and no social (Google) login** (the HM-H1 lesson).
+- The **master application key is never on the server** and never in chat or a file.
+- **Caps & Alerts** (storage and transactions) go to the shop mailbox. An add-only key can still upload junk, and Object Lock keeps it for the whole retention, so the cap is the brake.
+- Record the **bucket region** here once chosen: `<region>`.
+
+**2. Bucket**
+- **Private**, with **Object Lock in COMPLIANCE mode** from creation (governance mode can be bypassed by any key with `bypassGovernance`). `[verify]` whether Object Lock can be added to an existing bucket (assume it cannot).
+- A **modest default retention of about 30 days**, because compliance mode cannot be shortened.
+- **Lifecycle:** upload to hide at the retention age, hide to delete after **1 day**.
+
+**3. One application key per shop**, owner-made, **restricted to this one bucket and to that shop's name prefix `<shop>/`**, capability **`writeFiles` only** (no `deleteFiles`, `listFiles`, `readFiles`, `listBuckets`). The web screen may offer only bucket restriction and "Write Only"; if it cannot set the name prefix, the owner creates the key with Backblaze's command-line tool or API on their own machine `[verify]`. The key id and secret are typed **only into the server's hidden prompt** (`sudo sks-set-env --backup`). **Today the scripts hold ONE key and ONE `[sksbackup]` remote for all shops**; with a single shop that key restricted to its prefix works as is (the upload path is `<remote>/<shop>/...`). A per-shop remote is code work before a second shop is added.
+
+**4. Prove it with the REAL shop key** (a throwaway file name, never a real backup name). All `[verify]`:
+- (a) A **single** upload and a **multipart** upload at real backup size, inside `<shop>/`, succeed (`sks-backup` uses `rclone copyto --immutable --no-check-dest --s3-no-head`, and the config has `no_check_bucket = true`).
+- (b) An upload **outside** the prefix fails.
+- (c) **List, get/head, delete by version id, put-retention, legal hold, and bucket settings or lifecycle changes** all fail.
+- (d) An upload that sends a **shorter retention, or none**, still stores the default retention. Check it with the read key.
+- (e) The key listing (Backblaze's command-line tool, owner's machine) shows **exactly `writeFiles` plus the bucket plus the prefix**.
+- (f) **Hiding:** a `DeleteObject` without a version id either succeeds (a hide marker) or is refused. If it succeeds, show that the hidden version can still be **restored (un-hidden) with the owner's key after the lifecycle's delete day** and that the monitor in step 6 notices a hidden newest backup. Fix the flags or the capability set if rclone needs a call the key cannot make.
+
+**5. Restore (monthly drill, plan 7.4)**
+- The **read key** (`listFiles` plus `readFiles`, this bucket only) is **never on the server**; it is used on the operator's machine and revoked or kept offline afterwards.
+- The **age identity (private key) is offline, in two copies**; the server holds public keys only.
+- The drill decrypts a backup and restores it into a **disposable** database (step 21).
+
+**6. Detection**
+- **At least weekly, from OFF the server** (owner's or operator's machine, read key): the newest backup is **under 6 hours old plus slack** (use 8) and is **not hidden**.
+- `sks-hostcheck` flags a stale backup (8 hours) and a failed backup unit.
+
+**7. Poisoning.** The age recipient is public, so whoever holds the add-only key can upload valid-looking encrypted junk. The restore therefore **picks by upload time and proves the dump restores** (the drill), and **after an incident, use a backup from before it**. Between backups, payment state can also be recovered from Razorpay.
+
+**8. Privacy page (O8, plan 13):** name **Backblaze (B2)** wherever the privacy page lists processors, with the retention in this list.
+
+Then run `sudo systemctl start sks-backup@<shop>` once by hand and check the object exists, its size, and that `hostcheck` stays quiet. The timer runs every 6 hours.
 
 ## Operator commands on a shop (OE-L2)
 

@@ -108,6 +108,9 @@ check "reconcile timer runs a pass within a minute of every enable (TM-L1)" grep
 backup_timer_ok() { local t="${HERE}/systemd/sks-backup@.timer"; grep -qE '^OnCalendar=\*-\*-\* [0-9]{2}(,[0-9]{2}){3}:[0-9]{2}:00 UTC$' "${t}" && grep -q '^RandomizedDelaySec=15min$' "${t}"; }
 check "backup timer runs four times a day with a random delay (O2)" backup_timer_ok
 check "hostcheck flags a backup older than 8 hours (6-hour interval plus delay and slack)" grep -q 'stamp > 8 \* 3600' "${HERE}/sks-hostcheck"
+# The plan's head was overwritten twice by a bad log insert: its first line is the title and it ends with a newline.
+plan_head_ok() { local p="${HERE}/../../docs/HOSTINGER_VPS_PLAN.md"; [[ "$(head -n1 "${p}" | tr -d '\r')" == "# Hostinger VPS move and security plan" && -z "$(tail -c1 "${p}")" ]]; }
+check "plan title is the first line and the file ends with a newline" plan_head_ok
 check "reconcile timer staggers shops" grep -q '^RandomizedDelaySec=' "${HERE}/systemd/sks-reconcile@.timer"
 # CHECKOUT_MODE accepts exactly off, staging, live and closing (PG-M1).
 # Same split sks-set-env uses: name|kind|argument|description, where the argument may hold "|" and the description follows the LAST "|".
