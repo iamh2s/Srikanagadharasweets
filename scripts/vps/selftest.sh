@@ -8,7 +8,7 @@ fails=0
 pass() { printf 'PASS  %s\n' "$*"; }
 fail() { printf 'FAIL  %s\n' "$*"; fails=$((fails + 1)); }
 
-shell_files=("${HERE}"/lib/common.sh "${HERE}"/harden-host.sh "${HERE}"/install.sh "${HERE}"/install-node.sh "${HERE}"/selftest.sh)
+shell_files=("${HERE}"/lib/common.sh "${HERE}"/harden-host.sh "${HERE}"/install.sh "${HERE}"/install-node.sh "${HERE}"/selftest.sh "${HERE}"/monarx-inventory.sh)
 for f in sks-new-shop sks-set-env sks-gate sks-db-init sks-db-shop sks-deploy-entry sks-deploy-root sks-backup sks-restore sks-hostcheck sks-task; do
   shell_files+=("${HERE}/${f}")
 done
@@ -139,6 +139,9 @@ check "timer failure message names the exact command" timer_msg_ok
 no_gate_msg_ok() { [[ "$(reconcile_no_gate_message demo)" == *"reconcile timer NOT changed (no gate)"*"sks-set-env demo again without --no-restart"* ]]; }
 check "no-gate line says what to run" no_gate_msg_ok
 check "sks-hostcheck uses the shared timer check" grep -q 'reconcile_timer_ok' "${HERE}/sks-hostcheck"
+# The Monarx inventory only reads: no installs, downloads, service changes or deletions.
+monarx_readonly() { ! sed 's#/dev/null##g' "${HERE}/monarx-inventory.sh" | grep -qE '(^|[;&| ])(rm|apt|apt-get|dpkg -i|curl|wget|chmod|chown|mv|cp|tee)( |$)|systemctl (stop|start|disable|enable|restart|mask|kill)|> ?/'; }
+check "monarx-inventory.sh is read-only" monarx_readonly
 check "no private key text in scripts/vps" test -z "$(grep -rlE 'BEGIN [A-Z ]*PRIVATE KEY' "${HERE}" --exclude=selftest.sh --exclude=harden-host.sh --exclude=sks-set-env 2>/dev/null)"
 
 if ((fails)); then printf '\n%d check(s) failed.\n' "${fails}"; exit 1; fi
