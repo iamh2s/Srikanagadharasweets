@@ -96,6 +96,13 @@ rec="${HERE}/systemd/sks-reconcile@.service"
 reconcile_ok() { grep -q 'reconcilePayments' "${rec}" && ! grep -q 'index.js' "${rec}"; }
 check "reconcile unit runs reconcilePayments, never index.js" reconcile_ok
 check "reconcile unit runs one tick (--once), as a bounded one-shot" bash -c "grep -q '^ExecStart=.*reconcilePayments\\.js --once$' '${rec}' && grep -q '^Type=oneshot' '${rec}' && grep -q '^TimeoutStartSec=' '${rec}'"
+# RC-M1: the start timeout must sit above the worst-case pass (165 s, Backend 89d8853) and below the timer interval, which counts from the END of a run so runs never overlap.
+rec_timing_ok() {
+  local t i
+  t="$(sed -n 's/^TimeoutStartSec=//p' "${rec}")"; i="$(sed -n 's/^OnUnitInactiveSec=\([0-9]*\)min$/\1/p' "${HERE}/systemd/sks-reconcile@.timer")"
+  [[ "${t}" =~ ^[0-9]+$ && "${i}" =~ ^[0-9]+$ ]] && ((t > 165 && t < i * 60))
+}
+check "reconcile timeout is above the worst-case pass and below the interval (counted from the end of a run)" rec_timing_ok
 check "reconcile timer staggers shops" grep -q '^RandomizedDelaySec=' "${HERE}/systemd/sks-reconcile@.timer"
 # CHECKOUT_MODE accepts exactly off, staging, live and closing (PG-M1).
 # Same split sks-set-env uses: name|kind|argument|description, where the argument may hold "|" and the description follows the LAST "|".

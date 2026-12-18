@@ -3,7 +3,8 @@ Description=SKS payment reconciler for shop %i, every 10 minutes
 
 [Timer]
 OnBootSec=3min
-OnUnitActiveSec=10min
+# Counted from the END of a run, so runs never overlap even when one is slow.
+OnUnitInactiveSec=10min
 AccuracySec=30s
 RandomizedDelaySec=60
 

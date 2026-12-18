@@ -12,7 +12,8 @@ WorkingDirectory=/srv/sks/%i/current
 EnvironmentFile=/etc/sks/%i/env
 # Fixed command: only the reconcile script. The server entry point is never started here (a second copy would start a second set of loops).
 ExecStart=/opt/node/bin/node server/dist/server/reconcilePayments.js --once
-# One tick, then exit 0 (the script without --once is a long-running loop that never exits). A stuck tick is killed at the timeout and logged by systemd.
+# One pass, then exit: 0 on success (or nothing due, or checkout off), non-zero on a failed pass (database unreachable, or every provider check failed); keep it non-zero so systemd shows it failed until the next good run. Without --once the script is a long-running loop.
+# Worst-case pass is about 165 s (Backend, 89d8853: start 10 s, database 4.5 s, 10 payments x (8 s provider + 7 s capture)); the timeout is above that and below the 10-minute timer interval. A run killed at the timeout loses nothing: claimed payments were already scheduled for a retry.
 TimeoutStartSec=300
 UMask=0077
 NoNewPrivileges=yes
