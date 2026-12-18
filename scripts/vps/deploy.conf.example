@@ -1,0 +1,7 @@
+# /etc/sks/deploy.conf, read by sks-deploy-entry and sks-deploy-root. Plain NAME=value lines only.
+# The public repository the deploy path asks whether a commit is on main. Replace it on build day.
+GITHUB_REPO=OWNER/REPOSITORY
+# required (production). "skip" is for a staging box only and is logged as a warning.
+MAIN_CHECK=required
+# Upload size cap in bytes. Raise it only after measuring a real release.
+SPOOL_CAP_BYTES=209715200

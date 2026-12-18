@@ -1,0 +1,19 @@
+# Loopback rules for the shop box (docs/HOSTINGER_VPS_PLAN.md section 4.5, VP-L7). Included from /etc/nftables.conf.
+# Shop uid = shop port (3101 to 3199), so a range of uids names every shop user.
+# These rules govern what may CONNECT to a local service:
+#   - a shop port is reachable only by cloudflared and root (root runs the health gate and the sks-set-env checks);
+#   - PostgreSQL (5432) only by the shop users, the postgres user and root (the backup and the deploy checks).
+# A shop user therefore cannot call another shop's port, and cannot reach another shop's database over TCP even with a guess.
+table inet sks {
+  chain output {
+    type filter hook output priority 0; policy accept;
+    oifname != "lo" accept
+    # Shop ports: only cloudflared and root.
+    tcp dport 3101-3199 meta skuid { root, cloudflared } accept
+    tcp dport 3101-3199 counter reject with tcp reset
+    # PostgreSQL: the shop users (uid range), postgres, and root.
+    tcp dport 5432 meta skuid 3101-3199 accept
+    tcp dport 5432 meta skuid { root, postgres, sks-migrate } accept
+    tcp dport 5432 counter reject with tcp reset
+  }
+}

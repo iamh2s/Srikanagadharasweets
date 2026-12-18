@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+# The root half of a deploy (docs/HOSTINGER_VPS_PLAN.md section 9.2 B to D and 9.3, VP-H1, VP-M1, VP-L2).
+#   sudo sks-deploy-root <shop> <40-hex commit>      (the only command the deploy user may sudo)
+# Nothing from the tarball runs as root. The archive is listed, extracted and checked by unprivileged users in a systemd
+# sandbox; root only copies a tree whose every file matches its manifest, sets the modes itself, and flips a symlink.
+set -euo pipefail
+# shellcheck source=lib/common.sh
+source /usr/local/lib/sks/common.sh
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+umask 077
+need_root
+
+shop="${1:-}"; sha="${2:-}"
+[[ $# -eq 2 ]] || die "usage: sks-deploy-root <shop> <sha>"
+shop_listed "${shop}" || die "unknown shop"
+valid_sha "${sha}" || die "bad commit"
+
+SPOOL=/var/spool/sks-deploy
+VERIFY="${SKS_LIB}/sks-verify-release.mjs"
+conf="${SKS_ETC}/deploy.conf"
+repo="$(sed -n 's/^GITHUB_REPO=\([A-Za-z0-9._-]\{1,100\}\/[A-Za-z0-9._-]\{1,100\}\)$/\1/p' "${conf}" 2>/dev/null | head -n1)"
+main_check="$(sed -n 's/^MAIN_CHECK=\(required\|skip\)$/\1/p' "${conf}" 2>/dev/null | head -n1)"
+main_check="${main_check:-required}"
+cap="$(sed -n 's/^SPOOL_CAP_BYTES=\([0-9]\{6,10\}\)$/\1/p' "${conf}" 2>/dev/null | head -n1)"
+cap="${cap:-209715200}"
+
+exec 9>"/run/sks-deploy-${shop}.lock"
+flock -n 9 || die "another deploy of ${shop} is running"
+
+work="/var/lib/sks-unpack/work/${shop}-${sha}-$$"
+rel_dir="/srv/sks/${shop}/releases"
+new_rel="${rel_dir}/${sha}"
+cleanup() { rm -rf -- "${work}"; }
+trap cleanup EXIT
+
+[[ -f "${SKS_ETC}/${shop}/env" ]] || die "no env file for ${shop}: run sks-set-env ${shop} first"
+[[ -x "${SKS_NODE}" && -f "${VERIFY}" ]] || die "node or the verifier is not installed"
+
+# ---- 1. take the spool file through an open descriptor, so a swapped path cannot trick us ----------------------------------
+spool="${SPOOL}/${shop}-${sha}.tar.gz"
+# Refuse links and anything that is not a regular file BEFORE opening it, so a FIFO cannot hold the lock (VB-L2).
+[[ ! -L "${spool}" && -f "${spool}" ]] || die "the spool path is not a regular file"
+exec 3<"${spool}" || die "no spool file"
+[[ "$(stat -L -c '%F %U' /proc/self/fd/3)" == "regular file deploy" ]] || die "the spool file is not a regular file owned by deploy"
+size="$(stat -L -c '%s' /proc/self/fd/3)"
+((size > 0 && size <= cap)) || die "the spool file has a bad size"
+install -d -m 0700 -o sks-unpack -g sks-unpack /var/lib/sks-unpack/work "${work}" "${work}/extract"
+install -m 0600 -o sks-unpack -g sks-unpack /dev/null "${work}/release.tar.gz"
+cat <&3 >"${work}/release.tar.gz"
+exec 3<&-
+log "received ${size} bytes for ${shop} ${sha:0:12}"
+
+# ---- 2. the commit must be on main (public compare API, no token; fails closed) ----------------------------------------------
+if [[ "${main_check}" == required ]]; then
+  [[ -n "${repo}" ]] || die "GITHUB_REPO is not set in ${conf}"
+  answer="$(curl --silent --show-error --fail --max-time 20 --header 'Accept: application/vnd.github+json' \
+    --header 'User-Agent: sks-deploy' "https://api.github.com/repos/${repo}/compare/${sha}...main")" \
+    || die "could not ask GitHub whether ${sha:0:12} is on main (refusing)"
+  state="$(printf '%s' "${answer}" | jq -r '.status // empty')"
+  [[ "${state}" == ahead || "${state}" == identical ]] || die "commit ${sha:0:12} is not on main (compare says: ${state:-unknown})"
+  log "commit is on main"
+else
+  log "WARNING: MAIN_CHECK=skip. This is for a staging box only."
+fi
+
+# ---- 3. sandboxed helpers -----------------------------------------------------------------------------------------------------
+sandboxed() {   # sandboxed <user> <extra systemd-run property>... -- <command...>
+  local user="$1"; shift
+  local props=()
+  while [[ "$1" != -- ]]; do props+=(-p "$1"); shift; done
+  shift
+  systemd-run --quiet --wait --pipe --collect -p "User=${user}" -p PrivateTmp=yes -p PrivateDevices=yes -p NoNewPrivileges=yes \
+    -p ProtectSystem=strict -p ProtectHome=yes -p CapabilityBoundingSet= -p RestrictSUIDSGID=yes -p MemoryMax=1G -p TasksMax=128 \
+    -p SystemCallFilter=@system-service -p LockPersonality=yes \
+    -p RestrictNamespaces=yes -p RestrictAddressFamilies="AF_INET AF_INET6 AF_UNIX" -p RestrictRealtime=yes \
+    -p ProtectKernelTunables=yes -p ProtectKernelModules=yes -p ProtectKernelLogs=yes -p ProtectControlGroups=yes \
+    -p ProtectProc=invisible -p ProcSubset=pid -p SystemCallArchitectures=native -p UMask=0077 "${props[@]}" "$@"
+}
+unpack() { sandboxed sks-unpack PrivateNetwork=yes "ReadWritePaths=${work}" "WorkingDirectory=${work}" -- "$@"; }
+
+# ---- 4. list and extract -- never as root ---------------------------------------------------------------------------------------
+unpack "${SKS_NODE}" "${VERIFY}" list "${work}/release.tar.gz"
+unpack tar -xzf "${work}/release.tar.gz" -C "${work}/extract" --no-same-owner --no-same-permissions --no-overwrite-dir
+
+# ---- 5. copy into the root-owned release, check the COPY, then (and only then) go on (VP-L9) -------------------------------------
+# The extract must hold plain files and directories only; the copy follows no links and keeps no owners or modes.
+[[ -z "$(find "${work}/extract" ! -type f ! -type d -print -quit)" ]] || die "the extract holds something that is not a file or directory"
+[[ -d "${new_rel}" && "$(readlink -f "/srv/sks/${shop}/current")" == "$(readlink -f "${new_rel}")" ]] && die "${sha:0:12} is already the live release"
+rm -rf -- "${new_rel}"
+install -d -m 0755 -o root -g root "${new_rel}"
+discard_new_release() { rm -rf -- "${new_rel}"; }
+cp -rT --no-dereference --no-preserve=all "${work}/extract" "${new_rel}" || { discard_new_release; die "copy into the release failed"; }
+chown -R root:root "${new_rel}"
+find "${new_rel}" -type d -exec chmod 0755 {} +
+find "${new_rel}" -type f -exec chmod 0644 {} +
+# The one file that must run: the Prisma schema engine, by its exact path (never in bulk, never from the tarball's modes).
+engine="${new_rel}/node_modules/@prisma/engines/schema-engine-debian-openssl-3.0.x"
+[[ -f "${engine}" && ! -L "${engine}" ]] || { discard_new_release; die "the Linux schema engine is not in the release"; }
+chmod 0755 "${engine}"
+if [[ -n "$(find "${new_rel}" ! -type f ! -type d -print -quit)" ]]; then discard_new_release; die "the installed tree holds something that is not a file or directory"; fi
+# Every hash is checked on the root-owned copy, by an unprivileged user that can only read it.
+sandboxed sks-unpack PrivateNetwork=yes "WorkingDirectory=/" -- "${SKS_NODE}" "${VERIFY}" tree "${new_rel}" "${shop}" "${sha}" \
+  || { discard_new_release; die "the installed copy does not match its manifest; it was removed"; }
+
+# ---- 6. migrations: a pre-deploy dump when any are pending, then migrate as the dedicated non-root user ---------------------------
+applied="$(runuser -u postgres -- psql -X -tA -d "${shop}" -c 'SELECT migration_name FROM _prisma_migrations' 2>/dev/null || true)"
+pending=0
+if [[ -d "${new_rel}/server/prisma/migrations" ]]; then
+  for d in "${new_rel}/server/prisma/migrations"/*/; do
+    [[ -d "${d}" ]] || continue
+    name="$(basename "${d}")"
+    grep -Fxq -- "${name}" <<<"${applied}" || pending=1
+  done
+fi
+if ((pending)); then
+  dump="/var/backups/sks-predeploy/${shop}-$(date -u +%Y%m%dT%H%M%SZ)-${sha:0:8}.dump"
+  runuser -u postgres -- pg_dump -Fc "${shop}" >"${dump}" || die "the pre-deploy dump failed; nothing was changed"
+  chmod 0600 "${dump}"
+  log "pre-deploy dump written (root-only, removed after 3 days)"
+fi
+install -d -m 0700 -o sks-migrate -g sks-migrate /var/lib/sks-migrate
+sandboxed sks-migrate "LoadCredential=direct_url:${SKS_ETC}/${shop}/migrate.env" IPAddressDeny=any IPAddressAllow=localhost \
+  "ReadWritePaths=/var/lib/sks-migrate" "WorkingDirectory=${new_rel}" "Environment=HOME=/var/lib/sks-migrate" \
+  Environment=CHECKPOINT_DISABLE=1 Environment=PRISMA_HIDE_UPDATE_MESSAGE=1 -- \
+  sh -c 'set -a; . "$CREDENTIALS_DIRECTORY/direct_url"; set +a; exec "$0" node_modules/prisma/build/index.js migrate deploy' "${SKS_NODE}"
+log "migrations are up to date"
+
+# ---- 7. flip, restart, gate; flip back on failure -------------------------------------------------------------------------------
+previous=""
+[[ -L "/srv/sks/${shop}/current" ]] && previous="$(readlink -f "/srv/sks/${shop}/current")"
+flip() { ln -sfn "$1" "/srv/sks/${shop}/current.new" && mv -T "/srv/sks/${shop}/current.new" "/srv/sks/${shop}/current"; }
+flip "${new_rel}"
+systemctl restart "sks@${shop}.service"
+if /usr/local/sbin/sks-gate "${shop}" 120; then
+  logger -t sks-deploy "deployed ${shop} ${sha}"
+  log "deployed ${shop} ${sha:0:12}"
+  # Keep the live release, the one before it, and the three newest others.
+  mapfile -t old < <(find "${rel_dir}" -mindepth 1 -maxdepth 1 -type d -printf '%T@ %p\n' | sort -rn | awk 'NR > 5 { print $2 }')
+  for d in "${old[@]}"; do
+    [[ "${d}" != "$(readlink -f "/srv/sks/${shop}/current")" && "${d}" != "${previous}" ]] && rm -rf -- "${d}"
+  done
+  # The reconciler timer follows the shop's checkout mode (LS-L1), so the first install (env first, then the first release)
+  # needs no extra step. The release is already live: a failure here is loud and non-zero, but nothing is rolled back.
+  if mode="$(env_checkout_mode "${SKS_ETC}/${shop}/env")" && action="$(reconcile_timer_action "${mode}")"; then
+    systemctl "${action}" --now "sks-reconcile@${shop}.timer" || { log "$(reconcile_timer_failure_message "${shop}" "${action}")"; exit 1; }
+    log "reconciler timer: ${action} (CHECKOUT_MODE=${mode})"
+  else
+    log "reconcile timer NOT changed (CHECKOUT_MODE in the env file is unreadable or not one of the four modes); run sks-set-env ${shop} --check"
+  fi
+  exit 0
+fi
+log "the health gate failed"
+if [[ -n "${previous}" && -d "${previous}" ]]; then
+  flip "${previous}"
+  systemctl restart "sks@${shop}.service"
+  /usr/local/sbin/sks-gate "${shop}" 120 && log "rolled back to $(basename "${previous}" | cut -c1-12)" || log "ROLLBACK ALSO FAILED: look at the journal now"
+else
+  log "there is no previous release to go back to"
+fi
+logger -t sks-deploy "FAILED ${shop} ${sha}"
+exit 1

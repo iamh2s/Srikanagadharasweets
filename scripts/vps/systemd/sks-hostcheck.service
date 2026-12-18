@@ -1,0 +1,6 @@
+[Unit]
+Description=SKS host health check and heartbeat
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/sks-hostcheck --quiet

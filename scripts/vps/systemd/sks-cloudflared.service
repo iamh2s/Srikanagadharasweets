@@ -1,0 +1,36 @@
+[Unit]
+Description=Cloudflare Tunnel for the SKS shops
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=/etc/sks/tunnel.token
+
+[Service]
+User=cloudflared
+Group=cloudflared
+# The token is handed over as a credential file, never on the command line or in the environment.
+# [verify on build day] the installed cloudflared version accepts --token-file; if not, change this line, never put the token on the command line.
+LoadCredential=token:/etc/sks/tunnel.token
+ExecStart=/usr/local/bin/cloudflared tunnel --no-autoupdate --metrics 127.0.0.1:20241 run --token-file %d/token
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+MemoryMax=256M
+TasksMax=128
+
+[Install]
+WantedBy=multi-user.target

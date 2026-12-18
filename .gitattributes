@@ -1,1 +1,4 @@
 /docs/catalog/production-baseline-*.json text eol=lf
+
+# VPS scripts run on Linux: always LF, never CRLF (a CRLF shell script fails on the box).
+scripts/vps/** text eol=lf

@@ -1,0 +1,66 @@
+#!/usr/bin/env bash
+# Restore a decrypted dump into a NEW database (docs/HOSTINGER_VPS_PLAN.md sections 4.3 and 7.5, VP-L1, VP-M6).
+#   age --decrypt -i <private key> <shop>-<time>.dump.age | sudo sks-restore <shop> <new database name>
+#   sudo sks-restore <shop> <db> --load-ledger <file>     also load the NEWEST ledger export (plain ids, one per line)
+# It refuses to overwrite a database. It restores without owners and ACLs, makes <shop>_owner the owner, and grants the app
+# role again. It prints the swap steps; it does not rename anything by itself. Decrypt on the operator's machine or pipe it in
+# the way shown; the private key never belongs on this box.
+set -euo pipefail
+# shellcheck source=lib/common.sh
+source /usr/local/lib/sks/common.sh
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+umask 077
+shop="${1:-}"; db="${2:-}"; ledger=""
+[[ "${3:-}" == "--load-ledger" ]] && ledger="${4:-}"
+shop_listed "${shop}" || die "usage: ... | sks-restore <shop> <new database> [--load-ledger FILE]"
+[[ "${db}" =~ ^[a-z][a-z0-9_]{2,40}$ && "${db}" != "${shop}" ]] || die "the new database name must be lowercase letters, digits and _, and differ from ${shop}"
+need_root
+[[ ! -t 0 ]] || die "pipe the decrypted dump into this command (standard input is a terminal)"
+
+psql_pg() { runuser -u postgres -- psql -X -q -v ON_ERROR_STOP=1 "$@"; }
+[[ "$(psql_pg -tA -c "SELECT 1 FROM pg_database WHERE datname = '${db}'")" != 1 ]] || die "database ${db} already exists; choose another name"
+
+if [[ -z "${ledger}" ]]; then
+  log "WARNING: no --load-ledger given. Without the newest ledger export, people erased since this dump was taken can come back."
+  log "WARNING: skip this only when you know the shop's Redis ledger is intact; otherwise stop now and re-run with --load-ledger."
+fi
+runuser -u postgres -- createdb --owner "${shop}_owner" "${db}"
+log "restoring into ${db}"
+if ! runuser -u postgres -- pg_restore --no-owner --no-acl --role "${shop}_owner" --dbname "${db}" --exit-on-error; then
+  runuser -u postgres -- dropdb --if-exists "${db}"
+  die "pg_restore failed; the new database was dropped"
+fi
+psql_pg -d "${db}" <<EOF
+REVOKE ALL ON DATABASE ${db} FROM PUBLIC;
+GRANT CONNECT ON DATABASE ${db} TO ${shop}_app, ${shop}_owner;
+REVOKE ALL ON SCHEMA public FROM PUBLIC;
+GRANT USAGE ON SCHEMA public TO ${shop}_app;
+GRANT USAGE, CREATE ON SCHEMA public TO ${shop}_owner;
+ALTER DEFAULT PRIVILEGES FOR ROLE ${shop}_owner IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO ${shop}_app;
+ALTER DEFAULT PRIVILEGES FOR ROLE ${shop}_owner IN SCHEMA public GRANT USAGE, SELECT ON SEQUENCES TO ${shop}_app;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${shop}_app;
+GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ${shop}_app;
+EOF
+log "restored. Rows per table are in 'sks-restore' output of your own check; look before you swap."
+
+if [[ -n "${ledger}" ]]; then
+  [[ -f "${ledger}" ]] || die "ledger file not found"
+  ledger_load="$(sed -n 's/^LEDGER_LOAD_CMD=\([A-Za-z0-9._/ -]\{3,120\}\)$/\1/p' "${SKS_ETC}/backup.conf" | head -n1)"
+  ledger_load="${ledger_load:-server/dist/server/erasureLedger.js load}"
+  # shellcheck disable=SC2086
+  run_ledger "${shop}" ${ledger_load} <"${ledger}"
+  log "ledger export loaded"
+  # The plain ledger file holds customer ids; do not leave it lying around.
+  [[ -f "${ledger}" && ! -L "${ledger}" ]] && rm -f -- "${ledger}" && log "plain ledger file removed"
+fi
+
+cat <<EOF
+
+Next, by hand, in this order (nothing was swapped):
+  1. sudo systemctl stop sks@${shop}
+  2. sudo -u postgres psql -c 'ALTER DATABASE ${shop} RENAME TO ${shop}_old_$(date -u +%Y%m%d);' -c 'ALTER DATABASE ${db} RENAME TO ${shop};'
+  3. Load the newest ledger export unless the shop's Redis ledger is intact (this command does it only with --load-ledger).
+  4. sudo systemctl start sks@${shop}     then:  sudo sks-gate ${shop}
+  5. Do NOT reopen the shop until the journal shows 'erasure_ledger reapplied=<n>' and the gate passed:
+       sudo journalctl -u sks@${shop} --since '10 min ago' | grep erasure_ledger
+EOF

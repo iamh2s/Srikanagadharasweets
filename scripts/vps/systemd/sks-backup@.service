@@ -1,0 +1,9 @@
+[Unit]
+Description=Encrypted backup of shop %i
+After=postgresql.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/sks-backup %i
+Nice=10
+IOSchedulingClass=idle

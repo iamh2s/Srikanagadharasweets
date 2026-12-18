@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# Encrypted backup of one shop, run every 6 hours (docs/HOSTINGER_VPS_PLAN.md section 7.2, VP-M6).
+#   sudo sks-backup <shop> [--dry-run]       run by the sks-backup@<shop>.timer
+# Two encrypted objects with one timestamp make the bundle:
+#   <shop>-<UTC time>.ledger.age   the erasure-ledger export (ids only, no personal data), taken FIRST
+#   <shop>-<UTC time>.dump.age     pg_dump -Fc streamed straight into age, so no plain dump ever touches disk
+# Both are encrypted to the public keys in /etc/sks/age-recipients.txt (owner + operator; the private halves are not on this box)
+# and uploaded with a write-only bucket key. Local copies are kept 3 days.
+set -euo pipefail
+# shellcheck source=lib/common.sh
+source /usr/local/lib/sks/common.sh
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+umask 077
+shop="${1:-}"
+[[ "${2:-}" == "--dry-run" ]] && export DRY_RUN=1
+export DRY_RUN="${DRY_RUN:-0}"
+shop_listed "${shop}" || die "usage: sks-backup <shop> [--dry-run]"
+need_root
+
+conf="${SKS_ETC}/backup.conf"
+[[ -f "${conf}" ]] || die "no ${conf}: run sks-set-env --backup"
+remote="$(sed -n 's/^BACKUP_REMOTE=\([A-Za-z0-9._:/-]\{3,120\}\)$/\1/p' "${conf}" | head -n1)"
+ledger_mode="$(sed -n 's/^LEDGER_EXPORT=\(required\|skip\)$/\1/p' "${conf}" | head -n1)"
+ledger_cmd="$(sed -n 's/^LEDGER_EXPORT_CMD=\([A-Za-z0-9._/ -]\{3,120\}\)$/\1/p' "${conf}" | head -n1)"
+[[ -n "${remote}" ]] || die "BACKUP_REMOTE is not set in ${conf}"
+ledger_mode="${ledger_mode:-required}"
+# B-8 (Backend) provides this command; until it exists, a staging box may set LEDGER_EXPORT=skip. Production must not.
+ledger_cmd="${ledger_cmd:-server/dist/server/erasureLedger.js export}"
+recipients="${SKS_ETC}/age-recipients.txt"
+[[ -f "${recipients}" && "$(grep -c '^age1' "${recipients}")" -ge 2 ]] || die "${recipients} needs the owner and operator public keys"
+
+out="/var/backups/sks/${shop}"
+stamp="$(date -u +%Y%m%dT%H%M%SZ)"
+run install -d -m 0700 -o root -g root "${out}"
+if [[ "${DRY_RUN}" == 1 ]]; then log "dry-run: would export the ledger, stream pg_dump into age, upload both, prune"; exit 0; fi
+
+# 1. Ledger first, so the export is at least as new as the dump.
+if [[ "${ledger_mode}" == required ]]; then
+  [[ -e "/srv/sks/${shop}/current" ]] || die "LEDGER_EXPORT=required but ${shop} has no release to run the export from"
+  # The export reads Redis only; erasures that are in the database but not in Redis are refilled at each API start, so the
+  # export is complete only while the API is running (plan 7.2).
+  systemctl is-active --quiet "sks@${shop}.service" || log "WARNING: sks@${shop} is not running; the ledger export may miss erasures that are only in the database"
+  # VP-L10: its own sandboxed unit, REDIS_URL as a credential (the env file is root-only; postgres cannot read it).
+  # shellcheck disable=SC2086   # the command is a fixed "file args" pair from the root-owned config
+  run_ledger "${shop}" ${ledger_cmd} \
+    | age --recipients-file "${recipients}" --output "${out}/${shop}-${stamp}.ledger.age" \
+    || { rm -f "${out}/${shop}-${stamp}.ledger.age"; die "the ledger export failed; no backup was made"; }
+else
+  log "WARNING: LEDGER_EXPORT=skip. A restore will NOT be able to re-apply deletions from an export. Staging only."
+fi
+
+# 2. The database, streamed into age.
+dump="${out}/${shop}-${stamp}.dump.age"
+runuser -u postgres -- pg_dump -Fc "${shop}" | age --recipients-file "${recipients}" --output "${dump}" \
+  || { rm -f "${dump}"; die "pg_dump failed; no database backup was made"; }
+
+# 3. A dump that shrank to under half of the last one, or is nearly empty, is not trusted.
+size="$(stat -c %s "${dump}")"
+last_file="/var/lib/sks/backup-${shop}.size"
+last="$(cat "${last_file}" 2>/dev/null || echo 0)"
+if ((size < 1024)) || { ((last > 10240)) && ((size * 2 < last)); }; then
+  die "the dump is ${size} bytes against ${last} last time; kept in ${out} for inspection, not uploaded"
+fi
+
+# 4. Upload with the write-only key. [verify on build day: the exact rclone flags for a bucket that forbids listing]
+# shortcut: one rclone remote/key for all shops, split per shop before shop #2 (a gate: plan 12, O10).
+for f in "${dump}" "${out}/${shop}-${stamp}.ledger.age"; do
+  [[ -f "${f}" ]] || continue
+  rclone copyto --config "${SKS_ETC}/rclone.conf" --immutable --no-check-dest --s3-no-head "${f}" "${remote}/${shop}/$(basename "${f}")" \
+    || die "upload of $(basename "${f}") failed; the local copy stays in ${out}"
+done
+
+printf '%s\n' "${size}" >"${last_file}"
+date +%s >"/var/lib/sks/backup-${shop}.ok"
+find "${out}" -type f -mtime +3 -delete
+log "backup ${stamp} for ${shop} done (${size} bytes)"

@@ -1,0 +1,43 @@
+[Unit]
+Description=SKS payment reconciler for shop %i (runs the reconcile script once; never a second API)
+After=postgresql.service
+ConditionPathExists=/srv/sks/%i/current
+ConditionPathExists=/etc/sks/%i/env
+
+[Service]
+Type=oneshot
+User=sks-%i
+Group=sks-%i
+WorkingDirectory=/srv/sks/%i/current
+EnvironmentFile=/etc/sks/%i/env
+# Fixed command: only the reconcile script. The server entry point is never started here (a second copy would start a second set of loops).
+ExecStart=/opt/node/bin/node server/dist/server/reconcilePayments.js --once
+# One pass, then exit: 0 on success (or nothing due, or checkout off), non-zero on a failed pass (database unreachable, or every provider check failed); keep it non-zero so systemd shows it failed until the next good run. Without --once the script is a long-running loop.
+# Worst-case pass is about 165 s (Backend, 89d8853: start 10 s, database 4.5 s, 10 payments x (8 s provider + 7 s capture)); the timeout is above that and below the 10-minute timer interval. A run killed at the timeout loses nothing: claimed payments were already scheduled for a retry.
+TimeoutStartSec=300
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RemoveIPC=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+MemoryMax=256M
+TasksMax=128
+ReadWritePaths=/var/lib/sks/%i

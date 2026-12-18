@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+# Health gate for one shop, on loopback (docs/HOSTINGER_VPS_PLAN.md section 9.3, VP-L2).
+#   sudo sks-gate <shop> [seconds]   (default 120)
+# Sends the shop's lock header AND a fixed client address, because in cloudflare mode a signed request without a client
+# address is refused with 400. Waits for /health/ready, then checks / and a public API read (/api/v1/categories must answer 200). The secret is read
+# from the root-only env file and given to curl on stdin, so it never appears in a process list.
+set -euo pipefail
+# shellcheck source=lib/common.sh
+source /usr/local/lib/sks/common.sh
+shop="${1:-}"
+limit="${2:-120}"
+shop_listed "${shop}" || die "usage: sks-gate <shop> [seconds]  (shop must be listed in ${SKS_ETC}/shops.list)"
+[[ "${limit}" =~ ^[0-9]{1,4}$ ]] || die "seconds must be a number"
+need_root
+
+env_file="${SKS_ETC}/${shop}/env"
+[[ -f "${env_file}" ]] || die "no env file for ${shop}"
+port="$(shop_port "${shop}")"
+[[ "${port}" =~ ^31[0-9]{2}$ ]] || die "no port for ${shop}"
+secret="$(sed -n 's/^ORIGIN_LOCK_SECRET=//p' "${env_file}" | head -n1)"
+[[ "${secret}" =~ ^[A-Za-z0-9]{40,}$ ]] || die "the env file has no valid ORIGIN_LOCK_SECRET"
+
+# curl_get <path> : prints the HTTP status, and nothing else
+curl_get() {
+  printf 'header = "X-SKS-Origin-Lock: %s"\nheader = "CF-Connecting-IP: 127.0.0.1"\n' "${secret}" \
+    | curl --silent --output /dev/null --write-out '%{http_code}' --max-time 10 --config - "http://127.0.0.1:${port}$1" || true
+}
+
+deadline=$((SECONDS + limit))
+until [[ "$(curl_get /health/ready)" == 200 ]]; do
+  if ((SECONDS >= deadline)); then die "gate failed: /health/ready did not answer 200 within ${limit} seconds"; fi
+  sleep 2
+done
+log "ready"
+[[ "$(curl_get /)" == 200 ]] || die "gate failed: / did not answer 200"
+# A public API read that must work: a 404 or any other answer fails the gate (VB-L3).
+status="$(curl_get /api/v1/categories)"
+[[ "${status}" == 200 ]] || die "gate failed: /api/v1/categories answered ${status}, not 200"
+log "gate passed for ${shop}"

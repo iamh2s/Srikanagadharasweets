@@ -1,0 +1,279 @@
+#!/usr/bin/env bash
+# The guided prompt for live keys (docs/HOSTINGER_VPS_PLAN.md section 5). The owner runs this and types the values; nothing
+# is put on a command line, in a file in the repo, in the shell history or in a log.
+#
+#   sudo sks-set-env <shop>                 prompt for every name in the manifest (Enter keeps the current value)
+#   sudo sks-set-env <shop> --only NAME     change one name (rotation)
+#   sudo sks-set-env <shop> --check         validate the current file against the manifest, change nothing
+#   sudo sks-set-env <shop> --leave-payments   only from closing, once it has drained: mode off and both Razorpay keys out, in ONE write
+#   sudo sks-set-env --tunnel               the Cloudflare tunnel token
+#   sudo sks-set-env --backup               backup bucket key and the age public keys
+#   sudo sks-set-env --heartbeat            the heartbeat monitor URL
+# Options for a shop: --no-restart
+set -euo pipefail
+# shellcheck source=lib/common.sh
+source /usr/local/lib/sks/common.sh
+set +o history 2>/dev/null || true
+unset HISTFILE
+need_root
+umask 077
+
+MANIFEST="${SKS_ETC}/env.manifest"
+SAFE='^[A-Za-z0-9._~:/@%+=?&,#!*-]*$'   # no quotes, spaces, backslashes, dollar signs or newlines in any value
+
+secret_file() {   # secret_file <path> <mode> <owner:group> <label> <pattern>
+  local path="$1" mode="$2" owner="$3" label="$4" pattern="$5" value
+  read_hidden value "${label}: "
+  [[ "${value}" =~ ${pattern} ]] || die "that value does not have the expected form"
+  printf '%s\n' "${value}" | install_text "${path}" "${mode}" "${owner}" || true
+  log "${label}: stored (${#value} characters)"
+}
+
+case "${1:-}" in
+  --tunnel)
+    secret_file "${SKS_ETC}/tunnel.token" 0600 root:root "Cloudflare tunnel token" '^[A-Za-z0-9_=+/-]{40,2000}$'
+    systemctl is-enabled --quiet sks-cloudflared.service 2>/dev/null && systemctl restart sks-cloudflared.service
+    exit 0 ;;
+  --heartbeat)
+    secret_file "${SKS_ETC}/heartbeat.url" 0600 root:root "Heartbeat URL" '^https://[A-Za-z0-9./_-]{8,300}$'
+    exit 0 ;;
+  --backup)
+    read -r -p "Bucket endpoint (https://...): " endpoint
+    read -r -p "Bucket name: " bucket
+    read -r -p "Owner age PUBLIC key (age1...): " owner_key
+    read -r -p "Operator restore-test age PUBLIC key (age1...): " operator_key
+    [[ "${endpoint}" =~ ^https://[A-Za-z0-9./:_-]{4,200}$ ]] || die "bad endpoint"
+    [[ "${bucket}" =~ ^[a-z0-9][a-z0-9.-]{2,62}$ ]] || die "bad bucket name"
+    [[ "${owner_key}" =~ ^age1[a-z0-9]{58}$ && "${operator_key}" =~ ^age1[a-z0-9]{58}$ ]] || die "the age keys must be public keys that start with age1"
+    [[ "${owner_key}" != "${operator_key}" ]] || die "use two different keys"
+    read_hidden access "Bucket access key id (write-only key): "
+    read_hidden secret "Bucket secret key: "
+    [[ "${access}" =~ ^[A-Za-z0-9]{8,80}$ && "${secret}" =~ ^[A-Za-z0-9/+=_-]{16,120}$ ]] || die "the key does not have the expected form"
+    install_text "${SKS_ETC}/rclone.conf" 0600 root:root <<EOF || true
+[sksbackup]
+type = s3
+provider = Other
+access_key_id = ${access}
+secret_access_key = ${secret}
+endpoint = ${endpoint}
+acl = private
+no_check_bucket = true
+EOF
+    printf '%s\n%s\n' "${owner_key}" "${operator_key}" | install_text "${SKS_ETC}/age-recipients.txt" 0644 root:root || true
+    # LEDGER_EXPORT=required is the production setting. "skip" is for a staging box before the ledger export command exists.
+    [[ -f "${SKS_ETC}/backup.conf" ]] || printf 'BACKUP_REMOTE=sksbackup:%s\nLEDGER_EXPORT=required\n' "${bucket}" \
+      | install_text "${SKS_ETC}/backup.conf" 0644 root:root || true
+    log "backup settings stored"
+    exit 0 ;;
+esac
+
+shop="${1:-}"
+shift || true
+shop_listed "${shop}" || die "usage: sks-set-env <shop> [--only NAME | --check | --no-restart]  (the shop must be added with sks-new-shop first)"
+ONLY="" CHECK=0 RESTART=1 LEAVE=0
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --only) ONLY="${2:?--only needs a name}"; shift ;;
+    --check) CHECK=1 ;;
+    --no-restart) RESTART=0 ;;
+    --leave-payments) LEAVE=1 ;;
+    *) die "unknown option: $1" ;;
+  esac
+  shift
+done
+
+((LEAVE == 0)) || [[ -z "${ONLY}" && ${CHECK} -eq 0 && ${RESTART} -eq 1 ]] || die "--leave-payments cannot be combined with --only, --check or --no-restart"
+
+dir="${SKS_ETC}/${shop}"
+env_file="${dir}/env"
+[[ -f "${MANIFEST}" ]] || die "manifest not found: ${MANIFEST}"
+
+# ---- read the manifest -------------------------------------------------------------------------------------------
+names=() kinds=() cargs=() descs=()
+while IFS= read -r line; do
+  [[ -z "${line}" || "${line}" == \#* ]] && continue
+  name="${line%%|*}"; rest="${line#*|}"
+  kind="${rest%%|*}"; rest="${rest#*|}"
+  desc="${rest##*|}"; arg="${rest%|*}"
+  [[ "${name}" =~ ^[A-Z][A-Z0-9_]*$ ]] || die "bad manifest line: ${line}"
+  names+=("${name}"); kinds+=("${kind}"); cargs+=("${arg}"); descs+=("${desc}")
+done <"${MANIFEST}"
+in_manifest() { local n; for n in "${names[@]}"; do [[ "$n" == "$1" ]] && return 0; done; return 1; }
+[[ -z "${ONLY}" ]] || in_manifest "${ONLY}" || die "${ONLY} is not in the manifest"
+
+# ---- read the current file (strict: only manifest names, only NAME=value lines) --------------------------------------
+declare -A cur=()
+if [[ -f "${env_file}" ]]; then
+  while IFS= read -r line; do
+    [[ -z "${line}" || "${line}" == \#* ]] && continue
+    [[ "${line}" =~ ^([A-Z][A-Z0-9_]*)=(.*)$ ]] || die "the current env file has a line that is not NAME=value"
+    in_manifest "${BASH_REMATCH[1]}" || die "the current env file sets ${BASH_REMATCH[1]}, which is not in the manifest"
+    cur["${BASH_REMATCH[1]}"]="${BASH_REMATCH[2]}"
+  done <"${env_file}"
+fi
+
+declare -A new=()
+declare -A shown=()   # generated secrets to show once
+port="$(shop_port "${shop}")"
+
+want() { ((LEAVE)) && return 1; [[ -z "${ONLY}" || "${ONLY}" == "$1" ]]; }   # leaving payments prompts for nothing
+
+prompt_value() {   # prompt_value <name> <kind> <pattern> <default> <description>  -> sets REPLY_VALUE (empty = leave out)
+  local name="$1" kind="$2" pattern="$3" default="$4" desc="$5" value tries=0 hidden=0 optional=0
+  [[ "${kind}" == secret || "${kind}" == optsecret ]] && hidden=1
+  [[ "${kind}" == optsecret || "${kind}" == opttext ]] && optional=1
+  local have="${cur[${name}]:-}"
+  while ((tries++ < 3)); do
+    if ((hidden)); then
+      read_hidden value "${name} (${desc})$([[ -n "${have}" ]] && echo ' [Enter keeps the current value]')$( ((optional)) && [[ -z "${have}" ]] && echo ' [Enter skips]'): "
+    else
+      read -r -p "${name} (${desc}) [${have:-${default}}]: " value
+    fi
+    if [[ -z "${value}" ]]; then
+      if [[ -n "${have}" ]]; then REPLY_VALUE="${have}"; return 0; fi
+      if [[ -n "${default}" ]]; then REPLY_VALUE="${default}"; return 0; fi
+      if ((optional)); then REPLY_VALUE=""; return 0; fi
+      log "${name} is required"; continue
+    fi
+    if ((optional)) && [[ "${value}" == "-" ]]; then REPLY_VALUE=""; return 0; fi
+    if [[ "${value}" =~ ${SAFE} && "${value}" =~ ${pattern} ]]; then REPLY_VALUE="${value}"; return 0; fi
+    log "${name}: that value does not have the expected form"
+  done
+  die "${name}: too many tries"
+}
+
+errors=0
+for i in "${!names[@]}"; do
+  name="${names[$i]}" kind="${kinds[$i]}" arg="${cargs[$i]}" desc="${descs[$i]}"
+  case "${kind}" in
+    fixed) new["${name}"]="${arg//\{shop\}/${shop}}" ;;
+    port) [[ "${port}" =~ ^31[0-9]{2}$ ]] || die "no port for ${shop}"; new["${name}"]="${port}" ;;
+    dburl)
+      [[ -s "${dir}/db-app.pw" ]] || die "no database yet: run sks-db-shop ${shop}"
+      new["${name}"]="postgresql://${shop}_app:$(cat "${dir}/db-app.pw")@127.0.0.1:5432/${shop}" ;;
+    forbidden)
+      [[ -z "${cur[${name}]+x}" ]] || { log "${name} must not be set (see the manifest)"; errors=$((errors + 1)); } ;;
+    generate)
+      if [[ -n "${cur[${name}]:-}" && "${ONLY}" != "${name}" ]]; then new["${name}"]="${cur[${name}]}"
+      elif ((CHECK)); then log "${name} is missing"; errors=$((errors + 1))
+      elif [[ "${ONLY}" != "${name}" && -e "/srv/sks/${shop}/current" ]]; then
+        # PS-L2: on a live shop a generated secret gets its own run, so a failed gate cannot leave a pasted value behind.
+        log "${name} is missing: run sks-set-env ${shop} --only ${name} on its own first"; errors=$((errors + 1))
+      else new["${name}"]="$(openssl rand -hex 32)"; shown["${name}"]="${new[${name}]}"; fi ;;
+    firebase)
+      if [[ -s "${dir}/firebase.json" && "${ONLY}" != "${name}" ]]; then new["${name}"]="${dir}/firebase.json"
+      elif ((CHECK)); then log "the Firebase key file is missing"; errors=$((errors + 1))
+      elif want "${name}"; then
+        command -v jq >/dev/null || die "jq is needed to check the Firebase key"
+        log "Paste the Firebase service-account JSON for THIS shop (nothing is shown). End with a line that says only END."
+        json=""
+        while IFS= read -r -s line; do [[ "${line}" == END ]] && break; json+="${line}"$'\n'; done
+        printf '%s' "${json}" | jq -e '.type == "service_account" and (.project_id | type == "string") and (.private_key | type == "string")' >/dev/null \
+          || die "that is not a service-account key file"
+        key_project="$(printf '%s' "${json}" | jq -r '.project_id')"
+        [[ "${key_project}" == "${new[FIREBASE_PROJECT_ID]:-${cur[FIREBASE_PROJECT_ID]:-}}" ]] \
+          || die "the key belongs to a different Firebase project than FIREBASE_PROJECT_ID"
+        printf '%s' "${json}" | install_text "${dir}/firebase.json" 0440 "root:sks-${shop}" || true
+        json=""
+        new["${name}"]="${dir}/firebase.json"
+        log "Firebase key stored for project ${key_project}"
+      fi ;;
+    secret|optsecret|text|opttext)
+      if ((CHECK)) || ! want "${name}"; then
+        if [[ -n "${cur[${name}]+x}" ]]; then
+          pattern="${arg%%  *}"
+          [[ "${cur[${name}]}" =~ ${pattern} ]] && new["${name}"]="${cur[${name}]}" || { log "${name} does not match its pattern"; errors=$((errors + 1)); }
+        elif [[ "${kind}" == secret || "${kind}" == text ]]; then
+          default=""; [[ "${arg}" == *"  "* ]] && default="${arg#*  }"
+          if [[ -n "${default}" && ! ${CHECK} -eq 1 ]]; then new["${name}"]="${default}"; else log "${name} is missing"; errors=$((errors + 1)); fi
+        fi
+      else
+        pattern="${arg}" default=""
+        if [[ "${kind}" == text || "${kind}" == opttext ]] && [[ "${arg}" == *"  "* ]]; then pattern="${arg%%  *}"; default="${arg#*  }"; fi
+        prompt_value "${name}" "${kind}" "${pattern}" "${default}" "${desc}"
+        if [[ -n "${REPLY_VALUE}" ]]; then
+          new["${name}"]="${REPLY_VALUE}"
+          [[ "${kind}" == secret || "${kind}" == optsecret ]] && log "${name}: set (${#REPLY_VALUE} characters)"
+        fi
+      fi ;;
+    *) die "unknown manifest kind: ${kind}" ;;
+  esac
+done
+
+if ((CHECK)); then
+  ((errors)) && die "${errors} problem(s) in ${env_file}"
+  log "env file for ${shop} matches the manifest"
+  exit 0
+fi
+((errors == 0)) || die "${errors} problem(s); nothing was written"
+
+# PG2-L1: leaving payments for good. The mode and both key removals land in the one write below, never as a hand edit.
+if ((LEAVE)); then
+  [[ -t 0 && -t 2 ]] || die "--leave-payments needs a terminal: it asks you to confirm"
+  leave_payments_apply new cur || die "--leave-payments works only when CHECKOUT_MODE is closing; nothing was written"
+  printf 'Only continue once closing has DRAINED: no active payment link, no payment waiting for confirmation, no refund pending.\nThis writes CHECKOUT_MODE=off and removes RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET.\nType DRAINED to continue: ' >&2
+  read -r confirm; [[ "${confirm}" == DRAINED ]] || die "not confirmed; nothing was written"
+fi
+
+# Required names must all be present.
+for i in "${!names[@]}"; do
+  case "${kinds[$i]}" in
+    secret|fixed|port|dburl|generate|firebase) [[ -n "${new[${names[$i]}]:-}" ]] || die "${names[$i]} has no value; nothing was written" ;;
+    text) [[ -n "${new[${names[$i]}]:-}" ]] || die "${names[$i]} has no value; nothing was written" ;;
+  esac
+done
+
+# ---- write atomically and keep the previous file -------------------------------------------------------------------------
+tmp="$(mktemp "${dir}/.env.XXXXXX")"
+trap 'rm -f "${tmp}"' EXIT
+{
+  printf '# Written by sks-set-env. Do not edit by hand; run sks-set-env %s.\n' "${shop}"
+  for i in "${!names[@]}"; do
+    [[ -n "${new[${names[$i]}]+x}" ]] && env_line "${names[$i]}" "${new[${names[$i]}]}"
+  done
+} >"${tmp}"
+chown root:root "${tmp}"
+chmod 0600 "${tmp}"
+if [[ -f "${env_file}" ]]; then cp -p "${env_file}" "${dir}/env.prev"; fi
+mv -f "${tmp}" "${env_file}"
+trap - EXIT
+log "wrote ${env_file}"
+
+# Generated secrets are shown once, each with where it goes. Copy them straight from the terminal; never into chat.
+if ((${#shown[@]})); then
+  if [[ -t 2 ]]; then
+    for gname in "${!shown[@]}"; do
+      printf '\n%s, for %s (shown once, copy it now):\n%s\n\n' "${gname}" "$(secret_where "${gname}")" "${shown[${gname}]}" >&2
+      read -r -p "Press Enter after you have pasted it there... " _
+      # \033[3J also clears the scrollback, which a browser terminal keeps (PS-L1).
+      printf '\033[3J\033[2J\033[H' >&2
+    done
+  else
+    log "generated secrets (${!shown[*]}) were stored; run with a terminal and --only NAME to see a new one"
+  fi
+fi
+
+gated=0
+# ---- restart and gate; put the old file back if the gate fails ------------------------------------------------------------
+if ((RESTART)) && [[ -e "/srv/sks/${shop}/current" ]]; then
+  systemctl restart "sks@${shop}.service"
+  if /usr/local/sbin/sks-gate "${shop}" 120; then gated=1; else
+    if [[ -f "${dir}/env.prev" ]]; then
+      cp -p "${dir}/env.prev" "${env_file}"
+      systemctl restart "sks@${shop}.service"
+      for gname in "${!shown[@]}"; do log "$(unkept_secret_message "${shop}" "${gname}")"; done
+      die "the shop did not pass the health gate; the previous env file was put back"
+    fi
+    die "the shop did not pass the health gate and there was no previous file"
+  fi
+else
+  log "not restarting (no release installed yet, or --no-restart)"
+  log "$(reconcile_no_gate_message "${shop}")"
+fi
+
+# After a clean gate the reconciler timer follows the mode that was written (LS-L1): on for staging, live and closing, off for
+# off (its script exits when checkout is off). One path for entering, pausing and leaving payments.
+if ((gated)) && action="$(reconcile_timer_action "${new[CHECKOUT_MODE]:-}")"; then
+  systemctl "${action}" --now "sks-reconcile@${shop}.timer" || die "$(reconcile_timer_failure_message "${shop}" "${action}")"
+  log "reconciler timer: ${action} (CHECKOUT_MODE=${new[CHECKOUT_MODE]})"
+fi

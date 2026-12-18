@@ -1,0 +1,47 @@
+[Unit]
+Description=SKS shop %i
+After=network-online.target postgresql.service
+Wants=network-online.target
+# Never start a shop that has no release or env file yet.
+ConditionPathExists=/srv/sks/%i/current
+ConditionPathExists=/etc/sks/%i/env
+
+[Service]
+User=sks-%i
+Group=sks-%i
+WorkingDirectory=/srv/sks/%i/current
+EnvironmentFile=/etc/sks/%i/env
+ExecStart=/opt/node/bin/node server/dist/server/index.js
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=30
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectProc=invisible
+ProcSubset=pid
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RemoveIPC=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+MemoryMax=640M
+TasksMax=256
+# Do not set MemoryDenyWriteExecute: V8's JIT needs it off.
+ReadWritePaths=/var/lib/sks/%i
+
+[Install]
+WantedBy=multi-user.target
