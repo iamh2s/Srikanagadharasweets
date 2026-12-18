@@ -103,15 +103,17 @@ echo "== 1 apt sources that mention monarx =="
 grep -rn -i monarx /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null | cut -c1-240
 echo "== 2 key files (public data): fingerprints of every key apt trusts here =="
 named="$(grep -rhi 'signed-by' /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null | sed -nE 's/.*[Ss]igned-[Bb]y[=: ]+([^] ]+).*/\1/p' | sort -u)"
+export GNUPGHOME="$(mktemp -d)"
 for f in ${named} /etc/apt/trusted.gpg.d/* /etc/apt/keyrings/* /usr/share/keyrings/*monarx*; do
   [ -f "$f" ] || continue
   echo "-- $f"; gpg --show-keys --with-fingerprint --keyid-format long "$f" 2>&1 | grep -E '^(pub|uid|[[:space:]]+[0-9A-F ]{20,})'
 done
+rm -rf "$GNUPGHOME"
 echo "== 3 its active (uncommented) config lines; secret-looking names left out =="
 grep -nE '^[^;#[:space:]]' /etc/monarx-agent.conf | grep -viE 'key|token|secret|pass|license|auth' | cut -c1-200
 echo "== 4 files it owns (names only) =="; ls -la /etc/monarx* /var/lib/monarx-agent 2>/dev/null
 echo "== 5 its recent log lines (secret-looking lines left out) =="
-journalctl -u monarx-agent --no-pager -n 40 -o short-iso 2>/dev/null | grep -viE 'key|token|secret|pass|license|auth' | cut -c1-220
+{ journalctl -u monarx-agent --no-pager -n 40 -o short-iso 2>/dev/null; tail -n 40 /var/log/monarx-agent.log 2>/dev/null; } | grep -viE 'key|token|secret|pass|license|auth' | cut -c1-220
 echo "== 6 files the agent has open, 4 looks 15 s apart (paths only, counted) =="
 for i in 1 2 3 4; do
   ls -l /proc/$(pgrep -x monarx-agent | head -n1)/fd 2>/dev/null | awk '/->/ {print $NF}' | grep -vE '^(socket|anon_inode|pipe):'
@@ -121,21 +123,27 @@ echo "== done =="
 EOF
 ```
 
-Part B, canary files (only with the auditor's go; the files hold the words "not a secret"): the agent's scope is not stated in its configuration, so this tests it by reading. Each canary gets an access time in 2020; if Monarx (or anything) reads the file later, the access time moves. This works only while the root filesystem is not mounted `noatime` (the first command prints the options).
+Part B, canary files (only with the auditor's go, **one-way evidence only**; the files hold the words "not a secret"): the agent's scope is not stated in its configuration, so this tests it by reading. Each canary gets an access time in 2020; if Monarx (or anything) reads the file later, the access time moves. Run it **once the shop folders exist and before the first shop secret is written**. Absent folders are skipped. It works only while the root filesystem is not mounted `noatime` (the first command prints the options; Ubuntu's default `relatime` does move a 2020 access time on the first read). Two **positive controls** sit where any scanner would look (`/tmp` and `/root`), so a quiet result can be told from "no scan happened".
 
 ```bash
 sudo bash <<'EOF'
 findmnt -no OPTIONS / | tr ',' '\n' | grep -E '^(noatime|relatime|strictatime)$'
-for d in /etc/sks /var/lib/sks /var/backups/sks-predeploy /home/sksadmin; do
+for d in /etc/sks /var/lib/sks /var/backups/sks-predeploy /home/sksadmin /tmp /root; do
   [ -d "$d" ] || { echo "skip $d (absent)"; continue; }
-  f="$d/.sks-scope-canary"
+  case "$d" in /tmp|/root) f="$d/.sks-scope-control" ;; *) f="$d/.sks-scope-canary" ;; esac
   printf 'not a secret: scope canary\n' > "$f"; chmod 600 "$f"; touch -a -d '2020-01-01 00:00:00' "$f"
   stat -c '%n  atime=%x' "$f"
 done
 EOF
 ```
 
-Read the result at least a day later (a scan may run only now and then): `sudo stat -c '%n  atime=%x' /etc/sks/.sks-scope-canary /var/lib/sks/.sks-scope-canary /var/backups/sks-predeploy/.sks-scope-canary /home/sksadmin/.sks-scope-canary` (`stat` does not change the access time). An access time still in 2020 means nothing read it yet, which is **not** proof of a scope outside those paths; a newer one means something read a path that condition 3 says must be outside the scope, so Monarx comes off before any shop secret. Then remove the four files by their full paths with `sudo rm -f`. The Monarx weekly cron stays as it is until the owner and the auditor decide it together with this look.
+Read the result at least a day later (a scan may run only now and then): `sudo stat -c '%n  atime=%x' /etc/sks/.sks-scope-canary /var/lib/sks/.sks-scope-canary /var/backups/sks-predeploy/.sks-scope-canary /home/sksadmin/.sks-scope-canary /tmp/.sks-scope-control /root/.sks-scope-control` (`stat` does not change the access time; `sks-predeploy-clean` uses `-mtime`, so the canary survives and its `find` does not touch the access time). Reading it:
+1. **Controls moved, protected canaries still 2020:** "scanned, protected paths not read so far". Still **not** proof of scope (the agent may read as root without updating access times, or scan only on a file change).
+2. **Nothing moved:** "no scan observed". It says nothing about scope.
+3. **A protected canary moved:** attribute it to Monarx **only if none of our own jobs or people read that path in the window** (no `sks-deploy`, hostcheck, backup or `monarx-inventory` content read, no `grep -r` by an operator). If none did, Monarx comes off before any shop secret, with the owner's yes.
+4. Afterwards remove every canary and control by its full path with `sudo rm -f`.
+
+**Decision rule (plan 3.1, condition 3 is "verified on the box"):** with no stated scope, condition 3 stays **unproven even if the canaries are quiet**. So before the first shop secret Monarx comes off **unless the scope is stated** (Monarx or Hostinger documents or support, or an explicit scope plus exclusions in its configuration) **and verified**. The owner chooses. The Monarx weekly cron stays as it is until the owner and the auditor decide it together with this look.
 
 ## Build the host (D)
 
