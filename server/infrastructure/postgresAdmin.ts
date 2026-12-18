@@ -69,7 +69,7 @@ function asOrder(row: Prisma.CommerceOrderGetPayload<{ include: typeof orderData
 
 type WorkspaceStatus = {
   catalogSource: 'bundled' | 'postgres'
-  checkoutMode: 'disabled' | 'razorpay_test'
+  checkoutMode: 'disabled' | 'razorpay_test' | 'razorpay_live' | 'closing'
 }
 
 export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore, adminOnly: RequestHandler, media = adminMedia(),

@@ -137,7 +137,8 @@ test('PostgreSQL serializes stock holds and applies verified Razorpay captures o
   assert.equal((await historyRequest(owner.uid, '/orders', 'POST')).status, 404)
   assert.equal((await historyRequest(owner.uid, '/pincodes/600001')).status, 404)
 
-  const api = endpoint.replace(/\/orders$/, '')
+  let api = endpoint.replace(/\/orders$/, '')
+  const openApi = api
   const pay = (path, uid, body) => fetch(api + '/payments/' + path, {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Order-Test-Actor': uid }, body: JSON.stringify(body),
   })
@@ -164,6 +165,19 @@ test('PostgreSQL serializes stock holds and applies verified Razorpay captures o
   assert.equal(attempt.amountPaise, 23000)
   assert.equal((await pay('attempts', owner.uid, { orderId: selected.id })).status, 200)
   assert.equal(attemptsCreated, 1)
+  // PG2-L2: this attempt was opened before the shop switched to closing, and completes after it. The same database and
+  // Razorpay behind a closing shop: the attempt answers with its Razorpay order, and the callback and webhook confirm it.
+  const closingServer = createApp(undefined, catalog, false, undefined, async () => true, undefined, undefined,
+    customerOrderRoutes(db, fixtureCustomer, () => now, true, undefined, false, false, undefined, true),
+    commercePaymentRoutes(db, fixtureCustomer, { keyId: 'rzp_test_fixture', keySecret: secret, webhookSecret }, provider, () => now,
+      undefined, true)).listen(0, '127.0.0.1')
+  await once(closingServer, 'listening')
+  t.after(() => new Promise(resolve => closingServer.close(resolve)))
+  api = 'http://127.0.0.1:' + closingServer.address().port + '/api/v1'
+  const reopened = await pay('attempts', owner.uid, { orderId: selected.id })
+  assert.equal(reopened.status, 200)
+  assert.equal((await reopened.json()).data.providerOrderId, attempt.providerOrderId)
+  assert.equal(attemptsCreated, 1)
   // created_at (Unix seconds) judges the hold; the webhook always fetches the payment again (docs/delivery-quotes-spec.md §4).
   const captured = { id: 'pay_fixture1', order_id: attempt.providerOrderId, amount: attempt.amountPaise, currency: 'INR', status: 'captured',
     created_at: Math.floor(now / 1000) }
@@ -178,6 +192,7 @@ test('PostgreSQL serializes stock holds and applies verified Razorpay captures o
   assert.equal((await racing[0].json()).data.status, 'PAID')
   assert.equal(racing[1].status, 204)
   assert.equal((await webhook(captured, 'test_event_1')).status, 204)
+  api = openApi
   assert.equal(await db.commercePaymentEvent.count(), 1)
   assert.equal((await db.inventoryDay.findFirst()).stock, 0)
   assert.equal((await post(other.uid, randomUUID())).status, 409)

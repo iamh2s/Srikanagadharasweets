@@ -74,8 +74,9 @@ function publicOrder(order: Order, now: number) {
 }
 
 export function customerOrderRoutes(
-  prisma: PrismaClient, customerOnly: RequestHandler, now = Date.now, allowTestCheckout = true,
+  prisma: PrismaClient, customerOnly: RequestHandler, now = Date.now, allowCheckout = true,
   localHistory?: ReturnType<typeof testPaymentStore>['customerHistory'], whatsapp = false, shopAlert = false, couponStore?: Store,
+  closing = false,
 ) {
   const router = Router()
   const fail = (res: Response, status: number, code: string, message: string) =>
@@ -90,7 +91,11 @@ export function customerOrderRoutes(
     keyGenerator: (_req, res) => String(res.locals.customerUid),
     handler: (_req, res) => fail(res, 429, 'COUPON_TRIES', 'Too many tries. Please wait a few minutes.'),
   })
-  if (allowTestCheckout) router.post('/', json({ limit: '8kb', inflate: false }), couponTries, async (req, res) => {
+  // CHECKOUT_MODE=closing: the route stays mounted and refuses before any read (payments-golive-spec §3.2).
+  if (allowCheckout && closing) {
+    router.post('/', (_req, res) => fail(res, 503, 'CHECKOUT_CLOSED', 'Ordering is closed for now. Please try again later.'))
+  }
+  if (allowCheckout) router.post('/', json({ limit: '8kb', inflate: false }), couponTries, async (req, res) => {
     const key = reference.safeParse(req.get('Idempotency-Key'))
     const request = orderInput.safeParse(req.body)
     if (!key.success || !request.success || Object.keys(req.query).length) {

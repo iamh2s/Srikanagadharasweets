@@ -10,6 +10,7 @@ import { enqueueMessage } from './whatsapp.js'
 
 // The UI shows these texts as they are (docs/delivery-quotes-spec.md §10).
 export const quoteMessages: Record<string, string> = {
+  CHECKOUT_CLOSED: 'Ordering is closed for now. Please try again later.',
   VERSION_CONFLICT: 'This order changed since you opened it. Check the card and send again.',
   QUOTE_NOT_ALLOWED: "This order can't be changed now. It may already be paid, cancelled or expired.",
   ORDER_EXPIRED: 'This order has expired. Nothing was charged.',

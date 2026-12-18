@@ -9,6 +9,12 @@ function isStagingHost(origin: string) {
   try { return new URL(origin).hostname.split('.')[0].endsWith('-staging') } catch { return false }
 }
 
+// The Razorpay mode a checkout uses; closing keeps the mode of its host. undefined while checkout is off.
+export function paymentModeOf(env: { CHECKOUT_MODE: string, AUTH_ORIGIN?: string }): 'test' | 'live' | undefined {
+  if (env.CHECKOUT_MODE === 'off') return undefined
+  return env.CHECKOUT_MODE === 'staging' || (env.CHECKOUT_MODE === 'closing' && isStagingHost(env.AUTH_ORIGIN ?? '')) ? 'test' : 'live'
+}
+
 const settings = z.object({
   APP_MODE: z.enum(['preview', 'foundation']).default('preview'),
   CATALOG_SOURCE: z.enum(['bundled', 'postgres']).default('bundled'),
@@ -66,12 +72,12 @@ const settings = z.object({
     if (!value.AUTH_ORIGIN || (value.CHECKOUT_MODE === 'staging' && !staging) || (value.CHECKOUT_MODE === 'live' && staging)) {
       refuse('AUTH_ORIGIN', 'The checkout mode does not match this host.')
     }
-    // closing keeps the key of whichever mode its host runs.
-    const prefix = value.CHECKOUT_MODE === 'staging' || (value.CHECKOUT_MODE === 'closing' && staging) ? 'rzp_test_' : 'rzp_live_'
+    const prefix = 'rzp_' + paymentModeOf(value) + '_'
     if (!new RegExp('^' + prefix + '[A-Za-z0-9]{8,40}$').test(value.RAZORPAY_KEY_ID ?? '')) {
       refuse('RAZORPAY_KEY_ID', 'The Razorpay key does not match the checkout mode.')
     }
-    if (!value.RAZORPAY_KEY_SECRET?.trim() || /^\*+$/.test(value.RAZORPAY_KEY_SECRET.trim())) refuse('RAZORPAY_KEY_SECRET', 'Configure the key secret.')
+    // The same shape the server's settings manifest accepts, so a value that passes one passes both.
+    if (!/^[A-Za-z0-9]{10,60}$/.test(value.RAZORPAY_KEY_SECRET ?? '')) refuse('RAZORPAY_KEY_SECRET', 'Configure the key secret.')
     if (!/^[A-Za-z0-9]{32,}$/.test(value.RAZORPAY_WEBHOOK_SECRET ?? '')) {
       refuse('RAZORPAY_WEBHOOK_SECRET', 'Configure a webhook secret of 32 or more letters and digits.')
     }

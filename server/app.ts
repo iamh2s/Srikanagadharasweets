@@ -126,6 +126,8 @@ export function createApp(
   deliveryZones?: ZoneSource,
   // True until the erasure ledger sync ends (docs/customer-data-deletion-spec.md §9): /api and /health/ready answer 503.
   starting?: () => boolean,
+  // Public, cacheable for a minute: whether the storefront may take orders, and whether the shop is closing (§3.2).
+  checkoutStatus?: { open: boolean, closing: boolean },
 ) {
   const app = express()
 
@@ -336,6 +338,12 @@ export function createApp(
   // ====================================================
   // CUSTOMER ORDER ROUTES
   // ====================================================
+
+  if (checkoutStatus) {
+    app.get('/api/v1/checkout/status', (_req, res) => {
+      res.set('Cache-Control', 'public, max-age=60').json({ data: checkoutStatus })
+    })
+  }
 
   if (orderRouter) {
     app.use(

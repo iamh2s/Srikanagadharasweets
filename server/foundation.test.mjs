@@ -16,6 +16,10 @@ import { canonicalGmail, normaliseAdminEmail } from './dist/server/infrastructur
 import { turnstile } from './dist/server/security/turnstile.js'
 import { isDependencyUnavailable } from './dist/server/infrastructure/dependencyUnavailable.js'
 import { diagnosticErrorCode } from './dist/server/security/authDiagnostics.js'
+import { spawnSync } from 'node:child_process'
+import { createCommercePaymentService } from './dist/server/infrastructure/commercePayments.js'
+import { commerceRefundRoutes } from './dist/server/infrastructure/commerceRefunds.js'
+import { deliveryQuoteService } from './dist/server/infrastructure/deliveryQuoteService.js'
 
 test('database errors that end before COMMIT get a 503 retry and a log-safe code', () => {
   const coded = (code, originalCode) => Object.assign(new Error('fixture'), { code },
@@ -744,7 +748,7 @@ test('production names its origin lock edge and needs its secret on both edges; 
 test('CHECKOUT_MODE: staging, live and closing start only with every payment rule; off refuses money keys; no value is printed', () => {
   // Fake, key-shaped fixtures: never a real key.
   const testKey = 'rzp_test_' + 'F1xture00', liveKey = 'rzp_live_' + 'F1xture00'
-  const keySecret = 'fixture-key-secret-value', hook = 'W' + 'h'.repeat(31)
+  const keySecret = 'FixtureKeySecret0', hook = 'W' + 'h'.repeat(31)
   const base = {
     NODE_ENV: 'production', APP_MODE: 'foundation', CATALOG_SOURCE: 'postgres', DATABASE_URL: 'postgresql://localhost/sks',
     REDIS_URL: 'redis://localhost', FIREBASE_PROJECT_ID: 'fixture', SUPER_ADMIN_UID: 'owner',
@@ -785,7 +789,7 @@ test('CHECKOUT_MODE: staging, live and closing start only with every payment rul
     refused({ ...settings, RAZORPAY_KEY_ID: 'rzp_test_short' }, 'RAZORPAY_KEY_ID', label + ' short key')
     refused({ ...settings, RAZORPAY_KEY_ID: prefix + 'a'.repeat(41) }, 'RAZORPAY_KEY_ID', label + ' long key')
     refused({ ...settings, RAZORPAY_KEY_ID: prefix + 'F1xture-00' }, 'RAZORPAY_KEY_ID', label + ' key with a dash')
-    for (const secret of [undefined, '', '  ', '****']) refused({ ...settings, RAZORPAY_KEY_SECRET: secret }, 'RAZORPAY_KEY_SECRET', label)
+    for (const secret of [undefined, '', '  ', '****', 'Fixture Key0', 'x'.repeat(9), 'x'.repeat(61)]) refused({ ...settings, RAZORPAY_KEY_SECRET: secret }, 'RAZORPAY_KEY_SECRET', label)
     // The webhook secret is required here, 32 or more letters and digits (PG-L1).
     for (const secret of [undefined, 'x'.repeat(31), 'W' + 'h'.repeat(30) + '-']) {
       refused({ ...settings, RAZORPAY_WEBHOOK_SECRET: secret }, 'RAZORPAY_WEBHOOK_SECRET', label)
@@ -827,3 +831,63 @@ test('with the origin lock, each signed client has its own Google sign-in limit'
   assert.equal(await signIn('192.0.2.2'), 401)
   assert.equal(failures.size, 2)
 })
+
+test('checkout modes: each service holds only the key of its mode; closing refuses only new orders, quotes and attempts', async t => {
+  const secret = 'FixtureKeySecret0', testKey = 'rzp_test_' + 'F1xture00', liveKey = 'rzp_live_' + 'F1xture00'
+  // Any database use the test did not plan for fails it: closing must answer before reading.
+  const refused = new Proxy({}, { get: (_target, key) => { throw new Error('database read ' + String(key)) } })
+  const pass = (_req, _res, next) => next()
+  // The second, independent key check (payments-golive-spec §3.2): a key of the other mode never constructs a service.
+  assert.throws(() => createCommercePaymentService(refused, { keyId: liveKey, keySecret: secret }), /test credentials/)
+  assert.throws(() => createCommercePaymentService(refused, { keyId: testKey, keySecret: secret, mode: 'live' }), /live credentials/)
+  assert.ok(createCommercePaymentService(refused, { keyId: liveKey, keySecret: secret, mode: 'live' }))
+  assert.throws(() => commerceRefundRoutes(refused, pass, liveKey, secret), /test credentials/)
+  assert.throws(() => commerceRefundRoutes(refused, pass, testKey, secret, fetch, Date.now, 'live'), /live credentials/)
+  assert.ok(commerceRefundRoutes(refused, pass, liveKey, secret, fetch, Date.now, 'live'))
+
+  // A new quote charge refuses before any read.
+  const quotes = deliveryQuoteService(refused, {}, async () => 'unknown', Date.now, true)
+  assert.deepEqual(await quotes.requestQuote(randomUUID(), { version: 1, deliveryPaise: 5000, send: 'now' }, randomUUID(),
+    { uid: 'owner', requestId: randomUUID() }), { status: 503, code: 'CHECKOUT_CLOSED' })
+
+  const customer = (_req, res, next) => { res.locals.customerUid = 'fixture-customer'; next() }
+  const fresh = randomUUID(), opened = randomUUID()
+  const order = id => ({ id, totalPaise: 50000, heldUntil: new Date(Date.now() + 600_000), expiresAt: new Date(Date.now() + 3_600_000),
+    paymentState: 'UNPAID', quoteState: null, payment: id === opened ? { providerOrderId: 'order_F1xture00', state: 'PENDING' } : null })
+  const db = { commerceOrder: { findFirst: async ({ where }) => order(where.id) } }
+  const payments = commercePaymentRoutes(db, customer, { keyId: liveKey, keySecret: secret, webhookSecret: 'W'.repeat(32), mode: 'live' },
+    async () => { throw new Error('Razorpay called') }, Date.now, undefined, true)
+  const orders = customerOrderRoutes(refused, customer, Date.now, true, undefined, false, false, undefined, true)
+  const server = createApp(undefined, catalogDatabase(':memory:'), false, undefined, async () => true, undefined, undefined, orders, payments,
+    undefined, false, customer, undefined, true, undefined, undefined, undefined, undefined, undefined, { open: false, closing: true })
+    .listen(0, '127.0.0.1')
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  await once(server, 'listening')
+  const api = 'http://127.0.0.1:' + server.address().port + '/api/v1'
+  const post = (path, body, headers = {}) => fetch(api + path, { method: 'POST', body: JSON.stringify(body),
+    headers: { 'Content-Type': 'application/json', ...headers } })
+
+  const placed = await post('/orders', { items: [] }, { 'Idempotency-Key': randomUUID() })
+  assert.equal(placed.status, 503)
+  assert.equal((await placed.json()).error.code, 'CHECKOUT_CLOSED')
+  const attempt = await post('/payments/attempts', { orderId: fresh })
+  assert.equal(attempt.status, 503)
+  assert.equal((await attempt.json()).error.code, 'CHECKOUT_CLOSED')
+  // An attempt opened before closing is not new: it answers with its Razorpay order, so the buyer can still pay (PG2-L2).
+  const reopened = await post('/payments/attempts', { orderId: opened })
+  assert.equal(reopened.status, 200)
+  assert.equal((await reopened.json()).data.providerOrderId, 'order_F1xture00')
+
+  const status = await fetch(api + '/checkout/status')
+  assert.equal(status.status, 200)
+  assert.equal(status.headers.get('cache-control'), 'public, max-age=60')
+  assert.deepEqual(await status.json(), { data: { open: false, closing: true } })
+})
+
+test('the payment reconciler exits 0 with one line while checkout is off', () => {
+  const run = spawnSync(process.execPath, ['server/dist/server/reconcilePayments.js'],
+    { env: { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot }, encoding: 'utf8', timeout: 120_000 })
+  assert.equal(run.status, 0, run.stderr)
+  assert.equal(run.stdout.trim(), 'payment_reconcile skipped mode=off')
+})
+

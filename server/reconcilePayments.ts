@@ -1,16 +1,18 @@
 import { setTimeout } from 'node:timers/promises'
 import { PrismaPg } from '@prisma/adapter-pg'
 import { PrismaClient } from './generated/prisma/client.js'
-import { readEnvironment } from './config/environment.js'
+import { paymentModeOf, readEnvironment } from './config/environment.js'
 import { createCommercePaymentService } from './infrastructure/commercePayments.js'
 
 async function run() {
   const env = readEnvironment()
-  if (env.PAYMENT_TEST_DATA !== '1') throw new Error('The payment pilot must be enabled.')
+  const mode = env.PAYMENT_TEST_DATA === '1' ? 'test' : paymentModeOf(env)
+  // A disabled checkout is not a failure (payments-golive-spec §3.4); closing still has payments in flight, so it runs.
+  if (!mode) return console.log('payment_reconcile skipped mode=off')
   const db = new PrismaClient({ adapter: new PrismaPg({
     connectionString: env.DATABASE_URL, max: 3, connectionTimeoutMillis: 1500, statement_timeout: 3000,
   }) })
-  const worker = createCommercePaymentService(db, { keyId: env.RAZORPAY_KEY_ID!, keySecret: env.RAZORPAY_KEY_SECRET! })
+  const worker = createCommercePaymentService(db, { keyId: env.RAZORPAY_KEY_ID!, keySecret: env.RAZORPAY_KEY_SECRET!, mode })
   const shutdown = new AbortController()
   for (const signal of ['SIGINT', 'SIGTERM'] as const) process.once(signal, () => shutdown.abort())
   try {
