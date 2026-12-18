@@ -1,6 +1,6 @@
 # Hostinger VPS build day: step-by-step runbook
 
-Companion to [HOSTINGER_VPS_PLAN.md](HOSTINGER_VPS_PLAN.md) (the "plan"). The plan says what and why; this file says what to type, in order. Files live in `scripts/vps/`. Status: **candidate, not yet reviewed by the Security auditor.** Nothing here has run against a real server. Items marked `[verify]` are facts that could not be checked from this desk; check them live and fix the script, not the check.
+Companion to [HOSTINGER_VPS_PLAN.md](HOSTINGER_VPS_PLAN.md) (the "plan"). The plan says what and why; this file says what to type, in order. Files live in `scripts/vps/`. Status: **candidate, not yet reviewed by the Security auditor.** Steps up to hardening and the lock-down ran on a real server on 18 Dec (the notes in those steps come from that run); everything after them has not. Items marked `[verify]` are facts that could not be checked from this desk; check them live and fix the script, not the check.
 
 Who does what: **O** = the owner clicks or types (never pasted into chat). **D** = DevOps (runs commands on the box through the owner's SSH key, or guides the owner). **A** = the Security auditor. **B** = Backend. **T** = Tester.
 
@@ -46,10 +46,17 @@ For L1 to L4, anything unexpected: write down its **name and date**, tell the ma
    - D waits for the master's word.
 1. **O, before reinstalling:** act on what L2 and L3 showed: delete any unknown account-level SSH key or post-install script (both carry into a reinstall), after telling the master. **ANY sign of use by someone else (an unknown key, script or token, a code or reset mail nobody asked for, an unknown session or login) is an incident: stop and tell the master before deleting anything, so it is recorded.**
 2. **O, reinstall:** the plain **Ubuntu 24.04** template, **only the owner's key** (`SHA256:81Zlt7y...`, see the admin key section), and a **NEW root password** from the owner's password manager, never typed in chat. **Monarx is the owner's choice again on the form.** Fresh image, not a restore.
+   - **The wizard's Next after the final tick starts the install, so that tick is the last click:** have the password ready and saved first.
+   - **Hostinger emails a root password after a reinstall (18 Dec).** Treat that mail as a stale credential and delete it after the sitting.
+   - **hPanel's "Change Root Password" can silently not reach the box (18 Dec, LOW, provider).** Never trust it. Set the password on the box with `passwd` over the first SSH session, then prove it: `stat -c '%n c=%z' /etc/shadow` must show a change time after the first login, and `journalctl -t passwd` shows "password changed for root". The password is typed only at that prompt and saved in the owner's password manager.
 3. **Never restore a snapshot or backup taken before the reinstall.**
-4. **O:** attach the **firewall** (TCP 22 only, IPv4 and IPv6), then take the **`fresh-ubuntu` snapshot**. If the Monarx install makes screens busy, wait (it can take up to 60 minutes).
+4. **O:** attach the **firewall** (TCP 22 only, IPv4 and IPv6), then take the **`fresh-ubuntu` snapshot**. If the Monarx install makes screens busy, wait (it can take up to 60 minutes). **What a snapshot is here (owner's decision, 18 Dec):** a short undo point, not a backup. hPanel keeps **one** snapshot at a time (a new one replaces it) and it **expires the next day**. Take one right before each big change. OS recovery is a reinstall plus the scripts in this repo; data recovery is the B2 backups once they run. No paid hPanel backup add-on.
 5. **O, "VPS ready":** read the host key fingerprint in hPanel's **browser terminal** (`ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub`) and send it with the overview screenshot. A host key fingerprint is not secret.
 6. **D with the owner, first SSH in the Terminal tab:** pin the key type so a different key type cannot be explained away: `ssh -o HostKeyAlgorithms=ssh-ed25519 -i $HOME\.ssh\sks_vps_ed25519 root@<server address from hPanel>`. Compare the fingerprint it shows with the one from step 5; **never accept it blind**. The accepted line becomes `VPS_KNOWN_HOSTS`.
+   - **The login-time rule (18 Dec).** sshd waits **120 seconds** for a login to finish before the lock-down and only **20 seconds** after it (`LoginGraceTime`). A passphrase prompt left waiting that long ends with `Connection closed by <host> port 22`, which is harmless (no failed password) but wastes a try. So **copy the key passphrase from the password manager BEFORE the command starts**, have the Terminal tab in front, start the command, paste, press Enter. One try at a time.
+   - **Count tries.** The box applies `ufw limit 22/tcp` (6 new connections in 30 seconds from one address) and fail2ban (4 failures in 10 minutes bans the address for an hour, and the ban also cuts open sessions). Do not repeat a failing login in a hurry; wait 10 minutes.
+   - **Pasting into an SSH tab:** paste blocks flush-left (an indented `EOF` never ends a heredoc), and a long block is one paste.
+   - **hPanel's browser terminal** logs in as root with a temporary key added by the hPanel guest agent. It works before the lock-down and stops working after it (`AllowUsers` excludes root). That is expected.
 7. **D, before the inventory (auditor c009efe):** prove which keys can log in, in two read-only parts (fingerprints and sshd settings only, no secrets). (a) the loop in the block below, over EVERY home in `getent passwd` (`/root` included; no shell filter, because a key for a `nologin` user still allows `ssh -N` port forwarding, auditor 7df9a2b) and both file names. When pasting, send the lines flush-left: an indented `EOF` never ends the heredoc. (b) `sudo sshd -T -C user=root,host=localhost,addr=127.0.0.1 | grep -Ei '^(authorizedkeysfile|authorizedkeyscommand|authorizedprincipalsfile|trustedusercakeys|hostbasedauthentication) '` (`-C` makes sshd apply any `Match` block for root, which plain `-T` hides; the extra words catch certificate and host-based logins that never touch `authorized_keys`). Expected: only `/root/.ssh/authorized_keys` exists, with only `SHA256:81Zlt7yCvYEq54b3MB+ZvmCy0u7QCAFV7Hkx8+bjLUY`; `authorizedkeysfile .ssh/authorized_keys .ssh/authorized_keys2` (Ubuntu's default, which is why the `authorized_keys2` names are in the loop); `authorizedkeyscommand none`; `authorizedprincipalsfile none`; `trustedusercakeys none`; `hostbasedauthentication no`. Anything else (another file or key, a changed file list, a command): stop and tell the master.
 
    ```bash
@@ -84,21 +91,25 @@ If the box already exists, the account gate section above comes first; the steps
 
 **Superseded by the gate above (HM-H1):** the reinstall is no longer conditional; it is the first step of the day.
 
-**Monarx (owner's choice, 18 Dec: kept on).** Run `sudo scripts/vps/monarx-inventory.sh` at first login, read-only, with the owner present, and check each condition in plan section 3.1. If condition 1 or 3 cannot be met, Monarx comes off before ANY shop secret goes on the box (removing it needs the owner's yes).
+**Monarx (owner's choice, 18 Dec: kept on).** Run `sudo scripts/vps/monarx-inventory.sh` at first login, read-only, with the owner present, and check each condition in plan section 3.1. If condition 1 or 3 cannot be met, Monarx comes off before ANY shop secret goes on the box (removing it needs the owner's yes). **What the 18 Dec inventory showed (LOW, provider; detail in plan section 3.1):** hPanel's own provisioning installs Monarx on the fresh box, it runs as root without a systemd sandbox, and a root cron (`/etc/cron.d/monarx-update`, Wednesdays) runs `apt-get install` from `repository.monarx.com` every week. Its configuration states no scan scope, so condition 3 stays open until shops exist.
 
 ## Build the host (D)
 
 6. **Copy the repo folder** `scripts/vps` to the box (`scp -r`), then on the box:
    ```bash
-   cd scripts/vps && sudo ./harden-host.sh --dry-run     # read what it will change
+   cd scripts/vps && sudo ./harden-host.sh --dry-run     # read what it will change (no longer aborts at step 2 on a fresh box, d8f174a; steps 3 to 9 of the preview are [verify])
    sudo ./harden-host.sh                                  # prints the admin key's fingerprint and asks you to confirm it; then users, packages, ufw, fail2ban, updates, time, journald, sysctl
    ```
+   Unattended form used on 18 Dec, pinned to the fingerprint the owner's own login showed: `sudo ./harden-host.sh --yes --expect-fingerprint SHA256:81Zlt7yCvYEq54b3MB+ZvmCy0u7QCAFV7Hkx8+bjLUY > /root/harden-apply.log 2>&1 < /dev/null`. It ended in well under a minute (apt had little to do), not the 30 to 45 minutes planned. Read the log: no `ERROR`, nine step lines.
    It creates `sksadmin` (your key), `deploy`, `sks-unpack`, `sks-migrate`, `cloudflared`, and the spool folder. SSH is **not** locked yet.
 7. **Second session test (never skip).** Open a **new** terminal and log in as `sksadmin` with the key, run `sudo -n true`. Only when both work:
    ```bash
    sudo ./harden-host.sh --lock-ssh                       # asks you to type yes; root and password logins go off
    ```
-   Then open a **third** session as `sksadmin` to prove SSH still lets you in, before closing anything. If it fails, the first session is still open: restore with `sudo rm /etc/ssh/sshd_config.d/10-sks.conf && sudo systemctl reload ssh`.
+   Then open a **third** session as `sksadmin` to prove SSH still lets you in, before closing anything; run `sudo /root/vps/harden-host.sh --check` through it (or `sudo ./harden-host.sh --check` from the script folder). If it fails, the first session is still open: restore with `sudo rm /etc/ssh/sshd_config.d/10-sks.conf && sudo systemctl reload ssh`.
+   **Then prove the refusals from the owner's PC, one try each, at least 60 seconds apart** (a repeat only after 10 minutes): (1) `ssh -o BatchMode=yes -o PubkeyAuthentication=no -o PreferredAuthentications=password,keyboard-interactive sksadmin@<host> true` must end `Permission denied (publickey).` with no password prompt; (2) `ssh -v -o BatchMode=yes -o IdentitiesOnly=yes -o PreferredAuthentications=publickey -i <admin key> root@<host> true` must offer the key and then end `Permission denied (publickey).` (root is refused even with the right key; the `-v` lines "Offering public key" and "Authentications that can continue: publickey" are the evidence).
+   **Break-glass if every session is gone:** hPanel **recovery mode** (`[verify]` on the day: the disk is mounted so `/etc/ssh/sshd_config.d/10-sks.conf` can be removed; not tried on 18 Dec), or reinstall and run the scripts again. **Not** "reset root password" (it can silently not reach the box, and root login is off anyway). The browser terminal is not a way back in after the lock-down.
+   **Before the lock, a root session that stays open for the whole proof** is the safety net; close it with `exit` only after the refusals have passed and before the final snapshot.
 8. **Install Node (operator downloads, script verifies).** On this PC, download `node-v24.22.1-linux-x64.tar.xz`, `SHASUMS256.txt`, `SHASUMS256.txt.sig` and the Node project's release keyring, from the Node project's own site, and compare the signing key fingerprints with the project's published list `[verify]`. Copy them to the box, then:
    ```bash
    sudo ./install-node.sh node-v24.22.1-linux-x64.tar.xz SHASUMS256.txt SHASUMS256.txt.sig release-keyring.gpg
@@ -224,7 +235,9 @@ Production follows plan 10.1 steps 4 to 8 (data-copy rehearsal, quiet time, DNS 
 
 | Symptom | Do this |
 |---|---|
-| Locked out of SSH after `--lock-ssh` | Use hPanel's **browser terminal** (`[verify]` it still works with root login off), or restore the snapshot. |
+| Locked out of SSH after `--lock-ssh` | hPanel's **recovery mode** (remove `/etc/ssh/sshd_config.d/10-sks.conf`), or reinstall and re-run the scripts. The browser terminal does **not** work after the lock-down (root is not in `AllowUsers`), and "reset root password" is not a way in. |
+| `Connection closed by <host> port 22` right after a passphrase prompt | The prompt waited longer than `LoginGraceTime` (120 s before the lock-down, 20 s after). Not a wrong passphrase. Copy the passphrase first, wait 5 minutes, try once. |
+| The address is banned (every login refused, open sessions dropped) | fail2ban's one-hour ban. Wait it out, or use hPanel's recovery mode. Avoid it: the login-time rule and one try at a time (build step 7). |
 | A deploy fails the gate | It rolls back by itself. Read `journalctl -u sks@<shop>` and the workflow log. Nothing else is needed. |
 | A migration fails | The API does not start (P3009). Follow the migration recovery runbook; the pre-deploy dump is in `/var/backups/sks-predeploy/` (root-only, removed after 3 days). |
 | `sks-set-env` ends with "did not pass the health gate" | It already put the previous env file back. Fix the value and run it again. |
