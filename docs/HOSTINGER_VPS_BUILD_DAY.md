@@ -93,6 +93,50 @@ If the box already exists, the account gate section above comes first; the steps
 
 **Monarx (owner's choice, 18 Dec: kept on).** Run `sudo scripts/vps/monarx-inventory.sh` at first login, read-only, with the owner present, and check each condition in plan section 3.1. If condition 1 or 3 cannot be met, Monarx comes off before ANY shop secret goes on the box (removing it needs the owner's yes). **What the 18 Dec inventory showed (LOW, provider; detail in plan section 3.1):** hPanel's own provisioning installs Monarx on the fresh box, it runs as root without a systemd sandbox, and a root cron (`/etc/cron.d/monarx-update`, Wednesdays) runs `apt-get install` from `repository.monarx.com` every week. Its configuration states no scan scope, so condition 3 stays open until shops exist.
 
+**SC-M1 look (auditor; at the START of the next owner sitting, before the first shop secret is written).** Two pastes through the `sksadmin` session, flush-left, one at a time. Part A only reads and prints names, paths and public key fingerprints (secret-looking lines are filtered out by name). Part B writes four harmless canary files and is the only part that changes anything; run it only with the auditor's go.
+
+Part A, read-only (the Monarx apt key fingerprint and what the agent touches):
+
+```bash
+sudo bash <<'EOF'
+echo "== 1 apt sources that mention monarx =="
+grep -rn -i monarx /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null | cut -c1-240
+echo "== 2 key files (public data): fingerprints of every key apt trusts here =="
+named="$(grep -rhi 'signed-by' /etc/apt/sources.list /etc/apt/sources.list.d/ 2>/dev/null | sed -nE 's/.*[Ss]igned-[Bb]y[=: ]+([^] ]+).*/\1/p' | sort -u)"
+for f in ${named} /etc/apt/trusted.gpg.d/* /etc/apt/keyrings/* /usr/share/keyrings/*monarx*; do
+  [ -f "$f" ] || continue
+  echo "-- $f"; gpg --show-keys --with-fingerprint --keyid-format long "$f" 2>&1 | grep -E '^(pub|uid|[[:space:]]+[0-9A-F ]{20,})'
+done
+echo "== 3 its active (uncommented) config lines; secret-looking names left out =="
+grep -nE '^[^;#[:space:]]' /etc/monarx-agent.conf | grep -viE 'key|token|secret|pass|license|auth' | cut -c1-200
+echo "== 4 files it owns (names only) =="; ls -la /etc/monarx* /var/lib/monarx-agent 2>/dev/null
+echo "== 5 its recent log lines (secret-looking lines left out) =="
+journalctl -u monarx-agent --no-pager -n 40 -o short-iso 2>/dev/null | grep -viE 'key|token|secret|pass|license|auth' | cut -c1-220
+echo "== 6 files the agent has open, 4 looks 15 s apart (paths only, counted) =="
+for i in 1 2 3 4; do
+  ls -l /proc/$(pgrep -x monarx-agent | head -n1)/fd 2>/dev/null | awk '/->/ {print $NF}' | grep -vE '^(socket|anon_inode|pipe):'
+  sleep 15
+done | sort | uniq -c | sort -rn | head -30
+echo "== done =="
+EOF
+```
+
+Part B, canary files (only with the auditor's go; the files hold the words "not a secret"): the agent's scope is not stated in its configuration, so this tests it by reading. Each canary gets an access time in 2020; if Monarx (or anything) reads the file later, the access time moves. This works only while the root filesystem is not mounted `noatime` (the first command prints the options).
+
+```bash
+sudo bash <<'EOF'
+findmnt -no OPTIONS / | tr ',' '\n' | grep -E '^(noatime|relatime|strictatime)$'
+for d in /etc/sks /var/lib/sks /var/backups/sks-predeploy /home/sksadmin; do
+  [ -d "$d" ] || { echo "skip $d (absent)"; continue; }
+  f="$d/.sks-scope-canary"
+  printf 'not a secret: scope canary\n' > "$f"; chmod 600 "$f"; touch -a -d '2020-01-01 00:00:00' "$f"
+  stat -c '%n  atime=%x' "$f"
+done
+EOF
+```
+
+Read the result at least a day later (a scan may run only now and then): `sudo stat -c '%n  atime=%x' /etc/sks/.sks-scope-canary /var/lib/sks/.sks-scope-canary /var/backups/sks-predeploy/.sks-scope-canary /home/sksadmin/.sks-scope-canary` (`stat` does not change the access time). An access time still in 2020 means nothing read it yet, which is **not** proof of a scope outside those paths; a newer one means something read a path that condition 3 says must be outside the scope, so Monarx comes off before any shop secret. Then remove the four files by their full paths with `sudo rm -f`. The Monarx weekly cron stays as it is until the owner and the auditor decide it together with this look.
+
 ## Build the host (D)
 
 6. **Copy the repo folder** `scripts/vps` to the box (`scp -r`), then on the box:
