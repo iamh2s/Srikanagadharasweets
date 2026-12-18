@@ -4,6 +4,7 @@ import { postgresAdminRoutes } from './dist/server/infrastructure/postgresAdmin.
 import { postgresEnquiries } from './dist/server/infrastructure/postgresEnquiries.js'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
+import { spawn } from 'node:child_process'
 import { readFile, readdir } from 'node:fs/promises'
 import pg from 'pg'
 import { createServer } from 'node:net'
@@ -19,6 +20,25 @@ import { catalogDatabase } from './dist/server/catalogDatabase.js'
 import { customerOrderRoutes } from './dist/server/infrastructure/customerOrders.js'
 import { deliveryZoneStore } from './dist/server/infrastructure/deliveryZoneStore.js'
 import { commercePaymentRoutes, createCommercePaymentService } from './dist/server/infrastructure/commercePayments.js'
+
+// First, while the database is still empty, so the pass has nothing due and calls no one.
+test('the payment reconciler with --once runs one pass on a reachable database and exits 0', async () => {
+  const connectionString = process.env.SKS_ORDER_TEST_DATABASE_URL ?? ''
+  assert.match(new URL(connectionString).pathname, /^\/sks_order_test_[a-z0-9]+$/)
+  const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, APP_MODE: 'foundation', CATALOG_SOURCE: 'postgres',
+    DATABASE_URL: connectionString, REDIS_URL: 'redis://127.0.0.1:1', FIREBASE_PROJECT_ID: 'fixture-project',
+    SUPER_ADMIN_UID: 'fixture-owner', AUTH_ORIGIN: 'http://127.0.0.1:5173', ORDER_TEST_DATA: '1', PAYMENT_TEST_DATA: '1',
+    RAZORPAY_KEY_ID: 'rzp_test_fixture', RAZORPAY_KEY_SECRET: 'fixture-secret' }
+  const child = spawn(process.execPath, ['server/dist/server/reconcilePayments.js', '--once'], { env })
+  let stdout = ''
+  child.stdout.on('data', chunk => { stdout += chunk })
+  const timer = setTimeout(() => child.kill(), 60_000)
+  const [status] = await once(child, 'exit')
+  clearTimeout(timer)
+  assert.equal(status, 0)
+  assert.deepEqual(JSON.parse(stdout.trim()), { event: 'payment_reconcile_tick', checked: 0, paid: 0, review: 0, pending: 0,
+    unchanged: 0, failed: 0 })
+})
 
 test('PostgreSQL serializes stock holds and applies verified Razorpay captures once', async t => {
   const connectionString = process.env.SKS_ORDER_TEST_DATABASE_URL ?? ''

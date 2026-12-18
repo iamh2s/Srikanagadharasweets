@@ -20,7 +20,10 @@ async function run() {
   try {
     while (!shutdown.signal.aborted) {
       try {
-        console.log(JSON.stringify({ event: 'payment_reconcile_tick', ...await worker.reconcileDue() }))
+        const counts = await worker.reconcileDue()
+        console.log(JSON.stringify({ event: 'payment_reconcile_tick', ...counts }))
+        // Every check failing means Razorpay is unreachable: the unit shows it as failed until a pass gets through.
+        if (once && counts.checked > 0 && counts.failed === counts.checked) process.exitCode = 1
       } catch {
         console.error(JSON.stringify({ event: 'payment_reconcile_unavailable' }))
         if (once) process.exitCode = 1
