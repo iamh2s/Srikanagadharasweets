@@ -127,6 +127,18 @@ for m in staging live closing; do check "reconciler timer is enabled for ${m}" t
 check "reconciler timer is disabled for off" timer_action_is off disable
 timer_unknown_is_noop() { local out; out="$(reconcile_timer_action paused)" && return 1; [[ -z "${out}" ]]; }
 check "reconciler timer: an unknown mode changes nothing" timer_unknown_is_noop
+# Detection (master follow-up to LS-L1): the host check compares the timer's state with the mode; failures name the exact command.
+timer_ok() { reconcile_timer_ok "$1" "$2"; }
+timer_bad() { ! reconcile_timer_ok "$1" "$2"; }
+for m in staging live closing; do check "hostcheck: ${m} with the timer active matches" timer_ok "${m}" active; check "hostcheck: ${m} with the timer inactive is a problem" timer_bad "${m}" inactive; done
+check "hostcheck: off with the timer inactive matches" timer_ok off inactive
+check "hostcheck: off with the timer active is a problem" timer_bad off active
+check "hostcheck: off with the timer failed is not a problem" timer_ok off failed
+timer_msg_ok() { local m; m="$(reconcile_timer_failure_message demo enable)"; [[ "${m}" == *"systemctl enable --now sks-reconcile@demo.timer"* && "${m}" == *"stays written"* ]]; }
+check "timer failure message names the exact command" timer_msg_ok
+no_gate_msg_ok() { [[ "$(reconcile_no_gate_message demo)" == *"reconcile timer NOT changed (no gate)"*"sks-set-env demo again without --no-restart"* ]]; }
+check "no-gate line says what to run" no_gate_msg_ok
+check "sks-hostcheck uses the shared timer check" grep -q 'reconcile_timer_ok' "${HERE}/sks-hostcheck"
 check "no private key text in scripts/vps" test -z "$(grep -rlE 'BEGIN [A-Z ]*PRIVATE KEY' "${HERE}" --exclude=selftest.sh --exclude=harden-host.sh --exclude=sks-set-env 2>/dev/null)"
 
 if ((fails)); then printf '\n%d check(s) failed.\n' "${fails}"; exit 1; fi

@@ -124,3 +124,18 @@ reconcile_timer_action() {
     *) return 1 ;;
   esac
 }
+
+# reconcile_timer_ok <mode> <timer-state>: does the timer's state match the mode? state is what `systemctl is-active` printed.
+# Enabled modes need "active"; off needs anything but "active". An unknown mode is not judged here.
+reconcile_timer_ok() {
+  local action; action="$(reconcile_timer_action "$1")" || return 0
+  if [[ "${action}" == enable ]]; then [[ "$2" == active ]]; else [[ "$2" != active ]]; fi
+}
+
+# The exact lines sks-set-env prints when the reconciler timer could not be set, or no gate ran to set it.
+reconcile_timer_failure_message() {   # <shop> <action>
+  printf 'ERROR: could not run systemctl %s --now sks-reconcile@%s.timer. The env file stays written (it passed the gate). Run exactly: systemctl %s --now sks-reconcile@%s.timer' "$2" "$1" "$2" "$1"
+}
+reconcile_no_gate_message() {   # <shop>
+  printf 'reconcile timer NOT changed (no gate). After the release is installed, run sks-set-env %s again without --no-restart.' "$1"
+}
