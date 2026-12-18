@@ -446,7 +446,7 @@ Therefore on the VPS:
 
 Fails and reports when: disk use above 80 percent; available memory below 10 percent; any `sks@*`, `cloudflared` or `postgresql` unit not active; `reboot-required` older than 3 days; the newest backup older than 26 hours; the swap file in heavy use. It only pings out; it holds no mail credentials.
 
-It also fails when a shop's `sks-reconcile@<shop>.timer` state does not match its `CHECKOUT_MODE` (active for `staging`, `live` and `closing`; not active for `off`). The line names the mode and the timer state, never a value. `sks-set-env` prints a loud line when no gate ran and so the timer was not changed, and exits non-zero if the timer command fails after a clean gate.
+It also fails when a shop's `sks-reconcile@<shop>.timer` state does not match its `CHECKOUT_MODE` (active for `staging`, `live` and `closing`; not active for `off`). The line names the mode and the timer state, never a value. A `CHECKOUT_MODE` that cannot be read strictly (for example a hand-edited trailing space, which systemd strips so the API still runs in that mode) is itself a finding: "CHECKOUT_MODE of <shop> is unreadable". `sks-set-env` prints a loud line when no gate ran and so the timer was not changed, and exits non-zero if the timer command fails after a clean gate.
 
 ### 8.3 Logs and the monthly checklist
 

@@ -158,6 +158,14 @@ check "env parse: a trailing space is refused" mode_rejected 'CHECKOUT_MODE=live
 check "sks-deploy-root sets the timer after its gate" grep -q 'reconcile_timer_action' "${HERE}/sks-deploy-root"
 no_env_sourcing() { ! grep -qE '^[[:space:]]*(source|\.)[[:space:]]+[^#]*/env' "${HERE}"/sks-*; }
 check "no root script sources an env file" no_env_sourcing
+# RT-L1: whatever sks-set-env writes, the parser reads back (the writer is env_line, shared with sks-set-env).
+roundtrip_ok() { local f; f="$(mktemp)"; env_line CHECKOUT_MODE "$1" >"${f}"; [[ "$(env_checkout_mode "${f}")" == "$1" ]]; local rc=$?; rm -f "${f}"; return "${rc}"; }
+for m in off staging live closing; do check "env_line round-trips CHECKOUT_MODE=${m}" roundtrip_ok "${m}"; done
+check "sks-set-env writes lines with env_line" grep -q 'env_line' "${HERE}/sks-set-env"
+# HC-L1: an unreadable mode is a finding, never silence.
+unreadable_msg_ok() { [[ "$(checkout_mode_unreadable_message demo)" == "CHECKOUT_MODE of demo is unreadable" ]]; }
+check "unreadable-mode finding names the shop" unreadable_msg_ok
+check "sks-hostcheck reports an unreadable mode" grep -q 'checkout_mode_unreadable_message' "${HERE}/sks-hostcheck"
 check "no private key text in scripts/vps" test -z "$(grep -rlE 'BEGIN [A-Z ]*PRIVATE KEY' "${HERE}" --exclude=selftest.sh --exclude=harden-host.sh --exclude=sks-set-env 2>/dev/null)"
 
 if ((fails)); then printf '\n%d check(s) failed.\n' "${fails}"; exit 1; fi

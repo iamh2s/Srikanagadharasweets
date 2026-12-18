@@ -149,3 +149,11 @@ env_checkout_mode() {
   line="${line#CHECKOUT_MODE=}"
   case "${line}" in off|staging|live|closing) printf '%s' "${line}" ;; *) return 1 ;; esac
 }
+
+# env_line <name> <value>: the one way an env file line is written (sks-set-env uses it), so the strict readers above always
+# read back what was written. Unquoted on purpose: systemd's EnvironmentFile and env_checkout_mode agree on this form.
+env_line() { printf '%s=%s\n' "$1" "$2"; }
+
+# The finding sks-hostcheck reports when a shop's CHECKOUT_MODE cannot be read strictly (for example a hand-edited trailing
+# space: systemd strips it and the API runs in that mode, but no root script would set or judge the reconciler timer).
+checkout_mode_unreadable_message() { printf 'CHECKOUT_MODE of %s is unreadable' "$1"; }

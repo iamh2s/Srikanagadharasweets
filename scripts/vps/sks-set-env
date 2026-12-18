@@ -229,7 +229,7 @@ trap 'rm -f "${tmp}"' EXIT
 {
   printf '# Written by sks-set-env. Do not edit by hand; run sks-set-env %s.\n' "${shop}"
   for i in "${!names[@]}"; do
-    [[ -n "${new[${names[$i]}]+x}" ]] && printf '%s=%s\n' "${names[$i]}" "${new[${names[$i]}]}"
+    [[ -n "${new[${names[$i]}]+x}" ]] && env_line "${names[$i]}" "${new[${names[$i]}]}"
   done
 } >"${tmp}"
 chown root:root "${tmp}"

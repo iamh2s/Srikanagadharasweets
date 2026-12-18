@@ -30,7 +30,7 @@ if [[ -f "${SKS_ETC}/shops.list" ]]; then
     [[ -e "/srv/sks/${shop}/current" ]] || continue
     systemctl is-active --quiet "sks@${shop}.service" || note "sks@${shop} is not active"
     # The payment reconciler timer must match the checkout mode, or a charged customer's order is never confirmed.
-    mode="$(env_checkout_mode "${SKS_ETC}/${shop}/env")" || mode=unreadable
+    mode="$(env_checkout_mode "${SKS_ETC}/${shop}/env")" || { note "$(checkout_mode_unreadable_message "${shop}")"; mode=unreadable; }
     timer_state="$(systemctl is-active "sks-reconcile@${shop}.timer" 2>/dev/null)" || true
     reconcile_timer_ok "${mode}" "${timer_state:-inactive}" || note "reconcile timer of ${shop} is ${timer_state:-inactive} but CHECKOUT_MODE=${mode}"
     if [[ -f "${SKS_ETC}/backup.conf" ]]; then
