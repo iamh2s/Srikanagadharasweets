@@ -34,6 +34,10 @@ printf -- '-- web-server and PHP packages\n'
 dpkg -l 2>/dev/null | awk '$2 ~ /^(apache2|nginx|litespeed|lsws|php)/ { print $1, $2, $3 }'
 printf -- '-- enabled module and conf directories, files that mention monarx\n'
 grep -rli monarx /etc/apache2/mods-enabled /etc/nginx/modules-enabled /etc/php 2>/dev/null
+printf -- '-- kernel modules that mention monarx (a module would be a major finding)\n'
+lsmod 2>/dev/null | grep -i monarx
+printf -- '-- LiteSpeed installed outside the package manager\n'
+ls -d /usr/local/lsws 2>/dev/null
 printf -- '-- /etc/ld.so.preload (should be absent or empty)\n'
 cat /etc/ld.so.preload 2>/dev/null
 printf -- '-- environment variable NAMES set on shop units (LD_PRELOAD must not appear)\n'
@@ -44,10 +48,11 @@ grep -rih monarx /etc/apt/sources.list /etc/apt/sources.list.d 2>/dev/null | sed
 section "files and directories it owns (names only)"
 ls -ld /etc/monarx* /opt/monarx* /var/lib/monarx* /var/log/monarx* 2>/dev/null
 section "configured server host NAMES (names only, no paths or values)"
+# The authority part only; anything with a user or password in it (an at sign) is skipped, and a port is dropped.
 for f in "${configs[@]}"; do
-  [[ -d "${f}" ]] && { grep -rohE 'https?://[A-Za-z0-9.-]+' "${f}" 2>/dev/null; continue; }
-  [[ -f "${f}" ]] && grep -ohE 'https?://[A-Za-z0-9.-]+' "${f}" 2>/dev/null
-done | sed -E 's#^https?://##' | sort -u
+  [[ -d "${f}" ]] && { grep -rohE 'https?://[^/[:space:]"]+' "${f}" 2>/dev/null; continue; }
+  [[ -f "${f}" ]] && grep -ohE 'https?://[^/[:space:]"]+' "${f}" 2>/dev/null
+done | grep -v '@' | sed -E 's#^https?://##; s#:[0-9]*$##' | sort -u
 
 section "effective scan scope and settings: lines about scope, paths, exclusions, quarantine, deletion or mode"
 for f in /etc/monarx*/* /etc/monarx*; do

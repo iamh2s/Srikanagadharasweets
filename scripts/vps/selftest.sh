@@ -166,6 +166,11 @@ check "sks-set-env writes lines with env_line" grep -q 'env_line' "${HERE}/sks-s
 unreadable_msg_ok() { [[ "$(checkout_mode_unreadable_message demo)" == "CHECKOUT_MODE of demo is unreadable" ]]; }
 check "unreadable-mode finding names the shop" unreadable_msg_ok
 check "sks-hostcheck reports an unreadable mode" grep -q 'checkout_mode_unreadable_message' "${HERE}/sks-hostcheck"
+# Inventory nits: host names never include a user or password part; kernel modules and a LiteSpeed outside dpkg are looked for.
+inv_has() { grep -qF -- "$1" "${HERE}/monarx-inventory.sh"; }
+check "inventory skips URLs with a user or password part" inv_has "grep -v '@'"
+check "inventory looks for kernel modules" inv_has "lsmod"
+check "inventory looks for LiteSpeed outside dpkg" inv_has "/usr/local/lsws"
 check "no private key text in scripts/vps" test -z "$(grep -rlE 'BEGIN [A-Z ]*PRIVATE KEY' "${HERE}" --exclude=selftest.sh --exclude=harden-host.sh --exclude=sks-set-env 2>/dev/null)"
 
 if ((fails)); then printf '\n%d check(s) failed.\n' "${fails}"; exit 1; fi
