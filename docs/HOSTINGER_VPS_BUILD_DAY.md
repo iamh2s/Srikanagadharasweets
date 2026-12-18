@@ -104,11 +104,11 @@ named="$(grep -rhi 'signed-by' /etc/apt/sources.list /etc/apt/sources.list.d/ 2>
 export GNUPGHOME="$(mktemp -d)"
 for f in ${named} /etc/apt/trusted.gpg.d/* /etc/apt/keyrings/* /usr/share/keyrings/*monarx*; do
   [ -f "$f" ] || continue
-  echo "-- $f"; gpg --show-keys --with-fingerprint --keyid-format long "$f" 2>&1 | grep -E '^(pub|uid|[[:space:]]+[0-9A-F ]{20,})'
+  echo "-- $f"; gpg --show-keys --with-fingerprint --keyid-format long "$f" 2>&1 | grep -E '^(pub|uid| +[0-9A-F ]{30,})'
 done
 rm -rf "$GNUPGHOME"
 echo "== 3 its active (uncommented) config lines; secret-looking names left out =="
-grep -nE '^[^;#[:space:]]' /etc/monarx-agent.conf | grep -viE 'key|token|secret|pass|license|auth' | cut -c1-200
+grep -nE '^[^;#[:space:]]' /etc/monarx-agent.conf | grep -viE 'key|token|secret|pass|license|auth|client_id' | cut -c1-200
 echo "== 4 files it owns (names only) =="; ls -la /etc/monarx* /var/lib/monarx-agent 2>/dev/null
 echo "== 5 its recent log lines (secret-looking lines left out) =="
 { journalctl -u monarx-agent --no-pager -n 40 -o short-iso 2>/dev/null; tail -n 40 /var/log/monarx-agent.log 2>/dev/null; } | grep -viE 'key|token|secret|pass|license|auth' | cut -c1-220
@@ -149,7 +149,7 @@ EOF
    sudo ./install.sh --dry-run && sudo ./install.sh
    sudo sed -i 's#^GITHUB_REPO=.*#GITHUB_REPO=<owner>/<repository>#' /etc/sks/deploy.conf
    ```
-   `install.sh` validates the nftables rules before loading them (`nft -c`).
+   `install.sh` validates the nftables rules before loading them (`nft -c`) and loads only its own table `inet sks` through `sks-nft.service`. It must never enable the distribution's `nftables.service`: that service's config starts with `flush ruleset` and wipes the rules ufw loaded (found on 18 Dec: `--check` then fails "ufw is active"; repair with `sudo ufw reload`, then `sudo systemctl disable nftables` WITHOUT `--now`, and delete any `include "/etc/nftables.d/sks.nft"` line from `/etc/nftables.conf`).
 10. **PostgreSQL:** `sudo sks-db-init`. It sets localhost-only, SCRAM, and a `pg_hba` that rejects anything not named.
 11. **First shop (staging).** Staging must run with `NODE_ENV=production` (the manifest sets it; do not override it), or the `cloudflare` start-up checks prove nothing (OE-I1):
     ```bash

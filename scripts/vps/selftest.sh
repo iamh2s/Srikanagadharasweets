@@ -207,5 +207,13 @@ check "inventory looks for kernel modules" inv_has "lsmod"
 check "inventory looks for LiteSpeed outside dpkg" inv_has "/usr/local/lsws"
 check "no private key text in scripts/vps" test -z "$(grep -rlE 'BEGIN [A-Z ]*PRIVATE KEY' "${HERE}" --exclude=selftest.sh --exclude=harden-host.sh --exclude=sks-set-env 2>/dev/null)"
 
+# 18 Dec build-day findings: pg_hba quotes, ufw flushed by nftables.service, a dead PostgreSQL passing the listen check.
+check "pg_hba include_dir has no quotes" bash -c "grep -q \"^include_dir sks-hba.d\$\" '${HERE}/sks-db-init'"
+check "install.sh never enables nftables.service" bash -c "! grep -E 'systemctl .*(enable|restart|start).* nftables( |\$)|nftables\.conf' '${HERE}/install.sh'"
+check "install.sh enables sks-nft.service" grep -q 'enable sks-nft.service' "${HERE}/install.sh"
+check "sks.nft replaces its own table only" bash -c "! grep -q 'flush ruleset' '${HERE}/nftables/sks.nft' && grep -q '^delete table inet sks\$' '${HERE}/nftables/sks.nft'"
+check "db-init waits for PostgreSQL before psql" grep -q 'pg_isready -q || die' "${HERE}/sks-db-init"
+check "listen check fails when PostgreSQL is down" grep -q "ss -Hltn | grep -q ':5432' &&" "${HERE}/harden-host.sh"
+
 if ((fails)); then printf '\n%d check(s) failed.\n' "${fails}"; exit 1; fi
 printf '\nAll checks passed.\n'

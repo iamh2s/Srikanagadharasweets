@@ -67,7 +67,7 @@ check_all() {
   # Only SSH may listen on a public address; everything else must be loopback.
   expect "only SSH listens publicly" bash -c "! ss -Hltn | awk '{print \$4}' | grep -vE '^(127\\.|\\[::1\\]|::1)' | grep -vE ':22\$'"
   expect "no docker, no mail server, no compiler" bash -c "! dpkg -l docker.io postfix exim4 gcc 2>/dev/null | grep -q '^ii'"
-  expect "postgresql listens on localhost only" bash -c "! ss -Hltn | grep ':5432' | awk '{print \$4}' | grep -vE '^(127\\.|\\[::1\\])'"
+  expect "postgresql listens on localhost only" bash -c "ss -Hltn | grep -q ':5432' && ! ss -Hltn | grep ':5432' | awk '{print \$4}' | grep -vE '^(127\\.|\\[::1\\])'"
   if ((fails)); then printf '\n%d check(s) failed.\n' "${fails}"; return 1; fi
   printf '\nAll checks passed.\n'
 }
