@@ -526,7 +526,7 @@ The rule: **nothing from the tarball runs as root, and the CI key can only hand 
 5. **Switch-day items:**
    - **CAA:** one record set limited to the certificate authorities Cloudflare uses for the edge certificate. **[verify]** the exact CA list against Cloudflare's current documentation, and **[verify]** how Cloudflare adds its own CAA records automatically; the set must not block the Universal SSL certificate (including its wildcard).
    - **Apex and `www` redirect to the shop host:** a Cloudflare Redirect Rule whose filter is **`hostname equals <zone> or hostname equals www.<zone>`**. **Never** "all incoming requests": that would catch every sibling shop in the zone. The apex and `www` need a **proxied placeholder record** for the rule to run on (an address from the documentation range such as `192.0.2.1`, or `100::`) **[verify]**. Use a **302** until the redirect is stable, then a 301.
-6. **Gates (also in the checklist below):** mail is locked down (items 2 and 4) **before** the hostname switch; the apex and `www` are under the owner's control (item 3) **before** live payments.
+6. **Gates (also in the checklist below):** mail is locked down (items 2 and 4) **before** the hostname switch; the apex and `www` are under the owner's control (item 3) **before** live payments. The account gates (Cloudflare 2FA, Razorpay test keys, the hard live-payments list) are in 10.0a.
 3. **Add one DNS record for `<host>` as a CNAME to Vercel, DNS-only** (grey cloud, no proxy), and add `<host>` to the Vercel project, **only after the zone is Active and step 2, item 6, passed**. [verify Vercel's current guidance on putting Cloudflare's proxy in front of a Vercel site; until it is checked, stay DNS-only. At the VPS switch the record changes to the tunnel and is proxied.]
 4. **Run the hostname-change checklist** (below), in order, each with its check.
 5. **Make the platform's default address redirect-only** (a permanent redirect of every path to `<host>`), only after a clean few days on the new hostname and every item below is ticked. **The server accepts exactly one `AUTH_ORIGIN`**, so the owner flips `AUTH_ORIGIN` (and `ORIGIN`) on Render to `https://<host>` at the **same moment** the old platform address becomes redirect-only. Until then Turnstile hostnames and Firebase authorized domains list **both** hosts. The old Render address is already refused directly by the lock.
@@ -552,6 +552,27 @@ The rule: **nothing from the tarball runs as root, and the CI key can only hand 
 | Customer and admin sessions | Session cookies belong to the hostname (`__Host-` names) | Tell the owner everyone signs in again once |
 | Zone mail (gate, before the hostname switch) | Zone hygiene checklist items 2 and 4 | Mail is on the owner's provider or on the no-mail set; no shop-critical account recovers through a mailbox the owner does not control |
 | Apex and `www` (gate, before live payments) | Zone hygiene checklist items 3 and 5 | Both are removed or redirect to `<host>` under a hostname-filtered rule; the owner controls them |
+
+### 10.0a Account gates (auditor 0b7f978, b963ed0)
+
+Per-service two-step tests, in the order they bite. "Private-window test" means: sign in to the service in a private window with Google and see that it asks for the second factor after Google.
+
+**Hostname flip (auditor 0b7f978).** Cloudflare's own 2FA is an **authenticator app or a security key (not email codes)**, shown by a Google sign-in in a private window that asks for it after Google.
+
+**Before NEW Razorpay test keys (auditor b963ed0, HIGH now).**
+- The Razorpay look is done: the **registered mobile is the owner's**; the team, keys and webhooks are known; the **settlement bank is the LLP's**.
+- Razorpay **authenticator 2-step is ON**, with the SMS fallback on the owner's own phone.
+- Any keys used anywhere are **generated only after that**.
+
+**Live payments (HARD gate).**
+- The Razorpay account and login email is **moved off the old Gmail** to a mailbox with strong 2-Step; a new password if there is one; **every key comes from the KYC'd LLP account and is made after 2-step was on**.
+- **Render 2FA is on and tested** by a private-window Google sign-in (asked for the second factor = done; not asked = the owner accepts that in writing, or switches Render to email + password + TOTP).
+- A look at the **OpenAI and Brevo Gmail scopes** (what they can read in the mailbox).
+- The **old-mailbox All Mail, Spam and Trash search** for codes and unasked reset or new-login mails (auditor e15e819).
+- A **re-check of the owner-accepted shop-mailbox items**: signed-in devices (including staff use of the phone that gets the Google prompt), app passwords, third-party apps, recovery options, Chrome sync.
+- **Re-offer the Hostinger authenticator** (HM-H4), with new backup codes on paper.
+
+**Optional after the build:** Google Advanced Protection on the shop mailbox, once two passkeys are on two different devices and backup codes are on paper.
 
 ### 10.1 The steps
 
@@ -654,3 +675,4 @@ Nothing is bought or built until the owner says yes to the purchase. The deploy 
 - **Rev 3s:** O10 is a gate before shop #2 (auditor 57fd7a9); build-day step 21 expects a second same-name upload to make a new version, not fail.
 - **Rev 3t:** HM-H1 gate update: six look-only hPanel screenshots start the sitting; HM-H4 (Medium, owner-accepted, auditor 3c022c7) no authenticator for now, re-offered before live payments and before a second shop; the old-mailbox search moved to before live payments (auditor e15e819).
 - **Rev 3u:** HM-H3 (old-mailbox account sweep) does not block the reinstall; timings: GitHub today, Cloudflare before the hostname flip and first app deploy, Render, Vercel and Razorpay before live payments.
+- **Rev 3v:** account gates added as 10.0a: Cloudflare 2FA before the hostname flip (auditor 0b7f978), Razorpay look and 2-step before new test keys (HIGH, b963ed0), the hard live-payments list, optional Advanced Protection.

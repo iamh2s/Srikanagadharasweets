@@ -194,6 +194,8 @@ One line, on the box: `sudo sks-set-env <shop> --only CHECKOUT_MODE`, answering 
 
 ## After staging
 
+**Gates before the hostname flip, new Razorpay test keys and live payments are listed in plan section 10.0a; none of them is skipped because staging passed.**
+
 ### The switch quiet time (VP-M7)
 
 The old API must **stop running**, not only refuse requests: its WhatsApp sender, quote sweep and erasure sweep keep working while it answers 403, and keep-warm keeps waking it. Rows queued at the final dump would be sent twice, and both stacks could act on the same Razorpay payment link. So, **before the final dump**, in this order:
