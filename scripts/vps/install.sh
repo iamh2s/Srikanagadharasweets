@@ -21,22 +21,20 @@ run install -m 0755 -o root -g root "${HERE}/harden-host.sh" /usr/local/sbin/sks
 run install -d -m 0755 /usr/local/share/sks
 run install -m 0644 "${HERE}/admin-keys.pub" /usr/local/share/sks/admin-keys.pub
 for u in 'sks@.service' sks-cloudflared.service 'sks-backup@.service' 'sks-backup@.timer' sks-hostcheck.service sks-hostcheck.timer \
-         sks-predeploy-clean.service sks-predeploy-clean.timer 'sks-reconcile@.service' 'sks-reconcile@.timer'; do
+         sks-predeploy-clean.service sks-predeploy-clean.timer sks-nft.service 'sks-reconcile@.service' 'sks-reconcile@.timer'; do
   run install -m 0644 -o root -g root "${HERE}/systemd/${u}" "/etc/systemd/system/${u}"
 done
 [[ -f "${SKS_ETC}/deploy.conf" ]] || run install -m 0644 -o root -g root "${HERE}/deploy.conf.example" "${SKS_ETC}/deploy.conf"
 
-# Firewall rules: validated before they are loaded, and the include line is added once.
+# Firewall rules: validated before they are loaded. Our own unit loads only table inet sks; the distribution's nftables.service
+# is never enabled, because its config starts with "flush ruleset" and would wipe the rules ufw loaded (found 18 Dec).
 if [[ "${DRY_RUN}" != 1 ]]; then
   install -d -m 0755 /etc/nftables.d
   install -m 0644 "${HERE}/nftables/sks.nft" /etc/nftables.d/sks.nft
   nft -c -f /etc/nftables.d/sks.nft || die "the nftables rules did not validate; nothing was loaded"
-  grep -qF 'include "/etc/nftables.d/sks.nft"' /etc/nftables.conf || printf 'include "/etc/nftables.d/sks.nft"\n' >>/etc/nftables.conf
-  systemctl enable --now nftables
-  # Reload only our own table so the rest of the rule set (if any) stays.
-  nft delete table inet sks 2>/dev/null || true
-  nft -f /etc/nftables.d/sks.nft
 fi
 run systemctl daemon-reload
+run systemctl enable sks-nft.service
+run systemctl restart sks-nft.service
 run systemctl enable --now sks-hostcheck.timer sks-predeploy-clean.timer
 log "installed. Next: sks-db-init, then sks-new-shop <shop> <port>."

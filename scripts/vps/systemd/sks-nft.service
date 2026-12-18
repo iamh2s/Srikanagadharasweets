@@ -1,0 +1,13 @@
+[Unit]
+Description=SKS loopback firewall table (touches only table inet sks)
+After=network-pre.target
+Before=network.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/nftables.d/sks.nft
+ExecReload=/usr/sbin/nft -f /etc/nftables.d/sks.nft
+
+[Install]
+WantedBy=multi-user.target

@@ -37,7 +37,7 @@ install_text "${conf_dir}/pg_hba.conf" 0640 postgres:postgres <<'EOF' && changed
 # Managed by sks-db-init. Edit the script, not this file.
 local   all   postgres                 peer
 local   all   all                      reject
-include_dir 'sks-hba.d'
+include_dir sks-hba.d
 host    all   all   all                reject
 EOF
 
@@ -48,6 +48,9 @@ run systemctl enable --now postgresql
 
 # No PUBLIC connect on the maintenance databases, so a shop role cannot even open them.
 if [[ "${DRY_RUN}" != 1 ]]; then
+  # systemctl restart returns before the cluster is up, and returns 0 when it fails to start.
+  for _ in $(seq 30); do pg_isready -q && break; sleep 1; done
+  pg_isready -q || die "PostgreSQL did not start; read: journalctl -u 'postgresql@*-main' -n 30"
   runuser -u postgres -- psql -X -q -v ON_ERROR_STOP=1 <<'EOF'
 REVOKE CONNECT ON DATABASE postgres FROM PUBLIC;
 REVOKE CONNECT ON DATABASE template1 FROM PUBLIC;

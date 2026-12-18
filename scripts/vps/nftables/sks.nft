@@ -4,6 +4,9 @@
 #   - a shop port is reachable only by cloudflared and root (root runs the health gate and the sks-set-env checks);
 #   - PostgreSQL (5432) only by the shop users, the postgres user and root (the backup and the deploy checks).
 # A shop user therefore cannot call another shop's port, and cannot reach another shop's database over TCP even with a guess.
+# Replace our table in one step (the first two lines make a reload work whether or not the table exists).
+add table inet sks
+delete table inet sks
 table inet sks {
   chain output {
     type filter hook output priority 0; policy accept;
