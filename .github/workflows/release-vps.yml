@@ -166,7 +166,7 @@ jobs:
           rm -f "${keyfile}.pub"
           echo "deploy key format OK"
           # deploy-key-check end
-          # The server key is pinned from the variable; there is no trust-on-first-use.
+          # The server key is pinned from the secret; there is no trust-on-first-use.
           ssh -i "${RUNNER_TEMP}/ssh/key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
               -o UserKnownHostsFile="${RUNNER_TEMP}/ssh/known_hosts" -o ConnectTimeout=20 \
               "deploy@${VPS_HOST}" "deploy ${SHOP} ${SHA}" <"${RUNNER_TEMP}/in/release.tar.gz"
