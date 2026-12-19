@@ -41,12 +41,16 @@ jobs:
         env:
           SHOP: ${{ inputs.shop }}
           REQUESTED_SHA: ${{ inputs.sha }}
+          TARGET_ENV: ${{ inputs.environment }}
           GH_REF: ${{ github.ref }}
           GH_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
           [[ "${GH_REF}" == refs/heads/main ]] || { echo "Run this workflow from main only."; exit 1; }
           [[ "${SHOP}" =~ ^[a-z][a-z0-9]{1,23}$ ]] || { echo "Bad shop name."; exit 1; }
+          # DK-L1: one deploy key serves both environments, so the workflow binds each environment to its own shop. Otherwise a staging approval
+          # could build with the staging settings and deploy to the production shop.
+          case "${TARGET_ENV}:${SHOP}" in staging:sksstaging|production:sksprod) ;; *) echo "environment ${TARGET_ENV} and shop ${SHOP} do not belong together."; exit 1 ;; esac
           sha="${REQUESTED_SHA:-${GH_SHA}}"
           [[ "${sha}" =~ ^[0-9a-f]{40}$ ]] || { echo "The commit must be 40 lowercase hex characters."; exit 1; }
           echo "sha=${sha}" >>"${GITHUB_OUTPUT}"

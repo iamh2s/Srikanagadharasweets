@@ -161,7 +161,9 @@ jobs:
           fi
 
   release:
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    # SW-M1: the old stack (Render + Vercel) is retired on the switch day. The owner sets the repository variable OLD_STACK_RELEASE=off
+    # BEFORE the first push after the data copy; a skipped job leaves the run successful, so Release to VPS still finds its green run.
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.OLD_STACK_RELEASE != 'off'
     needs: [verify, browser]
     runs-on: ubuntu-24.04
     timeout-minutes: 55
