@@ -137,13 +137,13 @@ jobs:
           SHOP: ${{ inputs.shop }}
           SHA: ${{ needs.build.outputs.sha }}
           DEPLOY_KEY: ${{ secrets.VPS_DEPLOY_KEY }}
-          KNOWN_HOSTS: ${{ vars.VPS_KNOWN_HOSTS }}
-          VPS_HOST: ${{ vars.VPS_HOST }}
+          KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
         run: |
           set -euo pipefail
           # Values pasted into GitHub through a browser can carry CR line endings: a CR breaks the key blob, the known_hosts line and the host name.
           VPS_HOST="$(printf '%s' "${VPS_HOST}" | tr -d '\r[:space:]')"
-          [[ -n "${DEPLOY_KEY}" && -n "${KNOWN_HOSTS}" && -n "${VPS_HOST}" ]] || { echo "VPS_DEPLOY_KEY, VPS_KNOWN_HOSTS and VPS_HOST must be set on this environment."; exit 1; }
+          [[ -n "${DEPLOY_KEY}" && -n "${KNOWN_HOSTS}" && -n "${VPS_HOST}" ]] || { echo "VPS_DEPLOY_KEY, VPS_KNOWN_HOSTS and VPS_HOST must be set as secrets on this environment."; exit 1; }
           [[ "${VPS_HOST}" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "Bad VPS_HOST."; exit 1; }
           install -d -m 0700 "${RUNNER_TEMP}/ssh"
           umask 077
@@ -162,7 +162,6 @@ jobs:
             echo "VPS_DEPLOY_KEY is not a private key: re-paste it. Structure only: lines $(grep -c '' "${keyfile}"), bytes $(wc -c <"${keyfile}" | tr -d ' '), first line is the OpenSSH BEGIN marker: ${first}, last line is the OpenSSH END marker: ${last}."
             exit 1
           fi
-          echo "deploy key fingerprint: $(ssh-keygen -lf "${keyfile}.pub" | cut -d' ' -f1-2)"
           rm -f "${keyfile}.pub"
           # deploy-key-check end
           # The server key is pinned from the variable; there is no trust-on-first-use.

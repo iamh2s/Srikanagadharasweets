@@ -10,7 +10,6 @@ tr -d '\r' <"${wf}" | sed -n '/# deploy-key-check begin/,/# deploy-key-check end
 
 ssh-keygen -q -t ed25519 -N '' -C fake -f "${tmp}/good"
 ssh-keygen -q -t ed25519 -N 'pw' -C fake -f "${tmp}/locked"
-want_fp="$(ssh-keygen -lf "${tmp}/good.pub" | cut -d' ' -f1-2)"
 good="$(cat "${tmp}/good")"
 body2="$(sed -n 2p "${tmp}/good")"          # a line of key material: it must never appear in any output
 
@@ -27,7 +26,7 @@ run() {
   if [[ "${rc}" -ne "${want}" ]]; then echo "FAIL ${name}: exit ${rc}, wanted ${want}"; echo "${out}" | sed 's/^/    /'; fails=$((fails + 1)); return; fi
   if grep -qF -e "${body2}" <<<"${out}"; then echo "FAIL ${name}: output contains a line of key material"; fails=$((fails + 1)); return; fi
   if [[ "${want}" -eq 0 ]]; then
-    grep -qF -e "deploy key fingerprint: ${want_fp}" <<<"${out}" || { echo "FAIL ${name}: fingerprint line missing or wrong"; echo "${out}" | sed 's/^/    /'; fails=$((fails + 1)); return; }
+    ! grep -qiE -e 'fingerprint|SHA256:' <<<"${out}" || { echo "FAIL ${name}: the output shows a key fingerprint (the Actions logs are public)"; fails=$((fails + 1)); return; }
     [[ ! -e "${rt}/ssh/key.pub" ]] || { echo "FAIL ${name}: key.pub was left behind"; fails=$((fails + 1)); return; }
     [[ "${modes_work}" == no || "$(stat -c %a "${rt}/ssh/key")" == 600 ]] || { echo "FAIL ${name}: key file mode is not 600"; fails=$((fails + 1)); return; }
   else
