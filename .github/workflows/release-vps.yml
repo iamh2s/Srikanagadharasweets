@@ -143,6 +143,7 @@ jobs:
           set -euo pipefail
           # Values pasted into GitHub through a browser can carry CR line endings: a CR breaks the key blob, the known_hosts line and the host name.
           VPS_HOST="$(printf '%s' "${VPS_HOST}" | tr -d '\r[:space:]')"
+          [[ -z "${VPS_HOST}" ]] || echo "::add-mask::${VPS_HOST}"   # also hides the server name in ssh error text (the secret is masked already)
           [[ -n "${DEPLOY_KEY}" && -n "${KNOWN_HOSTS}" && -n "${VPS_HOST}" ]] || { echo "VPS_DEPLOY_KEY, VPS_KNOWN_HOSTS and VPS_HOST must be set as secrets on this environment."; exit 1; }
           [[ "${VPS_HOST}" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "Bad VPS_HOST."; exit 1; }
           install -d -m 0700 "${RUNNER_TEMP}/ssh"
@@ -163,6 +164,7 @@ jobs:
             exit 1
           fi
           rm -f "${keyfile}.pub"
+          echo "deploy key format OK"
           # deploy-key-check end
           # The server key is pinned from the variable; there is no trust-on-first-use.
           ssh -i "${RUNNER_TEMP}/ssh/key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
