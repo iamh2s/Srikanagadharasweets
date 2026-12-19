@@ -10,7 +10,7 @@ import { app } from '../firebase'
 import LoginCaptcha, { CaptchaStatus } from '../components/LoginCaptcha'
 import AdminAvatar from '../components/AdminAvatar'
 import EmailSignIn from '../components/EmailSignIn'
-import { emailSignInMessage, emailSignInOn, signInAllowed } from '../data/signInGate'
+import { emailSignInMessage, emailSignInOn, signInAllowed, signInCaptchaAction } from '../data/signInGate'
 import { Field, RequiredNote } from '../components/Field'
 import StoreLoading from '../components/StoreLoading'
 import { UserRound } from 'lucide-react'
@@ -236,11 +236,11 @@ export default function FirebaseAccount({ admin = false, renderAdmin, wrapSignIn
     const credential = await signInWithPopup(browserAuth(), provider)
     await establish(credential.user)
   })}>Continue with Google</button>
-  const panel = <section className={admin ? 'ks-admin-login' : 'cc-account-card'} aria-label={admin ? 'Administrator sign-in' : 'Customer sign-in'}>
+  const panel = <section className={admin ? 'ks-admin-login' : 'cc-account-card'} aria-label={admin ? 'Administrator sign-in' : 'Customer sign-in'} data-clarity-mask="True">
     <section>
       <h2>{admin ? 'Super Admin' : checking ? 'Account access' : signedIn ? 'Account settings' : mfa ? 'Verify your identity' : 'Sign in'}</h2>
       {/* The box draws during the session check, so it can be ticked while a sleeping server wakes up. */}
-      {!signedIn && captcha?.siteKey && <LoginCaptcha key={captchaAttempt} siteKey={captcha.siteKey} onToken={updateCaptcha} onFailed={setCaptchaFailed} onTick={setCaptchaTick} />}
+      {!signedIn && captcha?.siteKey && <LoginCaptcha key={captchaAttempt} siteKey={captcha.siteKey} action={signInCaptchaAction(admin)} onToken={updateCaptcha} onFailed={setCaptchaFailed} onTick={setCaptchaTick} />}
       {/* Says why sign-in waits; an unconfigured check keeps its own message below. */}
       {!signedIn && !captchaUnavailable && captcha?.siteKey !== null && <CaptchaStatus ready={captchaReady} failed={captchaFailed} tick={captchaTick} help={null}
         onRetry={() => { updateCaptcha(''); setCaptchaAttempt(value => value + 1) }} />}

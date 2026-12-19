@@ -83,7 +83,7 @@ export default function LoginCaptcha({ siteKey, onToken, onFailed, onTick, actio
   onToken: (token: string) => void
   onFailed: (failed: boolean) => void
   onTick: (tick: boolean) => void
-  action?: 'login' | 'inquiry'
+  action?: 'login' | 'inquiry' | 'customer_login' // the server refuses a token minted for another action
 }) {
   const element = useRef<HTMLDivElement>(null)
   const [failed, setFailed] = useState(false)
@@ -131,5 +131,5 @@ export default function LoginCaptcha({ siteKey, onToken, onFailed, onTick, actio
     }
   }, [action, onTick, onToken, siteKey, size])
 
-  return <div ref={element} className="store-captcha" aria-label={action === 'login' ? 'Sign-in security check' : 'Enquiry security check'} />
+  return <div ref={element} className="store-captcha" aria-label={action === 'inquiry' ? 'Enquiry security check' : 'Sign-in security check'} />
 }

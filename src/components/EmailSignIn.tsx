@@ -173,9 +173,7 @@ export default function EmailSignIn({ above, busy, allowed, next, auth, establis
         autoComplete={kind === 'create' ? 'new-password' : 'current-password'} minLength={kind === 'create' ? 8 : undefined}
         aria-invalid={problem?.field === 'password' || undefined} aria-describedby={problem?.field === 'password' ? ids.problem : undefined} />
     </Field>
-    <button type="button" className="ks-show-password" aria-controls={ids.password} onClick={() => setShow(value => !value)}>
-      {show ? 'Hide password' : 'Show password'}
-    </button>
+    <button type="button" className="ks-show-password" aria-controls={ids.password} aria-pressed={show} onClick={() => setShow(value => !value)}>Show password</button>
   </>
 
   const messages = <>

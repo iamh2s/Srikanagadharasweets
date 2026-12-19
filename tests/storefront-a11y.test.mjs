@@ -737,6 +737,41 @@ test('the email form has labelled, typed, bounded fields and the three actions',
   for (const part of ['type="email"', 'autocomplete="email"', 'inputmode="email"', 'autocapitalize="none"', 'spellcheck="false"', 'maxlength="254"', 'required=""']) assert.ok(email.includes(part), part + ' on the email field: ' + email)
   const password = html.match(/<input[^>]*name="password"[^>]*>/)[0].toLowerCase()
   for (const part of ['type="password"', 'autocomplete="current-password"', 'maxlength="128"', 'required=""']) assert.ok(password.includes(part), part + ' on the password field: ' + password)
-  assert.match(html, /<button type="button"[^>]*aria-controls="[^"]+"[^>]*>Show password<\/button>/, 'show/hide button')
+  assert.match(html, /<button type="button"[^>]*aria-controls="[^"]+"[^>]*aria-pressed="false"[^>]*>Show password<\/button>/, 'show/hide button')
   for (const text of ['>or<', '>Sign in<', '>Create an account<', '>Forgot password?<']) assert.ok(html.includes(text), text)
+})
+
+test('the customer asks the security check for its own action, the admin page keeps login', () => {
+  assert.equal(gate.signInCaptchaAction(false), 'customer_login')
+  assert.equal(gate.signInCaptchaAction(true), 'login')
+})
+
+test('the whole sign-in panel is masked from session recording, on the customer and admin pages', async () => {
+  const { default: FirebaseAccount } = await vite.ssrLoadModule('/src/pages/FirebaseAccount.tsx')
+  for (const [admin, label] of [[false, 'Customer sign-in'], [true, 'Administrator sign-in']]) {
+    const html = renderToString(createElement(MemoryRouter, null, createElement(FirebaseAccount, { admin })))
+    assert.match(html, new RegExp('<section class="[^"]*" aria-label="' + label + '" data-clarity-mask="True">'), label)
+  }
+})
+
+test('email links use Firebase’s own page: no in-app code handling, and the continue link carries no email or code', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const sources = await Promise.all(['src/components/EmailSignIn.tsx', 'src/data/signInGate.ts', 'src/pages/FirebaseAccount.tsx'].map(path => readFile(path, 'utf8')))
+  for (const source of sources) assert.doesNotMatch(source, /handleCodeInApp|oobCode|applyActionCode|checkActionCode|verifyPasswordResetCode|confirmPasswordReset|dynamicLinkDomain/)
+  const link = new URL(gate.verifyReturnUrl('https://shop.example', 'checkout'))
+  assert.deepEqual([link.pathname, [...link.searchParams.keys()]], ['/account', ['next']])
+})
+
+test('the privacy text says Firebase holds the password in hashed form and the shop never sees it', async () => {
+  const { topics } = await vite.ssrLoadModule('/shared/supportTopics.ts')
+  assert.match(JSON.stringify(topics), /Firebase \(Google\) handles sign-in, with your Google account or with your email and a password\. Firebase keeps your password in protected \(hashed\) form; the shop never sees it\./)
+})
+
+test('no committed build setting turns email sign-in on: production and Vercel builds ship only the sign-in security check', async () => {
+  const { readFile, readdir } = await import('node:fs/promises')
+  const files = ['vercel.json', '.env.example', ...(await readdir('.github/workflows')).map(name => '.github/workflows/' + name)]
+  for (const path of files) {
+    const text = await readFile(path, 'utf8')
+    assert.doesNotMatch(text.replace(/^#.*$/gm, ''), /VITE_EMAIL_SIGN_IN/, path + ' must not set VITE_EMAIL_SIGN_IN (only a commented example is allowed)')
+  }
 })

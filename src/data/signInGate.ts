@@ -14,6 +14,9 @@ export function signInAllowed({ admin, config, unavailable, ticked }: {
   return config.siteKey ? ticked : !admin
 }
 
+/** The Turnstile action each sign-in page asks for; the server checks it, so a customer token cannot open the admin page. */
+export const signInCaptchaAction = (admin: boolean) => (admin ? 'login' : 'customer_login') as 'login' | 'customer_login'
+
 /** The email and password form is a customer-page feature behind the build flag VITE_EMAIL_SIGN_IN=1. */
 export const emailSignInOn = (admin: boolean, flag: string | undefined) => !admin && flag === '1'
 
