@@ -85,6 +85,8 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "${TARGET}" == production ]]; then values="${VPS_VITE_ENV_PRODUCTION:-}"; else values="${VPS_VITE_ENV_STAGING:-}"; fi
+          # A value pasted through a browser form can carry CR line endings; the allow-list below counts CR as whitespace and would refuse it.
+          values="$(printf '%s' "${values}" | tr -d '\r')"
           [[ -n "${values}" ]] || { echo "The repository variable for ${TARGET} (VITE_* lines) is not set."; exit 1; }
           # Only VITE_NAME=value lines are accepted; Vite exposes these in the public bundle, so they must not be secrets.
           grep -qvE '^VITE_[A-Z0-9_]+=[^[:space:]]*$' <<<"${values}" && { echo "Only VITE_NAME=value lines are allowed."; exit 1; }
@@ -134,10 +136,12 @@ jobs:
           VPS_HOST: ${{ vars.VPS_HOST }}
         run: |
           set -euo pipefail
+          # Values pasted into GitHub through a browser can carry CR line endings: a CR breaks the key blob, the known_hosts line and the host name.
+          VPS_HOST="$(printf '%s' "${VPS_HOST}" | tr -d '\r[:space:]')"
           [[ -n "${DEPLOY_KEY}" && -n "${KNOWN_HOSTS}" && -n "${VPS_HOST}" ]] || { echo "VPS_DEPLOY_KEY, VPS_KNOWN_HOSTS and VPS_HOST must be set on this environment."; exit 1; }
           [[ "${VPS_HOST}" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "Bad VPS_HOST."; exit 1; }
           install -d -m 0700 "${RUNNER_TEMP}/ssh"
-          (umask 077; printf '%s\n' "${DEPLOY_KEY}" >"${RUNNER_TEMP}/ssh/key"; printf '%s\n' "${KNOWN_HOSTS}" >"${RUNNER_TEMP}/ssh/known_hosts")
+          (umask 077; printf '%s\n' "${DEPLOY_KEY}" | tr -d '\r' >"${RUNNER_TEMP}/ssh/key"; printf '%s\n' "${KNOWN_HOSTS}" | tr -d '\r' >"${RUNNER_TEMP}/ssh/known_hosts")
           # The server key is pinned from the variable; there is no trust-on-first-use.
           ssh -i "${RUNNER_TEMP}/ssh/key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
               -o UserKnownHostsFile="${RUNNER_TEMP}/ssh/known_hosts" -o ConnectTimeout=20 \
