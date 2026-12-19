@@ -108,6 +108,7 @@ jobs:
         run: |
           set -euo pipefail
           node scripts/vps/sks-verify-release.mjs --selftest
+          bash scripts/vps/deploy-key-check.test.sh
           node scripts/vps/make-release.mjs --shop "${SHOP}" --sha "${SHA}" --out "${RUNNER_TEMP}/release.tar.gz"
           ls -l "${RUNNER_TEMP}/release.tar.gz"
 
@@ -145,7 +146,25 @@ jobs:
           [[ -n "${DEPLOY_KEY}" && -n "${KNOWN_HOSTS}" && -n "${VPS_HOST}" ]] || { echo "VPS_DEPLOY_KEY, VPS_KNOWN_HOSTS and VPS_HOST must be set on this environment."; exit 1; }
           [[ "${VPS_HOST}" =~ ^[A-Za-z0-9.-]+$ ]] || { echo "Bad VPS_HOST."; exit 1; }
           install -d -m 0700 "${RUNNER_TEMP}/ssh"
-          (umask 077; printf '%s\n' "${DEPLOY_KEY}" | tr -d '\r' >"${RUNNER_TEMP}/ssh/key"; printf '%s\n' "${KNOWN_HOSTS}" | tr -d '\r' >"${RUNNER_TEMP}/ssh/known_hosts")
+          umask 077
+          printf '%s\n' "${KNOWN_HOSTS}" | tr -d '\r' >"${RUNNER_TEMP}/ssh/known_hosts"
+          keyfile="${RUNNER_TEMP}/ssh/key"
+          # deploy-key-check begin (scripts/vps/deploy-key-check.test.sh runs exactly this block against fake keys)
+          # A key pasted through a browser can pick up CR line endings, leading or trailing spaces and blank lines. Clean those, then prove the file
+          # is a private key BEFORE ssh runs. On failure only the structure is printed, never a line of the key.
+          cleaned="$(printf '%s\n' "${DEPLOY_KEY}" | tr -d '\r' | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//' | grep -v '^$' || true)"
+          printf '%s\n' "${cleaned}" >"${keyfile}"
+          chmod 0600 "${keyfile}"
+          if ! ssh-keygen -y -P '' -f "${keyfile}" >"${keyfile}.pub" 2>/dev/null; then
+            first=no; last=no
+            [[ "$(head -n1 "${keyfile}")" == '-----BEGIN OPENSSH PRIVATE KEY-----' ]] && first=yes
+            [[ "$(tail -n1 "${keyfile}")" == '-----END OPENSSH PRIVATE KEY-----' ]] && last=yes
+            echo "VPS_DEPLOY_KEY is not a private key: re-paste it. Structure only: lines $(grep -c '' "${keyfile}"), bytes $(wc -c <"${keyfile}" | tr -d ' '), first line is the OpenSSH BEGIN marker: ${first}, last line is the OpenSSH END marker: ${last}."
+            exit 1
+          fi
+          echo "deploy key fingerprint: $(ssh-keygen -lf "${keyfile}.pub" | cut -d' ' -f1-2)"
+          rm -f "${keyfile}.pub"
+          # deploy-key-check end
           # The server key is pinned from the variable; there is no trust-on-first-use.
           ssh -i "${RUNNER_TEMP}/ssh/key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
               -o UserKnownHostsFile="${RUNNER_TEMP}/ssh/known_hosts" -o ConnectTimeout=20 \
