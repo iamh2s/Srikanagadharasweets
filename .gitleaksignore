@@ -3,3 +3,5 @@
 2c8b4b83b24ec184d452fe34a03ceb6549cbf078:scripts/hostinger/backup-db.sh:curl-auth-user:27
 # announcementClient.ts line 3 holds the public localStorage key name for the announcement bar, not a secret.
 7efc38d10d0cdfa3b46ddfaea07b6a57b6be8834:src/data/announcementClient.ts:generic-api-key:3
+# release-vps.yml lines 160-161 (commit a69d533) compare the deploy key file's first and last lines with the OpenSSH marker text; no key is stored.
+a69d5332fe875f5068857037c92010df9f1ecf7d:.github/workflows/release-vps.yml:private-key:160
