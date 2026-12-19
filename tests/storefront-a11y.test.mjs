@@ -10,6 +10,8 @@ let hero
 let categories
 let shopping
 let bagMessage
+let gate
+let emailSignIn
 let announcements
 let welcome
 let loading
@@ -28,6 +30,8 @@ before(async () => {
   categories = await vite.ssrLoadModule('/src/components/ui/card-carousel.tsx')
   shopping = await vite.ssrLoadModule('/src/components/ShoppingOverlays.tsx')
   bagMessage = await vite.ssrLoadModule('/src/components/AddedToBagMessage.tsx')
+  gate = await vite.ssrLoadModule('/src/data/signInGate.ts')
+  emailSignIn = await vite.ssrLoadModule('/src/components/EmailSignIn.tsx')
   announcements = await vite.ssrLoadModule('/src/components/AnnouncementBar.tsx')
   welcome = await vite.ssrLoadModule('/src/components/StoreWelcome.tsx')
   loading = await vite.ssrLoadModule('/src/components/StoreLoading.tsx')
@@ -676,4 +680,98 @@ test('the category dialogs label every control and offer pictures only where the
   assert.match(remove, /Delete Ghee Sweets\? Shoppers won(’|&#x27;|')t see this category any more\. You can bring it back by adding the same name again\./)
   assert.match(remove, /<button type="button" class="ks-admin-primary" aria-busy="false">Delete category<\/button>/)
   assert.match(remove, /<button type="button" class="ks-admin-edit">Cancel<\/button>/)
+})
+
+test('a sign-in button waits for the security check on the customer page too, and dev (no site key) signs in as before', () => {
+  const key = { siteKey: 'site-key' }
+  assert.equal(gate.signInAllowed({ admin: false, config: null, unavailable: false, ticked: false }), false, 'config not loaded yet')
+  assert.equal(gate.signInAllowed({ admin: false, config: key, unavailable: false, ticked: false }), false, 'box not ticked')
+  assert.equal(gate.signInAllowed({ admin: false, config: key, unavailable: false, ticked: true }), true)
+  assert.equal(gate.signInAllowed({ admin: false, config: { siteKey: null }, unavailable: false, ticked: false }), true, 'dev: no key, no check')
+  assert.equal(gate.signInAllowed({ admin: true, config: { siteKey: null }, unavailable: false, ticked: true }), false, 'the admin page never skips it')
+  assert.equal(gate.signInAllowed({ admin: false, config: null, unavailable: true, ticked: false }), false, 'the check could not be fetched')
+})
+
+test('email sign-in shows only on the customer page with the build flag set to 1', () => {
+  assert.equal(gate.emailSignInOn(false, '1'), true)
+  for (const flag of [undefined, '', '0', 'true']) assert.equal(gate.emailSignInOn(false, flag), false, String(flag))
+  assert.equal(gate.emailSignInOn(true, '1'), false, 'never on the admin page')
+})
+
+test('each Firebase email error gets the agreed message, and the Google one points to the password form', () => {
+  const say = code => gate.emailSignInMessage('auth/' + code)
+  for (const code of ['invalid-credential', 'wrong-password', 'user-not-found']) assert.equal(say(code), 'Email or password is wrong.', code)
+  assert.equal(say('email-already-in-use'), 'This email already has an account. Sign in, use Continue with Google, or reset your password.')
+  assert.equal(say('weak-password'), 'Choose a stronger password: at least 8 characters.')
+  assert.equal(say('too-many-requests'), 'Too many tries. Wait a few minutes or reset your password.')
+  assert.equal(say('operation-not-allowed'), 'Email sign-in is unavailable right now. Use Continue with Google.')
+  assert.equal(say('invalid-email'), 'Enter a valid email address.')
+  assert.equal(say('user-disabled'), 'This account can’t sign in. Please contact the shop.')
+  assert.equal(say('network-request-failed'), 'Firebase could not be reached. Check your internet connection and try again.')
+  assert.equal(say('account-exists-with-different-credential'), 'This email signs in with a password. Use the email form below.')
+  assert.equal(say('something-new'), null, 'an unknown code falls back to the page’s own text')
+  assert.equal(gate.emailSignInMessage(undefined), null)
+})
+
+test('the verification link returns to /account with only the next step, never the email', () => {
+  assert.equal(gate.verifyReturnUrl('https://shop.example', null), 'https://shop.example/account')
+  assert.equal(gate.verifyReturnUrl('https://shop.example', 'checkout'), 'https://shop.example/account?next=checkout')
+  assert.equal(gate.verifyReturnUrl('https://shop.example', 'orders'), 'https://shop.example/account?next=orders')
+  assert.equal(gate.verifyReturnUrl('https://shop.example', 'https://evil.example'), 'https://shop.example/account', 'only the known steps pass')
+})
+
+test('"Send the email again" waits 60 seconds after the last email', () => {
+  assert.equal(gate.resendWaitSeconds(1000, 1000), 60)
+  assert.equal(gate.resendWaitSeconds(1000, 1000 + 59_001), 1)
+  assert.equal(gate.resendWaitSeconds(1000, 1000 + 60_000), 0)
+  assert.equal(gate.resendWaitSeconds(1000, 1000 + 90_000), 0)
+})
+
+test('the email form has labelled, typed, bounded fields and the three actions', () => {
+  const html = renderToString(createElement(emailSignIn.default, {
+    busy: false, allowed: true, next: null, auth: () => ({}), establish: async () => {}, authenticate: async () => {}, holdIdentity: () => {}, signOutNow: async () => {},
+  }))
+  assert.match(html, /<label for="[^"]+">Email<span class="ks-field-star" aria-hidden="true">\*<\/span><\/label>/)
+  assert.match(html, /<input[^>]*name="email"[^>]*>/)
+  const email = html.match(/<input[^>]*name="email"[^>]*>/)[0].toLowerCase()
+  for (const part of ['type="email"', 'autocomplete="email"', 'inputmode="email"', 'autocapitalize="none"', 'spellcheck="false"', 'maxlength="254"', 'required=""']) assert.ok(email.includes(part), part + ' on the email field: ' + email)
+  const password = html.match(/<input[^>]*name="password"[^>]*>/)[0].toLowerCase()
+  for (const part of ['type="password"', 'autocomplete="current-password"', 'maxlength="128"', 'required=""']) assert.ok(password.includes(part), part + ' on the password field: ' + password)
+  assert.match(html, /<button type="button"[^>]*aria-controls="[^"]+"[^>]*aria-pressed="false"[^>]*>Show password<\/button>/, 'show/hide button')
+  for (const text of ['>or<', '>Sign in<', '>Create an account<', '>Forgot password?<']) assert.ok(html.includes(text), text)
+})
+
+test('the customer asks the security check for its own action, the admin page keeps login', () => {
+  assert.equal(gate.signInCaptchaAction(false), 'customer_login')
+  assert.equal(gate.signInCaptchaAction(true), 'login')
+})
+
+test('the whole sign-in panel is masked from session recording, on the customer and admin pages', async () => {
+  const { default: FirebaseAccount } = await vite.ssrLoadModule('/src/pages/FirebaseAccount.tsx')
+  for (const [admin, label] of [[false, 'Customer sign-in'], [true, 'Administrator sign-in']]) {
+    const html = renderToString(createElement(MemoryRouter, null, createElement(FirebaseAccount, { admin })))
+    assert.match(html, new RegExp('<section class="[^"]*" aria-label="' + label + '" data-clarity-mask="True">'), label)
+  }
+})
+
+test('email links use Firebase’s own page: no in-app code handling, and the continue link carries no email or code', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const sources = await Promise.all(['src/components/EmailSignIn.tsx', 'src/data/signInGate.ts', 'src/pages/FirebaseAccount.tsx'].map(path => readFile(path, 'utf8')))
+  for (const source of sources) assert.doesNotMatch(source, /handleCodeInApp|oobCode|applyActionCode|checkActionCode|verifyPasswordResetCode|confirmPasswordReset|dynamicLinkDomain/)
+  const link = new URL(gate.verifyReturnUrl('https://shop.example', 'checkout'))
+  assert.deepEqual([link.pathname, [...link.searchParams.keys()]], ['/account', ['next']])
+})
+
+test('the privacy text says Firebase holds the password in hashed form and the shop never sees it', async () => {
+  const { topics } = await vite.ssrLoadModule('/shared/supportTopics.ts')
+  assert.match(JSON.stringify(topics), /Firebase \(Google\) handles sign-in, with your Google account or with your email and a password\. Firebase keeps your password in protected \(hashed\) form; the shop never sees it\./)
+})
+
+test('no committed build setting turns email sign-in on: production and Vercel builds ship only the sign-in security check', async () => {
+  const { readFile, readdir } = await import('node:fs/promises')
+  const files = ['vercel.json', '.env.example', ...(await readdir('.github/workflows')).map(name => '.github/workflows/' + name)]
+  for (const path of files) {
+    const text = await readFile(path, 'utf8')
+    assert.doesNotMatch(text.replace(/^#.*$/gm, ''), /VITE_EMAIL_SIGN_IN/, path + ' must not set VITE_EMAIL_SIGN_IN (only a commented example is allowed)')
+  }
 })

@@ -9,6 +9,8 @@ import {
 import { app } from '../firebase'
 import LoginCaptcha, { CaptchaStatus } from '../components/LoginCaptcha'
 import AdminAvatar from '../components/AdminAvatar'
+import EmailSignIn from '../components/EmailSignIn'
+import { emailSignInMessage, emailSignInOn, signInAllowed, signInCaptchaAction } from '../data/signInGate'
 import { Field, RequiredNote } from '../components/Field'
 import StoreLoading from '../components/StoreLoading'
 import { UserRound } from 'lucide-react'
@@ -50,6 +52,9 @@ export default function FirebaseAccount({ admin = false, renderAdmin, wrapSignIn
 }) {
   const [params] = useSearchParams()
   const sessionScope = admin ? '?intent=admin' : ''
+  const emailSignIn = emailSignInOn(admin, import.meta.env.VITE_EMAIL_SIGN_IN)
+  const keepIdentity = useRef(false)
+  const next = params.get('next')
   const customerCheckout = !admin && params.get('next') === 'checkout'
   const customerOrders = !admin && params.get('next') === 'orders'
   const routerNavigate = useNavigate()
@@ -110,7 +115,6 @@ export default function FirebaseAccount({ admin = false, renderAdmin, wrapSignIn
   }, [sessionDeadline, busy, refresh])
 
   useEffect(() => {
-    if (!admin) return
     const pending = new AbortController()
     request<{ siteKey: string | null }>('/captcha', { signal: pending.signal }).then(value => {
       if (!pending.signal.aborted) setCaptcha(value)
@@ -120,13 +124,13 @@ export default function FirebaseAccount({ admin = false, renderAdmin, wrapSignIn
 
   async function establish(user: User) {
     const idToken = await user.getIdToken()
-    const token = admin ? captchaToken.current : ''
-    if (admin && captcha?.siteKey && !token) throw new Error('Please complete the security check and try again.')
+    const token = captchaToken.current
+    if (captcha?.siteKey && !token) throw new Error('Please complete the security check and try again.')
     try {
       const payload = { idToken, intent: admin ? 'admin' : 'customer', captchaToken: token || undefined }
       setSession(await request<AccountSession>('/session', mutation(payload)))
     } finally {
-      if (admin && captcha?.siteKey) {
+      if (captcha?.siteKey) {
         updateCaptcha('')
         setCaptchaAttempt(value => value + 1)
       }
@@ -147,8 +151,11 @@ export default function FirebaseAccount({ admin = false, renderAdmin, wrapSignIn
     setBusy(false)
   }
 
-  async function authenticate(action: () => Promise<void>) {
+  // onError answers true for an error it has shown itself. The email steps keep the Firebase identity in memory between
+  // steps (keepIdentity); every other attempt signs it out when it ends.
+  async function authenticate(action: () => Promise<void>, onError?: (error: unknown) => boolean) {
     if (!beginMutation()) return
+    keepIdentity.current = false
     setNotice('')
     setError('')
     try { await action() }
@@ -162,6 +169,7 @@ export default function FirebaseAccount({ admin = false, renderAdmin, wrapSignIn
           return
         }
       }
+      if (onError?.(err)) return
       const firebaseErrors: Record<string, string> = {
         'auth/unauthorized-domain': 'Google sign-in is not authorized for this site. Add this domain to Firebase Authentication settings.',
         'auth/app-not-authorized': 'Google sign-in is not authorized for this app. Check the Firebase project configuration.',
@@ -171,11 +179,12 @@ export default function FirebaseAccount({ admin = false, renderAdmin, wrapSignIn
       }
       const message = err instanceof Error && !('code' in err)
         ? err.message
+        : emailSignIn && code === 'auth/account-exists-with-different-credential' ? emailSignInMessage(code) ?? ''
         : code ? firebaseErrors[code] ?? 'Google sign-in failed (' + code + '). Check Firebase provider and domain settings.'
           : 'Sign-in could not be completed. Check your details and try again.'
       reportError(admin && code?.startsWith('auth/') ? 'Google sign-in could not be completed. Please try again.' : message)
     } finally {
-      try { await signOut(browserAuth()) } catch { /* In-memory identity stays isolated from the application cookie. */ }
+      try { if (!keepIdentity.current) await signOut(browserAuth()) } catch { /* In-memory identity stays isolated from the application cookie. */ }
       finally { endMutation() }
     }
   }
@@ -192,6 +201,9 @@ export default function FirebaseAccount({ admin = false, renderAdmin, wrapSignIn
       await establish(credential.user)
     })
   }
+
+  // The Firebase identity is in memory only: leaving the page or the email steps signs it out.
+  useEffect(() => () => { if (authInstance) void signOut(authInstance).catch(() => undefined) }, [])
 
   async function logout(all: boolean) {
     if (!beginMutation()) return
@@ -214,19 +226,25 @@ export default function FirebaseAccount({ admin = false, renderAdmin, wrapSignIn
     return <Navigate to="/account/orders" replace />
   }
   const signedIn = session?.role === (admin ? 'superAdmin' : 'customer')
-  const canSignIn = !admin || Boolean(captcha?.siteKey && captchaReady)
+  const canSignIn = signInAllowed({ admin, config: captcha, unavailable: captchaUnavailable, ticked: captchaReady })
   if (!checking && admin && signedIn && session && renderAdmin) {
     return renderAdmin({ csrfToken: session.csrfToken, signOut: () => void logout(false), busy, photoUrl: session.photoUrl })
   }
-  const panel = <section className={admin ? 'ks-admin-login' : 'cc-account-card'} aria-label={admin ? 'Administrator sign-in' : 'Customer sign-in'}>
+  const googleButton = <button type="button" className="button button-primary" disabled={busy || !canSignIn} onClick={() => void authenticate(async () => {
+    const provider = new GoogleAuthProvider()
+    provider.setCustomParameters({ prompt: 'select_account' })
+    const credential = await signInWithPopup(browserAuth(), provider)
+    await establish(credential.user)
+  })}>Continue with Google</button>
+  const panel = <section className={admin ? 'ks-admin-login' : 'cc-account-card'} aria-label={admin ? 'Administrator sign-in' : 'Customer sign-in'} data-clarity-mask="True">
     <section>
       <h2>{admin ? 'Super Admin' : checking ? 'Account access' : signedIn ? 'Account settings' : mfa ? 'Verify your identity' : 'Sign in'}</h2>
       {/* The box draws during the session check, so it can be ticked while a sleeping server wakes up. */}
-      {admin && !signedIn && captcha?.siteKey && <LoginCaptcha key={captchaAttempt} siteKey={captcha.siteKey} onToken={updateCaptcha} onFailed={setCaptchaFailed} onTick={setCaptchaTick} />}
+      {!signedIn && captcha?.siteKey && <LoginCaptcha key={captchaAttempt} siteKey={captcha.siteKey} action={signInCaptchaAction(admin)} onToken={updateCaptcha} onFailed={setCaptchaFailed} onTick={setCaptchaTick} />}
       {/* Says why sign-in waits; an unconfigured check keeps its own message below. */}
-      {admin && !signedIn && !captchaUnavailable && captcha?.siteKey !== null && <CaptchaStatus ready={captchaReady} failed={captchaFailed} tick={captchaTick} help={null}
+      {!signedIn && !captchaUnavailable && captcha?.siteKey !== null && <CaptchaStatus ready={captchaReady} failed={captchaFailed} tick={captchaTick} help={null}
         onRetry={() => { updateCaptcha(''); setCaptchaAttempt(value => value + 1) }} />}
-      {admin && !signedIn && (captchaUnavailable || (captcha !== null && !captcha.siteKey)) && <p role="alert">The sign-in security check is unavailable. Reload the page to try again.</p>}
+      {!signedIn && (captchaUnavailable || (admin && captcha !== null && !captcha.siteKey)) && <p role="alert">The sign-in security check is unavailable. Reload the page to try again.</p>}
       {checking ? <StoreLoading inline line="Checking your session" /> : signedIn ? <div className="cc-stack">
         <AdminAvatar photoUrl={session?.photoUrl} size={40}><UserRound size={32} aria-hidden="true" /></AdminAvatar>
         <p>{admin ? 'Signed in as the authorized Super Admin.' : 'You are signed in.'}</p>
@@ -244,14 +262,9 @@ export default function FirebaseAccount({ admin = false, renderAdmin, wrapSignIn
         </Field>
         <button className="button button-primary" type="submit" disabled={busy || !canSignIn} aria-busy={busy}>{busy ? 'Verifying…' : 'Verify code'}</button>
         <button className="cc-link" type="button" disabled={busy} onClick={() => setMfa(null)}>Cancel</button>
-      </form> : <div className="cc-stack">
-        <button type="button" className="button button-primary" disabled={busy || !canSignIn} onClick={() => void authenticate(async () => {
-          const provider = new GoogleAuthProvider()
-          provider.setCustomParameters({ prompt: 'select_account' })
-          const credential = await signInWithPopup(browserAuth(), provider)
-          await establish(credential.user)
-        })}>Continue with Google</button>
-      </div>}
+      </form> : emailSignIn ? <EmailSignIn above={googleButton} busy={busy} allowed={canSignIn} next={next} auth={browserAuth} establish={establish}
+        authenticate={authenticate} holdIdentity={hold => { keepIdentity.current = hold }}
+        signOutNow={() => signOut(browserAuth()).catch(() => undefined)} /> : <div className="cc-stack">{googleButton}</div>}
       {notice && <p role="status">{notice}</p>}
       {error && <p role="alert">{error}</p>}
     </section>
