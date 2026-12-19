@@ -130,7 +130,7 @@ export function ErasurePreview({ preview, ticks, toggle }: { preview: ErasurePre
       {preview.customers.length > 0 && <fieldset><legend>Accounts</legend><ul>{preview.customers.map(item =>
         <Item key={item.ref} name={'erase-customer-' + item.ref} checked={ticks.customers.includes(item.ref)} toggle={() => toggle('customers', item.ref)}
           blocked={item.blocked} label={masked(item.maskedEmail, item.maskedPhone)}
-          detail={`${item.signIn === 'google' ? 'Google' : item.signIn === 'phone' ? 'Phone' : item.signIn} sign-in since ${day(item.createdAt)}, ${count(item.orders, 'order')}, ${count(item.addresses, 'saved address', 'saved addresses')}`} />)}
+          detail={`${item.signIn === 'google' ? 'Google or email' : item.signIn === 'phone' ? 'Phone' : item.signIn} sign-in since ${day(item.createdAt)}, ${count(item.orders, 'order')}, ${count(item.addresses, 'saved address', 'saved addresses')}`} />)}
       </ul></fieldset>}
       {preview.enquiries.length > 0 && <fieldset><legend>Enquiries</legend><ul>{preview.enquiries.map(item =>
         <Item key={item.id} name={'erase-enquiry-' + item.id} checked={ticks.enquiries.includes(item.id)} toggle={() => toggle('enquiries', item.id)}

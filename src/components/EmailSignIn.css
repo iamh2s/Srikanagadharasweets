@@ -1,0 +1,14 @@
+/* Email and password sign-in: 44 px targets, no animation; the fields reuse the shared form styles. */
+.ks-email-signin .ks-show-password {
+  justify-self: start;
+  min-height: 44px;
+  padding: 0 0.5rem;
+  background: none;
+  border: 0;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.ks-email-signin .cc-link, .ks-email-signin .ks-show-password { min-width: 44px; }
+.ks-email-signin :focus-visible { outline: 3px solid currentColor; outline-offset: 2px; }
