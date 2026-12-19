@@ -86,6 +86,18 @@ mr_fails_without_engine() { ! mr_run; }
 check "make-release fails without the schema engine" mr_fails_without_engine
 echo x >"${mr}/node_modules/@prisma/engines/schema-engine-debian-openssl-3.0.x"
 check "make-release passes with the schema engine" mr_run
+# npm links package bins into node_modules/.bin, and the bins of nested packages into a nested node_modules/.bin (c12 -> jiti
+# in the real tree). Both hold symlinks: they must be left out of the archive, never refused. Nested packages still ship.
+mkdir -p "${mr}/node_modules/.bin" "${mr}/node_modules/c12/node_modules/jiti" "${mr}/node_modules/c12/node_modules/.bin"
+echo x >"${mr}/node_modules/c12/node_modules/jiti/cli.js"
+ln -s ../prisma/build/index.js "${mr}/node_modules/.bin/prisma"
+ln -s ../jiti/cli.js "${mr}/node_modules/c12/node_modules/.bin/jiti"
+mr_leaves_out_bin() {
+  mr_run || return 1
+  local listing; listing="$(tar --force-local -tzf "${mr}/r.tar.gz")" || return 1
+  [[ "${listing}" == *c12/node_modules/jiti/cli.js* && "${listing}" != *'/.bin/'* ]]
+}
+check "make-release leaves out top-level and nested node_modules/.bin" mr_leaves_out_bin
 rm -rf "${mr}"
 
 # VB2-L1: --yes without --expect-fingerprint must be refused (before anything else, so no root is needed to test it).

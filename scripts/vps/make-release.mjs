@@ -48,9 +48,9 @@ function copy(rel) {
   if (st.isDirectory()) {
     fs.mkdirSync(path.join(stage, rel), { recursive: true })
     for (const name of fs.readdirSync(from).sort()) {
-      // .bin holds symlinks to scripts; nothing at run time needs it, and the verifier refuses symlinks.
-      if (name === '.bin' && path.basename(path.dirname(from)) === 'node_modules') continue
-      if (name === '.bin' && rel === 'node_modules') continue
+      // Every node_modules/.bin, top-level or nested (npm links nested packages' bins there), holds symlinks to scripts;
+      // nothing at run time needs them, and the verifier refuses symlinks.
+      if (name === '.bin' && path.basename(from) === 'node_modules') continue
       copy(`${rel}/${name}`)
     }
   } else if (st.isFile()) {
@@ -65,7 +65,6 @@ function copy(rel) {
 }
 for (const item of INCLUDE) copy(item)
 
-// node_modules/.bin may be nested inside packages too; the verifier would refuse them, so fail early with the path.
 fs.writeFileSync(path.join(stage, 'manifest.json'), `${JSON.stringify({ version: 1, sha, shop, files }, null, 1)}\n`)
 
 const tar = spawnSync('tar', ['--force-local', '--format=gnu', '--sort=name', '--owner=0', '--group=0', '--numeric-owner', '--mode=u=rwX,go=rX',
