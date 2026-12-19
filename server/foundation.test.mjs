@@ -74,7 +74,7 @@ test('production Firebase sign-in requires both CAPTCHA keys', () => {
   assert.equal(readEnvironment({ ...production, TURNSTILE_SITE_KEY: 'fixture-site', TURNSTILE_SECRET_KEY: 'fixture-secret' }).TURNSTILE_SITE_KEY, 'fixture-site')
 })
 
-test('verified Google administrators can sign in with CAPTCHA alone while customer access stays available', async t => {
+test('every sign-in passes the CAPTCHA, and verified Google administrators need nothing more', async t => {
   const origin = 'https://store.example.invalid'
   let captchaRequests = 0
   const captcha = turnstile('fixture-site', 'fixture-secret', new URL(origin).hostname, async (url, init) => {
@@ -85,8 +85,8 @@ test('verified Google administrators can sign in with CAPTCHA alone while custom
     if (token === 'outage') return new Response(null, { status: 503 })
     if (token === 'duplicate') return Response.json({ success: false, 'error-codes': ['timeout-or-duplicate'] })
     return Response.json({ success: true,
-      hostname: token === 'wrong-host' ? 'wrong.example.invalid' : 'store.example.invalid',
-      action: token === 'wrong-action' ? 'other' : 'login',
+      hostname: ['wrong-host', 'customer-wrong-host'].includes(token) ? 'wrong.example.invalid' : 'store.example.invalid',
+      action: { 'wrong-action': 'other', 'customer-valid': 'customer_login', 'customer-wrong-host': 'customer_login', 'inquiry-valid': 'inquiry' }[token] ?? 'login',
     })
   })
   const { router } = identityRoutes({
@@ -120,12 +120,24 @@ test('verified Google administrators can sign in with CAPTCHA alone while custom
   const denied = await login('admin', 'valid', 'fixture-customer-identity')
   assert.equal(denied.status, 403)
   assert.equal(denied.headers.get('set-cookie'), null)
-  const prior = captchaRequests
-  for (const response of [await login('customer'), await login('auto', undefined, 'fixture-customer-identity')]) {
+  // Customer and auto sign-ins pass the same check as admin, with no cookie until it passes.
+  for (const intent of ['customer', 'auto']) {
+    // 'valid' and 'inquiry-valid' were solved for the admin and enquiry forms, not the customer one.
+    for (const token of [undefined, 'duplicate', 'wrong-host', 'customer-wrong-host', 'wrong-action', 'valid', 'inquiry-valid']) {
+      const refused = await login(intent, token, 'fixture-customer-identity')
+      assert.equal(refused.status, 403, intent + ' ' + token)
+      assert.equal((await refused.json()).error.code, 'CAPTCHA_REQUIRED')
+      assert.equal(refused.headers.get('set-cookie'), null)
+    }
+    const outage = await login(intent, 'outage', 'fixture-customer-identity')
+    assert.deepEqual([outage.status, (await outage.json()).error.code], [503, 'CAPTCHA_UNAVAILABLE'])
+    const prior = captchaRequests
+    const response = await login(intent, 'customer-valid', 'fixture-customer-identity')
     assert.equal(response.status, 200)
     assert.equal((await response.json()).data.role, 'customer')
+    assert.equal(captchaRequests, prior + 1)
   }
-  assert.equal(captchaRequests, prior)
+  assert.equal((await login('admin', 'customer-valid')).status, 403)
   const response = await login('admin', 'valid')
   assert.equal(response.status, 200)
   assert.equal((await response.json()).data.role, 'superAdmin')
@@ -134,6 +146,42 @@ test('verified Google administrators can sign in with CAPTCHA alone while custom
   assert.ok(cookie)
   const signedIn = await fetch(base + '/captcha', { headers: { Cookie: cookie } })
   assert.deepEqual([signedIn.status, signedIn.headers.get('cdn-cache-control'), signedIn.headers.get('set-cookie')], [200, cdn, null])
+})
+
+test('email and password customers sign in with the CAPTCHA and never gain admin rights', async t => {
+  const origin = 'https://store.example.invalid'
+  const accounts = {
+    'fixture-password-verified': { uid: 'fixture-email-customer', provider: 'password', emailVerified: true },
+    'fixture-password-unverified': { uid: 'fixture-email-new', provider: 'password', emailVerified: false },
+  }
+  const failed = []
+  const { router } = identityRoutes({
+    allowSignIn: async () => true,
+    recordFailedSignIn: async network => { failed.push(network) },
+    verify: async token => accounts[token] ? { ...accounts[token], authTime: Math.floor(Date.now() / 1000), mfa: false } : null,
+    activeAdmin: async () => { throw new Error('a password account is never looked up as an administrator') },
+    registerCustomer: async () => true,
+    recordAdminLogin: async () => {},
+    sessions: { issue: async () => {} },
+  }, { authOrigin: origin, secure: true, captcha: { siteKey: 'fixture', verify: async token => token === 'fixture-captcha' } })
+  const server = createApp(undefined, undefined, false, undefined, undefined, router).listen(0, '127.0.0.1')
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  await once(server, 'listening')
+  const login = async (idToken, intent, captchaToken) => {
+    const response = await fetch('http://127.0.0.1:' + server.address().port + '/api/v1/auth/session', {
+      method: 'POST', headers: { Origin: origin, 'X-SKS-Auth': '1', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idToken, intent, captchaToken }),
+    })
+    const body = await response.json()
+    return [response.status, body.data?.role ?? body.error.code, response.headers.get('set-cookie') !== null]
+  }
+  assert.deepEqual(await login('fixture-password-verified', 'customer'), [403, 'CAPTCHA_REQUIRED', false])
+  assert.deepEqual(await login('fixture-password-verified', 'customer', 'fixture-captcha'), [200, 'customer', true])
+  assert.deepEqual(await login('fixture-password-verified', 'auto', 'fixture-captcha'), [200, 'customer', true])
+  assert.deepEqual(await login('fixture-password-unverified', 'customer', 'fixture-captcha'), [401, 'IDENTITY_REJECTED', false])
+  assert.deepEqual(await login('fixture-password-verified', 'admin', 'fixture-captcha'), [403, 'ADMIN_ACCESS_DENIED', false])
+  // The three refusals count toward the network's sign-in limit; the successes do not.
+  assert.equal(failed.length, 3)
 })
 
 test('foundation readiness fails closed and the preview admin and payments stay unmounted', async t => {
@@ -242,7 +290,8 @@ test('Firebase session boundary checks origins, account status, verified Google 
     'fixture-admin-token-stale': claims('owner', { authTime: now - 301 }),
     'fixture-password-token-ok': claims('owner', { provider: 'password' }),
     'fixture-phone-token-ok': claims('owner', { provider: 'phone', emailVerified: false, phone: '+16505550123' }),
-    'fixture-phone-no-number': claims('customer', { provider: 'phone', phone: undefined }),
+    'fixture-anonymous-token': claims('customer', { provider: 'anonymous', emailVerified: false }),
+    'fixture-custom-token': claims('customer', { provider: 'custom' }),
     'fixture-token-unverified': claims('customer', { emailVerified: false }),
     // A separate UID, so this sign-in doesn't replace the 'customer' session used later on.
     'fixture-auto-token-ok': claims('auto-customer'),
@@ -364,14 +413,13 @@ test('Firebase session boundary checks origins, account status, verified Google 
   })
   assert.equal((await order({})).status, 403)
   assert.deepEqual(await (await order({ 'X-CSRF-Token': customerSession.csrfToken, 'X-Order-Test-Actor': 'forged' })).json(), { uid: 'customer' })
-  for (const token of ['fixture-phone-token-ok']) {
-    const result = await login(token, 'auto')
-    assert.equal(result.status, 200)
-    assert.equal((await result.json()).data.role, 'customer')
-    assert.equal((await admin(cookie(result))).status, 403)
-    assert.equal((await login(token, 'admin')).status, 403)
+  // Customer sign-in takes Google or a verified email and password only.
+  for (const token of ['fixture-phone-token-ok', 'fixture-anonymous-token', 'fixture-custom-token']) {
+    for (const intent of ['customer', 'auto']) {
+      const refused = await login(token, intent)
+      assert.deepEqual([refused.status, (await refused.json()).error.code, refused.headers.get('set-cookie')], [401, 'IDENTITY_REJECTED', null], token)
+    }
   }
-  assert.equal((await login('fixture-phone-no-number', 'auto')).status, 401)
   const automaticCustomer = await login('fixture-auto-token-ok', 'auto')
   assert.equal(automaticCustomer.status, 200)
   assert.equal((await automaticCustomer.json()).data.role, 'customer')
@@ -426,7 +474,7 @@ test('Firebase session boundary checks origins, account status, verified Google 
   assert.deepEqual(own.details, profile)
   assert.equal(own.whatsappOrderMessages, true, 'the checkout shows the WhatsApp box only while the sender is configured')
   assert.equal((await fetch(base + '/checkout-profile', { headers: { Cookie: rotatedCookie } })).status, 401)
-  const otherCustomer = await login('fixture-phone-token-ok', 'customer')
+  const otherCustomer = await login('fixture-password-token-ok', 'customer')
   assert.deepEqual((await (await fetch(base + '/checkout-profile', { headers: { Cookie: cookie(otherCustomer) } })).json()).data.details, {})
   for (const [requestHeaders, status] of [[{}, 401], [{ Cookie: rotatedCookie }, 401], [{ Cookie: customerCookie }, 403]]) {
     assert.equal((await fetch(api + '/payments/attempts', { method: 'POST', headers: requestHeaders })).status, status)
@@ -545,17 +593,20 @@ test('only refused sign-ins count toward the sign-in limit, never successes, 429
     recordAdminLogin: async () => {},
     sessions: { issue: async () => {}, read: async () => null, remove: async () => {}, revokeAll: async () => {} },
   }, { authOrigin: 'https://foundation.example.invalid', secure: true,
-    captcha: { siteKey: 'fixture', async verify() { throw new Error('Provider unavailable') } } })
+    // The provider is down only for the 'outage' token, so its 503s can be shown not to count.
+    captcha: { siteKey: 'fixture', async verify(token) { if (token === 'outage') throw new Error('Provider unavailable'); return token === 'fixture' } } })
   const catalog = catalogDatabase(':memory:')
   const server = createApp(undefined, catalog, false, undefined, undefined, router).listen(0, '127.0.0.1')
   t.after(async () => { await new Promise(resolve => server.close(resolve)); catalog.close() })
   await once(server, 'listening')
-  const signIn = async (idToken, intent = 'customer') => (await fetch('http://127.0.0.1:' + server.address().port + '/api/v1/auth/session', {
+  const signIn = async (idToken, intent = 'customer', captchaToken = 'fixture') => (await fetch('http://127.0.0.1:' + server.address().port + '/api/v1/auth/session', {
     method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'https://foundation.example.invalid', 'X-SKS-Auth': '1' },
-    body: JSON.stringify({ idToken, intent, captchaToken: 'fixture' }),
+    body: JSON.stringify({ idToken, intent, captchaToken }),
   })).status
   for (let i = 0; i < 12; i++) assert.equal(await signIn('fixture-valid-identity'), 200)
-  for (let i = 0; i < 3; i++) assert.equal(await signIn('fixture-other-identity', 'admin'), 503)
+  for (const intent of ['admin', 'customer']) {
+    for (let i = 0; i < 3; i++) assert.equal(await signIn('fixture-other-identity', intent, 'outage'), 503)
+  }
   assert.equal(failures, 0)
   for (let i = 0; i < 10; i++) assert.equal(await signIn('fixture-other-identity'), 401)
   assert.equal(await signIn('fixture-other-identity'), 429)

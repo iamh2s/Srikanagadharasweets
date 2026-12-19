@@ -19,7 +19,7 @@ type Headers = {
   authOrigin: string
   secure: boolean
   requireMfa?: boolean
-  captcha?: { siteKey: string; verify: (token: string) => Promise<boolean> }
+  captcha?: { siteKey: string; verify: (token: string, action?: string) => Promise<boolean> }
   // True only while WhatsApp order messages are fully configured; the checkout then shows the opt-in box.
   whatsappOrderMessages?: boolean
 }
@@ -72,9 +72,9 @@ export function googlePhoto(picture?: string) {
   } catch { /* The account icon is used if Google did not provide a usable photo. */ }
 }
 
+// Customers sign in with Google or a verified email and password only; phone, anonymous and custom tokens are refused.
 function verifiedCustomerIdentity(identity: Identity) {
   switch (identity.provider) {
-    case 'phone': return /^\+[1-9]\d{1,14}$/.test(identity.phone ?? '')
     case 'google.com':
     case 'password': return identity.emailVerified
     default: return false
@@ -178,12 +178,14 @@ export function identityRoutes(
     markSessionStage(res, 'postgres_admin_lookup')
     let authorizedAdmin = admin && identity?.provider === 'google.com' &&
       identity.emailVerified && await services.activeAdmin(identity.uid, reason => { mapping.reason = reason })
-    if (admin) {
+    // Every sign-in passes the shop's security check. Admin fails closed without one; production always configures it.
+    if (admin || config.captcha) {
       if (!config.captcha) return fail(res, 503, 'CAPTCHA_UNAVAILABLE', 'The security check is temporarily unavailable. Please try again.')
       markSessionStage(res, 'captcha_verify')
       let verified = false
       try {
-        if (input.data.captchaToken) verified = await config.captcha.verify(input.data.captchaToken)
+        // Distinct actions: a token solved on one page can't sign in on another.
+        if (input.data.captchaToken) verified = await config.captcha.verify(input.data.captchaToken, admin ? 'login' : 'customer_login')
       } catch (error) {
         logAuthSessionFailure(res.locals.requestId, 'captcha_verify', 503, error)
         return fail(res, 503, 'CAPTCHA_UNAVAILABLE', 'The security check is temporarily unavailable. Please try again.')
@@ -216,7 +218,7 @@ export function identityRoutes(
       }
     }
     markSessionStage(res, 'postgres_customer_sync')
-    if (!admin && !await services.registerCustomer(identity.uid, identity.emailVerified ? identity.email : undefined, identity.provider === 'phone' ? identity.phone : undefined)) {
+    if (!admin && !await services.registerCustomer(identity.uid, identity.emailVerified ? identity.email : undefined)) {
       return refuse(req, res, 403, 'ACCOUNT_DISABLED', 'Customer access is unavailable.')
     }
     const previous = tokenHash(req, scope)
