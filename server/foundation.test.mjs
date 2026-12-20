@@ -148,6 +148,42 @@ test('every sign-in passes the CAPTCHA, and verified Google administrators need 
   assert.deepEqual([signedIn.status, signedIn.headers.get('cdn-cache-control'), signedIn.headers.get('set-cookie')], [200, cdn, null])
 })
 
+test('refused CAPTCHAs never lock an address out, while refused identities still do', async t => {
+  const origin = 'https://store.example.invalid'
+  const failures = new Map()
+  const { router } = identityRoutes({
+    allowSignIn: async network => (failures.get(network) ?? 0) < 10,
+    recordFailedSignIn: async network => { failures.set(network, (failures.get(network) ?? 0) + 1) },
+    verify: async token => token === 'fixture-valid-identity'
+      ? { uid: 'fixture-customer', provider: 'google.com', emailVerified: true, authTime: Math.floor(Date.now() / 1000), mfa: false } : null,
+    activeAdmin: async () => false,
+    registerCustomer: async () => true,
+    recordAdminLogin: async () => {},
+    sessions: { issue: async () => {} },
+  }, { authOrigin: origin, secure: true, captcha: { siteKey: 'fixture', verify: async token => token === 'fixture-captcha' } })
+  const server = createApp(undefined, undefined, false, undefined, undefined, router).listen(0, '127.0.0.1')
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  await once(server, 'listening')
+  const signIn = async (idToken, intent, captchaToken) => {
+    const response = await fetch('http://127.0.0.1:' + server.address().port + '/api/v1/auth/session', {
+      method: 'POST', headers: { Origin: origin, 'X-SKS-Auth': '1', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idToken, intent, captchaToken }),
+    })
+    return [response.status, (await response.json()).error?.code]
+  }
+  // Missing and stale tokens from one shared address, on both forms: refused, never counted.
+  for (let i = 0; i < 11; i++) {
+    const [idToken, intent, captchaToken] = [['fixture-valid-identity', 'customer'], ['fixture-valid-identity', 'admin', 'stale'],
+      ['fixture-rejected-identity', 'auto', 'stale']][i % 3]
+    assert.deepEqual(await signIn(idToken, intent, captchaToken), [403, 'CAPTCHA_REQUIRED'])
+  }
+  assert.equal(failures.size, 0)
+  assert.deepEqual(await signIn('fixture-valid-identity', 'customer', 'fixture-captcha'), [200, undefined])
+  // A bad sign-in token behind a passed check still counts, up to the limit.
+  for (let i = 0; i < 10; i++) assert.deepEqual(await signIn('fixture-rejected-identity', 'customer', 'fixture-captcha'), [401, 'IDENTITY_REJECTED'])
+  assert.deepEqual(await signIn('fixture-valid-identity', 'customer', 'fixture-captcha'), [429, 'RATE_LIMITED'])
+})
+
 test('email and password customers sign in with the CAPTCHA and never gain admin rights', async t => {
   const origin = 'https://store.example.invalid'
   const accounts = {
@@ -180,8 +216,8 @@ test('email and password customers sign in with the CAPTCHA and never gain admin
   assert.deepEqual(await login('fixture-password-verified', 'auto', 'fixture-captcha'), [200, 'customer', true])
   assert.deepEqual(await login('fixture-password-unverified', 'customer', 'fixture-captcha'), [401, 'IDENTITY_REJECTED', false])
   assert.deepEqual(await login('fixture-password-verified', 'admin', 'fixture-captcha'), [403, 'ADMIN_ACCESS_DENIED', false])
-  // The three refusals count toward the network's sign-in limit; the successes do not.
-  assert.equal(failed.length, 3)
+  // Only refusals after a passed check count toward the network's sign-in limit; the CAPTCHA refusal and successes do not.
+  assert.equal(failed.length, 2)
 })
 
 test('foundation readiness fails closed and the preview admin and payments stay unmounted', async t => {

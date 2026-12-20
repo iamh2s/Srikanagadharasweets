@@ -190,7 +190,8 @@ export function identityRoutes(
         logAuthSessionFailure(res.locals.requestId, 'captcha_verify', 503, error)
         return fail(res, 503, 'CAPTCHA_UNAVAILABLE', 'The security check is temporarily unavailable. Please try again.')
       }
-      if (!verified) return refuse(req, res, 403, 'CAPTCHA_REQUIRED', 'Please complete a new security check and try again.')
+      // The check is the bot gate: stale or missing tokens from a shared address must not lock everyone out.
+      if (!verified) return fail(res, 403, 'CAPTCHA_REQUIRED', 'Please complete a new security check and try again.')
     }
     // An erased customer's uid can't sign in again until its follow-up has deleted it, or the upsert below would
     // create a fresh customer for it. Admin uids are never erased (ADMIN_ACCOUNT), so admin sign-in skips the read.
