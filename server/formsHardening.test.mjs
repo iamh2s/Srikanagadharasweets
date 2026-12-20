@@ -320,6 +320,9 @@ test('enquiries count per address (10 in 5 minutes) and per email and phone (5 a
   // Failed checks never count, so nobody can lock another person's email out.
   for (let i = 0; i < 12; i++) assert.equal((await send({ email: 'fixture.person@gmail.com' }, 'wrong')).status, 403)
   for (let i = 0; i < 3; i++) assert.equal((await send({ email: 'fixture.person@gmail.com', message: '' })).status, 400)
+  // The owner's windows: 10 sends per visitor in 5 minutes, 5 an hour per email and per phone.
+  const policy = (await send({ email: 'fixture.window@example.test' })).headers.get('ratelimit-policy')
+  for (const window of ['"inquiries"; q=10; w=300', '"inquiry-email"; q=5; w=3600']) assert.ok(policy.includes(window), policy)
   // Five per mailbox, however it is spelled.
   for (const email of ['fixture.person@gmail.com', 'Fixture.Person@Gmail.com', 'fixtureperson+shop@gmail.com',
     'f.i.x.t.u.r.e.person@gmail.com', ' FIXTUREPERSON@gmail.com ']) assert.equal((await send({ email })).status, 201, email)
@@ -327,7 +330,7 @@ test('enquiries count per address (10 in 5 minutes) and per email and phone (5 a
   assert.deepEqual([sameMailbox.status, (await sameMailbox.json()).error.message], [429, 'Please wait before sending another enquiry.'])
   assert.ok(Number(sameMailbox.headers.get('retry-after')) > 0)
   // Ten sends that passed every check from one address in 5 minutes, then the address waits.
-  for (let i = 0; i < 4; i++) assert.equal((await send({ email: 'fixture.other' + i + '@example.test' })).status, 201)
+  for (let i = 0; i < 3; i++) assert.equal((await send({ email: 'fixture.other' + i + '@example.test' })).status, 201)
   assert.equal((await send({ email: 'fixture.more@example.test' })).status, 429)
   // The email key is a digest: no address reaches the store.
   assert.ok(h.stores.keys.some(key => key.startsWith('sks:rate:inquiry-email:')))
