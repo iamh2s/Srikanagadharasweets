@@ -183,7 +183,8 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   // One browser client makes well over 240 requests a minute across this whole flow; the limiter has its own tests.
   // The storefront reads its offers from PostgreSQL, as the live checkout does, so the offer the shopper adds is the row the order route prices.
   api = createApp(2000, { ...catalog, specialOffers: () => foundationSpecialOfferStore(db) }, false, undefined, async () => true, identity.router, postgresCatalog(db), orders, payments,
-    undefined, false, undefined, undefined, true, undefined, { admin, enquiries: postgresEnquiries(db), origin }, undefined, deliveryZoneStore(db).find)
+    undefined, false, undefined, undefined, true, undefined, { admin, enquiries: postgresEnquiries(db), origin }, undefined, deliveryZoneStore(db).find,
+    undefined, { open: true, closing: false })
   assert.equal(await db.commerceOrder.count(), 0)
   await db.customer.create({ data: { firebaseUid: 'fixture-buyer', checkoutDetails: savedDetails } })
   // Every delivery zone starts closed; the buyer is local, at a fixture charge.
