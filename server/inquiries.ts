@@ -5,6 +5,8 @@ import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { locationInput } from './locations.js'
 import { referenceNotifications } from './referenceNotifications.js'
+import { storePhone } from '../shared/storeLocation.js'
+import { topics } from '../shared/supportTopics.js'
 
 export const enquiryInput = z.strictObject({
   name: z.string().trim().min(1).max(100),
@@ -15,6 +17,9 @@ export const enquiryInput = z.strictObject({
   location: locationInput.optional(),
 })
 export const inquiryStatus = z.enum(['New', 'In review', 'Resolved'])
+// The form an enquiry came from is its subject: the bulk and festival forms send their topic's title; every other form is a query.
+const orderTopics = new Set([topics['bulk-enquiry'].title, topics['festival-preorders'].title].map(title => title.toLowerCase()))
+export const enquiryGroup = (subject: string) => orderTopics.has(subject.trim().toLowerCase()) ? 'orders' : 'queries'
 // One mailbox however it is spelled: case, dots and +tags fold together (Gmail's rules, applied to every address).
 export const canonicalGmail = (email: string) => {
   const [mailbox, domain] = email.toLowerCase().split('@')
@@ -94,6 +99,21 @@ export function inquiryRoutes(store: { create: (id: string, fields: z.infer<type
     key: (_req, res) => hashedKey('email', canonicalGmail(details(res).email)) })
   const perPhone = formLimit(stores, { name: 'inquiry-phone', limit: 5, windowMs: 60 * 60_000, message,
     skip: (_req, res) => !details(res).phone, key: (_req, res) => hashedKey('phone', details(res).phone ?? '') })
+  // The owner's daily caps: 4 queries and 5 order enquiries (the bulk and festival forms) a day, per visitor, per email and
+  // per phone, the first reached refusing. Only stored sends count: a repeat or a refusal further on is taken back.
+  const daily = [['queries', 4, 'You can send 4 messages a day.'], ['orders', 5, 'You can send 5 order enquiries a day.']] as const
+  const dailyLimits = daily.flatMap(([group, limit, text]) => {
+    const options = { limit, windowMs: 24 * 60 * 60_000, message: text + ' Please try again tomorrow, or call the shop on ' + storePhone + '.',
+      counts: (res: Response) => res.statusCode === 201 }
+    const other = (res: Response) => enquiryGroup(details(res).subject) !== group
+    return [
+      formLimit(stores, { ...options, name: 'inquiry-day-' + group, skip: (_req, res) => other(res) }),
+      formLimit(stores, { ...options, name: 'inquiry-day-' + group + '-email', skip: (_req, res) => other(res),
+        key: (_req, res) => hashedKey('email', canonicalGmail(details(res).email)) }),
+      formLimit(stores, { ...options, name: 'inquiry-day-' + group + '-phone', skip: (_req, res) => other(res) || !details(res).phone,
+        key: (_req, res) => hashedKey('phone', details(res).phone ?? '') }),
+    ]
+  })
   router.get('/captcha', (_req, res) => res.set('Cache-Control', 'no-store').json({ data: { siteKey: captcha?.siteKey ?? null } }))
   // Origin, body, input and security check come before the limiter, so only checked enquiries count: mobile networks
   // put many customers behind one address.
@@ -119,7 +139,7 @@ export function inquiryRoutes(store: { create: (id: string, fields: z.infer<type
     }
     res.locals.enquiry = { id: id.data, fields: fields.data }
     next()
-  }, perAddress, perEmail, perPhone, async (_req, res) => {
+  }, ...dailyLimits, perAddress, perEmail, perPhone, async (_req, res) => {
     const { id, fields } = res.locals.enquiry as { id: string, fields: z.infer<typeof enquiryInput> }
     const result = await store.create(id, fields)
     if (result === 'conflict') return fail(res, 409, 'INQUIRY_CHANGED', 'The enquiry changed. Please try again.')

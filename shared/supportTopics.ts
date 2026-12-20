@@ -1,4 +1,4 @@
-import { storeAddress, storeEmail, storePhone } from './storeLocation'
+import { storeAddress, storeEmail, storePhone } from './storeLocation.js'
 
 export type Topic = {
   title: string

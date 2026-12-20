@@ -21,12 +21,15 @@ type Options = {
   key?: (req: Request, res: Response) => string | undefined
   skip?: (req: Request, res: Response) => boolean
   message?: string
+  // Counts only requests this says succeeded; the others are taken back when their response ends.
+  counts?: (res: Response) => boolean
 }
 
 // A per-client write limit: shared store, fails closed like the global limiter, standard 429 with Retry-After.
-export function formLimit(stores: LimitStores | undefined, { name, limit, windowMs, key = visitorKey, skip, message }: Options): RequestHandler {
+export function formLimit(stores: LimitStores | undefined, { name, limit, windowMs, key = visitorKey, skip, message, counts }: Options): RequestHandler {
   const limiter = rateLimit({
     windowMs, limit, identifier: name, store: stores?.('sks:rate:' + name + ':'), passOnStoreError: false,
+    ...(counts && { skipFailedRequests: true, requestWasSuccessful: (_req: Request, res: Response) => counts(res) }),
     standardHeaders: 'draft-8', legacyHeaders: false,
     // Set by the wrapper just before this limiter runs; limits run one at a time per request.
     keyGenerator: (_req, res) => res.locals.limitKey as string,
