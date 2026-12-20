@@ -387,9 +387,15 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
   // Ends an open quote order (§5): heldUntil only moves earlier, so the window CHECK holds for a late event (M6).
   // CREATING rows are failed; the caller cancels their links after commit with `cancelReferences`. The buyer hears of
   // every end except their own cancel (§7).
-  async function endOrder(tx: Prisma.TransactionClient, order: LockedOrder, state: 'EXPIRED' | 'CANCELLED', reason: string, tell = true) {
+  async function endOrder(tx: Prisma.TransactionClient, order: LockedOrder, state: 'EXPIRED' | 'CANCELLED', reason: string, tell = true,
+    cancel?: 'customer' | 'not_deliverable' | 'customer_asked') {
     await tx.$executeRaw`UPDATE "CommerceOrder" SET "quoteState" = ${state}, "quoteEndReason" = ${reason},
       "heldUntil" = LEAST("heldUntil", ${new Date(now())}) WHERE "id" = ${order.id}::uuid`
+    // Who cancelled, and when (docs/order-status-spec.md): the shop's "customer asked" is no longer read as the customer's own.
+    if (cancel) {
+      await tx.$executeRaw`UPDATE "CommerceOrder" SET "cancelledAt" = ${new Date(now())}, "cancelReason" = ${cancel}
+        WHERE "id" = ${order.id}::uuid`
+    }
     if (tell) await enqueueMessage(tx, order.id, 'WA_CLOSED')
     const creating = await tx.deliveryQuote.findMany({ where: { orderId: order.id, state: 'CREATING' }, select: { referenceId: true } })
     await tx.deliveryQuote.updateMany({ where: { orderId: order.id, state: 'CREATING' }, data: { state: 'FAILED' } })
@@ -477,7 +483,8 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
       }
       if (live) await tx.deliveryQuote.updateMany({ where: { id: live.id, state: { in: ['ACTIVE', 'CANCELLING'] } }, data: { state: 'CANCELLED', leaseUntil: null } })
       // A quote request between A and B finds its row FAILED and answers 409 (§5).
-      failed = await endOrder(tx, order, 'CANCELLED', reason, 'actor' in who)
+      failed = await endOrder(tx, order, 'CANCELLED', reason, 'actor' in who,
+        'customerUid' in who ? 'customer' : reason === 'NOT_DELIVERABLE' ? 'not_deliverable' : 'customer_asked')
       if ('actor' in who) await audit(tx, who.actor, 'Delivery quote order cancelled', orderId, reason)
       return { status: 200 as const }
     }, { isolationLevel: 'ReadCommitted' })

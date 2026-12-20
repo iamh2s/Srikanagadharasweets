@@ -10,14 +10,15 @@ const payGrace = 10 * minute // PAY_GRACE in server/deliveryQuotes.ts
 // One order row as the reads load it: active quotes only, the payment row and the account.
 function order(fields = {}) {
   return {
-    paymentState: 'UNPAID', paidAt: null, dispatchedAt: null, quoteState: null, quoteEndReason: null,
+    paymentState: 'UNPAID', paidAt: null, dispatchedAt: null, quoteState: null, quoteEndReason: null, cancelledAt: null, cancelReason: null,
     heldUntil: new Date(start + 15 * minute), expiresAt: new Date(start + 30 * minute),
-    quotes: [], payment: null, customer: { firebaseUid: 'fixture-customer', name: 'Fixture Person', email: 'fixture.person@example.test' },
+    quotes: [], captures: [], payment: null, customer: { firebaseUid: 'fixture-customer', name: 'Fixture Person', email: 'fixture.person@example.test' },
     ...fields,
   }
 }
 const payment = fields => ({ reportedAt: null, failedAt: null, reviewReason: null, ...fields })
 const quote = expireBy => ({ state: 'ACTIVE', expireBy: new Date(expireBy) })
+const late = { providerPaymentId: 'pay_FixtureLate1', amountPaise: 37000, refunds: [] }
 
 test('the stage list, in precedence order, has a customer and an admin label for every stage', () => {
   assert.deepEqual([...orderStages], ['sent', 'confirmed', 'review', 'processing', 'cancelled', 'timed_out', 'awaiting_quote', 'pending'])
@@ -108,7 +109,7 @@ function matches(where, row) {
     if (key === 'NOT') return ![condition].flat().some(part => matches(part, row))
     const value = row[key]
     if (key === 'payment') return value !== null && matches(condition.is, value)
-    if (key === 'quotes') return value.some(item => matches(condition.some, item))
+    if (key === 'quotes' || key === 'captures') return value.some(item => matches(condition.some, item))
     if (condition === null || typeof condition !== 'object' || condition instanceof Date) {
       return condition === null ? value === null : value !== null && String(value) === String(condition)
     }
@@ -137,6 +138,13 @@ test('the admin stage filter picks exactly the orders orderStage names, at every
       quotes: [{ state: 'EXPIRED', expireBy: new Date(held.getTime() - payGrace) }] }),
     order({ quoteState: 'CANCELLED', heldUntil: held }), order({ quoteState: 'EXPIRED', heldUntil: held }),
     order({ quoteState: 'CANCELLED', payment: payment({ reportedAt: new Date(start) }) }),
+    order({ cancelledAt: new Date(start + minute), cancelReason: 'customer', heldUntil: new Date(start + minute) }),
+    order({ cancelledAt: new Date(start + minute), cancelReason: 'customer', heldUntil: new Date(start + minute), captures: [late] }),
+    order({ quoteState: 'CANCELLED', quoteEndReason: 'CUSTOMER_CANCELLED', heldUntil: held, captures: [late],
+      payment: payment({ reportedAt: new Date(start) }) }),
+    order({ captures: [late] }),
+    order({ quoteState: 'QUOTED', heldUntil: held, expiresAt: new Date(held.getTime() + 60 * minute), captures: [late],
+      quotes: [quote(held.getTime() - payGrace)] }),
   ]
   for (const offset of [0, 14, 15, 29, 30, 44, 45, 59, 60, 120]) {
     const now = start + offset * minute
@@ -220,5 +228,69 @@ test('with checkout off, order and payment writes are not served, whatever the c
   } finally {
     server.close()
     catalog.close()
+  }
+})
+
+test('a customer cancel ends a direct order at once; the shop’s cancels keep their reason (S2)', () => {
+  const at = new Date(start + 5 * minute)
+  const cancelled = order({ cancelledAt: at, cancelReason: 'customer', heldUntil: at })
+  assert.equal(orderStage(cancelled, start + 5 * minute), 'cancelled')
+  assert.equal(orderStage(cancelled, start + 60 * minute), 'cancelled')
+  assert.deepEqual(customerStageFields(cancelled, start + 6 * minute), { stage: 'cancelled', lastPayment: null, afterClose: false, cancelledAt: at })
+  assert.deepEqual(adminStageFields(cancelled, start + 6 * minute).cancel, { at, reason: 'customer' })
+  // A verified payment after the cancel outranks it, as the table says.
+  assert.equal(orderStage({ ...cancelled, payment: payment({ reportedAt: new Date(start + 6 * minute) }) }, start + 7 * minute), 'processing')
+  const asked = order({ quoteState: 'CANCELLED', quoteEndReason: 'CUSTOMER_CANCELLED', cancelledAt: at, cancelReason: 'customer_asked' })
+  assert.deepEqual(adminStageFields(asked, start + 6 * minute).cancel, { at, reason: 'customer_asked' })
+  assert.equal(customerStageFields(asked, start + 6 * minute).cancelledAt, null)
+  const refused = order({ quoteState: 'CANCELLED', quoteEndReason: 'NOT_DELIVERABLE', cancelledAt: at, cancelReason: 'not_deliverable' })
+  assert.deepEqual(adminStageFields(refused, start + 6 * minute).cancel, { at, reason: 'not_deliverable' })
+})
+
+test('money that arrives after an order ended reads as review, "the shop will refund it", never confirmed (Q1)', () => {
+  const held = new Date(start + 60 * minute)
+  const quoteCancelled = order({ quoteState: 'CANCELLED', quoteEndReason: 'CUSTOMER_CANCELLED', heldUntil: held, captures: [late] })
+  assert.deepEqual(customerStageFields(quoteCancelled, start), { stage: 'review', lastPayment: null, afterClose: true, cancelledAt: null })
+  const lapsed = order({ quoteState: 'EXPIRED', quoteEndReason: 'LINK_EXPIRED', heldUntil: held, captures: [late] })
+  assert.equal(customerStageFields(lapsed, held.getTime()).afterClose, true)
+  const directLate = order({ cancelledAt: new Date(start), cancelReason: 'customer', paymentState: 'PAYMENT_REVIEW',
+    payment: payment({ reviewReason: 'CANCELLED' }) })
+  assert.deepEqual([orderStage(directLate, start), customerStageFields(directLate, start).afterClose], ['review', true])
+  // An extra payment on a replaced link of an order still open changes nothing: the order is still payable.
+  const open = order({ quoteState: 'QUOTED', heldUntil: held, quotes: [quote(held.getTime() - payGrace)], captures: [late] })
+  assert.equal(orderStage(open, start), 'pending')
+})
+
+test('R1: a repeat of the customer’s own cancel is one read: no lock, no write, no Razorpay call; a shop cancel stays refused', async () => {
+  const { default: express } = await import('express')
+  const { commercePaymentRoutes } = await import('./dist/server/infrastructure/commercePayments.js')
+  const id = '0b5c3a1e-7d44-4b6f-9b8a-1c2d3e4f5a6b'
+  let stored
+  const calls = []
+  let requests = 0
+  const db = new Proxy({}, { get: (_db, name) => typeof name !== 'string' || name === 'then' ? undefined
+    : name.startsWith('$') ? (...args) => { calls.push(name); throw new Error('no ' + name) }
+    : new Proxy({}, { get: (_model, action) => async () => { calls.push(name + '.' + action); return name === 'commerceOrder' ? stored : null } }) })
+  const app = express().use(commercePaymentRoutes(db, (_req, res, next) => { res.locals.customerUid = 'fixture-customer'; next() },
+    { keyId: 'rzp_test_fixture', keySecret: 'fixture-key-secret', webhookSecret: 'fixture-webhook-secret' },
+    async () => { requests++; return Response.json({}) }, () => start + 2 * minute))
+  const server = app.listen(0, '127.0.0.1')
+  try {
+    await new Promise(resolve => server.once('listening', resolve))
+    const cancel = async () => {
+      const response = await fetch(`http://127.0.0.1:${server.address().port}/orders/${id}/cancel`, { method: 'POST' })
+      return [response.status, await response.json()]
+    }
+    stored = { ...order({ cancelledAt: new Date(start + minute), cancelReason: 'customer', heldUntil: new Date(start + minute) }), id }
+    assert.deepEqual(await cancel(), [200, { data: { orderId: id, status: 'CANCELLED', stage: 'cancelled' } }])
+    assert.deepEqual([calls, requests], [['commerceOrder.findFirst'], 0])
+    calls.length = 0
+    stored = { ...order({ quoteState: 'CANCELLED', quoteEndReason: 'CUSTOMER_CANCELLED', cancelledAt: new Date(start + minute),
+      cancelReason: 'customer_asked' }), id }
+    const [status, body] = await cancel()
+    assert.deepEqual([status, body.error.code], [409, 'QUOTE_NOT_ALLOWED'])
+    assert.deepEqual([calls.filter(call => !call.endsWith('.findFirst')), requests], [[], 0])
+  } finally {
+    server.close()
   }
 })

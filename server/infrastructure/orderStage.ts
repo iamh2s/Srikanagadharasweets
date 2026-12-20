@@ -9,9 +9,12 @@ export type StageRow = {
   dispatchedAt: Date | null
   quoteState: string | null
   quoteEndReason: string | null
+  cancelledAt: Date | null
+  cancelReason: string | null
   heldUntil: Date
   expiresAt: Date
   quotes: { expireBy: Date }[]
+  captures: unknown[]
   payment: { reportedAt: Date | null; failedAt: Date | null; reviewReason: string | null } | null
 }
 
@@ -34,42 +37,47 @@ export function quoteView<Quote extends { expireBy: Date }>(
   return { active, linkExpired, waiting, status }
 }
 
-// One stage per order, from stored data and the server clock only (docs/order-status-spec.md §1). The checks run in the
-// precedence order: sent, confirmed, review, processing, cancelled, timed_out, awaiting_quote, pending.
+// One stage per order, from stored data and the server clock only (docs/order-status-spec.md §1), in the precedence
+// order: sent, confirmed, review, processing, cancelled, timed_out, awaiting_quote, pending.
 export function orderStage(order: StageRow, now: number): OrderStage {
   if (order.paymentState === 'PAID') return order.dispatchedAt ? 'sent' : 'confirmed'
   if (order.paymentState === 'PAYMENT_REVIEW') return 'review'
-  if (order.payment?.reportedAt) return 'processing'
   const { status } = quoteView(order, now)
-  return status === 'CANCELLED' ? 'cancelled' : status === 'AWAITING_QUOTE' ? 'awaiting_quote'
+  const closed = order.cancelledAt || status === 'CANCELLED' ? 'cancelled' : status === 'AWAITING_QUOTE' ? 'awaiting_quote'
     : status === 'AWAITING_PAYMENT' ? 'pending' : 'timed_out'
+  // Money recorded on an order that has ended (a quote link paid after its cancel or expiry, kept for refund: Q1).
+  if ((closed === 'cancelled' || closed === 'timed_out') && order.captures.length) return 'review'
+  return order.payment?.reportedAt ? 'processing' : closed
 }
 
-// A capture after the hold ended goes to review; the page then says the shop will refund it.
+// A capture after the hold ended or after a cancel goes to review; the page then says the shop will refund it.
 const closedReasons = new Set(['HOLD_EXPIRED', 'CANCELLED'])
 
-export function customerStageFields(order: StageRow, now: number): CustomerOrderStageFields {
+export function customerStageFields(order: StageRow, now: number)
+  : Omit<CustomerOrderStageFields, 'cancelledAt'> & { cancelledAt: Date | null } {
   const stage = orderStage(order, now)
   return {
     stage,
     lastPayment: stage === 'pending' && order.payment?.failedAt ? 'failed' : null,
-    afterClose: stage === 'review' && closedReasons.has(order.payment?.reviewReason ?? ''),
-    cancelledAt: null,
+    afterClose: stage === 'review' && (order.paymentState === 'UNPAID' || closedReasons.has(order.payment?.reviewReason ?? '')),
+    cancelledAt: order.cancelReason === 'customer' ? order.cancelledAt : null,
   }
 }
 
-// A shop cancel "because the customer asked" is stored as the customer's own cancel, so both read as `customer`.
-const cancelReason = (stored: string | null): CancelReason => stored === 'NOT_DELIVERABLE' ? 'not_deliverable' : 'customer'
+// Quote cancels from before the cancel columns: the shop's "customer asked" was stored as the customer's own cancel.
+const oldCancelReason = (stored: string | null): CancelReason => stored === 'NOT_DELIVERABLE' ? 'not_deliverable' : 'customer'
 
 export function adminStageFields(order: StageRow & { customer: { firebaseUid: string; name: string | null; email: string | null } },
   // Times stay Dates here; JSON sends them as the ISO strings the shared type describes.
-  now: number): Omit<AdminOrderStageFields, 'paidAt' | 'sentAt'> & { paidAt: Date | null; sentAt: Date | null } {
+  now: number): Omit<AdminOrderStageFields, 'paidAt' | 'sentAt' | 'cancel'>
+  & { paidAt: Date | null; sentAt: Date | null; cancel: { at: Date | null; reason: CancelReason } | null } {
   const { stage, lastPayment } = customerStageFields(order, now)
   return {
     stage, lastPayment,
     account: { uid: order.customer.firebaseUid, name: order.customer.name, email: order.customer.email },
     paidAt: order.paidAt, sentAt: order.dispatchedAt,
-    cancel: order.quoteState === 'CANCELLED' ? { at: null, reason: cancelReason(order.quoteEndReason) } : null,
+    cancel: order.cancelledAt ? { at: order.cancelledAt, reason: order.cancelReason as CancelReason }
+      : order.quoteState === 'CANCELLED' ? { at: null, reason: oldCancelReason(order.quoteEndReason) } : null,
   }
 }
 
@@ -78,22 +86,25 @@ export function adminStageFields(order: StageRow & { customer: { firebaseUid: st
 export function stageWhere(stage: OrderStage, now: number): Prisma.CommerceOrderWhereInput {
   const at = new Date(now)
   const reported: Prisma.CommerceOrderWhereInput = { payment: { is: { reportedAt: { not: null } } } }
-  const open: Prisma.CommerceOrderWhereInput = { AND: [{ paymentState: 'UNPAID' }, { NOT: reported }] }
   const liveLink: Prisma.CommerceOrderWhereInput = { quotes: { some: { state: 'ACTIVE', expireBy: { gt: at } } } }
-  const cancelled: Prisma.CommerceOrderWhereInput = { quoteState: 'CANCELLED' }
+  const cancelled: Prisma.CommerceOrderWhereInput = { OR: [{ quoteState: 'CANCELLED' }, { cancelledAt: { not: null } }] }
   const waiting: Prisma.CommerceOrderWhereInput = { AND: [{ NOT: liveLink }, { OR: [
     { quoteState: 'AWAITING_QUOTE', heldUntil: { gt: at } },
     { quoteState: 'QUOTED', heldUntil: { gt: new Date(now + PAY_GRACE) } },
   ] }] }
   const payable: Prisma.CommerceOrderWhereInput = { OR: [
-    { quoteState: null, heldUntil: { gt: at }, expiresAt: { gt: at } },
+    { quoteState: null, cancelledAt: null, heldUntil: { gt: at }, expiresAt: { gt: at } },
     { AND: [{ quoteState: { not: null } }, { quoteState: { notIn: ['CANCELLED', 'EXPIRED'] } }, liveLink] },
   ] }
+  // An unpaid order that has ended (cancelled or timed out), and one of those with money recorded on it.
+  const ended: Prisma.CommerceOrderWhereInput = { AND: [{ paymentState: 'UNPAID' }, { NOT: [waiting, payable] }] }
+  const late: Prisma.CommerceOrderWhereInput = { AND: [ended, { captures: { some: {} } }] }
+  const open: Prisma.CommerceOrderWhereInput = { AND: [{ paymentState: 'UNPAID' }, { NOT: [reported, late] }] }
   switch (stage) {
     case 'sent': return { paymentState: 'PAID', dispatchedAt: { not: null } }
     case 'confirmed': return { paymentState: 'PAID', dispatchedAt: null }
-    case 'review': return { paymentState: 'PAYMENT_REVIEW' }
-    case 'processing': return { AND: [{ paymentState: 'UNPAID' }, reported] }
+    case 'review': return { OR: [{ paymentState: 'PAYMENT_REVIEW' }, late] }
+    case 'processing': return { AND: [{ paymentState: 'UNPAID' }, reported, { NOT: late }] }
     case 'cancelled': return { AND: [open, cancelled] }
     case 'awaiting_quote': return { AND: [open, waiting] }
     case 'pending': return { AND: [open, payable] }

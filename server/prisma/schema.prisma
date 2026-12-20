@@ -161,6 +161,9 @@ model CommerceOrder {
   quoteState     String?             @db.VarChar(16)
   quoteVersion   Int                 @default(0)
   quoteEndReason String?             @db.VarChar(24)
+  // A cancel from now on (docs/order-status-spec.md): when, and customer, not_deliverable or customer_asked.
+  cancelledAt    DateTime?           @db.Timestamptz(3)
+  cancelReason   String?             @db.VarChar(16)
   dispatchedAt   DateTime?           @db.Timestamptz(3)
   courierName    String?             @db.VarChar(60)
   trackingNumber String?             @db.VarChar(60)

@@ -1988,3 +1988,145 @@ test('order stages: payment failures, the processing marker, DB-only reads and t
     [{ uid: 'fixture-stage-a', name: 'Stage Fixture', email: 'stage.fixture@example.test' }, true, true, null])
   assert.equal((await fetch(adminApi + '/orders?stage=sent')).status, 403)
 })
+
+test('the customer cancel (S2): own pending direct orders only, stock back at once, a repeat is a read, later money goes to review', async t => {
+  const connectionString = process.env.SKS_ORDER_TEST_DATABASE_URL ?? ''
+  assert.match(new URL(connectionString).pathname, /^\/sks_order_test_[a-z0-9]+$/)
+  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString }) })
+  await db.deliveryZone.update({ where: { id: 'local' }, data: { mode: 'FIXED', chargePaise: 5000 } })
+  t.after(async () => { await db.deliveryZone.update({ where: { id: 'local' }, data: { mode: 'CLOSED', chargePaise: null } }); await db.$disconnect() })
+  const day = new Date('2026-12-02T00:00:00Z')
+  await db.customer.createMany({ data: [{ firebaseUid: 'fixture-cancel-a' }, { firebaseUid: 'fixture-cancel-b' }] })
+  await db.product.create({ data: { name: 'Cancel fixture sweet', slug: 'cancel-fixture-sweet', description: 'Customer cancel',
+    category: { create: { name: 'Cancel fixture', slug: 'cancel-fixture' } },
+    variants: { create: [{ sku: 'KS-92-250g', weightGrams: 250, pricePaise: 10000, inventory: { create: { dispatchDate: day, stock: 1 } } },
+      { sku: 'KS-92-500g', weightGrams: 500, pricePaise: 20000, inventory: { create: { dispatchDate: day, stock: 50 } } }] } } })
+  let now = Date.parse('2026-12-01T06:00:00Z')
+  const minute = 60_000
+  const fixtureCustomer = (req, res, next) => { res.locals.customerUid = req.get('X-Order-Test-Actor'); next() }
+  const keySecret = randomUUID()
+  const gatewayPayments = new Map()
+  let providerCalls = 0
+  let created = 0
+  const provider = async (target, init) => {
+    providerCalls++
+    if (target.endsWith('/orders')) return Response.json({ ...JSON.parse(init.body), id: 'order_cancel' + ++created })
+    if (target.endsWith('/payments')) {
+      return Response.json({ items: [...gatewayPayments.values()].filter(payment => payment.order_id === target.split('/').at(-2)) })
+    }
+    return Response.json(gatewayPayments.get(target.split('/').at(-1)))
+  }
+  const credentials = { keyId: 'rzp_test_fixture', keySecret, webhookSecret: randomUUID() }
+  const service = createCommercePaymentService(db, credentials, provider, () => now)
+  const catalog = catalogDatabase(':memory:')
+  const server = createApp(undefined, catalog, false, undefined, async () => true, undefined, undefined,
+    customerOrderRoutes(db, fixtureCustomer, () => now), commercePaymentRoutes(db, fixtureCustomer, credentials, provider, () => now))
+    .listen(0, '127.0.0.1')
+  t.after(() => { catalog.close(); return new Promise(resolve => server.close(resolve)) })
+  await once(server, 'listening')
+  const api = 'http://127.0.0.1:' + server.address().port + '/api/v1'
+  const as = uid => ({ 'Content-Type': 'application/json', 'X-Order-Test-Actor': 'fixture-cancel-' + uid })
+  const send = async (path, uid, body, headers = {}) => {
+    const response = await fetch(api + path, { method: 'POST', headers: { ...as(uid), ...headers }, body: body && JSON.stringify(body) })
+    return { status: response.status, body: await response.json() }
+  }
+  const place = (uid, sku = 'KS-92-500g') => send('/orders', uid, { address: { recipient: 'Cancel Guest', contact: '+919000000094',
+    street: 'Example Street', city: 'Ambur', state: 'Tamil Nadu', pincode: '635802' }, date: '2026-12-02', slotId: 'morning',
+    items: [{ sku, quantity: 1 }] }, { 'Idempotency-Key': randomUUID() })
+  const placed = async (uid, sku) => {
+    const response = await place(uid, sku)
+    assert.equal(response.status, 201, JSON.stringify(response.body))
+    return response.body.data
+  }
+  const attempt = async order => {
+    const response = await send('/payments/attempts', 'a', { orderId: order.id })
+    assert.equal(response.status, 201)
+    return response.body.data.providerOrderId
+  }
+  const cancel = (order, uid = 'a') => send('/orders/' + order.id + '/cancel', uid)
+  const refused = async order => assert.deepEqual(await cancel(order).then(answer => [answer.status, answer.body.error?.code]),
+    [409, 'ORDER_NOT_CANCELLABLE'])
+  const read = async order => (await (await fetch(api + '/orders/' + order.id, { headers: as('a') })).json()).data
+  const row = order => db.commerceOrder.findUniqueOrThrow({ where: { id: order.id }, include: { payment: true } })
+  const captured = (orderId, n, order) => gatewayPayments.set('pay_cancel' + n, { id: 'pay_cancel' + n, order_id: orderId,
+    amount: order.totalPaise, currency: 'INR', status: 'captured', created_at: Math.floor(now / 1000) })
+
+  // The last unit: held by the first order, back for another buyer the moment it is cancelled.
+  const first = await placed('a', 'KS-92-250g')
+  assert.equal((await place('b', 'KS-92-250g')).status, 409)
+  assert.equal((await send('/orders/not-an-order/cancel', 'a')).status, 400)
+  assert.equal((await cancel(first, 'b')).status, 404)
+  now += minute
+  const done = await cancel(first)
+  assert.deepEqual([done.status, done.body.data], [200, { orderId: first.id, status: 'CANCELLED', stage: 'cancelled' }])
+  assert.equal((await place('b', 'KS-92-250g')).status, 201)
+  const ended = await row(first)
+  assert.deepEqual([ended.cancelReason, ended.cancelledAt.getTime(), ended.heldUntil.getTime()], ['customer', now, now])
+  // R1: a repeat answers the same 200 and touches nothing: no write, no Razorpay call.
+  const seen = [JSON.stringify(ended), providerCalls]
+  assert.deepEqual(await cancel(first), done)
+  assert.deepEqual([JSON.stringify(await row(first)), providerCalls], seen)
+  const view = await read(first)
+  assert.deepEqual([view.stage, view.cancelledAt, view.status], ['cancelled', ended.cancelledAt.toISOString(), 'HOLD_EXPIRED'])
+  assert.deepEqual(await send('/payments/attempts', 'a', { orderId: first.id }).then(answer => [answer.status, answer.body.error.code]),
+    [409, 'ORDER_CANCELLED'])
+
+  // Only a pending order: not one that timed out, is being paid (a verified signature), or is paid.
+  const lapsed = await placed('a')
+  const verifying = await placed('a')
+  const verifyingProvider = await attempt(verifying)
+  gatewayPayments.set('pay_cancelauth1', { id: 'pay_cancelauth1', order_id: verifyingProvider, amount: verifying.totalPaise, currency: 'INR',
+    status: 'authorized', created_at: Math.floor(now / 1000) })
+  assert.equal((await send('/payments/verify', 'a', { orderId: verifying.id, razorpay_order_id: verifyingProvider,
+    razorpay_payment_id: 'pay_cancelauth1',
+    razorpay_signature: createHmac('sha256', keySecret).update(verifyingProvider + '|pay_cancelauth1').digest('hex') })).status, 200)
+  await refused(verifying)
+  const paid = await placed('a')
+  const paidProvider = await attempt(paid)
+  captured(paidProvider, 1, paid)
+  assert.equal(await service.reconcile(paidProvider), 'paid')
+  await refused(paid)
+  now += 16 * minute
+  await refused(lapsed)
+
+  // M2: the buyer cancelled, then a payment started before the cancel is captured: review, never confirmed.
+  const late = await placed('a')
+  const lateProvider = await attempt(late)
+  captured(lateProvider, 2, late)
+  now += minute
+  assert.equal((await cancel(late)).status, 200)
+  assert.equal(await service.reconcile(lateProvider), 'review')
+  const reviewed = await row(late)
+  assert.deepEqual([reviewed.paymentState, reviewed.payment.reviewReason], ['PAYMENT_REVIEW', 'CANCELLED'])
+  assert.deepEqual([(await read(late)).stage, (await read(late)).afterClose], ['review', true])
+  await refused(late)
+
+  // M2 races on the order's row lock, both ways: whichever takes the lock first decides.
+  const locker = new pg.Client({ connectionString })
+  await locker.connect()
+  t.after(() => locker.end())
+  const pause = () => new Promise(resolve => setTimeout(resolve, 300))
+  async function race(order, provider, cancelFirst) {
+    await locker.query('BEGIN')
+    await locker.query('SELECT "id" FROM "CommerceOrder" WHERE "id" = $1 FOR UPDATE', [order.id])
+    const first = cancelFirst ? cancel(order) : service.reconcile(provider)
+    await pause()
+    const second = cancelFirst ? service.reconcile(provider) : cancel(order)
+    await pause()
+    await locker.query('COMMIT')
+    return cancelFirst ? [await first, await second] : [await second, await first]
+  }
+  const cancelWins = await placed('a')
+  const cancelWinsProvider = await attempt(cancelWins)
+  captured(cancelWinsProvider, 3, cancelWins)
+  const [cancelled, afterCancel] = await race(cancelWins, cancelWinsProvider, true)
+  assert.deepEqual([cancelled.status, afterCancel], [200, 'review'])
+  assert.deepEqual(await row(cancelWins).then(order => [order.paymentState, order.payment.reviewReason, order.cancelReason]),
+    ['PAYMENT_REVIEW', 'CANCELLED', 'customer'])
+  const captureWins = await placed('a')
+  const captureWinsProvider = await attempt(captureWins)
+  captured(captureWinsProvider, 4, captureWins)
+  const [lost, capturedFirst] = await race(captureWins, captureWinsProvider, false)
+  assert.deepEqual([lost.status, lost.body.error?.code, capturedFirst], [409, 'ORDER_NOT_CANCELLABLE', 'paid'])
+  assert.deepEqual(await row(captureWins).then(order => [order.paymentState, order.cancelledAt]), ['PAID', null])
+})
