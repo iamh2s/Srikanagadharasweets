@@ -150,6 +150,32 @@ Specified in docs/customer-data-deletion-spec.md (rev 2.1). All four routes sit 
 - Startup: until the erasure ledger and the database agree, every `/api` route answers 503 `STARTING` with `Retry-After: 5`, and `/health/ready` answers 503.
 - A WhatsApp row's `lastError` can now be `ERASED`.
 
+### Write routes and their limits
+
+Every form and write route has per-client limits on top of the shared `/api` limit, kept in the shared store so they hold across restarts and processes. Signed-in limits count per account, after the session, origin and CSRF checks; a request refused by those checks is not counted. `customer-writes` allows 30 writes per customer, `admin-writes` 120 per administrator and `admin-uploads` 20 uploads per administrator, each per 15 minutes. The enquiry limits count only sends that passed validation and the security check, so a failed attempt never uses up someone else's allowance. Over a limit the route answers 429 `RATE_LIMITED` in the standard error shape with `Retry-After`; if the limit store is unavailable the write is refused with 503. Bodies over the listed size are refused before they are read. `server/formsHardening.test.mjs` lists every write route of the production app and fails when one appears without these protections.
+
+| Route | Guard | Body limit | Rate limits |
+| --- | --- | --- | --- |
+| POST /api/v1/auth/session | origin | 16 KB | sign-in (10 refusals per network, 15 min) |
+| POST /api/v1/auth/logout | origin | none | logout (30 per client, 15 min) |
+| POST /api/v1/auth/session/revoke | session, origin, CSRF | none | session-revoke (5 per account, 15 min) |
+| PUT /api/v1/auth/checkout-profile | customer | 4 KB | customer-writes |
+| POST /api/v1/inquiries | origin, captcha, Idempotency-Key | 8 KB | inquiries (10 per client, 5 min), inquiry-email and inquiry-phone (5 each per hour) |
+| POST /api/v1/orders | customer, Idempotency-Key | 8 KB | customer-writes, coupons |
+| POST /api/v1/orders/:id/cancel | customer | none | customer-writes |
+| POST /api/v1/payments/attempts | customer | 4 KB | customer-writes |
+| POST /api/v1/payments/verify | customer | 4 KB | customer-writes |
+| POST /api/v1/webhooks/razorpay | provider signature | 64 KB | none of its own (provider retries) |
+| POST, PATCH /api/v1/admin/products, /products/:id | admin | 27 MB | admin-writes, admin-uploads |
+| POST, PATCH /api/v1/admin/offers, /offers/:id | admin | 27 MB | admin-writes, admin-uploads |
+| PUT /api/v1/admin/categories/:slug/image | admin | 3 MB | admin-writes, admin-uploads |
+| POST /api/v1/admin/customer-erasures, /:id/retry | admin | 4 KB, 1 KB | admin-writes, erasure-writes |
+| POST /api/v1/admin/customer-erasures/preview | admin | 1 KB | admin-writes, erasure-reads |
+| PATCH, POST /api/v1/admin/inquiries/:id, /inquiries | admin | 8 KB | admin-writes |
+| PATCH /api/v1/admin/orders/:id, PUT /announcements, POST /refunds | admin | 4 KB | admin-writes |
+| Other admin writes: categories, coupons, delivery zones, delivery quotes and dispatch, inventory, administrators | admin | 1 KB or none | admin-writes |
+| Admin deletes, restores, refund and quote checks, payment reconcile | admin | none | admin-writes |
+
 ### Media and checkout flow
 
 Storefront images and videos bundled in `public/brand`, `public/products` and `public/Video` can be served by the storefront host or a separate HTTPS CDN. Upload those directories to the CDN under their current case-sensitive paths, then set `VITE_MEDIA_ORIGIN` when building the storefront. Put the catalog API on persistent storage. Admin-uploaded WebP images are served by the API with immutable cache headers and can be cached by its production reverse proxy. Existing HTTPS product image URLs work directly. A dedicated CDN origin has yet to be provisioned.

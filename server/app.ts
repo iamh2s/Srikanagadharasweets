@@ -12,6 +12,7 @@ import { logRequest } from './security/requestLog.js'
 import { diagnosticErrorCode, logAuthSessionFailure } from './security/authDiagnostics.js'
 import { isDependencyUnavailable } from './infrastructure/dependencyUnavailable.js'
 import { rateLimit, type Store } from 'express-rate-limit'
+import type { LimitStores } from './security/writeLimits.js'
 import { randomUUID } from 'node:crypto'
 
 import { adminSessions } from './adminSession.js'
@@ -119,7 +120,7 @@ export function createApp(
   customerOnly?: express.RequestHandler,
   rateLimits?: { store?: Store; trustedProxies?: string[]; originLock?: ReturnType<typeof originLock> },
   orderCheckoutEnabled = true,
-  inquiryProtection?: { captcha?: Parameters<typeof inquiryRoutes>[2]; store?: Store },
+  inquiryProtection?: { captcha?: Parameters<typeof inquiryRoutes>[2]; stores?: LimitStores },
   persistentManagement?: { admin: ReturnType<typeof postgresAdminRoutes>; enquiries: ReturnType<typeof postgresEnquiries>; origin: string },
   announcements?: AnnouncementSource,
   // The real checkout's delivery zones (index.ts passes them whenever it has a database, as orders need one too).
@@ -293,7 +294,7 @@ export function createApp(
 
     app.use(
       '/api/v1/inquiries',
-      inquiryRoutes(inbox, respondError, inquiryProtection?.captcha, inquiryProtection?.store),
+      inquiryRoutes(inbox, respondError, inquiryProtection?.captcha, inquiryProtection?.stores),
     )
   }
 
@@ -304,7 +305,7 @@ export function createApp(
   if (persistentManagement) {
     app.use('/api/v1/admin', persistentManagement.admin)
     app.use('/api/v1/inquiries', inquiryRoutes(
-      persistentManagement.enquiries, respondError, inquiryProtection?.captcha, inquiryProtection?.store, persistentManagement.origin,
+      persistentManagement.enquiries, respondError, inquiryProtection?.captcha, inquiryProtection?.stores, persistentManagement.origin,
     ))
   }
   if (localAdmin) {
@@ -319,7 +320,7 @@ export function createApp(
         localAdmin.inbox,
         respondError,
         inquiryProtection?.captcha,
-        inquiryProtection?.store,
+        inquiryProtection?.stores,
       ),
     )
   }

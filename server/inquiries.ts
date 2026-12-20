@@ -1,5 +1,5 @@
 import { json, Router, type ErrorRequestHandler, type Response } from 'express'
-import { rateLimit, type Store } from 'express-rate-limit'
+import { formLimit, hashedKey, type LimitStores } from './security/writeLimits.js'
 import type { turnstile } from './security/turnstile.js'
 import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
@@ -15,6 +15,11 @@ export const enquiryInput = z.strictObject({
   location: locationInput.optional(),
 })
 export const inquiryStatus = z.enum(['New', 'In review', 'Resolved'])
+// One mailbox however it is spelled: case, dots and +tags fold together (Gmail's rules, applied to every address).
+export const canonicalGmail = (email: string) => {
+  const [mailbox, domain] = email.toLowerCase().split('@')
+  return mailbox.split('+')[0].replaceAll('.', '') + '@' + domain
+}
 
 export function inquiryStore(db: DatabaseSync) {
   referenceNotifications(db)
@@ -78,8 +83,17 @@ export function inquiryStore(db: DatabaseSync) {
 
 export function inquiryRoutes(store: { create: (id: string, fields: z.infer<typeof enquiryInput>) =>
   'created' | 'repeat' | 'conflict' | Promise<'created' | 'repeat' | 'conflict'> }, fail: (res: Response, status: number, code: string, message: string) => void,
-  captcha?: ReturnType<typeof turnstile>, rateStore?: Store, exactOrigin?: string) {
+  captcha?: ReturnType<typeof turnstile>, stores?: LimitStores, exactOrigin?: string) {
   const router = Router()
+  const message = 'Please wait before sending another enquiry.'
+  const details = (res: Response) => (res.locals.enquiry as { fields: z.infer<typeof enquiryInput> }).fields
+  // Only checked enquiries count: per address (10 in 5 minutes), then per email and per phone (5 an hour each), so
+  // rotating addresses can't flood one inbox and a failed check never locks anyone's email out.
+  const perAddress = formLimit(stores, { name: 'inquiries', limit: 10, windowMs: 5 * 60_000, message })
+  const perEmail = formLimit(stores, { name: 'inquiry-email', limit: 5, windowMs: 60 * 60_000, message,
+    key: (_req, res) => hashedKey('email', canonicalGmail(details(res).email)) })
+  const perPhone = formLimit(stores, { name: 'inquiry-phone', limit: 5, windowMs: 60 * 60_000, message,
+    skip: (_req, res) => !details(res).phone, key: (_req, res) => hashedKey('phone', details(res).phone ?? '') })
   router.get('/captcha', (_req, res) => res.set('Cache-Control', 'no-store').json({ data: { siteKey: captcha?.siteKey ?? null } }))
   // Origin, body, input and security check come before the limiter, so only checked enquiries count: mobile networks
   // put many customers behind one address.
@@ -105,9 +119,7 @@ export function inquiryRoutes(store: { create: (id: string, fields: z.infer<type
     }
     res.locals.enquiry = { id: id.data, fields: fields.data }
     next()
-  }, rateLimit({ windowMs: 15 * 60_000, limit: 10, store: rateStore, standardHeaders: 'draft-8', legacyHeaders: false,
-    handler: (_req, res) => fail(res, 429, 'RATE_LIMITED', 'Please wait before sending another enquiry.'),
-  }), async (_req, res) => {
+  }, perAddress, perEmail, perPhone, async (_req, res) => {
     const { id, fields } = res.locals.enquiry as { id: string, fields: z.infer<typeof enquiryInput> }
     const result = await store.create(id, fields)
     if (result === 'conflict') return fail(res, 409, 'INQUIRY_CHANGED', 'The enquiry changed. Please try again.')
