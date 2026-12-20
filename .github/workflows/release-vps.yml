@@ -251,11 +251,18 @@ jobs:
           up=no
           for try in 1 2 3 4 5 6; do
             ip4="$(getent ahostsv4 "${VPS_HOST}" | awk 'NR==1{print $1}')" || ip4=""
+            why="no IPv4 address found for the server name"
             if [[ -n "${ip4}" ]]; then
               echo "::add-mask::${ip4}"
-              if timeout 10 bash -c 'exec 3<>"/dev/tcp/$1/22"' _ "${ip4}" 2>/dev/null; then up=yes; break; fi
+              rc=0; err="$(timeout 10 bash -c 'exec 3<>"/dev/tcp/$1/22"' _ "${ip4}" 2>&1)" || rc=$?
+              if [[ "${rc}" -eq 0 ]]; then up=yes; break; fi
+              # Only the kind of failure is printed, never the text (it contains the address).
+              if [[ "${rc}" -eq 124 ]]; then why="timed out (no answer for 10 s: dropped)"
+              elif grep -qi "refused" <<<"${err}"; then why="refused"
+              elif grep -qi "unreachable" <<<"${err}"; then why="unreachable"
+              else why="failed (other)"; fi
             fi
-            echo "port 22 is not answering yet (try ${try} of 6)"
+            echo "port 22 is not answering yet (try ${try} of 6): ${why}"
             [[ "${try}" -eq 6 ]] || sleep 15
           done
           [[ "${up}" == yes ]] || { echo "The server did not answer on port 22 after 6 tries. Nothing was sent."; exit 1; }
