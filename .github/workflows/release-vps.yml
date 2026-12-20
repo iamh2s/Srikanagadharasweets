@@ -246,9 +246,22 @@ jobs:
           # deploy-key-check end
           # The server key is pinned from the secret; there is no trust-on-first-use.
           # ServerAlive: a dead TCP session now fails in about a minute (4 unanswered probes, 15 s apart) instead of waiting for the step limit.
+          # Wait for port 22 first: up to 6 tries, 15 s apart, IPv4 only (runners have no IPv6, and a name with an AAAA record made ssh report the IPv6 error).
+          # Nothing is sent and nobody logs in, so a failure here changes nothing on the server and trying again is always safe. No address is printed.
+          up=no
+          for try in 1 2 3 4 5 6; do
+            ip4="$(getent ahostsv4 "${VPS_HOST}" | awk 'NR==1{print $1}')" || ip4=""
+            if [[ -n "${ip4}" ]]; then
+              echo "::add-mask::${ip4}"
+              if timeout 10 bash -c 'exec 3<>"/dev/tcp/$1/22"' _ "${ip4}" 2>/dev/null; then up=yes; break; fi
+            fi
+            echo "port 22 is not answering yet (try ${try} of 6)"
+            [[ "${try}" -eq 6 ]] || sleep 15
+          done
+          [[ "${up}" == yes ]] || { echo "The server did not answer on port 22 after 6 tries. Nothing was sent."; exit 1; }
           echo "uploading $(stat -c %s "${RUNNER_TEMP}/in/release.tar.gz") bytes"
           ssh -i "${RUNNER_TEMP}/ssh/key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
-              -o UserKnownHostsFile="${RUNNER_TEMP}/ssh/known_hosts" -o ConnectTimeout=20 \
+              -o UserKnownHostsFile="${RUNNER_TEMP}/ssh/known_hosts" -o ConnectTimeout=20 -o AddressFamily=inet \
               -o ServerAliveInterval=15 -o ServerAliveCountMax=4 \
               "deploy@${VPS_HOST}" "deploy ${SHOP} ${SHA}" <"${RUNNER_TEMP}/in/release.tar.gz"
           rm -rf "${RUNNER_TEMP}/ssh"
