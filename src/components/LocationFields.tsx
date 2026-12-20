@@ -1,11 +1,22 @@
 import { useEffect, useId, useState } from 'react'
 import { Field } from './Field'
 import { isIndia } from './PhoneField'
-import { findCountry, useCountries } from '../data/countries'
+import { findCountry, useCountries, type Country } from '../data/countries'
 import { cleanPincode } from '../data/numberInput'
 
 export type LocationValues = { country: string; state: string; city: string; pincode: string }
 const emptyLocation: LocationValues = { country: '', state: '', city: '', pincode: '' }
+
+// A country picked on the phone button becomes the Country box: its list name, with state, city and PIN cleared as a Country
+// change clears them. Picking the box's own country again keeps them and only fixes the spelling.
+export const placeAfterPick = (place: LocationValues, country: { name: string }): LocationValues =>
+  place.country.trim().toLowerCase() === country.name.toLowerCase() ? { ...place, country: country.name } : { ...emptyLocation, country: country.name }
+
+// The Country box shows the list's spelling ("India", not "india") once it names a country; anything else stays as typed.
+export function listSpelling(place: LocationValues, list: Country[]) {
+  const match = findCountry(list, place.country)
+  return match && match.name !== place.country ? { ...place, country: match.name } : place
+}
 type Region = { name: string; code: string }
 
 function useOptions<T>(path: string, enabled = true) {
@@ -63,6 +74,7 @@ export function LocationFields({ value, change, checkout = false, className }: {
         <input name={key} autoComplete={autoComplete} list={id + key} value={fields[key]}
           required={checkout} maxLength={pin ? 16 : 80}
           readOnly={checkout && key === 'country'}
+          onBlur={key === 'country' && !checkout ? () => setFields(listSpelling(fields, countries)) : undefined}
           inputMode={pin && (checkout || india) ? 'numeric' : undefined}
           placeholder={pin && india ? '600001' : undefined}
           pattern={pin && checkout ? '[1-9][0-9]{5}' : checkout ? '.*\\S.*' : undefined}

@@ -1142,3 +1142,53 @@ test('the phone box leaves room for a long pasted line before the cleaner runs',
   const limit = /maxLength="(\d+)"/.exec(box)?.[1]
   assert.ok(limit && Number(limit) >= 40, 'maxLength ' + limit)
 }))
+
+// ---- One country for the phone button and the Country box (owner, 20 Dec) ----
+const syncList = [
+  { name: 'India', code: 'IN', dial: '91' }, { name: 'Bahrain', code: 'BH', dial: '973' },
+  { name: 'United Kingdom', code: 'GB', dial: '44' }, { name: 'Bouvet Island', code: 'BV' },
+]
+
+test('the phone button follows the Country box every time it names a country, and free text leaves it alone', async () => {
+  const { followBox, resolveOwnCountry, INDIA } = await vite.ssrLoadModule('/src/data/countryPicker.ts')
+  const own = box => resolveOwnCountry(box, syncList, false)
+  let state = { picked: null, followed: undefined }
+  const typeBox = box => { state = followBox(state.picked, box, own(box), state.followed); return state.picked?.code }
+  assert.equal(typeBox('India'), 'IN', 'both start at India')
+  assert.equal(typeBox('bahrain'), 'BH', 'any spelling of a list country moves the button')
+  assert.equal(typeBox('Bahrai'), 'BH', 'free text that matches no country leaves the button as it is')
+  assert.equal(typeBox('india'), 'IN', 'and again, after the button was already moved once')
+  assert.equal(typeBox('Bahrain'), 'BH')
+  assert.equal(typeBox('Bouvet Island'), 'BH', 'a country with no dialling code cannot be the button')
+  assert.equal(typeBox('United Kingdom'), 'GB')
+  assert.equal(typeBox(''), 'GB', 'a cleared box says nothing, so the button does not jump to India')
+  assert.equal(followBox(INDIA, '  ', INDIA, undefined).picked, INDIA)
+})
+
+test('picking a country on the button sets the Country box to its list name; the same country keeps state, city and PIN', async () => {
+  const { placeAfterPick, listSpelling } = await vite.ssrLoadModule('/src/components/LocationFields.tsx')
+  const place = { country: 'India', state: 'Tamil Nadu', city: 'Chennai', pincode: '600001' }
+  assert.deepEqual(placeAfterPick(place, syncList[1]), { country: 'Bahrain', state: '', city: '', pincode: '' }, 'a Country change clears the rest')
+  assert.deepEqual(placeAfterPick({ ...place, country: 'india' }, syncList[0]), { ...place, country: 'India' }, 'the same country only fixes the spelling')
+  assert.deepEqual(placeAfterPick({ country: '', state: '', city: '', pincode: '' }, syncList[0]), { country: 'India', state: '', city: '', pincode: '' })
+  assert.deepEqual(placeAfterPick({ ...place, country: 'Ind' }, syncList[0]), { country: 'India', state: '', city: '', pincode: '' }, 'free text is replaced by the pick')
+  // The box shows the list's own spelling once it names a country; anything else is left as typed.
+  assert.deepEqual(listSpelling({ ...place, country: 'india' }, syncList), { ...place, country: 'India' })
+  assert.deepEqual(listSpelling({ ...place, country: ' united kingdom ' }, syncList).country, 'United Kingdom')
+  assert.equal(listSpelling(place, syncList), place, 'already spelled the list way: the same object')
+  const free = { ...place, country: 'Narnia' }
+  assert.equal(listSpelling(free, syncList), free)
+})
+
+test('every country name in the list fits the server\'s 80 characters, so a picked name is accepted as it is', async () => {
+  const { createRequire } = await import('node:module')
+  const { getCountries } = createRequire(import.meta.url)('@countrystatecity/countries')
+  const names = (await getCountries()).map(item => item.name)
+  assert.ok(names.length > 200)
+  assert.ok(names.every(name => name.trim() === name && name.length >= 1 && name.length <= 80), 'a name is too long')
+})
+
+test('both InfoPage forms hand a picked country to the Country box', () => {
+  const page = readFileSync(new URL('../src/pages/InfoPage.tsx', import.meta.url), 'utf8')
+  assert.equal(page.match(/<PhoneField country=\{place\.country\} onCountry=\{country => setPlace\(placeAfterPick\(place, country\)\)\}/g)?.length, 2)
+})

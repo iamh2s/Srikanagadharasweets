@@ -9,7 +9,7 @@ import { checkEnquiryContact, inquiryInboxEnabled, sendInquiry } from '../data/i
 import { reportFieldError } from '../data/formValidation'
 import { digitsOnly, keepClean } from '../data/numberInput'
 import { useInquiryCaptcha } from '../components/InquiryCaptcha'
-import { LocationFields, submittedLocation, type LocationValues } from '../components/LocationFields'
+import { LocationFields, placeAfterPick, submittedLocation, type LocationValues } from '../components/LocationFields'
 import { PhoneField, submittedPhone } from '../components/PhoneField'
 import { Field, RequiredNote } from '../components/Field'
 
@@ -109,7 +109,7 @@ function EnquiryForm({ topic }: { topic: Topic }) {
             <Field label="Name"><input name="name" maxLength={100} autoComplete="name" required /></Field>
             <Field label="Email"><input name="email" type="email" maxLength={254} autoComplete="email" required placeholder="name@example.com" /></Field>
           </div>}
-          <PhoneField country={place.country} required={inquiryInboxEnabled} />
+          <PhoneField country={place.country} onCountry={country => setPlace(placeAfterPick(place, country))} required={inquiryInboxEnabled} />
         </fieldset>
         <fieldset>
           <legend>Location</legend>
@@ -217,7 +217,7 @@ function GeneralForm() {
               <input name="email" type="email" autoComplete="email" maxLength={254} required={inquiryInboxEnabled || Boolean(storeContactEmail)} placeholder="name@example.com" />
             </Field>
           </div>
-          <PhoneField country={place.country} required={inquiryInboxEnabled} />
+          <PhoneField country={place.country} onCountry={country => setPlace(placeAfterPick(place, country))} required={inquiryInboxEnabled} />
         </fieldset>
         <fieldset>
           <legend>Location</legend>
