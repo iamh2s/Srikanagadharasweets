@@ -162,7 +162,8 @@ before(async () => {
   await once(server, 'listening')
   api = 'http://127.0.0.1:' + server.address().port + '/api/v1'
   // The admin order list (asOrder) with the same fixture admin.
-  adminServer = express().use('/api/v1/admin', postgresAdminRoutes(db, catalog.specialOffers(), fixtureAdmin)).listen(0, '127.0.0.1')
+  adminServer = express().use('/api/v1/admin', postgresAdminRoutes(db, catalog.specialOffers(), fixtureAdmin,
+    undefined, undefined, undefined, undefined, () => now)).listen(0, '127.0.0.1')
   await once(adminServer, 'listening')
 })
 
@@ -198,6 +199,31 @@ const states = async id => (await order(id)).quotes.map(row => [row.version, row
 const stock = async day => (await db.inventoryDay.findUniqueOrThrow({ where: { variantId_dispatchDate: { variantId, dispatchDate: day } } })).stock
 const capture = async id => (await db.commerceCapture.findUnique({ where: { providerPaymentId: id } }))?.reason
 const toRefund = async () => (await admin('/payment-review')).body
+// Order stages (docs/order-status-spec.md): the admin `?stage=` filter runs in the database and lists exactly the orders
+// whose read names that stage, quote orders included, at the suite's clock.
+async function stagesAgree() {
+  const list = async query => {
+    const rows = []
+    let cursor
+    do {
+      const response = await fetch('http://127.0.0.1:' + adminServer.address().port + '/api/v1/admin/orders?'
+        + new URLSearchParams({ ...query, ...(cursor && { cursor }) }), { headers: { 'X-Order-Test-Admin': 'fixture-admin' } })
+      assert.equal(response.status, 200)
+      const body = await response.json()
+      rows.push(...body.data)
+      cursor = body.nextCursor
+    } while (cursor)
+    return rows
+  }
+  const all = await list({})
+  let listed = 0
+  for (const stage of ['sent', 'confirmed', 'review', 'processing', 'cancelled', 'timed_out', 'awaiting_quote', 'pending']) {
+    const ids = (await list({ stage })).map(row => row.reference).sort()
+    assert.deepEqual(ids, all.filter(row => row.stage === stage).map(row => row.reference).sort(), stage)
+    listed += ids.length
+  }
+  assert.equal(listed, all.length)
+}
 
 async function newBuyer() {
   const uid = 'quote-' + tag + '-' + ++buyers
@@ -236,6 +262,8 @@ test('a quote makes one link, a webhook pays it once, and "Mark as sent" closes 
   const buyer = await newBuyer()
   const placed = await placeOrder(buyer)
   assert.equal(placed.status, 'AWAITING_QUOTE')
+  assert.equal(placed.stage, 'awaiting_quote')
+  await stagesAgree()
   assert.equal(placed.deliveryPaise, 0)
   assert.equal(placed.quote, null)
   assert.equal(Date.parse(placed.quoteDeadline), now + 24 * hour)
@@ -260,6 +288,8 @@ test('a quote makes one link, a webhook pays it once, and "Mark as sent" closes 
     sendAt: '2026-12-03T08:30:00.000Z', notified: true })
   const created = razorpay.calls.filter(item => item.method === 'POST' && item.path === 'payment_links' && item.body.reference_id === link.reference_id)
   assert.equal(created.length, 1)
+  assert.equal((await asBuyer(buyer, '/orders/' + placed.id)).body.data.stage, 'pending')
+  await stagesAgree()
   assert.deepEqual(created[0].body.customer, { name: 'Quote Buyer', contact: buyer.phone, email: buyer.email })
   assert.deepEqual([created[0].body.notify, created[0].body.reminder_enable, created[0].body.accept_partial],
     [{ sms: false, email: false }, false, false])
@@ -500,6 +530,8 @@ test('buyer and admin cancels end the order and its link; the buyer may hold two
   assert.deepEqual(cancelled.body.data, { orderId: first.id, status: 'CANCELLED' })
   const ended = await order(first.id)
   assert.deepEqual([ended.quoteState, ended.quoteEndReason], ['CANCELLED', 'CUSTOMER_CANCELLED'])
+  assert.equal((await asBuyer(buyer, '/orders/' + first.id)).body.data.stage, 'cancelled')
+  await stagesAgree()
   assert.ok(ended.heldUntil.getTime() <= now)
   const cancelledView = (await asBuyer(buyer, '/orders/' + first.id)).body.data
   assert.deepEqual([cancelledView.status, cancelledView.endedCharge], ['CANCELLED', null])
@@ -1204,4 +1236,8 @@ test('live mode (§3.5): a capture not ours is 204, ours is 503 inside 30 minute
   const unsigned = JSON.stringify({ entity: 'event', event: 'payment.captured', created_at: Math.floor(now / 1000),
     payload: { payment: { entity: stranger } } })
   assert.equal((await deliver(unsigned, 'evt' + randomUUID().replaceAll('-', ''), '0'.repeat(64))).status, 400)
+})
+
+test('order stages: after every quote, link, cancel and refund above, the admin stage filter still agrees', async () => {
+  await stagesAgree()
 })

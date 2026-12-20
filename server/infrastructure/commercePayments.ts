@@ -8,6 +8,7 @@ import { isDependencyUnavailable } from './dependencyUnavailable.js'
 import { capturesNotVerified, capturesToRefund, deliveryQuoteAdminRoutes, quoteMessages } from './deliveryQuoteRoutes.js'
 import { deliveryQuoteService, heldByOthers } from './deliveryQuoteService.js'
 import { linkedPayment, paymentLinkClient, providerLink, type LinkedPayment } from './paymentLinks.js'
+import { failureCode } from './orderStage.js'
 
 const orderId = z.string().regex(/^order_[A-Za-z0-9]{1,64}$/)
 const paymentId = z.string().regex(/^pay_[A-Za-z0-9]{1,64}$/)
@@ -17,6 +18,8 @@ const callback = input.extend({ razorpay_order_id: orderId, razorpay_payment_id:
 const providerOrder = z.object({ id: orderId, amount: z.number().int(), currency: z.literal('INR'), receipt: z.string() })
 // Razorpay's payment entity. Its `created_at` (Unix seconds) judges the hold (docs/delivery-quotes-spec.md §4 rule 5).
 const providerPayment = linkedPayment
+// A failed payment keeps only its order and two reason fields, read through failureCode's fixed list (M1).
+const failedPayment = z.object({ id: paymentId, order_id: orderId, error_code: z.unknown(), error_reason: z.unknown() })
 export type CaptureEvent = { eventId: string; payloadHash: string }
 // A quote order's payment: the row its link belongs to. The core fills `failed` with the CREATING rows it ended, whose
 // links the caller cancels after commit (§4 rule 7).
@@ -216,6 +219,23 @@ export function commercePaymentRoutes(
         : order.heldUntil.getTime() <= now() ? 'HOLD_EXPIRED' : order.payment?.state ?? 'UNPAID',
   })
 
+  // The order's own attempt only (its Razorpay order), under the order lock and deduplicated by event ID. It never changes
+  // the payment state, a cancel or the hold; an order we don't know is not written.
+  const recordFailure = (gateway: z.infer<typeof failedPayment>, event: CaptureEvent) => db.$transaction(async tx => {
+    const row = await tx.commercePayment.findUnique({ where: { providerOrderId: gateway.order_id }, select: { orderId: true } })
+    if (!row) return 'unknown'
+    await tx.$queryRaw`SELECT "id" FROM "CommerceOrder" WHERE "id" = ${row.orderId}::uuid FOR UPDATE`
+    const prior = await tx.commercePaymentEvent.findUnique({ where: { eventId: event.eventId } })
+    if (prior) return prior.paymentId === row.orderId && prior.payloadHash === event.payloadHash ? 'duplicate' : 'conflict'
+    await tx.commercePayment.update({ where: { orderId: row.orderId },
+      data: { failedAt: new Date(now()), failureCode: failureCode(gateway.error_reason, gateway.error_code) } })
+    await tx.commercePaymentEvent.create({ data: { ...event, paymentId: row.orderId } })
+    return 'recorded'
+  }, { isolationLevel: 'ReadCommitted' })
+  // "Processing" (M4): set once, only from verified evidence of a payment on this order's own Razorpay order.
+  const reported = (id: string, providerOrderId: string) => db.commercePayment.updateMany({
+    where: { orderId: id, providerOrderId, reportedAt: null }, data: { reportedAt: new Date(now()) } })
+
   routes.post('/payments/attempts', customerOnly, parser, async (req, res) => {
     const result = input.safeParse(req.body)
     if (!result.success) return fail(res, 400, 'INVALID_INPUT', 'Provide an order ID.')
@@ -285,6 +305,7 @@ export function commercePaymentRoutes(
       return fail(res, 400, 'INVALID_PAYMENT', 'Payment verification failed.')
     }
     try {
+      await reported(order.id, stored)
       if (order.payment?.providerPaymentId !== data.razorpay_payment_id) {
         const payment = providerPayment.parse(await provider('payments/' + data.razorpay_payment_id))
         if (payment.id !== data.razorpay_payment_id || payment.order_id !== stored) {
@@ -309,8 +330,17 @@ export function commercePaymentRoutes(
       return fail(res, 400, 'INVALID_INPUT', 'Invalid webhook body.')
     }
     const kind = envelope?.event
-    if (kind !== 'payment.captured' && !linkEvents.has(kind)) return res.sendStatus(204)
+    if (kind !== 'payment.captured' && kind !== 'payment.failed' && !linkEvents.has(kind)) return res.sendStatus(204)
     const eventId = req.get('X-Razorpay-Event-Id') ?? ''
+    if (kind === 'payment.failed') {
+      if (!/^[A-Za-z0-9_-]{1,100}$/.test(eventId)) return fail(res, 400, 'INVALID_INPUT', 'Invalid failure event.')
+      const failed = failedPayment.safeParse(envelope.payload?.payment?.entity)
+      const outcome = failed.success
+        ? await recordFailure(failed.data, { eventId, payloadHash: createHash('sha256').update(req.body).digest('hex') }) : 'unknown'
+      if (outcome === 'conflict') return fail(res, 409, 'EVENT_CONFLICT', 'Webhook event ID conflicts.')
+      if (outcome === 'unknown') console.info(JSON.stringify({ event: 'payment_webhook_not_ours', kind }))
+      return res.sendStatus(204)
+    }
     const payment = providerPayment.safeParse(envelope.payload?.payment?.entity)
     const link = webhookLink.safeParse(envelope.payload?.payment_link?.entity)
     // The payment's created_at when the signed payload has a payment, else the event's (§4 bounded 503).
@@ -342,6 +372,7 @@ export function commercePaymentRoutes(
           ? await db.commercePayment.findUnique({ where: { providerOrderId: gateway.order_id }, select: { orderId: true } }) : null
         if (known) {
           orderId = known.orderId
+          await reported(known.orderId, gateway.order_id!)
           // Every order gains the re-fetch: Razorpay's own status and created_at, never the webhook body's (rule 5).
           const fetched = await links.payment(gateway.id, deadline)
           if (fetched.order_id !== gateway.order_id) throw new Error('The payment does not match its order.')

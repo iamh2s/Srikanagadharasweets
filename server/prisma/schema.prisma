@@ -211,6 +211,11 @@ model CommercePayment {
   // The lease claim uses UPDATE ... RETURNING, so the MySQL port needs its own form (see docs/DATABASE_SCHEMA.md).
   nextReconcileAt    DateTime?            @db.Timestamptz(3)
   reconcileChecks    Int                  @default(0)
+  // Order stages (docs/order-status-spec.md): a verified payment not yet recorded as captured, and the last failure
+  // with a code from a fixed list (never Razorpay text).
+  reportedAt         DateTime?            @db.Timestamptz(3)
+  failedAt           DateTime?            @db.Timestamptz(3)
+  failureCode        String?              @db.VarChar(24)
   events             CommercePaymentEvent[]
 
   @@index([state, nextReconcileAt])

@@ -22,7 +22,8 @@ function customerOrder(row: Record<string, unknown>) {
     slot?: { id?: string; startsAt?: string }
   }
   return {
-    id: String(row.reference), status: 'PAID', mode: 'test',
+    // Captured local orders are paid (docs/api-contracts.md, order stages).
+    id: String(row.reference), status: 'PAID', stage: 'confirmed', lastPayment: null, afterClose: false, cancelledAt: null,
     createdAt: new Date(Number(row.expires_at) - historyWindow),
     totalPaise: Number(row.amount), subtotalPaise: quote.subtotalPaise, deliveryPaise: quote.deliveryPaise,
     dispatchDate: quote.slot?.startsAt?.slice(0, 10), deliverySlot: quote.slot?.id,
