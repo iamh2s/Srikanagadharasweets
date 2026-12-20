@@ -25,6 +25,8 @@ import { DeliveryZonesAdmin } from './AdminDeliveryZones'
 import { DeliveryQuotesAdmin } from './AdminDeliveryQuotes'
 import { CouponsAdmin } from './AdminCoupons'
 import { orderCoupon } from './CouponCheckout'
+import { AdminOrderMeta, adminStageOptions, stageFilterParam } from './AdminOrderStage'
+import type { AdminOrderStageFields } from '../../shared/orderStages'
 import { arrivalWindow } from '../data/deliveryText'
 import { AdminAnalytics, AdminAudit } from './AdminReporting'
 import GlassyDashboard, { GlassySurface } from '../components/ui/glassy-dashboard'
@@ -62,7 +64,7 @@ export function whatsAppLabel(whatsapp: OrderWhatsApp) {
   if (whatsapp.state === 'FAILED') return whatsapp.lastError ? `Failed (${whatsapp.lastError})` : 'Failed'
   return 'Waiting'
 }
-type StoreOrder = {
+type StoreOrder = Partial<AdminOrderStageFields> & {
   reference: string; amountPaise: number; createdAt: string; orderStatus?: string
   providerOrderId?: string | null; providerPaymentId?: string | null; adminNote?: string | null
   whatsapp?: OrderWhatsApp
@@ -865,6 +867,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
   const [orderCursor, setOrderCursor] = useState<string | null>(null)
   const [nextOrders, setNextOrders] = useState<string | null>(null)
   const [orderPayment, setOrderPayment] = useState('')
+  const [orderStage, setOrderStage] = useState('')
   const [orderArchived, setOrderArchived] = useState(false)
   const [orderEdit, setOrderEdit] = useState<StoreOrder | null>(null)
   useEffect(() => {
@@ -879,6 +882,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
       if (orderFrom) params.set('from', orderFrom)
       if (orderTo) params.set('to', orderTo)
       if (orderPayment) params.set('state', orderPayment)
+      if (stageFilterParam(orderStage)) params.set('stage', orderStage)
     }
     const timer = window.setTimeout(() => fetch('/api/v1/admin/orders?' + params, { signal: controller.signal, cache: 'no-store' }).then(async response => {
       if (!response.ok) throw new Error('Orders unavailable')
@@ -892,7 +896,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
       if (!controller.signal.aborted) { console.error('Admin orders could not be loaded.'); setOrderStatus('failed') }
     }), persistent ? 200 : 0)
     return () => { window.clearTimeout(timer); controller.abort() }
-  }, [section, orderRefresh, persistent, orderCursor, orderQuery, orderFrom, orderTo, orderPayment, orderArchived])
+  }, [section, orderRefresh, persistent, orderCursor, orderQuery, orderFrom, orderTo, orderPayment, orderStage, orderArchived])
   const [inquiries, setInquiries] = useState<Inquiry[]>([])
   const [inquiryStatus, setInquiryStatus] = useState<'loading' | 'ready' | 'failed'>('loading')
   const [inquiryRefresh, setInquiryRefresh] = useState(0)
@@ -1034,7 +1038,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
       [order.reference, order.providerPaymentId, order.providerOrderId, customer?.recipient, customer?.contact,
         customer?.email, customer?.city, order.quote?.pincode].some(value => value?.toLowerCase().includes(orderTerm))
   })
-  const hasOrderFilters = section === ordersSection && Boolean(orderQuery.trim() || orderFrom || orderTo || orderPayment)
+  const hasOrderFilters = section === ordersSection && Boolean(orderQuery.trim() || orderFrom || orderTo || orderPayment || orderStage)
   const catalogEmpty = catalog.length ? 'No products match these filters.' : archived ? 'No archived products.' : 'The managed catalog has no products yet.'
   const checkoutStatus = operating.checkoutMode === 'disabled' ? 'Online checkout is disabled in this environment.'
     : operating.checkoutMode === 'razorpay_test' ? 'Razorpay Test Mode is enabled. Payments in this environment are not real sales.' : undefined
@@ -1042,8 +1046,9 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
     {orderStatus === 'loading' && <p role="status">Loading orders…</p>}
     {orderStatus === 'ready' && !data.length && <p className="ks-admin-empty">{hasOrderFilters || orders.length ? 'No orders match these filters.' : persistent ? section === ordersSection && orderArchived ? 'No archived orders.' : 'No orders have been recorded yet.' : 'No active verified test orders.'}</p>}
     {data.map(order => <article className="ks-admin-row" key={order.reference}>
-      <div><small>{order.reference}</small><h3>{formatPrice(order.amountPaise / 100)}</h3>
+      <div><h3>{formatPrice(order.amountPaise / 100)}</h3>
         <p>{new Date(order.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST</p>
+        <AdminOrderMeta order={order} />
         {order.quote && <><dl className="ks-admin-order-details">
           <dt>Recipient</dt><dd>{order.quote.customer?.recipient ?? 'Unavailable'}</dd>
           <dt>Phone number</dt><dd>{order.quote.customer?.contact ?? 'Unavailable'}</dd>
@@ -1063,7 +1068,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
           {order.providerPaymentId && <><dt>Razorpay payment</dt><dd>{order.providerPaymentId}</dd></>}
         </dl><ul>{order.quote.lines.map(line => <li key={line.sku}>{line.quantity} × {line.name} ({line.weight}) · {formatPrice(line.totalPaise / 100)}</li>)}</ul></>}
         {order.adminNote && <p><strong>Internal note</strong> {order.adminNote}</p>}
-      </div><div className="ks-admin-record-actions"><span className="ks-admin-pill">{order.orderStatus ?? 'Payment verified'}</span>
+      </div><div className="ks-admin-record-actions">
         {persistent && section === ordersSection && !orderArchived && <button className="ks-admin-edit" type="button"
           disabled={removing || orderStatus !== 'ready'} onClick={() => setOrderEdit(order)}>Edit note</button>}
         {section === ordersSection && (orderArchived
@@ -1173,7 +1178,10 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
           {persistent && <label>Payment status<select className="ks-control" value={orderPayment} onChange={event => { setOrderCursor(null); setOrderPayment(event.target.value) }}>
             <option value="">All statuses</option><option value="UNPAID">Unpaid</option><option value="PAID">Paid</option><option value="PAYMENT_REVIEW">Review</option>
           </select></label>}
-          <button type="button" className="ks-admin-edit" onClick={() => { setOrderCursor(null); setOrderPayment(''); setOrderQuery(''); setOrderFrom(''); setOrderTo('') }}>Clear filters</button>
+          {persistent && <label>Order stage<select className="ks-control" name="order-stage" value={orderStage} onChange={event => { setOrderCursor(null); setOrderStage(event.target.value) }}>
+            {adminStageOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
+          </select></label>}
+          <button type="button" className="ks-admin-edit" onClick={() => { setOrderCursor(null); setOrderPayment(''); setOrderStage(''); setOrderQuery(''); setOrderFrom(''); setOrderTo('') }}>Clear filters</button>
         </div>
         {orderStatus === 'failed' && <p role="status">Orders are unavailable.</p>}
         {orderRows(filteredOrders)}

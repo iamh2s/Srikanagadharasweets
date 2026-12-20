@@ -709,3 +709,52 @@ test('no customer or admin screen says "test payment", "test total" or "test che
     assert.deepEqual(lines, [], file)
   }
 })
+
+// ---- Order stages: the admin orders list (S4) ----
+const adminOrder = (fields = {}) => ({ reference: '3f2b8c1e-aaaa-bbbb-cccc-1234567890ab', stage: 'confirmed', createdAt: '2026-12-20T04:30:00Z', amountPaise: 25200,
+  account: { uid: 'uid-123', name: 'Meena S', email: 'meena@example.com' }, paidAt: '2026-12-20T04:35:00Z', sentAt: null, cancel: null,
+  providerOrderId: 'order_ABC', providerPaymentId: 'pay_XYZ', ...fields })
+async function adminMeta(fields) {
+  const { AdminOrderMeta } = await vite.ssrLoadModule('/src/pages/AdminOrderStage.tsx')
+  return plain(renderToString(createElement(AdminOrderMeta, { order: adminOrder(fields) })))
+}
+
+test('the admin order row shows the short reference with the full id, the customer account, the stage and the times in IST', async () => {
+  const html = await adminMeta()
+  assert.match(html, /3F2B8C1E/)
+  assert.ok(html.includes('3f2b8c1e-aaaa-bbbb-cccc-1234567890ab'))
+  assert.ok(html.includes('Meena S') && html.includes('meena@example.com') && html.includes('uid-123'))
+  assert.match(html, /<span[^>]*ks-admin-pill[^>]*>Confirmed<\/span>/)
+  assert.match(html, /Paid<\/dt><dd>20 Dec 2026, 10:05 am IST/)
+  assert.match(html, /Sent<\/dt><dd>Not sent yet/)
+  const sent = await adminMeta({ stage: 'sent', sentAt: '2026-12-21T05:00:00Z' })
+  assert.match(sent, />Sent<\/span>/)
+  assert.match(sent, /Sent<\/dt><dd>21 Dec 2026, 10:30 am IST/)
+})
+
+test('every stage has its admin label, a cancelled order shows who and when, and an older server without a stage still renders', async () => {
+  const { adminStageLabels } = await vite.ssrLoadModule('/shared/orderStages.ts')
+  for (const [stage, label] of Object.entries(adminStageLabels)) assert.match(await adminMeta({ stage }), new RegExp('ks-admin-pill[^>]*>' + label + '<'), stage)
+  const cancelled = await adminMeta({ stage: 'cancelled', paidAt: null, cancel: { at: '2026-12-20T05:00:00Z', reason: 'customer' } })
+  assert.match(cancelled, /Cancelled<\/dt><dd>20 Dec 2026, 10:30 am IST \(by the customer\)/)
+  assert.match(await adminMeta({ stage: 'cancelled', paidAt: null, cancel: { at: null, reason: 'not_deliverable' } }), /Cancelled<\/dt><dd>time not recorded \(not deliverable\)/)
+  assert.match(await adminMeta({ stage: 'cancelled', paidAt: null, cancel: { at: null, reason: 'customer_asked' } }), /customer asked/)
+  assert.match(await adminMeta({ paidAt: null }), /Paid<\/dt><dd>Not paid/)
+  const old = await adminMeta({ stage: undefined, account: undefined, paidAt: undefined, sentAt: undefined, orderStatus: 'Paid' })
+  assert.match(old, /ks-admin-pill[^>]*>Paid</)
+  assert.doesNotMatch(old, /undefined|null/)
+})
+
+test('the stage filter offers the eight stages, sends stage to the server and never filters in the browser', async () => {
+  const { adminStageOptions, stageFilterParam } = await vite.ssrLoadModule('/src/pages/AdminOrderStage.tsx')
+  const { orderStages } = await vite.ssrLoadModule('/shared/orderStages.ts')
+  assert.deepEqual(adminStageOptions.map(option => option.value), ['', ...orderStages])
+  assert.equal(adminStageOptions[0].label, 'All stages')
+  assert.equal(stageFilterParam('review'), 'review')
+  assert.equal(stageFilterParam(''), null)
+  assert.equal(stageFilterParam('paid'), null, 'a value that is not a stage is never sent')
+  assert.equal(stageFilterParam('timed_out'), 'timed_out')
+  const page = readFileSync(new URL('../src/pages/AdminPage.tsx', import.meta.url), 'utf8')
+  assert.match(page, /params\.set\('stage', /)
+  assert.doesNotMatch(page, /orders\.filter\([^)]*stage/)
+})
