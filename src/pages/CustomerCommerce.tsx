@@ -15,6 +15,7 @@ import StoreLoading from '../components/StoreLoading'
 import { reportFieldError, validFormEmail } from '../data/formValidation'
 import { checkoutIsOpen, oldOrderPageTarget, orderLabel } from '../data/orderStage'
 import { OrderLanding } from './OrderLanding'
+import { profileSaveMessage } from '../data/serverMessage'
 import { COUPON_REFUSALS, CouponBox, couponProblem, intentKey } from './CouponCheckout'
 import { ChoiceLine, hasOffer, isOfferSku, offerQuantityProblem, orderSku } from './OfferCheckout'
 import { QuoteCheckout, QuoteOrderStatus, QuotePlaced, QUOTE_WHATSAPP_LABEL, type PlacedQuote, type QuoteFields } from './QuoteOrders'
@@ -253,7 +254,7 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
         const response = await fetch('/api/v1/auth/checkout-profile', { method: 'PUT', headers: authWrite(profile.csrfToken),
           body: JSON.stringify({ name, street, city, state, pin, contact, email: email.trim() }) })
         if ([401, 403].includes(response.status)) window.dispatchEvent(new Event('sks-refresh-checkout'))
-        if (!response.ok) throw new Error(response.status === 401 ? 'Sign in again to continue.' : 'Your details could not be saved. Retry or continue without saving.')
+        if (!response.ok) throw new Error(profileSaveMessage(response.status, await response.json().catch(() => null)))
         setDetailsSaved(true)
       }
       setDelivery({ ...options, chargePaise: result.chargePaise ?? null, mode: result.mode })
@@ -308,7 +309,7 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
       <button type="button" className="cc-link" onClick={() => { setAddress(sampleAddress); setContact(value => value || '9000000000') }}>Fill sample details</button>
       <fieldset>
         <legend>Contact</legend>
-        <PhoneField label="Contact number" name="contact" required value={contact} onChange={setContact} />
+        <PhoneField label="Contact number" name="contact" required value={contact} onChange={setContact} pickCountry={false} />
         <WhatsAppOptIn offered={offerWhatsApp} gift={gift} checked={whatsApp} change={setWhatsApp} />
         <Field label="Email">
           <input name="email" type="email" autoComplete="email" maxLength={254} required value={email} placeholder="name@example.com" onChange={e => setEmail(e.target.value)} />

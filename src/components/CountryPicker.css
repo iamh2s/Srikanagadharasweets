@@ -1,0 +1,35 @@
+/* The phone field's country-code button and card: the form's own tokens (--field-*), so the admin theme follows. */
+.ks-phone-field .ks-field-prefix { position: static; padding: 0; background: var(--field-bg); }
+.ks-country { display: inline-flex; }
+.ks-country-button {
+  display: inline-flex; align-items: center; gap: 6px; min-width: 44px; min-height: var(--field-height); padding: 0 10px; border: 0;
+  border-radius: var(--field-radius) 0 0 var(--field-radius); background: transparent; color: var(--field-text); font: inherit; cursor: pointer;
+}
+.ks-country-button:hover { background: var(--field-muted-bg); }
+.ks-country-button:focus-visible { outline: 3px solid var(--field-focus); outline-offset: -3px; }
+.ks-country-button svg { flex: none; opacity: .65; }
+.ks-flag { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 24px; height: 24px; border-radius: 50%; background: var(--field-muted-bg); font-size: 17px; line-height: 1; overflow: hidden; }
+.ks-flag-code { font-size: 10px; font-weight: 700; letter-spacing: 0; }
+
+.ks-country-card {
+  position: fixed; z-index: 2147483000; max-height: 300px; display: flex; flex-direction: column; box-sizing: border-box;
+  border: 1px solid var(--field-border); border-radius: calc(var(--field-radius) + 3px); background: var(--field-bg); color: var(--field-text);
+  box-shadow: 0 10px 28px rgb(0 0 0 / .18); overflow: hidden;
+}
+.ks-country-search { display: flex; align-items: center; gap: 8px; flex: none; padding: 0 12px; border-bottom: 1px solid var(--field-border); }
+.ks-country-search svg { flex: none; opacity: .65; }
+.ks-country-search input {
+  flex: 1; min-width: 0; min-height: 48px; margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; color: inherit;
+  font: inherit; font-size: max(16px, 1em); box-shadow: none; outline: 0;
+}
+.ks-country-search input::placeholder { color: var(--field-placeholder); opacity: 1; }
+.ks-country-search:focus-within { outline: 3px solid var(--field-focus); outline-offset: -3px; }
+.ks-country-card ul { margin: 0; padding: 4px 0; list-style: none; overflow-y: auto; overscroll-behavior: contain; }
+.ks-country-card li { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 6px 12px; cursor: pointer; }
+.ks-country-card li.is-first-listed { margin-top: 4px; border-top: 1px solid var(--field-border); padding-top: 10px; }
+.ks-country-card li[data-active] { background: var(--field-muted-bg); }
+.ks-country-card li[aria-selected=true] { font-weight: 700; }
+.ks-country-name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ks-country-dial { flex: none; padding: 2px 8px; border-radius: 999px; background: var(--field-muted-bg); color: var(--field-hint); font-size: .85em; }
+.ks-country-note { margin: 0; padding: 12px; color: var(--field-hint); }
+@media (prefers-reduced-motion: no-preference) { .ks-country-button { transition: background-color .12s; } }

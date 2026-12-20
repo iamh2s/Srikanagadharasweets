@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { after, before, test } from 'node:test'
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
@@ -185,9 +186,9 @@ test('About opens its own page, and the contact and help page no longer carries 
   const info = renderToString(createElement(MemoryRouter, null, createElement(InfoPage, { page: 'contact' })))
   assert.match(info, /<h1>Contact and help<\/h1>/)
   assert.doesNotMatch(info, /A note from our family|href="\/our-story"/)
-  // The forms start with India, so the phone field opens with the fixed +91.
+  // The forms start with India, so the phone field opens with India's +91 in its country-code button.
   assert.match(info, /name="country"[^>]*value="India"/)
-  assert.match(info, /class="ks-field-prefix"[^>]*>\+91</)
+  assert.match(info, /<button[^>]*aria-label="Country code, India \+91"/)
   // The shared form design: a required note, grouped fields, short labels with no "(optional)".
   assert.match(info, /<p class="ks-form-note">Fields marked \* are required<\/p>/)
   assert.deepEqual(info.match(/<legend>[^<]+<\/legend>/g), ['<legend>Your details</legend>', '<legend>Location</legend>', '<legend>Your message</legend>'])
@@ -255,20 +256,20 @@ test('an Indian mobile number keeps only its 10 digits, however it is typed or p
   assert.equal(cleanIndianMobile('09876'), '09876')
 })
 
-test('the phone field shows a fixed +91 for India and the full international field elsewhere', async () => {
+test('the phone field shows India\'s +91 in its country-code button, and the full international field when no code is known', async () => {
   const { PhoneField, fullPhone } = await vite.ssrLoadModule('/src/components/PhoneField.tsx')
   for (const country of ['India', ' india ', '']) {
     const html = renderToString(createElement(PhoneField, { country }))
-    assert.match(html, /<span class="ks-field-prefix"[^>]*>\+91<\/span>/, `fixed prefix for "${country}"`)
+    assert.match(html, /aria-label="Country code, India \+91"/, `India for "${country}"`)
     assert.match(html, /Mobile number/)
     assert.doesNotMatch(html, /with country code/)
     assert.match(html, /pattern="\[6-9\]\[0-9\]\{9\}"/)
     assert.match(html, /inputMode="numeric"/)
     assert.match(html, /autoComplete="tel-national"/)
-    assert.equal(html.match(/<input /g).length, 1, 'the prefix is text, not a second field')
+    assert.equal(html.match(/<input /g).length, 1, 'the closed picker adds no second field')
   }
   const abroad = renderToString(createElement(PhoneField, { country: 'Singapore' }))
-  assert.doesNotMatch(abroad, /ks-field-prefix/)
+  assert.match(abroad, /aria-label="Country code, not chosen"/)
   assert.match(abroad, /Mobile number with country code/)
   assert.match(abroad, /pattern="\\\+\[1-9\]\[0-9\]\{7,14\}"/)
   assert.match(abroad, /placeholder="\+6591234567"/, 'the placeholder is an example, not a prompt')
@@ -304,14 +305,14 @@ test('the phone field shows each country\'s dialling code, and the international
   ] }))
   try { await loadCountries() } finally { globalThis.fetch = realFetch }
   const uk = renderToString(createElement(PhoneField, { country: 'United Kingdom' }))
-  assert.match(uk, /<span class="ks-field-prefix"[^>]*>\+44<\/span>/)
+  assert.match(uk, /aria-label="Country code, United Kingdom \+44"/)
   assert.match(uk, /pattern="\[0-9\]\{6,13\}"/)
   assert.match(uk, /class="ks-field-hint">Digits after the fixed \+44</)
   assert.match(uk, /data-dial="44"/)
   assert.doesNotMatch(uk, /with country code/)
-  assert.match(renderToString(createElement(PhoneField, { country: 'India' })), /\+91<\/span>/)
+  assert.match(renderToString(createElement(PhoneField, { country: 'India' })), /Country code, India \+91/)
   const bouvet = renderToString(createElement(PhoneField, { country: 'Bouvet Island' }))
-  assert.doesNotMatch(bouvet, /ks-field-prefix"/)
+  assert.match(bouvet, /Country code, not chosen/)
   assert.match(bouvet, /Mobile number with country code/)
 })
 
@@ -860,4 +861,217 @@ test('the product count equals the product tiles on the shop, a category page an
   const none = render('/shop-all?q=halwa', 'shop-all', products.filter(p => !/halwa/i.test(p.name)))
   assert.match(none, /No matching products/, 'a search that only the price-pending sweets match is an empty result')
   assert.equal(shown(none), 0)
+})
+
+test('the search dropdown lists a sweet once: its "Enquire by phone" twin hides when a real product has the same name', async () => {
+  const { ProductSearch, withoutPricedTwins } = await vite.ssrLoadModule('/src/components/ProductSearch.tsx')
+  const laddoo = { id: 'p1', name: 'Special Laddoo', category: 'Traditional Sweets', description: '', slug: 'special-laddoo' }
+  const enquiries = [{ name: 'special laddoo ', category: 'Traditional Sweets' }, { name: 'Dry Fruit Halwa', category: 'Dry Fruit Sweets' }]
+  assert.deepEqual(withoutPricedTwins([laddoo], enquiries).map(sweet => sweet.name), ['Dry Fruit Halwa'], 'matched ignoring case and spaces')
+  assert.deepEqual(withoutPricedTwins([], enquiries), enquiries, 'with no product of that name every enquiry stays')
+  const html = renderToString(createElement(ProductSearch, { products: [laddoo], enquiries, initialQuery: '', label: 'Search sweets', onSearch() {}, onNavigate() {} }))
+  assert.equal(html.split('Special Laddoo').length - 1, 1, 'Special Laddoo shows once')
+  assert.equal(html.split('Enquire by phone').length - 1, 1, 'only Dry Fruit Halwa is still an enquiry')
+  assert.match(html, /Dry Fruit Halwa/)
+})
+
+// ---- country picker in the phone field ----
+const pickerCountries = [
+  { name: 'United States', code: 'US', dial: '1' }, { name: 'India', code: 'IN', dial: '91' }, { name: 'Singapore', code: 'SG', dial: '65' },
+  { name: 'Antarctica', code: 'AQ' }, { name: 'United Kingdom', code: 'GB', dial: '44' }, { name: 'Indonesia', code: 'ID', dial: '62' },
+  { name: 'Australia', code: 'AU', dial: '61' },
+]
+
+test('a flag is two regional indicator letters made from the ISO code', async () => {
+  const { flagEmoji } = await vite.ssrLoadModule('/src/data/countryPicker.ts')
+  assert.equal(flagEmoji('IN'), '\u{1F1EE}\u{1F1F3}')
+  assert.equal(flagEmoji('sg'), '\u{1F1F8}\u{1F1EC}', 'case does not matter')
+  for (const bad of ['', 'I', 'IND', '1N', 'I N']) assert.equal(flagEmoji(bad), '', JSON.stringify(bad))
+})
+
+test('the picker pins India (and the form country), drops countries without a dial code, and sorts the rest A to Z', async () => {
+  const { pickerGroups, INDIA } = await vite.ssrLoadModule('/src/data/countryPicker.ts')
+  const plain = pickerGroups(pickerCountries, [INDIA])
+  assert.deepEqual(plain.pinned.map(c => c.code), ['IN'])
+  assert.deepEqual(plain.rest.map(c => c.name), ['Australia', 'Indonesia', 'Singapore', 'United Kingdom', 'United States'], 'no Antarctica, no second India')
+  const sg = pickerGroups(pickerCountries, [INDIA, pickerCountries[2]])
+  assert.deepEqual(sg.pinned.map(c => c.code), ['IN', 'SG'])
+  assert.ok(!sg.rest.some(c => c.code === 'SG'), 'a pinned country is not listed twice')
+  assert.deepEqual(pickerGroups([], [INDIA]).rest, [], 'before the list loads only the pinned India shows')
+  assert.deepEqual(pickerGroups(pickerCountries, [INDIA, { ...INDIA }]).pinned.map(c => c.code), ['IN'], 'a form country that is India does not pin it twice')
+})
+
+test('the picker search matches the name, the ISO code and the dial digits, with or without a +', async () => {
+  const { searchCountries, pickerGroups, INDIA } = await vite.ssrLoadModule('/src/data/countryPicker.ts')
+  const { pinned, rest } = pickerGroups(pickerCountries, [INDIA]); const all = [...pinned, ...rest]
+  const names = query => searchCountries(all, query).map(c => c.name)
+  assert.deepEqual(names(''), all.map(c => c.name))
+  assert.deepEqual(names('  '), all.map(c => c.name))
+  assert.deepEqual(names('sing'), ['Singapore'])
+  assert.deepEqual(names('SG'), ['Singapore'], 'the ISO code')
+  assert.deepEqual(names('91'), ['India'])
+  assert.deepEqual(names('+91'), ['India'])
+  assert.deepEqual(names('+6').sort(), ['Australia', 'Indonesia', 'Singapore'], 'a dial prefix lists every code that starts with it')
+  assert.deepEqual(names('zzz'), [])
+})
+
+test('the picker label names the country and its code, and the arrow keys move within the list', async () => {
+  const { pickerLabel, moveActive, INDIA } = await vite.ssrLoadModule('/src/data/countryPicker.ts')
+  assert.equal(pickerLabel(INDIA), 'Country code, India +91')
+  assert.equal(pickerLabel(undefined), 'Country code, not chosen')
+  assert.equal(moveActive('ArrowDown', 0, 5), 1)
+  assert.equal(moveActive('ArrowDown', 4, 5), 4, 'stops at the last row')
+  assert.equal(moveActive('ArrowUp', 0, 5), 0, 'stops at the first row')
+  assert.equal(moveActive('ArrowUp', 3, 5), 2)
+  assert.equal(moveActive('Home', 3, 5), 0)
+  assert.equal(moveActive('End', 1, 5), 4)
+  assert.equal(moveActive('a', 1, 5), null, 'another key is not ours')
+  assert.equal(moveActive('ArrowDown', 0, 0), 0, 'an empty list stays at 0')
+})
+
+// The phone field reads the country list from a module-level cache, so these tests use their own server and a seeded list.
+async function phoneModules(run) {
+  const server = await createServer({
+    configFile: false, optimizeDeps: { noDiscovery: true, include: [] },
+    ssr: { resolve: { externalConditions: ['node', 'module-sync'] } }, server: { middlewareMode: true, hmr: false, watch: null }, appType: 'custom',
+  })
+  const realFetch = globalThis.fetch
+  globalThis.fetch = async () => new Response(JSON.stringify({ data: pickerCountries }), { status: 200, headers: { 'content-type': 'application/json' } })
+  try {
+    const { loadCountries } = await server.ssrLoadModule('/src/data/countries.ts')
+    await loadCountries()
+    return await run(await server.ssrLoadModule('/src/components/PhoneField.tsx'))
+  } finally { globalThis.fetch = realFetch; await server.close() }
+}
+
+test('the phone field starts with a country-code button: India by default, the form country when it has a code', () => phoneModules(({ PhoneField }) => {
+  const field = props => renderToString(createElement(PhoneField, props))
+  const india = field({})
+  assert.match(india, /<button[^>]*type="button"[^>]*aria-label="Country code, India \+91"[^>]*>/)
+  assert.match(india, /aria-haspopup="listbox"/)
+  assert.match(india, /aria-expanded="false"/)
+  assert.doesNotMatch(india, /role="listbox"|role="combobox"/, 'the card is closed until it is opened')
+  assert.match(india.match(/<input name="phone"[^>]*>/)[0], /data-dial="91"/)
+  assert.equal(field({ country: ' india ' }).match(/data-dial="91"/g).length, 1)
+  const sg = field({ country: 'Singapore' })
+  assert.match(sg, /aria-label="Country code, Singapore \+65"/)
+  assert.match(sg.match(/<input name="phone"[^>]*>/)[0], /data-dial="65"/)
+  assert.match(sg, /Digits after the fixed \+65/, 'the hint still names the code')
+  assert.match(india, /10 digits, after the fixed \+91/)
+  const unknown = field({ country: 'International' })
+  assert.match(unknown, /aria-label="Country code, not chosen"/)
+  assert.doesNotMatch(unknown.match(/<input name="phone"[^>]*>/)[0], /data-dial/, 'no code, so the full international field')
+}))
+
+test('a form that only takes Indian numbers can keep the fixed +91 with no picker', () => phoneModules(({ PhoneField }) => {
+  const html = renderToString(createElement(PhoneField, { name: 'contact', pickCountry: false }))
+  assert.match(html, /<span class="ks-field-prefix"[^>]*>\+91<\/span>/)
+  assert.doesNotMatch(html, /<button/)
+  assert.match(html.match(/<input name="contact"[^>]*>/)[0], /data-dial="91"/)
+}))
+
+test('the form country gives the starting code: India, a listed country, none for "International", and +91 when the list could not load', async () => {
+  const { resolveOwnCountry, INDIA } = await vite.ssrLoadModule('/src/data/countryPicker.ts')
+  const sg = pickerCountries[2]
+  for (const country of [undefined, '', 'India', ' india ']) assert.equal(resolveOwnCountry(country, [], false), INDIA, JSON.stringify(country))
+  assert.equal(resolveOwnCountry('Singapore', pickerCountries, false), sg)
+  assert.equal(resolveOwnCountry('Singapore', [], false), undefined, 'while the list is on its way the international field shows')
+  assert.equal(resolveOwnCountry('Atlantis', pickerCountries, false), undefined, 'a country with no code gets the full international field')
+  assert.equal(resolveOwnCountry('Singapore', [], true), INDIA, 'the list failed, so the form falls back to +91')
+  assert.equal(resolveOwnCountry('International', pickerCountries, false), undefined, 'an older foreign number stays international')
+  assert.equal(resolveOwnCountry('International', [], true), undefined, 'and is never turned into +91')
+})
+
+test('a country list that fails to load gives an empty list and is asked for again next time', async () => {
+  const server = await createServer({
+    configFile: false, optimizeDeps: { noDiscovery: true, include: [] },
+    ssr: { resolve: { externalConditions: ['node', 'module-sync'] } }, server: { middlewareMode: true, hmr: false, watch: null }, appType: 'custom',
+  })
+  const realFetch = globalThis.fetch
+  let calls = 0
+  const answers = [() => { throw new TypeError('network') }, () => new Response('nope', { status: 503 }), () => new Response(JSON.stringify({ data: 'not a list' })),
+    () => new Response(JSON.stringify({ data: pickerCountries }))]
+  globalThis.fetch = async () => answers[calls++]()
+  try {
+    const { loadCountries } = await server.ssrLoadModule('/src/data/countries.ts')
+    assert.deepEqual(await loadCountries(), [], 'network error')
+    assert.deepEqual(await loadCountries(), [], 'server error')
+    assert.deepEqual(await loadCountries(), [], 'not a list')
+    assert.equal((await loadCountries()).length, pickerCountries.length, 'the fourth try works')
+    assert.equal(calls, 4, 'every failure was retried, the success is kept')
+  } finally { globalThis.fetch = realFetch; await server.close() }
+})
+
+test('a typed or pasted code never switches the chosen country: it is stripped only when it is the chosen code', async () => {
+  const { cleanIndianMobile, cleanNationalNumber } = await vite.ssrLoadModule('/src/components/PhoneField.tsx')
+  assert.equal(cleanIndianMobile('+91 98765 43210'), '9876543210', 'the chosen code, stripped')
+  assert.equal(cleanIndianMobile('+44 7700 900123'), '+447700900123', 'the Indian cleaner leaves another code; cleanPhoneInput then keeps the digits and the pattern flags them')
+  assert.equal(cleanNationalNumber('+44 7700 900123', '44', 'GB'), '7700900123')
+  assert.equal(cleanNationalNumber('+65 9123 4567', '44', 'GB'), '+6591234567', 'Singapore digits pasted under the UK code stay put and fail the pattern')
+  assert.doesNotMatch('+6591234567', /^[0-9]{6,13}$/)
+  assert.equal(cleanNationalNumber('0091 98765 43210', '44', 'GB'), '0919876543210', 'another country\'s 00 prefix is not recognised either')
+})
+
+test('Tab in the picker search box moves on to the number, Shift+Tab back to the country button (WCAG 2.4.3)', async () => {
+  const { tabLanding } = await vite.ssrLoadModule('/src/data/countryPicker.ts')
+  assert.equal(tabLanding(false), 'number')
+  assert.equal(tabLanding(true), 'button')
+})
+
+test('number boxes keep only digits (and one decimal point where money is typed)', async () => {
+  const { digitsOnly, decimalOnly } = await vite.ssrLoadModule('/src/data/numberInput.ts')
+  assert.equal(digitsOnly('12abc3'), '123')
+  assert.equal(digitsOnly('abc'), '')
+  assert.equal(digitsOnly('1e5+-.'), '15', 'what type=number lets through is dropped')
+  assert.equal(digitsOnly('\u0661\u0662\u0663 \uff11\uff12'), '', 'non-ASCII digits are dropped')
+  assert.equal(digitsOnly('600 001 99', 6), '600001', 'cut to the length')
+  assert.equal(decimalOnly('12a.5.0'), '12.50')
+  assert.equal(decimalOnly('1.999'), '1.99', 'two decimals at most')
+  assert.equal(decimalOnly('.5'), '.5')
+  assert.equal(decimalOnly('-3,000'), '3000')
+  assert.equal(decimalOnly('abc'), '')
+})
+
+test('the phone box keeps digits only, and the pasted +code is stripped only when it is the chosen one', async () => {
+  const { cleanPhoneInput } = await vite.ssrLoadModule('/src/components/PhoneField.tsx')
+  for (const [typed, want] of [['+91 98765 43210', '9876543210'], ['(+91) 98765-43210', '9876543210'], ['919876543210', '9876543210'], ['09876543210', '9876543210'],
+    ['98765abc43210', '9876543210'], ['abc', ''], ['98765 4321O', '987654321'], ['\u0669\u0668', '']])
+    assert.equal(cleanPhoneInput(typed, '91', 'IN'), want, typed)
+  assert.equal(cleanPhoneInput('+44 7700 900123', '44', 'GB'), '7700900123')
+  assert.equal(cleanPhoneInput('07700 900123', '44', 'GB'), '7700900123')
+  assert.equal(cleanPhoneInput('+44 7700 900123', '91', 'IN'), '447700900123', 'another code is never turned into a country: the digits stay and the pattern flags them')
+  assert.equal(cleanPhoneInput('+65 9123 4567', '44', 'GB'), '6591234567')
+  assert.equal(cleanPhoneInput('+65 9123 4567'), '+6591234567', 'no code chosen: one leading + and digits')
+  assert.equal(cleanPhoneInput('65+9123x4567'), '6591234567', 'a + in the middle goes')
+  assert.equal(cleanPhoneInput('abc'), '')
+  assert.equal(cleanPhoneInput('+'), '+')
+})
+
+test('the PIN box keeps 6 digits for India and leaves other countries\' postcodes alone', async () => {
+  const { cleanPincode } = await vite.ssrLoadModule('/src/data/numberInput.ts')
+  assert.equal(cleanPincode('6000a01-9', true), '600001', 'letters and symbols go, six digits at most')
+  assert.equal(cleanPincode('SW1A 1AA', false), 'SW1A 1AA', 'a UK postcode keeps its letters')
+  assert.equal(cleanPincode('K1A 0B1', false), 'K1A 0B1', 'so does a Canadian one')
+})
+
+test('the bulk enquiry quantity is a digits-only text box, not a number box that lets e, + and - in', async () => {
+  globalThis.window = { location: { hostname: 'shop.test' } }
+  const { InfoPage } = await vite.ssrLoadModule('/src/pages/InfoPage.tsx').finally(() => { delete globalThis.window })
+  const html = renderToString(createElement(MemoryRouter, null, createElement(InfoPage, { page: 'bulk-enquiry' })))
+  const quantity = html.match(/<input[^>]*name="quantity"[^>]*>/)?.[0] ?? ''
+  assert.ok(quantity, 'the quantity box is on the bulk form')
+  assert.doesNotMatch(quantity, /type="number"/)
+  assert.match(quantity, /inputMode="numeric"/)
+  assert.match(quantity, /pattern="\[1-9\]\[0-9\]\*"/)
+  assert.match(quantity, /required/)
+})
+
+test('admin money and count boxes are text boxes with a decimal or numeric keypad, not number boxes', async () => {
+  const { decimalOnly } = await vite.ssrLoadModule('/src/data/numberInput.ts')
+  assert.equal(decimalOnly('12a.5.0'), '12.50', 'the delivery charge example')
+  assert.equal(decimalOnly('\u20b9 1,250.505'), '1250.50')
+  for (const file of ['AdminDeliveryZones', 'AdminDeliveryQuotes', 'AdminInventory', 'AdminCoupons', 'AdminPage']) {
+    const source = readFileSync(new URL('../src/pages/' + file + '.tsx', import.meta.url), 'utf8')
+    assert.doesNotMatch(source, /type="number"/, file + ' has no number box')
+  }
 })

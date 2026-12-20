@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
+import { digitsOnly, keepClean } from '../data/numberInput'
 import { Field, RequiredNote } from '../components/Field'
 
 type InventoryItem = { id: number; sku: string; name: string; stock: number | null; reserved: number }
@@ -66,7 +67,9 @@ export function AdminInventory({ csrfToken }: { csrfToken: string }) {
     const form = event.currentTarget
     const input = form.elements.namedItem('stock')
     if (!(input instanceof HTMLInputElement) || !form.reportValidity()) return
-    void changeStock(item, input.valueAsNumber)
+    const stock = Number(input.value)
+    if (stock < item.reserved || stock > 100000) { setError(`Enter a stock from ${item.reserved} to 100000.`); return }
+    void changeStock(item, stock)
   }
 
   return <section className="ks-admin-panel">
@@ -84,7 +87,7 @@ export function AdminInventory({ csrfToken }: { csrfToken: string }) {
       </div>
       <form className="ks-admin-tools" onSubmit={event => void save(event, item)}>
         <Field label="Stock">
-          <input name="stock" type="number" min={item.reserved} max={100000} step="1"
+          <input name="stock" inputMode="numeric" pattern="[0-9]{1,6}" maxLength={6} autoComplete="off" data-error="Enter the stock as a whole number" onChange={keepClean(digitsOnly)}
             required aria-label={'Stock for ' + item.sku} defaultValue={item.stock ?? undefined} />
         </Field>
         <button type="submit" className="ks-admin-edit" disabled={pending !== null} aria-busy={pending === item.id}>

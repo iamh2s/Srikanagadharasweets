@@ -7,6 +7,7 @@ import './InfoPage.css'
 import { topics, type Topic } from '../../shared/supportTopics'
 import { checkEnquiryContact, inquiryInboxEnabled, sendInquiry } from '../data/inquiryClient'
 import { reportFieldError } from '../data/formValidation'
+import { digitsOnly, keepClean } from '../data/numberInput'
 import { useInquiryCaptcha } from '../components/InquiryCaptcha'
 import { LocationFields, submittedLocation, type LocationValues } from '../components/LocationFields'
 import { PhoneField, submittedPhone } from '../components/PhoneField'
@@ -117,7 +118,7 @@ function EnquiryForm({ topic }: { topic: Topic }) {
         <fieldset>
           <legend>Your message</legend>
           {isGift ? <div className="ks-form-pair">
-            <Field label="Approximate quantity"><input name="quantity" type="number" required min="1" step="1" inputMode="numeric" /></Field>
+            <Field label="Approximate quantity"><input name="quantity" required inputMode="numeric" pattern="[1-9][0-9]*" maxLength={6} autoComplete="off" data-error="Enter a whole number, 1 or more" onChange={keepClean(digitsOnly)} /></Field>
             <Field label="Preferred date"><input name="date" type="date" /></Field>
           </div> : <Field label="Order reference"><input name="reference" maxLength={80} /></Field>}
           <MessageField label={isGift ? 'Products, pack sizes and delivery' : 'What happened'} name="details" max={1200}
