@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Field } from '../components/Field'
 import { reportFieldError } from '../data/formValidation'
+import { decimalOnly, digitsOnly } from '../data/numberInput'
 import { formatOfferPrice } from '../data/specialOfferClient'
 
 export type ZoneMode = 'FIXED' | 'QUOTE' | 'CLOSED'
@@ -142,14 +143,14 @@ export function ZoneForm({ zone: loaded, csrfToken, conflict, changed }: {
         </label>)}
       </fieldset>
       {draft.mode === 'FIXED' && <Field label="Charge (₹)">
-        <input name={name('charge')} inputMode="decimal" autoComplete="off" value={draft.charge} disabled={saving} onChange={event => change('charge')(event.target.value)} />
+        <input name={name('charge')} inputMode="decimal" autoComplete="off" value={draft.charge} disabled={saving} onChange={event => change('charge')(decimalOnly(event.target.value))} />
       </Field>}
       {local ? <p className="ks-field-hint">Delivered by the shop on the chosen day, morning or afternoon.</p> : <>
         <Field label="Earliest day">
-          <input name={name('minDays')} inputMode="numeric" autoComplete="off" value={draft.minDays} disabled={saving} onChange={event => change('minDays')(event.target.value)} />
+          <input name={name('minDays')} inputMode="numeric" autoComplete="off" value={draft.minDays} disabled={saving} onChange={event => change('minDays')(digitsOnly(event.target.value))} />
         </Field>
         <Field label="Latest day">
-          <input name={name('maxDays')} inputMode="numeric" autoComplete="off" value={draft.maxDays} disabled={saving} onChange={event => change('maxDays')(event.target.value)} />
+          <input name={name('maxDays')} inputMode="numeric" autoComplete="off" value={draft.maxDays} disabled={saving} onChange={event => change('maxDays')(digitsOnly(event.target.value))} />
         </Field>
       </>}
       <button type="submit" className="ks-admin-primary" disabled={saving} aria-busy={saving}>{saving ? 'Saving…' : 'Save'}<span className="sr-only">: {zone.name}</span></button>

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { after, before, test } from 'node:test'
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
@@ -992,9 +993,73 @@ test('a country list that fails to load gives an empty list and is asked for aga
 test('a typed or pasted code never switches the chosen country: it is stripped only when it is the chosen code', async () => {
   const { cleanIndianMobile, cleanNationalNumber } = await vite.ssrLoadModule('/src/components/PhoneField.tsx')
   assert.equal(cleanIndianMobile('+91 98765 43210'), '9876543210', 'the chosen code, stripped')
-  assert.equal(cleanIndianMobile('+44 7700 900123'), '+447700900123', 'another code is left as typed, so the pattern flags it')
+  assert.equal(cleanIndianMobile('+44 7700 900123'), '+447700900123', 'the Indian cleaner leaves another code; cleanPhoneInput then keeps the digits and the pattern flags them')
   assert.equal(cleanNationalNumber('+44 7700 900123', '44', 'GB'), '7700900123')
   assert.equal(cleanNationalNumber('+65 9123 4567', '44', 'GB'), '+6591234567', 'Singapore digits pasted under the UK code stay put and fail the pattern')
   assert.doesNotMatch('+6591234567', /^[0-9]{6,13}$/)
   assert.equal(cleanNationalNumber('0091 98765 43210', '44', 'GB'), '0919876543210', 'another country\'s 00 prefix is not recognised either')
+})
+
+test('Tab in the picker search box moves on to the number, Shift+Tab back to the country button (WCAG 2.4.3)', async () => {
+  const { tabLanding } = await vite.ssrLoadModule('/src/data/countryPicker.ts')
+  assert.equal(tabLanding(false), 'number')
+  assert.equal(tabLanding(true), 'button')
+})
+
+test('number boxes keep only digits (and one decimal point where money is typed)', async () => {
+  const { digitsOnly, decimalOnly } = await vite.ssrLoadModule('/src/data/numberInput.ts')
+  assert.equal(digitsOnly('12abc3'), '123')
+  assert.equal(digitsOnly('abc'), '')
+  assert.equal(digitsOnly('1e5+-.'), '15', 'what type=number lets through is dropped')
+  assert.equal(digitsOnly('\u0661\u0662\u0663 \uff11\uff12'), '', 'non-ASCII digits are dropped')
+  assert.equal(digitsOnly('600 001 99', 6), '600001', 'cut to the length')
+  assert.equal(decimalOnly('12a.5.0'), '12.50')
+  assert.equal(decimalOnly('1.999'), '1.99', 'two decimals at most')
+  assert.equal(decimalOnly('.5'), '.5')
+  assert.equal(decimalOnly('-3,000'), '3000')
+  assert.equal(decimalOnly('abc'), '')
+})
+
+test('the phone box keeps digits only, and the pasted +code is stripped only when it is the chosen one', async () => {
+  const { cleanPhoneInput } = await vite.ssrLoadModule('/src/components/PhoneField.tsx')
+  for (const [typed, want] of [['+91 98765 43210', '9876543210'], ['(+91) 98765-43210', '9876543210'], ['919876543210', '9876543210'], ['09876543210', '9876543210'],
+    ['98765abc43210', '9876543210'], ['abc', ''], ['98765 4321O', '987654321'], ['\u0669\u0668', '']])
+    assert.equal(cleanPhoneInput(typed, '91', 'IN'), want, typed)
+  assert.equal(cleanPhoneInput('+44 7700 900123', '44', 'GB'), '7700900123')
+  assert.equal(cleanPhoneInput('07700 900123', '44', 'GB'), '7700900123')
+  assert.equal(cleanPhoneInput('+44 7700 900123', '91', 'IN'), '447700900123', 'another code is never turned into a country: the digits stay and the pattern flags them')
+  assert.equal(cleanPhoneInput('+65 9123 4567', '44', 'GB'), '6591234567')
+  assert.equal(cleanPhoneInput('+65 9123 4567'), '+6591234567', 'no code chosen: one leading + and digits')
+  assert.equal(cleanPhoneInput('65+9123x4567'), '6591234567', 'a + in the middle goes')
+  assert.equal(cleanPhoneInput('abc'), '')
+  assert.equal(cleanPhoneInput('+'), '+')
+})
+
+test('the PIN box keeps 6 digits for India and leaves other countries\' postcodes alone', async () => {
+  const { cleanPincode } = await vite.ssrLoadModule('/src/data/numberInput.ts')
+  assert.equal(cleanPincode('6000a01-9', true), '600001', 'letters and symbols go, six digits at most')
+  assert.equal(cleanPincode('SW1A 1AA', false), 'SW1A 1AA', 'a UK postcode keeps its letters')
+  assert.equal(cleanPincode('K1A 0B1', false), 'K1A 0B1', 'so does a Canadian one')
+})
+
+test('the bulk enquiry quantity is a digits-only text box, not a number box that lets e, + and - in', async () => {
+  globalThis.window = { location: { hostname: 'shop.test' } }
+  const { InfoPage } = await vite.ssrLoadModule('/src/pages/InfoPage.tsx').finally(() => { delete globalThis.window })
+  const html = renderToString(createElement(MemoryRouter, null, createElement(InfoPage, { page: 'bulk-enquiry' })))
+  const quantity = html.match(/<input[^>]*name="quantity"[^>]*>/)?.[0] ?? ''
+  assert.ok(quantity, 'the quantity box is on the bulk form')
+  assert.doesNotMatch(quantity, /type="number"/)
+  assert.match(quantity, /inputMode="numeric"/)
+  assert.match(quantity, /pattern="\[1-9\]\[0-9\]\*"/)
+  assert.match(quantity, /required/)
+})
+
+test('admin money and count boxes are text boxes with a decimal or numeric keypad, not number boxes', async () => {
+  const { decimalOnly } = await vite.ssrLoadModule('/src/data/numberInput.ts')
+  assert.equal(decimalOnly('12a.5.0'), '12.50', 'the delivery charge example')
+  assert.equal(decimalOnly('\u20b9 1,250.505'), '1250.50')
+  for (const file of ['AdminDeliveryZones', 'AdminDeliveryQuotes', 'AdminInventory', 'AdminCoupons', 'AdminPage']) {
+    const source = readFileSync(new URL('../src/pages/' + file + '.tsx', import.meta.url), 'utf8')
+    assert.doesNotMatch(source, /type="number"/, file + ' has no number box')
+  }
 })

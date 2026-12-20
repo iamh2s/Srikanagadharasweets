@@ -2,6 +2,7 @@ import { useEffect, useId, useState } from 'react'
 import { Field } from './Field'
 import { isIndia } from './PhoneField'
 import { findCountry, useCountries } from '../data/countries'
+import { cleanPincode } from '../data/numberInput'
 
 export type LocationValues = { country: string; state: string; city: string; pincode: string }
 const emptyLocation: LocationValues = { country: '', state: '', city: '', pincode: '' }
@@ -66,7 +67,7 @@ export function LocationFields({ value, change, checkout = false, className }: {
           placeholder={pin && india ? '600001' : undefined}
           pattern={pin && checkout ? '[1-9][0-9]{5}' : checkout ? '.*\\S.*' : undefined}
           data-error={pin ? 'Enter a 6-digit PIN code' : 'Enter your ' + label.toLowerCase()}
-          onChange={event => setFields({ ...fields, [key]: event.target.value,
+          onChange={event => setFields({ ...fields, [key]: pin ? cleanPincode(event.target.value, india) : event.target.value,
             ...(key === 'country' && { state: '', city: '', pincode: '' }),
             ...(key === 'state' && { city: '', pincode: '' }),
             ...(key === 'city' && { pincode: '' }),

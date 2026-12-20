@@ -2,7 +2,7 @@ import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties
 import { createPortal } from 'react-dom'
 import { ChevronsUpDown, Globe, Search } from 'lucide-react'
 import type { Country } from '../data/countries'
-import { flagEmoji, flagsSupported, moveActive, pickerLabel, searchCountries } from '../data/countryPicker'
+import { flagEmoji, flagsSupported, moveActive, pickerLabel, searchCountries, tabLanding } from '../data/countryPicker'
 import './CountryPicker.css'
 
 const Flag = ({ country, emoji }: { country: Country; emoji: boolean }) => (
@@ -48,8 +48,9 @@ export function CountryPicker({ current, pinned, rest, status, onOpen, onPick }:
     onPick(country)
     setOpen(false)
     // The number is what the visitor types next.
-    root.current?.closest('.ks-field-row')?.querySelector<HTMLInputElement>(':scope > input')?.focus()
+    numberInput()?.focus()
   }
+  const numberInput = () => root.current?.closest('.ks-field-row')?.querySelector<HTMLInputElement>(':scope > input')
 
   // The card is fixed to the screen (a form's own scrolling box cannot clip it), the field's width, on the side with more room,
   // and no taller than that room, so it is never cut off at the top or bottom of the screen.
@@ -95,7 +96,12 @@ export function CountryPicker({ current, pinned, rest, status, onOpen, onPick }:
 
   function keys(event: KeyboardEvent<HTMLInputElement>) {
     if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(true); return }
-    if (event.key === 'Tab') { close(false); return }
+    if (event.key === 'Tab') {
+      event.preventDefault()
+      setOpen(false)
+      ;(tabLanding(event.shiftKey) === 'button' ? button.current : numberInput())?.focus()
+      return
+    }
     if (event.key === 'Enter') { event.preventDefault(); if (items[active]) pick(items[active]); return }
     const next = moveActive(event.key, active, items.length)
     if (next !== null) { event.preventDefault(); setActive(next) }

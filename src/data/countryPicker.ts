@@ -38,6 +38,10 @@ export function resolveOwnCountry(country: string | undefined, list: Country[], 
   return list.find(item => item.name.toLowerCase() === name && item.dial)
 }
 
+// Where Tab goes from the search box: on to the number, Shift+Tab back to the country button. The card sits at the end of the
+// page, so the browser's own next stop would be "Skip to content" at the top.
+export const tabLanding = (shift: boolean) => (shift ? 'button' : 'number')
+
 // The pinned countries first, then every other country with a dialling code, A to Z.
 export function pickerGroups(list: Country[], wanted: Country[]) {
   const pinned = wanted.filter((country, index) => wanted.findIndex(other => other.code === country.code) === index)

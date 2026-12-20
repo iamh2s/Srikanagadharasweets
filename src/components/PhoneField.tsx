@@ -3,6 +3,7 @@ import { Field } from './Field'
 import { CountryPicker } from './CountryPicker'
 import { loadCountries, useCountries, type Country } from '../data/countries'
 import { INDIA, pickerGroups, resolveOwnCountry } from '../data/countryPicker'
+import { digitsOnly } from '../data/numberInput'
 
 // An empty country counts as India: the forms start there.
 export const isIndia = (country = '') => ['', 'india'].includes(country.trim().toLowerCase())
@@ -17,6 +18,15 @@ export function cleanIndianMobile(typed: string) {
 
 // Italy, San Marino and the Vatican keep their leading 0: it is part of the number, not a trunk prefix.
 const keepsZero = ['IT', 'SM', 'VA']
+
+// What the phone box keeps: digits only, whatever was typed or pasted. A typed "+code" is stripped only when it is the chosen
+// country's ("+91 98765 43210" gives 9876543210); another code leaves its digits for the pattern to flag. With no code chosen the
+// full international number keeps one leading "+" and digits.
+export function cleanPhoneInput(typed: string, dial?: string, code?: string) {
+  if (!dial) return (/^[^\d]*\+/.test(typed) ? '+' : '') + digitsOnly(typed)
+  const compact = typed.replace(/[^\d+]/g, '')
+  return digitsOnly(code === 'IN' ? cleanIndianMobile(compact) : cleanNationalNumber(compact, dial, code ?? ''))
+}
 
 // The national number for a country with dialling code dial: separators, a typed "+dial" or "00dial" and one trunk 0 go.
 // "07700 900123" (GB, 44) gives 7700900123; "+1 (415) 555-0123" (US, 1) gives 4155550123.
@@ -66,7 +76,6 @@ export function PhoneField({ country, label = 'Mobile number', name = 'phone', r
   const own = resolveOwnCountry(country, list, failed)
   const current = (pickCountry && picked) || own
   const india = current?.code === 'IN'
-  const abroad = india ? undefined : current
   const dial = current?.dial
   const length = dial && nationalLength(dial)
   const groups = pickerGroups(list, own && own.code !== 'IN' ? [INDIA, own] : [INDIA])
@@ -75,7 +84,7 @@ export function PhoneField({ country, label = 'Mobile number', name = 'phone', r
 
   function change(event: ChangeEvent<HTMLInputElement>) {
     const typed = event.target.value
-    const cleaned = india ? cleanIndianMobile(typed) : dial && abroad ? cleanNationalNumber(typed, dial, abroad.code) : typed
+    const cleaned = cleanPhoneInput(typed, dial, current?.code)
     if (onChange) onChange(cleaned)
     else if (cleaned !== typed) event.target.value = cleaned
   }
