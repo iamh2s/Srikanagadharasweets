@@ -102,28 +102,37 @@ test('Razorpay failure reasons map to the internal list; anything else is "other
 
 // A small evaluator for the parts of a Prisma where clause stageWhere uses, with SQL's null rules (a comparison with
 // null is never true). It checks the database filter against orderStage without a database.
-function matches(where, row) {
-  return Object.entries(where).every(([key, condition]) => {
-    if (key === 'AND') return condition.every(part => matches(part, row))
-    if (key === 'OR') return condition.some(part => matches(part, row))
-    if (key === 'NOT') return ![condition].flat().some(part => matches(part, row))
+// SQL three-valued logic, as Postgres runs the Prisma filter: a comparison with NULL is unknown (null), NOT unknown
+// stays unknown, and a row is picked only when the whole condition is true.
+const all = values => values.includes(false) ? false : values.includes(null) ? null : true
+const any = values => values.includes(true) ? true : values.includes(null) ? null : false
+const negate = value => value === null ? null : !value
+function where3(where, row) {
+  return all(Object.entries(where).map(([key, condition]) => {
+    if (key === 'AND') return all(condition.map(part => where3(part, row)))
+    if (key === 'OR') return any(condition.map(part => where3(part, row)))
+    // Prisma: NOT [a, b] means NOT a AND NOT b.
+    if (key === 'NOT') return all([condition].flat().map(part => negate(where3(part, row))))
     const value = row[key]
-    if (key === 'payment') return value !== null && matches(condition.is, value)
-    if (key === 'quotes' || key === 'captures') return value.some(item => matches(condition.some, item))
+    // Relation filters are subqueries: a related row either matches (true) or it doesn't.
+    if (key === 'payment') return value !== null && where3(condition.is, value) === true
+    if (key === 'quotes' || key === 'captures') return value.some(item => where3(condition.some, item) === true)
     if (condition === null || typeof condition !== 'object' || condition instanceof Date) {
-      return condition === null ? value === null : value !== null && String(value) === String(condition)
+      return condition === null ? value === null : value === null ? null : String(value) === String(condition)
     }
-    return Object.entries(condition).every(([operator, operand]) => {
-      if (operator === 'not') return operand === null ? value !== null : value !== null && String(value) !== String(operand)
-      if (value === null) return false
+    return all(Object.entries(condition).map(([operator, operand]) => {
+      if (operator === 'not' && operand === null) return value !== null
+      if (value === null) return null
+      if (operator === 'not') return String(value) !== String(operand)
       if (operator === 'in') return operand.includes(value)
       if (operator === 'notIn') return !operand.includes(value)
       if (operator === 'gt') return value > operand
       if (operator === 'lte') return value <= operand
       throw new Error('Unsupported operator ' + operator)
-    })
-  })
+    }))
+  }))
 }
+const matches = (where, row) => where3(where, row) === true
 
 test('the admin stage filter picks exactly the orders orderStage names, at every moment', () => {
   const held = new Date(start + 60 * minute)

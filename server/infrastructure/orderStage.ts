@@ -85,12 +85,16 @@ export function adminStageFields(order: StageRow & { customer: { firebaseUid: st
 // orderStage names at `now` (server/orderStages.test.mjs checks the two against each other).
 export function stageWhere(stage: OrderStage, now: number): Prisma.CommerceOrderWhereInput {
   const at = new Date(now)
+  // quoteState is NULL on direct orders, and in SQL NULL = 'X' is unknown, which NOT keeps unknown: so every state test
+  // also says IS NOT NULL, making it plainly false for direct orders inside the NOT lists below.
+  const state = (value: 'CANCELLED' | 'AWAITING_QUOTE' | 'QUOTED'): Prisma.CommerceOrderWhereInput =>
+    ({ AND: [{ quoteState: { not: null } }, { quoteState: value }] })
   const reported: Prisma.CommerceOrderWhereInput = { payment: { is: { reportedAt: { not: null } } } }
   const liveLink: Prisma.CommerceOrderWhereInput = { quotes: { some: { state: 'ACTIVE', expireBy: { gt: at } } } }
-  const cancelled: Prisma.CommerceOrderWhereInput = { OR: [{ quoteState: 'CANCELLED' }, { cancelledAt: { not: null } }] }
+  const cancelled: Prisma.CommerceOrderWhereInput = { OR: [state('CANCELLED'), { cancelledAt: { not: null } }] }
   const waiting: Prisma.CommerceOrderWhereInput = { AND: [{ NOT: liveLink }, { OR: [
-    { quoteState: 'AWAITING_QUOTE', heldUntil: { gt: at } },
-    { quoteState: 'QUOTED', heldUntil: { gt: new Date(now + PAY_GRACE) } },
+    { AND: [state('AWAITING_QUOTE'), { heldUntil: { gt: at } }] },
+    { AND: [state('QUOTED'), { heldUntil: { gt: new Date(now + PAY_GRACE) } }] },
   ] }] }
   const payable: Prisma.CommerceOrderWhereInput = { OR: [
     { quoteState: null, cancelledAt: null, heldUntil: { gt: at }, expiresAt: { gt: at } },
