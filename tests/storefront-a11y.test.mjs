@@ -775,3 +775,31 @@ test('no committed build setting turns email sign-in on: production and Vercel b
     assert.doesNotMatch(text.replace(/^#.*$/gm, ''), /VITE_EMAIL_SIGN_IN/, path + ' must not set VITE_EMAIL_SIGN_IN (only a commented example is allowed)')
   }
 })
+
+test('the sign-in heading names the email step: Create an account, Reset your password', () => {
+  assert.equal(gate.signInHeading('signin'), 'Sign in')
+  assert.equal(gate.signInHeading('create'), 'Create an account')
+  assert.equal(gate.signInHeading('forgot'), 'Reset your password')
+  assert.equal(gate.signInHeading('check'), 'Sign in')
+})
+
+test('a step change moves focus to the heading, except at the start and on the check step (which focuses its own text)', () => {
+  for (const [from, to] of [['signin', 'create'], ['signin', 'forgot'], ['create', 'signin'], ['forgot', 'signin'], ['check', 'signin']]) assert.equal(gate.shouldFocusHeading(from, to), true, from + ' to ' + to)
+  assert.equal(gate.shouldFocusHeading('signin', 'signin'), false, 'the first render keeps the page where it is')
+  assert.equal(gate.shouldFocusHeading('signin', 'check'), false)
+})
+
+test('the forgot-password step has no Google button and no "or"; the other steps keep them', () => {
+  const props = { busy: false, allowed: false, next: null, auth: () => ({}), establish: async () => {}, authenticate: async () => {}, holdIdentity: () => {}, signOutNow: async () => {}, onStep: () => {},
+    above: createElement('button', { type: 'button' }, 'Continue with Google') }
+  const forgot = renderToString(createElement(emailSignIn.default, { ...props, startAt: 'forgot' }))
+  assert.doesNotMatch(forgot, /Continue with Google/)
+  assert.doesNotMatch(forgot, />or</)
+  assert.match(forgot, /Send reset link/)
+  assert.match(forgot, /Back to sign in/)
+  for (const startAt of ['signin', 'create']) {
+    const html = renderToString(createElement(emailSignIn.default, { ...props, startAt }))
+    assert.match(html, /Continue with Google/, startAt)
+    assert.match(html, />or</, startAt)
+  }
+})

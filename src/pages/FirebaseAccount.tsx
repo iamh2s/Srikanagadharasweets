@@ -10,7 +10,7 @@ import { app } from '../firebase'
 import LoginCaptcha, { CaptchaStatus } from '../components/LoginCaptcha'
 import AdminAvatar from '../components/AdminAvatar'
 import EmailSignIn from '../components/EmailSignIn'
-import { emailSignInMessage, emailSignInOn, signInAllowed, signInCaptchaAction } from '../data/signInGate'
+import { emailSignInMessage, emailSignInOn, shouldFocusHeading, signInAllowed, signInCaptchaAction, signInHeading, type EmailStep } from '../data/signInGate'
 import { Field, RequiredNote } from '../components/Field'
 import StoreLoading from '../components/StoreLoading'
 import { UserRound } from 'lucide-react'
@@ -54,6 +54,13 @@ export default function FirebaseAccount({ admin = false, renderAdmin, wrapSignIn
   const sessionScope = admin ? '?intent=admin' : ''
   const emailSignIn = emailSignInOn(admin, import.meta.env.VITE_EMAIL_SIGN_IN)
   const keepIdentity = useRef(false)
+  const [emailStep, setEmailStep] = useState<EmailStep>('signin')
+  const heading = useRef<HTMLHeadingElement>(null)
+  const previousStep = useRef<EmailStep>('signin')
+  useEffect(() => {
+    if (shouldFocusHeading(previousStep.current, emailStep)) heading.current?.focus()
+    previousStep.current = emailStep
+  }, [emailStep])
   const next = params.get('next')
   const customerCheckout = !admin && params.get('next') === 'checkout'
   const customerOrders = !admin && params.get('next') === 'orders'
@@ -238,11 +245,11 @@ export default function FirebaseAccount({ admin = false, renderAdmin, wrapSignIn
   })}>Continue with Google</button>
   const panel = <section className={admin ? 'ks-admin-login' : 'cc-account-card'} aria-label={admin ? 'Administrator sign-in' : 'Customer sign-in'} data-clarity-mask="True">
     <section>
-      <h2>{admin ? 'Super Admin' : checking ? 'Account access' : signedIn ? 'Account settings' : mfa ? 'Verify your identity' : 'Sign in'}</h2>
+      <h2 ref={heading} tabIndex={-1}>{admin ? 'Super Admin' : checking ? 'Account access' : signedIn ? 'Account settings' : mfa ? 'Verify your identity' : signInHeading(emailSignIn ? emailStep : 'signin')}</h2>
       {/* The box draws during the session check, so it can be ticked while a sleeping server wakes up. */}
       {!signedIn && captcha?.siteKey && <LoginCaptcha key={captchaAttempt} siteKey={captcha.siteKey} action={signInCaptchaAction(admin)} onToken={updateCaptcha} onFailed={setCaptchaFailed} onTick={setCaptchaTick} />}
       {/* Says why sign-in waits; an unconfigured check keeps its own message below. */}
-      {!signedIn && !captchaUnavailable && captcha?.siteKey !== null && <CaptchaStatus ready={captchaReady} failed={captchaFailed} tick={captchaTick} help={null}
+      {!signedIn && !captchaUnavailable && captcha?.siteKey !== null && !(emailSignIn && emailStep === 'forgot') && <CaptchaStatus ready={captchaReady} failed={captchaFailed} tick={captchaTick} help={null}
         onRetry={() => { updateCaptcha(''); setCaptchaAttempt(value => value + 1) }} />}
       {!signedIn && (captchaUnavailable || (admin && captcha !== null && !captcha.siteKey)) && <p role="alert">The sign-in security check is unavailable. Reload the page to try again.</p>}
       {checking ? <StoreLoading inline line="Checking your session" /> : signedIn ? <div className="cc-stack">
@@ -262,7 +269,7 @@ export default function FirebaseAccount({ admin = false, renderAdmin, wrapSignIn
         </Field>
         <button className="button button-primary" type="submit" disabled={busy || !canSignIn} aria-busy={busy}>{busy ? 'Verifying…' : 'Verify code'}</button>
         <button className="cc-link" type="button" disabled={busy} onClick={() => setMfa(null)}>Cancel</button>
-      </form> : emailSignIn ? <EmailSignIn above={googleButton} busy={busy} allowed={canSignIn} next={next} auth={browserAuth} establish={establish}
+      </form> : emailSignIn ? <EmailSignIn above={googleButton} onStep={setEmailStep} busy={busy} allowed={canSignIn} next={next} auth={browserAuth} establish={establish}
         authenticate={authenticate} holdIdentity={hold => { keepIdentity.current = hold }}
         signOutNow={() => signOut(browserAuth()).catch(() => undefined)} /> : <div className="cc-stack">{googleButton}</div>}
       {notice && <p role="status">{notice}</p>}

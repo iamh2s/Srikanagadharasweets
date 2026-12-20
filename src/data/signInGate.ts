@@ -17,6 +17,14 @@ export function signInAllowed({ admin, config, unavailable, ticked }: {
 /** The Turnstile action each sign-in page asks for; the server checks it, so a customer token cannot open the admin page. */
 export const signInCaptchaAction = (admin: boolean) => (admin ? 'login' : 'customer_login') as 'login' | 'customer_login'
 
+export type EmailStep = 'signin' | 'create' | 'forgot' | 'check'
+
+/** The panel's heading names the step the visitor is on. */
+export const signInHeading = (step: EmailStep) => (step === 'create' ? 'Create an account' : step === 'forgot' ? 'Reset your password' : 'Sign in')
+
+/** After a step change the button that was pressed is gone, so focus goes to the new heading; the check step focuses its own text. */
+export const shouldFocusHeading = (from: EmailStep, to: EmailStep) => from !== to && to !== 'check'
+
 /** The email and password form is a customer-page feature behind the build flag VITE_EMAIL_SIGN_IN=1. */
 export const emailSignInOn = (admin: boolean, flag: string | undefined) => !admin && flag === '1'
 
