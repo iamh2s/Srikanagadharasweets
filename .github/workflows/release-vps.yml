@@ -209,6 +209,8 @@ jobs:
 
       - name: Send it to the server
         if: steps.tip.outputs.go == 'true'
+        # A stall here once sat until the 15-minute job limit. The usual run is about 1.5 minutes; 8 leaves room for a slow migration and the 120 s health wait.
+        timeout-minutes: 8
         env:
           SHOP: ${{ needs.gate.outputs.shop }}
           SHA: ${{ needs.build.outputs.sha }}
@@ -243,7 +245,10 @@ jobs:
           echo "deploy key format OK"
           # deploy-key-check end
           # The server key is pinned from the secret; there is no trust-on-first-use.
+          # ServerAlive: a dead TCP session now fails in about a minute (4 unanswered probes, 15 s apart) instead of waiting for the step limit.
+          echo "uploading $(stat -c %s "${RUNNER_TEMP}/in/release.tar.gz") bytes"
           ssh -i "${RUNNER_TEMP}/ssh/key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
               -o UserKnownHostsFile="${RUNNER_TEMP}/ssh/known_hosts" -o ConnectTimeout=20 \
+              -o ServerAliveInterval=15 -o ServerAliveCountMax=4 \
               "deploy@${VPS_HOST}" "deploy ${SHOP} ${SHA}" <"${RUNNER_TEMP}/in/release.tar.gz"
           rm -rf "${RUNNER_TEMP}/ssh"
