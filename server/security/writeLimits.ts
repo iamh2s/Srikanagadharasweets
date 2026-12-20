@@ -23,10 +23,12 @@ type Options = {
   message?: string
   // Counts only requests this says succeeded; the others are taken back when their response ends.
   counts?: (res: Response) => boolean
+  // Seconds until the refused client may try again, when that is not the end of the window (a calendar day).
+  retryAfter?: () => number
 }
 
 // A per-client write limit: shared store, fails closed like the global limiter, standard 429 with Retry-After.
-export function formLimit(stores: LimitStores | undefined, { name, limit, windowMs, key = visitorKey, skip, message, counts }: Options): RequestHandler {
+export function formLimit(stores: LimitStores | undefined, { name, limit, windowMs, key = visitorKey, skip, message, counts, retryAfter }: Options): RequestHandler {
   const limiter = rateLimit({
     windowMs, limit, identifier: name, store: stores?.('sks:rate:' + name + ':'), passOnStoreError: false,
     ...(counts && { skipFailedRequests: true, requestWasSuccessful: (_req: Request, res: Response) => counts(res) }),
@@ -35,6 +37,7 @@ export function formLimit(stores: LimitStores | undefined, { name, limit, window
     keyGenerator: (_req, res) => res.locals.limitKey as string,
     handler: (_req, res) => {
       console.warn(JSON.stringify({ event: 'rate_limited', requestId: res.locals.requestId, limiter: name }))
+      if (retryAfter) res.set('Retry-After', String(retryAfter()))
       fail(res, 429, 'RATE_LIMITED', message ?? 'Too many requests. Please try again later.')
     },
   })

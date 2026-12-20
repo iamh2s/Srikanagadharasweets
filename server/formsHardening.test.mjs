@@ -65,10 +65,14 @@ function recordingStores(failing) {
       async increment(key) {
         if (prefix === failing) throw new DependencyUnavailable('Rate-limit storage unavailable.')
         keys.push(prefix + key)
-        hits.set(key, (hits.get(key) ?? 0) + 1)
-        return { totalHits: hits.get(key), resetTime: new Date(Date.now() + windowMs) }
+        // A window ends as in the real store: the count starts again.
+        const now = Date.now(), current = hits.get(key)
+        const entry = current && current.resetTime > now ? current : { totalHits: 0, resetTime: now + windowMs }
+        entry.totalHits++
+        hits.set(key, entry)
+        return { totalHits: entry.totalHits, resetTime: new Date(entry.resetTime) }
       },
-      async decrement(key) { hits.set(key, Math.max(0, (hits.get(key) ?? 0) - 1)) },
+      async decrement(key) { const entry = hits.get(key); if (entry) entry.totalHits = Math.max(0, entry.totalHits - 1) },
       async resetKey(key) { hits.delete(key) },
     }
   }
@@ -315,45 +319,58 @@ test('customers get 30 writes per 15 minutes, sign-out 30 per address and sign-o
   assert.deepEqual([...new Set(h.stores.keys.filter(key => key.startsWith('sks:rate:session-revoke:')))], ['sks:rate:session-revoke:fixture-customer-second'])
 })
 
-// The owner's daily caps (20 Dec): 4 queries and 5 order enquiries a day, per visitor, per email and per phone. Bulk and
+// The owner's daily caps (20 Dec): 4 queries and 5 order enquiries per IST calendar day, per email and per phone. Bulk and
 // festival forms are order enquiries; every other form is a query.
 const bulk = topics['bulk-enquiry'].title, festival = topics['festival-preorders'].title, concern = topics.grievance.title
-const queryLimit = 'You can send 4 messages a day. Please try again tomorrow, or call the shop on ' + storePhone + '.'
-const orderLimit = 'You can send 5 order enquiries a day. Please try again tomorrow, or call the shop on ' + storePhone + '.'
+const queryLimit = 'You have sent 4 messages today. Please try again tomorrow, or call the shop on ' + storePhone + '.'
+const orderLimit = 'You have sent 5 order enquiries today. Please try again tomorrow, or call the shop on ' + storePhone + '.'
 // Answers as the real stores do: the same Idempotency-Key again is a repeat.
 const rememberingEnquiries = () => { const seen = new Set(); return { create: async id => seen.has(id) ? 'repeat' : (seen.add(id), 'created') } }
+// 20 Dec 2026, 22:30 in India (17:00 UTC): 90 minutes before the IST day ends.
+const lateEvening = Date.UTC(2026, 11, 20, 17, 0)
 
-test('a visitor sends 4 queries and 5 order enquiries a day, each group its own day, and only stored sends count', async t => {
-  const h = await productionApp(t, { enquiries: rememberingEnquiries() })
-  const send = (fields, { captcha = 'fixture-inquiry', key = randomUUID() } = {}) => h.call('POST', '/api/v1/inquiries', {
-    headers: { 'X-Inquiry-Request': '1', 'X-Captcha-Token': captcha, 'Idempotency-Key': key }, body: { ...enquiry, ...fields } })
+test('one email sends 4 queries and 5 order enquiries per IST day, each group its own count, and only stored sends count', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: lateEvening })
+  const h = await productionApp(t, { lock: true, enquiries: rememberingEnquiries() })
+  let visitor = 0
+  const send = (fields, { captcha = 'fixture-inquiry', key = randomUUID(), from = '198.51.100.' + ++visitor } = {}) =>
+    h.call('POST', '/api/v1/inquiries', { headers: { ...signed(from), 'X-Inquiry-Request': '1', 'X-Captcha-Token': captcha,
+      'Idempotency-Key': key }, body: { ...enquiry, email: 'fixture.day@example.test', ...fields } })
+  const refused = async (fields, message) => {
+    const response = await send(fields)
+    assert.deepEqual([response.status, (await response.json()).error.message], [429, message], JSON.stringify(fields))
+    // Retry-After points at midnight in India, not 24 hours on.
+    assert.equal(response.headers.get('retry-after'), String(90 * 60))
+  }
   // Failed checks never count, so nobody can use up another person's day.
-  for (let i = 0; i < 6; i++) assert.equal((await send({ email: 'fixture.q' + i + '@example.test' }, { captcha: 'wrong' })).status, 403)
-  for (let i = 0; i < 6; i++) assert.equal((await send({ email: 'fixture.q' + i + '@example.test', message: '' })).status, 400)
-  const first = await send({ email: 'fixture.q1@example.test' })
+  for (let i = 0; i < 6; i++) assert.equal((await send({}, { captcha: 'wrong' })).status, 403)
+  for (let i = 0; i < 6; i++) assert.equal((await send({ message: '' })).status, 400)
+  const first = await send({})
   assert.equal(first.status, 201)
   const policy = first.headers.get('ratelimit-policy')
-  for (const window of ['"inquiry-day-queries"; q=4; w=86400', '"inquiry-day-queries-email"; q=4; w=86400', '"inquiries"; q=10; w=300']) {
-    assert.ok(policy.includes(window), policy)
-  }
+  for (const window of ['"inquiry-day-queries-email"; q=4; w=93600', '"inquiries"; q=10; w=300']) assert.ok(policy.includes(window), policy)
+  assert.ok(!policy.includes('"inquiry-day-queries"'), policy)
   // The same enquiry sent again (its Idempotency-Key) is a repeat, and a repeat does not count.
   const key = randomUUID()
-  assert.equal((await send({ email: 'fixture.q2@example.test', subject: concern }, { key })).status, 201)
-  assert.equal((await send({ email: 'fixture.q2@example.test', subject: concern }, { key })).status, 200)
-  assert.equal((await send({ email: 'fixture.q3@example.test', subject: 'Opening hours' })).status, 201)
-  assert.equal((await send({ email: 'fixture.q4@example.test' })).status, 201)
-  const fifth = await send({ email: 'fixture.q5@example.test', subject: concern })
-  assert.deepEqual([fifth.status, (await fifth.json()).error.message], [429, queryLimit])
-  assert.ok(Number(fifth.headers.get('retry-after')) > 0)
-  // Order enquiries have their own day: five more from the same visitor, then refused, and queries stay closed.
-  for (let i = 0; i < 5; i++) assert.equal((await send({ email: 'fixture.o' + i + '@example.test', subject: i % 2 ? bulk : festival })).status, 201)
-  const sixth = await send({ email: 'fixture.o9@example.test', subject: bulk })
-  assert.deepEqual([sixth.status, (await sixth.json()).error.message], [429, orderLimit])
-  assert.equal((await send({ email: 'fixture.q9@example.test' })).status, 429)
+  assert.equal((await send({ subject: concern }, { key })).status, 201)
+  assert.equal((await send({ subject: concern }, { key })).status, 200)
+  assert.equal((await send({ subject: 'Opening hours' })).status, 201)
+  assert.equal((await send({})).status, 201)
+  await refused({ subject: concern }, queryLimit)
+  // Order enquiries have their own count: five from another mailbox (the hourly 5 per email covers both groups), then refused.
+  const orders = { email: 'fixture.orders@example.test' }
+  for (let i = 0; i < 5; i++) assert.equal((await send({ ...orders, subject: i % 2 ? bulk : festival })).status, 201)
+  await refused({ ...orders, subject: bulk }, orderLimit)
+  // A new day in India opens both again.
+  t.mock.timers.setTime(lateEvening + 91 * 60_000)
+  assert.equal((await send({})).status, 201)
+  assert.equal((await send({ ...orders, subject: bulk })).status, 201)
+  // Not per address: one address sends for five people (one mobile network) and nobody is refused.
+  for (let i = 0; i < 5; i++) assert.equal((await send({ email: 'fixture.shared' + i + '@example.test' }, { from: '198.51.100.250' })).status, 201)
   assert.ok(!h.stores.keys.some(key => /fixture|example/i.test(key)))
 })
 
-test('the daily caps follow one email and one phone across visitors, and no address or number reaches the store', async t => {
+test('the daily caps follow one mailbox however it is spelled and one phone across emails, and no address or number reaches the store', async t => {
   const h = await productionApp(t, { lock: true, enquiries: stubEnquiries() })
   let visitor = 0
   const send = fields => h.call('POST', '/api/v1/inquiries', { headers: { ...signed('198.51.100.' + ++visitor), 'X-Inquiry-Request': '1',
@@ -362,7 +379,7 @@ test('the daily caps follow one email and one phone across visitors, and no addr
     const response = await send(fields)
     assert.deepEqual([response.status, (await response.json()).error.message], [429, message], JSON.stringify(fields))
   }
-  // One mailbox however it is spelled: four queries from four visitors, then refused from a fifth.
+  // One mailbox however it is spelled: four queries, then refused.
   for (const email of ['fixture.person@gmail.com', 'Fixture.Person@Gmail.com', 'fixtureperson+shop@gmail.com', ' FIXTUREPERSON@gmail.com ']) {
     assert.equal((await send({ email })).status, 201, email)
   }
@@ -370,15 +387,16 @@ test('the daily caps follow one email and one phone across visitors, and no addr
   // Another mailbox's order enquiries: five, then refused.
   for (let i = 0; i < 5; i++) assert.equal((await send({ email: 'fixture.bulk@example.test', subject: i % 2 ? festival : bulk })).status, 201)
   await refused({ email: 'fixture.bulk@example.test', subject: bulk }, orderLimit)
-  // One phone across new visitors and new emails: four queries, then refused; another phone's five order enquiries, then refused.
+  // One phone with a new email each time: four queries, then refused; another phone's five order enquiries, then refused.
   for (let i = 0; i < 4; i++) assert.equal((await send({ email: 'fixture.phone' + i + '@example.test', phone: '+919000000001' })).status, 201)
   await refused({ email: 'fixture.phone9@example.test', phone: '+919000000001', subject: concern }, queryLimit)
   for (let i = 0; i < 5; i++) {
     assert.equal((await send({ email: 'fixture.order' + i + '@example.test', phone: '+919000000002', subject: bulk })).status, 201)
   }
   await refused({ email: 'fixture.order9@example.test', phone: '+919000000002', subject: festival }, orderLimit)
-  for (const prefix of ['inquiry-day-queries', 'inquiry-day-queries-email', 'inquiry-day-queries-phone', 'inquiry-day-orders',
-    'inquiry-day-orders-email', 'inquiry-day-orders-phone']) assert.ok(h.stores.keys.some(key => key.startsWith('sks:rate:' + prefix + ':')), prefix)
+  for (const prefix of ['inquiry-day-queries-email', 'inquiry-day-queries-phone', 'inquiry-day-orders-email', 'inquiry-day-orders-phone']) {
+    assert.ok(h.stores.keys.some(key => key.startsWith('sks:rate:' + prefix + ':')), prefix)
+  }
   assert.ok(!h.stores.keys.some(key => /person|gmail|example|9000000001|9000000002/i.test(key)), h.stores.keys.join(' '))
 })
 
@@ -391,7 +409,8 @@ test('every enquiry form needs the security check, and a failing daily-cap store
     assert.deepEqual([response.status, (await response.json()).error.code], [403, 'CAPTCHA_REQUIRED'], subject)
   }
   assert.deepEqual(stored, [])
-  const down = await productionApp(t, { failing: 'sks:rate:inquiry-day-orders:', enquiries: { create: async id => { stored.push(id); return 'created' } } })
+  const down = await productionApp(t, { failing: 'sks:rate:inquiry-day-orders-email:',
+    enquiries: { create: async id => { stored.push(id); return 'created' } } })
   const response = await down.call('POST', '/api/v1/inquiries', { headers: { 'X-Inquiry-Request': '1', 'X-Captcha-Token': 'fixture-inquiry',
     'Idempotency-Key': randomUUID() }, body: { ...enquiry, subject: bulk } })
   assert.deepEqual([response.status, (await response.json()).error.code], [503, 'DEPENDENCY_UNAVAILABLE'])

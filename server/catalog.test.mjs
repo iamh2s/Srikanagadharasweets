@@ -163,12 +163,11 @@ test('only enquiries that pass the security check count toward the enquiry limit
       subject: 'Fixture enquiry', message: 'A test enquiry.' }),
   })
   for (let i = 0; i < 12; i++) assert.equal((await post('invalid')).status, 403)
-  // A visitor's day holds 4 queries (the owner's cap, before the 10 in 5 minutes per address).
-  for (let i = 0; i < 4; i++) assert.equal((await post('fixture-valid')).status, 201)
+  for (let i = 0; i < 10; i++) assert.equal((await post('fixture-valid')).status, 201)
   const limited = await post('fixture-valid')
   assert.equal(limited.status, 429)
   assert.equal((await limited.json()).error.code, 'RATE_LIMITED')
-  assert.equal(catalog.inquiries().list().length, 4)
+  assert.equal(catalog.inquiries().list().length, 10)
 })
 
 test('rate limits clients independently only through an explicitly trusted proxy', async () => {
@@ -810,8 +809,7 @@ test('two signed clients get their own /api and enquiry limits', async t => {
     body: JSON.stringify({ name: 'Fixture Customer', email: 'customer' + ++sent + '@example.invalid', subject: 'Fixture enquiry', message: 'A test enquiry.' }),
   })
   const enquiryKeys = []
-  // A visitor's day holds 4 queries.
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 10; i++) {
     const response = await post('192.0.2.1')
     assert.equal(response.status, 201)
     enquiryKeys.push(keys(response))
@@ -819,7 +817,7 @@ test('two signed clients get their own /api and enquiry limits', async t => {
   assert.equal((await post('192.0.2.1')).status, 429)
   const other = await post('192.0.2.2')
   assert.equal(other.status, 201)
-  // The /api limit, the daily visitor and email limits, the address limit and the email limit.
-  assert.equal(enquiryKeys[0].length, 5)
+  // The /api limit, the daily email limit, the address limit and the email limit.
+  assert.equal(enquiryKeys[0].length, 4)
   assert.deepEqual(keys(other).filter(key => enquiryKeys[0].includes(key)), [])
 })

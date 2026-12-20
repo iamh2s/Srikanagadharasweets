@@ -20,6 +20,10 @@ export const inquiryStatus = z.enum(['New', 'In review', 'Resolved'])
 // The form an enquiry came from is its subject: the bulk and festival forms send their topic's title; every other form is a query.
 const orderTopics = new Set([topics['bulk-enquiry'].title, topics['festival-preorders'].title].map(title => title.toLowerCase()))
 export const enquiryGroup = (subject: string) => orderTopics.has(subject.trim().toLowerCase()) ? 'orders' : 'queries'
+// India has one time zone, 5 h 30 min ahead of UTC, and no daylight saving.
+const istOffsetMs = 330 * 60_000
+const istDate = () => new Date(Date.now() + istOffsetMs).toISOString().slice(0, 10)
+const secondsToIstMidnight = () => 86_400 - Math.floor((Date.now() + istOffsetMs) / 1000) % 86_400
 // One mailbox however it is spelled: case, dots and +tags fold together (Gmail's rules, applied to every address).
 export const canonicalGmail = (email: string) => {
   const [mailbox, domain] = email.toLowerCase().split('@')
@@ -99,19 +103,20 @@ export function inquiryRoutes(store: { create: (id: string, fields: z.infer<type
     key: (_req, res) => hashedKey('email', canonicalGmail(details(res).email)) })
   const perPhone = formLimit(stores, { name: 'inquiry-phone', limit: 5, windowMs: 60 * 60_000, message,
     skip: (_req, res) => !details(res).phone, key: (_req, res) => hashedKey('phone', details(res).phone ?? '') })
-  // The owner's daily caps: 4 queries and 5 order enquiries (the bulk and festival forms) a day, per visitor, per email and
-  // per phone, the first reached refusing. Only stored sends count: a repeat or a refusal further on is taken back.
-  const daily = [['queries', 4, 'You can send 4 messages a day.'], ['orders', 5, 'You can send 5 order enquiries a day.']] as const
+  // The owner's daily caps: 4 queries and 5 order enquiries (the bulk and festival forms) per IST calendar day, per email and
+  // per phone, the first reached refusing. Not per address: many phones share one mobile-network address, and the 10 in 5
+  // minutes per address plus the captcha guard each address. The key holds the IST date, so a new day starts a new count;
+  // the 26-hour window only clears the old keys. Only stored sends count: a repeat or a refusal further on is taken back.
+  const daily = [['queries', 4, 'You have sent 4 messages today.'], ['orders', 5, 'You have sent 5 order enquiries today.']] as const
   const dailyLimits = daily.flatMap(([group, limit, text]) => {
-    const options = { limit, windowMs: 24 * 60 * 60_000, message: text + ' Please try again tomorrow, or call the shop on ' + storePhone + '.',
-      counts: (res: Response) => res.statusCode === 201 }
+    const options = { limit, windowMs: 26 * 60 * 60_000, message: text + ' Please try again tomorrow, or call the shop on ' + storePhone + '.',
+      counts: (res: Response) => res.statusCode === 201, retryAfter: secondsToIstMidnight }
     const other = (res: Response) => enquiryGroup(details(res).subject) !== group
     return [
-      formLimit(stores, { ...options, name: 'inquiry-day-' + group, skip: (_req, res) => other(res) }),
       formLimit(stores, { ...options, name: 'inquiry-day-' + group + '-email', skip: (_req, res) => other(res),
-        key: (_req, res) => hashedKey('email', canonicalGmail(details(res).email)) }),
+        key: (_req, res) => hashedKey('email', canonicalGmail(details(res).email)) + ':' + istDate() }),
       formLimit(stores, { ...options, name: 'inquiry-day-' + group + '-phone', skip: (_req, res) => other(res) || !details(res).phone,
-        key: (_req, res) => hashedKey('phone', details(res).phone ?? '') }),
+        key: (_req, res) => hashedKey('phone', details(res).phone ?? '') + ':' + istDate() }),
     ]
   })
   router.get('/captcha', (_req, res) => res.set('Cache-Control', 'no-store').json({ data: { siteKey: captcha?.siteKey ?? null } }))
