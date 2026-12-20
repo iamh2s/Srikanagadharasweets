@@ -861,3 +861,15 @@ test('the product count equals the product tiles on the shop, a category page an
   assert.match(none, /No matching products/, 'a search that only the price-pending sweets match is an empty result')
   assert.equal(shown(none), 0)
 })
+
+test('the search dropdown lists a sweet once: its "Enquire by phone" twin hides when a real product has the same name', async () => {
+  const { ProductSearch, withoutPricedTwins } = await vite.ssrLoadModule('/src/components/ProductSearch.tsx')
+  const laddoo = { id: 'p1', name: 'Special Laddoo', category: 'Traditional Sweets', description: '', slug: 'special-laddoo' }
+  const enquiries = [{ name: 'special laddoo ', category: 'Traditional Sweets' }, { name: 'Dry Fruit Halwa', category: 'Dry Fruit Sweets' }]
+  assert.deepEqual(withoutPricedTwins([laddoo], enquiries).map(sweet => sweet.name), ['Dry Fruit Halwa'], 'matched ignoring case and spaces')
+  assert.deepEqual(withoutPricedTwins([], enquiries), enquiries, 'with no product of that name every enquiry stays')
+  const html = renderToString(createElement(ProductSearch, { products: [laddoo], enquiries, initialQuery: '', label: 'Search sweets', onSearch() {}, onNavigate() {} }))
+  assert.equal(html.split('Special Laddoo').length - 1, 1, 'Special Laddoo shows once')
+  assert.equal(html.split('Enquire by phone').length - 1, 1, 'only Dry Fruit Halwa is still an enquiry')
+  assert.match(html, /Dry Fruit Halwa/)
+})

@@ -13,6 +13,12 @@ export function matchesProduct(product: SearchItem, query: string) {
   return `${product.name} ${description} ${product.category}`.toLowerCase().includes(query)
 }
 
+// A sweet that now has a real price is a product; its old "Enquire by phone" entry would list it twice.
+export function withoutPricedTwins(products: Product[], enquiries: EnquirySweet[]) {
+  const named = new Set(products.map(product => product.name.trim().toLowerCase()))
+  return enquiries.filter(sweet => !named.has(sweet.name.trim().toLowerCase()))
+}
+
 export function ProductSearch({ products, enquiries, initialQuery, label, header = false, onSearch, onNavigate }: {
   products: Product[]
   enquiries: EnquirySweet[]
@@ -28,7 +34,7 @@ export function ProductSearch({ products, enquiries, initialQuery, label, header
   const listId = useId()
   const list = useRef<HTMLUListElement>(null)
   const query = value.trim().toLowerCase()
-  const matches = [...products, ...enquiries].filter(product => matchesProduct(product, query))
+  const matches = [...products, ...withoutPricedTwins(products, enquiries)].filter(product => matchesProduct(product, query))
     .sort((a, b) => Number(b.name.toLowerCase().startsWith(query)) - Number(a.name.toLowerCase().startsWith(query)))
     .slice(0, 5)
 
