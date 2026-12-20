@@ -5,8 +5,9 @@ export function validFormEmail(value: string) {
 }
 
 type Control = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement
+// A control marked data-unchecked (the country picker's search box) is not a field of the form: no checks, no messages.
 const isControl = (node: unknown): node is Control =>
-  node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement || node instanceof HTMLSelectElement
+  (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement || node instanceof HTMLSelectElement) && !node.hasAttribute('data-unchecked')
 
 // What the message needs to know about a field. own: a customer's own details ("your email"), not an admin record.
 export type FieldFacts = {

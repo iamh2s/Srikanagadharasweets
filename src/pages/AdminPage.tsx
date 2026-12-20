@@ -5,7 +5,7 @@ import { ArrowRight, Boxes, ChartNoAxesColumnIncreasing, ClipboardList, History,
 import { categories, formatPrice } from '../data/storefront'
 import { reportFieldError } from '../data/formValidation'
 import StoreLoading from '../components/StoreLoading'
-import { PhoneField, fullPhone } from '../components/PhoneField'
+import { PhoneField, submittedPhone } from '../components/PhoneField'
 import { Field, RequiredNote } from '../components/Field'
 import { validImageUrl } from '../../shared/catalogImageSource'
 import type { OrderWhatsApp } from '../../shared/whatsapp'
@@ -625,7 +625,7 @@ export function EnquiryEditor({ item, csrfToken, save, close }: {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [requestId] = useState(() => crypto.randomUUID())
-  // New enquiries are +91; an older enquiry with a foreign number keeps the full international field, so saving never changes it.
+  // New enquiries start at +91; an older enquiry with a foreign number keeps the full international field until a code is picked, so saving never changes it.
   const stored = item?.phone ?? ''
   const indian = !stored || /^\+91[6-9]\d{9}$/.test(stored)
   const phoneCountry = indian ? 'India' : 'International'
@@ -634,7 +634,7 @@ export function EnquiryEditor({ item, csrfToken, save, close }: {
     if (saving) return
     const form = new FormData(event.currentTarget)
     const fields = Object.fromEntries(form)
-    const phone = fullPhone(String(fields.phone).trim(), indian ? '91' : undefined) || undefined
+    const phone = submittedPhone(event.currentTarget) || undefined // the code the picker shows, so a picked country counts
     setSaving(true)
     setError('')
     try {

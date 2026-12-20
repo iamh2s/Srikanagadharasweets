@@ -294,7 +294,7 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
       <button type="button" className="cc-link" onClick={() => { setAddress(sampleAddress); setContact(value => value || '9000000000') }}>Fill sample details</button>
       <fieldset>
         <legend>Contact</legend>
-        <PhoneField label="Contact number" name="contact" required value={contact} onChange={setContact} />
+        <PhoneField label="Contact number" name="contact" required value={contact} onChange={setContact} pickCountry={false} />
         <WhatsAppOptIn offered={offerWhatsApp} gift={gift} checked={whatsApp} change={setWhatsApp} />
         <Field label="Email">
           <input name="email" type="email" autoComplete="email" maxLength={254} required value={email} placeholder="name@example.com" onChange={e => setEmail(e.target.value)} />
