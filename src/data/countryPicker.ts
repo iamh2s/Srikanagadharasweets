@@ -38,6 +38,13 @@ export function resolveOwnCountry(country: string | undefined, list: Country[], 
   return list.find(item => item.name.toLowerCase() === name && item.dial)
 }
 
+// The phone button follows the form's Country box every time the box names a country with a dialling code (own), not only
+// before the button was touched. Free text that names none leaves the button as it is, and so does a blank box. `followed`
+// is the code the button last followed, so the same country typed again after a manual pick still moves it.
+export function followBox(picked: Country | null, box: string | undefined, own: Country | undefined, followed: string | undefined) {
+  return own && box?.trim() && own.code !== followed ? { picked: own, followed: own.code } : { picked, followed }
+}
+
 // Where Tab goes from the search box: on to the number, Shift+Tab back to the country button. The card sits at the end of the
 // page, so the browser's own next stop would be "Skip to content" at the top.
 export const tabLanding = (shift: boolean) => (shift ? 'button' : 'number')

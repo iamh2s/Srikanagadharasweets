@@ -1,8 +1,8 @@
-import { useEffect, useState, type ChangeEvent } from 'react'
+import { useEffect, useRef, useState, type ChangeEvent } from 'react'
 import { Field } from './Field'
 import { CountryPicker } from './CountryPicker'
 import { loadCountries, useCountries, type Country } from '../data/countries'
-import { INDIA, pickerGroups, resolveOwnCountry } from '../data/countryPicker'
+import { followBox, INDIA, pickerGroups, resolveOwnCountry } from '../data/countryPicker'
 import { digitsOnly } from '../data/numberInput'
 
 // An empty country counts as India: the forms start there.
@@ -55,8 +55,9 @@ export function submittedPhone(form: HTMLFormElement, name = 'phone') {
 // or the form's own country when it has a dialling code, until the visitor picks one from the list. Another country takes
 // its national number after "+code"; with no code at all the field is the full international number. Controlled when value
 // is given, otherwise uncontrolled. pickCountry={false} keeps a fixed code with no list, for a form the server only takes Indian numbers on.
-export function PhoneField({ country, label = 'Mobile number', name = 'phone', required, value, defaultValue, onChange, pickCountry = true }: {
+export function PhoneField({ country, onCountry, label = 'Mobile number', name = 'phone', required, value, defaultValue, onChange, pickCountry = true }: {
   country?: string
+  onCountry?: (country: Country) => void // the visitor picked a country on the button: a form with a Country box sets it
   pickCountry?: boolean
   label?: string
   name?: string
@@ -71,20 +72,39 @@ export function PhoneField({ country, label = 'Mobile number', name = 'phone', r
   const [failed, setFailed] = useState(false)
   const startsIndian = isIndia(country)
   // The list loads when the card first opens (or at once, when the form's own country is not India and its code is needed).
-  const shared = useCountries(opened || (!startsIndian && !picked))
+  const shared = useCountries(opened || !startsIndian)
   const [late, setLate] = useState<Country[]>([]) // the answer to a retry, when the first one had failed
   const list = shared.length ? shared : late
-  const wantList = opened || (!startsIndian && !picked)
+  const wantList = opened || !startsIndian
   // Opening the card asks again after a failure, so a later success fills the list.
   useEffect(() => { if (wantList) void loadCountries().then(items => { setFailed(!items.length); setLate(items) }) }, [wantList, opens])
   const own = resolveOwnCountry(country, list, failed)
+  // The button follows the form's Country box (and a pick sets the box through onCountry), so there is one country.
+  const [followed, setFollowed] = useState<string>()
+  const follow = followBox(picked, country, own, followed)
+  if (follow.followed !== followed) { setFollowed(follow.followed); setPicked(follow.picked) }
   const current = (pickCountry && picked) || own
   const india = current?.code === 'IN'
   const dial = current?.dial
   const length = dial && nationalLength(dial)
   const groups = pickerGroups(list, own && own.code !== 'IN' ? [INDIA, own] : [INDIA])
   const picker = <CountryPicker current={current} pinned={groups.pinned} rest={groups.rest} status={failed ? 'failed' : list.length ? 'ready' : 'loading'}
-    onOpen={() => { setOpened(true); setOpens(count => count + 1) }} onPick={setPicked} />
+    onOpen={() => { setOpened(true); setOpens(count => count + 1) }} onPick={item => { setPicked(item); onCountry?.(item) }} />
+
+  // A number already typed is cleaned again for a new country's code ("+65 9123 4567" under Singapore loses its +65).
+  const box = useRef<HTMLInputElement>(null)
+  const lastCode = useRef(current?.code)
+  useEffect(() => {
+    if (lastCode.current === current?.code) return // only a change of country, never the first render
+    lastCode.current = current?.code
+    const input = box.current
+    if (!input?.value) return
+    const cleaned = cleanPhoneInput(input.value, dial, current?.code)
+    if (cleaned === input.value) return
+    if (onChange) onChange(cleaned)
+    else input.value = cleaned
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dial, current?.code])
 
   function change(event: ChangeEvent<HTMLInputElement>) {
     const typed = event.target.value
@@ -103,7 +123,7 @@ export function PhoneField({ country, label = 'Mobile number', name = 'phone', r
   return <Field label={dial ? label : label + ' with country code'} className={pickCountry ? 'ks-phone-field' : undefined} prefix={pickCountry ? picker : dial ? '+' + dial : null}
     hint={india ? '10 digits, after the fixed +91' : dial ? `Digits after the fixed +${dial}` : 'Start with + and the country code, digits only'}>
     {/* maxLength leaves room for a pasted line such as "Call me on +91 98765 43210" (the browser cuts a paste before the change handler can clean it); the handler keeps the digits. */}
-    <input name={name} type="tel" required={required} value={value} defaultValue={defaultValue} onChange={change} maxLength={40}
+    <input ref={box} name={name} type="tel" required={required} value={value} defaultValue={defaultValue} onChange={change} maxLength={40}
       inputMode={dial ? 'numeric' : undefined} autoComplete={dial ? 'tel-national' : 'tel'} data-dial={dial} {...rule} />
   </Field>
 }
