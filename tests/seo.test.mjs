@@ -245,3 +245,31 @@ test('the page description and the footer use the full name, Sri Kanagadhara Swe
     assert.doesNotMatch(text.replaceAll('Sri Kanagadhara Sweets', ''), /Kanagadhara Sweets/, name + ' has a short name left')
   }
 })
+
+// The shop's own Gmail is the only address the site shows. Another Gmail would be a stranger's or a placeholder, so this lists
+// what may appear (the shop's and a form placeholder) and nothing else; it never names an address that must stay out.
+test('the shop Gmail is the only real gmail.com address in the source, the entry page and the built site', async () => {
+  const { readdir, stat } = await import('node:fs/promises')
+  const shop = (await readFile(new URL('../shared/storeLocation.ts', import.meta.url), 'utf8')).match(/storeEmail = '([^']+)'/)?.[1]
+  assert.match(shop ?? '', /^[\w.+-]+@gmail\.com$/)
+  const allowed = new Set([shop, 'name@gmail.com'])
+  const found = new Map()
+  async function scan(path) {
+    const url = new URL('../' + path, import.meta.url)
+    let info
+    try { info = await stat(url) } catch { return 0 }
+    if (info.isDirectory()) {
+      let count = 0
+      for (const name of await readdir(url)) count += await scan(path.replace(/\/$/, '') + '/' + name)
+      return count
+    }
+    if (!/\.(html|js|mjs|css|json|txt|xml|ts|tsx|webmanifest|svg)$/i.test(path)) return 0
+    for (const address of (await readFile(url, 'utf8')).match(/[A-Za-z0-9._%+-]+@gmail\.com/gi) ?? []) found.set(address.toLowerCase(), path)
+    return 1
+  }
+  const scanned = (await Promise.all(['src', 'shared', 'public', 'index.html', 'dist'].map(scan))).reduce((sum, count) => sum + count, 0)
+  assert.ok(scanned > 50, 'the source and the built site were read (' + scanned + ' files)')
+  assert.ok(found.has(shop), 'the shop address is on the site')
+  const others = [...found].filter(([address]) => !allowed.has(address)).map(([, path]) => path)
+  assert.deepEqual(others, [], 'another gmail.com address appears in these files')
+})
