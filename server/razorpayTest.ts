@@ -22,7 +22,8 @@ function customerOrder(row: Record<string, unknown>) {
     slot?: { id?: string; startsAt?: string }
   }
   return {
-    id: String(row.reference), status: 'PAID', mode: 'test',
+    // Captured local orders are paid (docs/api-contracts.md, order stages).
+    id: String(row.reference), status: 'PAID', stage: 'confirmed', lastPayment: null, afterClose: false, cancelledAt: null,
     createdAt: new Date(Number(row.expires_at) - historyWindow),
     totalPaise: Number(row.amount), subtotalPaise: quote.subtotalPaise, deliveryPaise: quote.deliveryPaise,
     dispatchDate: quote.slot?.startsAt?.slice(0, 10), deliverySlot: quote.slot?.id,
@@ -213,12 +214,12 @@ export function razorpayTestPayments(store: ReturnType<typeof testPaymentStore>,
   router.get('/payments/attempts/:reference/status', (req, res) => {
     const token = req.get('Idempotency-Key') ?? ''
     const row = enabled && capability.test(token) ? store.find.get(hash(token)) as Attempt | undefined : undefined
-    if (!row || row.reference !== req.params.reference) return fail(res, 404, 'NOT_FOUND', 'Test payment unavailable.')
+    if (!row || row.reference !== req.params.reference) return fail(res, 404, 'NOT_FOUND', 'Payment unavailable.')
     res.json({ data: describe(row) })
   })
   router.post('/payments/verify', json(options), async (req, res) => {
     const token = req.get('Idempotency-Key') ?? ''
-    if (!enabled || !capability.test(token)) return fail(res, 404, 'NOT_FOUND', 'Test payment unavailable.')
+    if (!enabled || !capability.test(token)) return fail(res, 404, 'NOT_FOUND', 'Payment unavailable.')
     const row = store.find.get(hash(token)) as Attempt | undefined
     const callback = req.body
     if (!row?.order_id || !callback || typeof callback.razorpay_payment_id !== 'string' || !paymentId.test(callback.razorpay_payment_id) ||
@@ -233,11 +234,11 @@ export function razorpayTestPayments(store: ReturnType<typeof testPaymentStore>,
       }
       res.json({ data: describe(store.find.get(hash(token)) as Attempt) })
     } catch {
-      fail(res, 502, 'PAYMENT_CHECK_UNAVAILABLE', 'Could not check the test payment. Its status is pending.')
+      fail(res, 502, 'PAYMENT_CHECK_UNAVAILABLE', 'Could not check the payment. Its status is pending.')
     }
   })
   router.post('/webhooks/razorpay', raw({ limit: '64kb', type: 'application/json', inflate: false }), (req, res) => {
-    if (!enabled || !webhookSecret) return fail(res, 404, 'NOT_FOUND', 'Test webhook unavailable.')
+    if (!enabled || !webhookSecret) return fail(res, 404, 'NOT_FOUND', 'Webhook unavailable.')
     if (!Buffer.isBuffer(req.body) || !verifiesRazorpaySignature(webhookSecret, req.body, req.get('X-Razorpay-Signature'))) {
       return fail(res, 400, 'INVALID_SIGNATURE', 'Invalid webhook signature.')
     }
@@ -248,7 +249,7 @@ export function razorpayTestPayments(store: ReturnType<typeof testPaymentStore>,
     const payment = event?.payload?.payment?.entity
     if (event?.event === 'payment.captured' && payment && typeof payment.order_id === 'string' && orderId.test(payment.order_id)) {
       const row = store.findOrder.get(payment.order_id) as Attempt | undefined
-      if (!row) return fail(res, 503, 'PAYMENT_NOT_READY', 'Test payment has not been recorded yet.')
+      if (!row) return fail(res, 503, 'PAYMENT_NOT_READY', 'The payment has not been recorded yet.')
       applyPayment(row, payment)
     }
     res.sendStatus(204)
@@ -261,7 +262,7 @@ export function razorpayTestPayments(store: ReturnType<typeof testPaymentStore>,
   return {
     router,
     async begin(token: string, quote: TestOrderQuote, res: Response) {
-      if (!enabled) return fail(res, 503, 'TEST_PAYMENT_UNAVAILABLE', 'Set the Razorpay test key and secret on the backend.')
+      if (!enabled) return fail(res, 503, 'TEST_PAYMENT_UNAVAILABLE', 'Online payment is not available right now. Please try again later.')
       if (!capability.test(token)) return fail(res, 400, 'INVALID_REQUEST_KEY', 'Use a random UUID as the Idempotency-Key.')
       const owner = hash(token)
       const quoteHash = hash(JSON.stringify(quote))
@@ -269,7 +270,7 @@ export function razorpayTestPayments(store: ReturnType<typeof testPaymentStore>,
       const created = store.create(owner, reference, quoteHash, quote)
       if (!created) {
         const row = store.find.get(owner) as Attempt
-        if (row.quote_hash !== quoteHash) return fail(res, 409, 'CHECKOUT_CHANGED', 'Start a new test checkout when order details change.')
+        if (row.quote_hash !== quoteHash) return fail(res, 409, 'CHECKOUT_CHANGED', 'Start a new checkout when order details change.')
         if (!row.order_id) return fail(res, 409, 'PAYMENT_NOT_READY', 'The provider order is still unconfirmed.')
         return res.json({ data: describe(row) })
       }
@@ -281,7 +282,7 @@ export function razorpayTestPayments(store: ReturnType<typeof testPaymentStore>,
         store.attach.run(order.id, reference)
         res.status(201).json({ data: describe(store.find.get(owner) as Attempt) })
       } catch {
-        fail(res, 502, 'PAYMENT_START_UNAVAILABLE', 'The Razorpay test order could not be confirmed.')
+        fail(res, 502, 'PAYMENT_START_UNAVAILABLE', 'The payment could not be started. Please try again.')
       }
     },
   }

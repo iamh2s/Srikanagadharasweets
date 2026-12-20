@@ -5,9 +5,10 @@ import { z } from 'zod'
 import { Prisma, type PrismaClient } from '../generated/prisma/client.js'
 import { deliveryQuote } from '../delivery.js'
 import { zoneFor, type DeliveryZoneRow } from '../deliveryZones.js'
-import { chargeSelect, endedCharge, ORDER_TAIL, orderAmounts, PAY_GRACE, QUOTE_HOLD, QUOTE_LIMIT, storedSend } from '../deliveryQuotes.js'
+import { chargeSelect, endedCharge, ORDER_TAIL, orderAmounts, QUOTE_HOLD, QUOTE_LIMIT, storedSend } from '../deliveryQuotes.js'
 import type { testPaymentStore } from '../razorpayTest.js'
 import { orderCoupon } from './couponStore.js'
+import { customerStageFields, quoteView } from './orderStage.js'
 import { offerPrice } from './foundationSpecialOffers.js'
 import { enqueueMessage, QUOTE_OPT_IN_LABEL, WHATSAPP_OPT_IN_LABEL } from './whatsapp.js'
 
@@ -31,29 +32,20 @@ const orderInput = z.strictObject({
   couponCode: z.string().regex(/^[A-Za-z0-9]{3,20}$/).transform(code => code.toUpperCase()).optional(),
 })
 const reference = z.uuid()
-const orderLines = { lines: { orderBy: { variantId: 'asc' } }, offerLines: { orderBy: { offerId: 'asc' } }, quotes: { where: { state: 'ACTIVE' }, take: 1 }, captures: chargeSelect } satisfies Prisma.CommerceOrderInclude
+const orderLines = { lines: { orderBy: { variantId: 'asc' } }, offerLines: { orderBy: { offerId: 'asc' } }, quotes: { where: { state: 'ACTIVE' }, take: 1 }, captures: chargeSelect,
+  payment: { select: { reportedAt: true, failedAt: true, reviewReason: true } } } satisfies Prisma.CommerceOrderInclude
 type Order = Prisma.CommerceOrderGetPayload<{ include: typeof orderLines }>
 const hold = 15 * 60_000
 const unpaidWindow = 30 * 60_000
 
 const addDays = (date: Date, days: number) => new Date(date.getTime() + days * 86_400_000).toISOString().slice(0, 10)
 
+// The customer's view of an order, field by field: an allowlist, so no account uid or email ever reaches it (M6).
 function publicOrder(order: Order, now: number) {
-  // Only a live link is shown; an ACTIVE row past expireBy waits for the sweep. Never a dead Pay link (docs/delivery-quotes-spec.md §9, §11).
-  const active = order.paymentState === 'UNPAID' ? order.quotes.find(quote => quote.expireBy.getTime() > now) : undefined
-  // From a quoted order's expireBy (its heldUntil less PAY_GRACE) the buyer reads "The payment link expired", though a
-  // payment started before then still counts until heldUntil (audit N1).
-  const linkExpired = order.quoteState === 'QUOTED' && order.paymentState === 'UNPAID' && !active
-    && now >= order.heldUntil.getTime() - PAY_GRACE
-  // An open quote order with no live link waits for the shop's charge until heldUntil.
-  const waiting = (order.quoteState === 'AWAITING_QUOTE' || order.quoteState === 'QUOTED') && order.paymentState === 'UNPAID'
-    && !active && !linkExpired && order.heldUntil.getTime() > now
-  const status = order.paymentState !== 'UNPAID' ? order.paymentState
-    : order.quoteState === 'CANCELLED' || order.quoteState === 'EXPIRED' ? order.quoteState
-    : order.quoteState ? (active ? 'AWAITING_PAYMENT' : waiting ? 'AWAITING_QUOTE' : 'EXPIRED')
-    : order.expiresAt.getTime() <= now ? 'EXPIRED' : order.heldUntil.getTime() <= now ? 'HOLD_EXPIRED' : 'AWAITING_PAYMENT'
+  // The status, the live link and the quote deadline (docs/delivery-quotes-spec.md §9, §11).
+  const { active, linkExpired, waiting, status } = quoteView(order, now)
   return {
-    id: order.id, status, mode: 'test', currency: 'INR', createdAt: order.createdAt, paidAt: order.paidAt,
+    id: order.id, status, ...customerStageFields(order, now), currency: 'INR', createdAt: order.createdAt, paidAt: order.paidAt,
     heldUntil: order.heldUntil, expiresAt: order.expiresAt, dispatchDate: order.dispatchDate.toISOString().slice(0, 10),
     deliverySlot: order.deliverySlot, deliveryAddress: order.deliveryAddress, deliveryZone: order.deliveryZone,
     // The expected arrival window for a dispatched order; null for local delivery and orders placed before zones existed.

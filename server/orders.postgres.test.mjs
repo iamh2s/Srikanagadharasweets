@@ -1769,3 +1769,364 @@ test('special offers: priced from the offer row, kept as a snapshot, never disco
   const listed = await (await fetch(api + '/orders/' + first.id, { headers: { 'X-Order-Test-Actor': 'fixture-offer-a' } })).json()
   assert.deepEqual([listed.data.status, listed.data.items[0].productName, listed.data.items[0].lineTotalPaise], ['PAID', 'Fixture assorted box', 150000])
 })
+
+// Every order the admin list shows, page by page, for one query.
+async function adminOrders(adminApi, query = {}) {
+  const rows = []
+  let cursor
+  do {
+    const response = await fetch(adminApi + '/orders?' + new URLSearchParams({ ...query, ...(cursor && { cursor }) }),
+      { headers: { 'X-Order-Test-Admin': 'fixture-admin' } })
+    assert.equal(response.status, 200)
+    const body = await response.json()
+    rows.push(...body.data)
+    cursor = body.nextCursor
+  } while (cursor)
+  return rows
+}
+
+// The stage filter runs in the database: for every stage, it lists exactly the orders whose read names that stage.
+async function stageFilterAgrees(adminApi) {
+  const all = await adminOrders(adminApi)
+  const byStage = {}
+  for (const stage of ['sent', 'confirmed', 'review', 'processing', 'cancelled', 'timed_out', 'awaiting_quote', 'pending']) {
+    byStage[stage] = (await adminOrders(adminApi, { stage })).map(order => order.reference).sort()
+    assert.deepEqual(byStage[stage], all.filter(order => order.stage === stage).map(order => order.reference).sort(), stage)
+  }
+  assert.equal(Object.values(byStage).flat().length, all.length)
+  return byStage
+}
+
+test('order stages: payment failures, the processing marker, DB-only reads and the admin stage filter (order-status spec)', async t => {
+  const connectionString = process.env.SKS_ORDER_TEST_DATABASE_URL ?? ''
+  assert.match(new URL(connectionString).pathname, /^\/sks_order_test_[a-z0-9]+$/)
+  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString }) })
+  await db.deliveryZone.update({ where: { id: 'local' }, data: { mode: 'FIXED', chargePaise: 5000 } })
+  t.after(async () => { await db.deliveryZone.update({ where: { id: 'local' }, data: { mode: 'CLOSED', chargePaise: null } }); await db.$disconnect() })
+  const day = new Date('2026-12-02T00:00:00Z')
+  await db.customer.createMany({ data: [{ firebaseUid: 'fixture-stage-a', name: 'Stage Fixture', email: 'stage.fixture@example.test' },
+    { firebaseUid: 'fixture-stage-b' }] })
+  await db.product.create({ data: { name: 'Stage fixture sweet', slug: 'stage-fixture-sweet', description: 'Order stages',
+    category: { create: { name: 'Stage fixture', slug: 'stage-fixture' } },
+    variants: { create: [{ sku: 'KS-91-250g', weightGrams: 250, pricePaise: 10000, inventory: { create: { dispatchDate: day, stock: 50 } } }] } } })
+  let now = Date.parse('2026-12-01T05:00:00Z')
+  const fixtureCustomer = (req, res, next) => { res.locals.customerUid = req.get('X-Order-Test-Actor'); next() }
+  const fixtureAdmin = (req, res, next) => {
+    if (req.get('X-Order-Test-Admin') !== 'fixture-admin') return res.sendStatus(403)
+    res.locals.adminUid = 'fixture-admin'
+    next()
+  }
+  const keySecret = randomUUID()
+  const webhookSecret = randomUUID()
+  const gatewayPayments = new Map()
+  let providerCalls = 0
+  let created = 0
+  const provider = async (target, init) => {
+    providerCalls++
+    if (target.endsWith('/orders')) return Response.json({ ...JSON.parse(init.body), id: 'order_stage' + ++created })
+    if (target.endsWith('/payments')) {
+      return Response.json({ items: [...gatewayPayments.values()].filter(payment => payment.order_id === target.split('/').at(-2)) })
+    }
+    return Response.json(gatewayPayments.get(target.split('/').at(-1)))
+  }
+  const catalog = catalogDatabase(':memory:')
+  const server = createApp(undefined, catalog, false, undefined, async () => true, undefined, undefined,
+    customerOrderRoutes(db, fixtureCustomer, () => now),
+    commercePaymentRoutes(db, fixtureCustomer, { keyId: 'rzp_test_fixture', keySecret, webhookSecret }, provider, () => now))
+    .listen(0, '127.0.0.1')
+  const { default: express } = await import('express')
+  const adminServer = express().use('/api/v1/admin', postgresAdminRoutes(db, catalog.specialOffers(), fixtureAdmin,
+    undefined, undefined, undefined, undefined, () => now)).listen(0, '127.0.0.1')
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve))
+    await new Promise(resolve => adminServer.close(resolve))
+    catalog.close()
+  })
+  await Promise.all([once(server, 'listening'), once(adminServer, 'listening')])
+  const api = 'http://127.0.0.1:' + server.address().port + '/api/v1'
+  const adminApi = 'http://127.0.0.1:' + adminServer.address().port + '/api/v1/admin'
+  const as = uid => ({ 'Content-Type': 'application/json', 'X-Order-Test-Actor': uid })
+  const place = async () => {
+    const response = await fetch(api + '/orders', { method: 'POST', headers: { ...as('fixture-stage-a'), 'Idempotency-Key': randomUUID() },
+      body: JSON.stringify({ address: { recipient: 'Stage Guest', contact: '+919000000091', street: 'Example Street', city: 'Ambur',
+        state: 'Tamil Nadu', pincode: '635802' }, date: '2026-12-02', slotId: 'morning', items: [{ sku: 'KS-91-250g', quantity: 1 }] }) })
+    assert.equal(response.status, 201)
+    return (await response.json()).data
+  }
+  const attempt = async order => {
+    const response = await fetch(api + '/payments/attempts', { method: 'POST', headers: as('fixture-stage-a'), body: JSON.stringify({ orderId: order.id }) })
+    assert.equal(response.status, 201)
+    return (await response.json()).data.providerOrderId
+  }
+  const hook = (body, eventId, secret = webhookSecret) => fetch(api + '/webhooks/razorpay', { method: 'POST', body, headers: {
+    'Content-Type': 'application/json', 'X-Razorpay-Event-Id': eventId,
+    ...(secret && { 'X-Razorpay-Signature': createHmac('sha256', secret).update(body).digest('hex') }) } })
+  const read = async (order, uid = 'fixture-stage-a') => {
+    const response = await fetch(api + '/orders/' + order.id, { headers: as(uid) })
+    return response.status === 200 ? (await response.json()).data : response.status
+  }
+  const paymentRow = order => db.commercePayment.findUniqueOrThrow({ where: { orderId: order.id } })
+  // A failed payment as Razorpay sends it: method, VPA, contact and bank text that must not be kept.
+  const failure = (orderId, n, reason) => JSON.stringify({ event: 'payment.failed', payload: { payment: { entity: {
+    id: 'pay_stagefail' + n, order_id: orderId, amount: 15000, currency: 'INR', status: 'failed', method: 'upi', vpa: 'fixture.vpa@upi',
+    email: 'stage.fixture@example.test', contact: '+919000000092', error_code: 'BAD_REQUEST_ERROR',
+    error_description: 'Fixture bank said no', error_source: 'customer', error_step: 'payment_authorization', error_reason: reason,
+    created_at: Math.floor(now / 1000) } } } })
+
+  // M1: payment.failed is signed, deduplicated, marks only its own order and keeps only a code from the list.
+  const failing = await place()
+  const failingProvider = await attempt(failing)
+  const failed = failure(failingProvider, 1, 'insufficient_funds')
+  assert.equal((await hook(failed, 'stage_fail_1', null)).status, 400)
+  assert.equal((await hook(failed, 'stage_fail_1', randomUUID())).status, 400)
+  assert.deepEqual([(await paymentRow(failing)).failedAt, await db.commercePaymentEvent.count({ where: { eventId: 'stage_fail_1' } })], [null, 0])
+  assert.equal((await hook(failed, 'stage_fail_1')).status, 204)
+  const marked = await paymentRow(failing)
+  assert.deepEqual([marked.failureCode, marked.failedAt.getTime(), marked.state, marked.reportedAt], ['insufficient_funds', now, 'PENDING', null])
+  now += 60_000
+  assert.equal((await hook(failed, 'stage_fail_1')).status, 204)
+  assert.equal((await paymentRow(failing)).failedAt.getTime(), marked.failedAt.getTime())
+  assert.equal(await db.commercePaymentEvent.count({ where: { eventId: 'stage_fail_1' } }), 1)
+  assert.equal((await hook(failure(failingProvider, 1, 'card_declined'), 'stage_fail_1')).status, 409)
+  assert.equal((await paymentRow(failing)).failureCode, 'insufficient_funds')
+  assert.equal((await hook(failure(failingProvider, 2, 'a reason nobody listed'), 'stage_fail_2')).status, 204)
+  assert.equal((await paymentRow(failing)).failureCode, 'other')
+  const events = await db.commercePaymentEvent.count()
+  assert.equal((await hook(failure('order_stageUnknown1', 3, 'card_declined'), 'stage_fail_3')).status, 204)
+  assert.equal(await db.commercePaymentEvent.count(), events)
+  const kept = JSON.stringify([await db.commerceOrder.findUniqueOrThrow({ where: { id: failing.id }, include: { payment: true, captures: true } }),
+    await db.commercePaymentEvent.findMany({ where: { paymentId: failing.id } })])
+  for (const text of ['Fixture bank', 'fixture.vpa', '+919000000092', 'pay_stagefail', 'BAD_REQUEST', 'upi"']) assert.ok(!kept.includes(text), text)
+  const unpaid = await db.commerceOrder.findUniqueOrThrow({ where: { id: failing.id } })
+  assert.deepEqual([unpaid.paymentState, unpaid.heldUntil.toISOString(), unpaid.quoteState], ['UNPAID', failing.heldUntil, null])
+  const failedView = await read(failing)
+  assert.deepEqual([failedView.status, failedView.stage, failedView.lastPayment], ['AWAITING_PAYMENT', 'pending', 'failed'])
+  assert.ok(!JSON.stringify(failedView).includes('insufficient') && !('failureCode' in failedView))
+  // Another customer's order is not found; the stage never shows it.
+  assert.equal(await read(failing, 'fixture-stage-b'), 404)
+
+  // M4: "processing" only from a verified signature on this order's own Razorpay order.
+  const verifying = await place()
+  const verifyingProvider = await attempt(verifying)
+  const authorized = { id: 'pay_stageauth1', order_id: verifyingProvider, amount: verifying.totalPaise, currency: 'INR', status: 'authorized',
+    created_at: Math.floor(now / 1000) }
+  gatewayPayments.set(authorized.id, authorized)
+  const verify = (signature, orderId = verifyingProvider) => fetch(api + '/payments/verify', { method: 'POST', headers: as('fixture-stage-a'),
+    body: JSON.stringify({ orderId: verifying.id, razorpay_order_id: orderId, razorpay_payment_id: authorized.id, razorpay_signature: signature }) })
+  const sign = (secret, orderId) => createHmac('sha256', secret).update(orderId + '|' + authorized.id).digest('hex')
+  assert.equal((await verify(sign(randomUUID(), verifyingProvider))).status, 400)
+  assert.equal((await verify(sign(keySecret, failingProvider), failingProvider)).status, 400)
+  assert.equal((await paymentRow(verifying)).reportedAt, null)
+  assert.equal((await read(verifying)).stage, 'pending')
+  assert.equal((await verify(sign(keySecret, verifyingProvider))).status, 200)
+  assert.equal((await paymentRow(verifying)).reportedAt.getTime(), now)
+  assert.deepEqual([(await read(verifying)).stage, (await paymentRow(verifying)).state], ['processing', 'PENDING'])
+
+  // A signed capture webhook marks too, even before Razorpay confirms it; an unsigned one marks nothing.
+  const hooked = await place()
+  const hookedProvider = await attempt(hooked)
+  const capture = { id: 'pay_stagehook1', order_id: hookedProvider, amount: hooked.totalPaise, currency: 'INR', status: 'captured',
+    created_at: Math.floor(now / 1000) }
+  gatewayPayments.set(capture.id, { ...capture, status: 'authorized' })
+  const captured = JSON.stringify({ event: 'payment.captured', payload: { payment: { entity: capture } } })
+  assert.equal((await hook(captured, 'stage_hook_1', randomUUID())).status, 400)
+  assert.equal((await paymentRow(hooked)).reportedAt, null)
+  assert.equal((await hook(captured, 'stage_hook_1')).status, 503)
+  assert.equal((await read(hooked)).stage, 'processing')
+  gatewayPayments.set(capture.id, capture)
+  assert.equal((await hook(captured, 'stage_hook_1')).status, 204)
+  assert.deepEqual([(await read(hooked)).stage, (await read(hooked)).lastPayment], ['confirmed', null])
+  // A failure for a paid order changes nothing that matters: still PAID and confirmed.
+  assert.equal((await hook(failure(hookedProvider, 4, 'card_declined'), 'stage_fail_4')).status, 204)
+  const stillPaid = await db.commerceOrder.findUniqueOrThrow({ where: { id: hooked.id }, include: { payment: true } })
+  assert.deepEqual([stillPaid.paymentState, stillPaid.payment.state, (await read(hooked)).stage], ['PAID', 'CAPTURED', 'confirmed'])
+
+  // Review (a wrong amount) and sent (dispatched), then the hold runs out for the first order.
+  const reviewed = await place()
+  const reviewedProvider = await attempt(reviewed)
+  const short = { id: 'pay_stagereview1', order_id: reviewedProvider, amount: reviewed.totalPaise - 100, currency: 'INR', status: 'captured',
+    created_at: Math.floor(now / 1000) }
+  gatewayPayments.set(short.id, short)
+  assert.equal((await hook(JSON.stringify({ event: 'payment.captured', payload: { payment: { entity: short } } }), 'stage_review_1')).status, 204)
+  assert.deepEqual([(await read(reviewed)).stage, (await read(reviewed)).afterClose], ['review', false])
+  const sent = await place()
+  const sentProvider = await attempt(sent)
+  const sentPayment = { id: 'pay_stagesent1', order_id: sentProvider, amount: sent.totalPaise, currency: 'INR', status: 'captured',
+    created_at: Math.floor(now / 1000) }
+  gatewayPayments.set(sentPayment.id, sentPayment)
+  assert.equal((await hook(JSON.stringify({ event: 'payment.captured', payload: { payment: { entity: sentPayment } } }), 'stage_sent_1')).status, 204)
+  await db.commerceOrder.update({ where: { id: sent.id }, data: { dispatchedAt: new Date(now) } })
+  now += 16 * 60_000
+  const pending = await place()
+  assert.deepEqual(await Promise.all([failing, verifying, hooked, reviewed, sent, pending].map(async order => (await read(order)).stage)),
+    ['timed_out', 'processing', 'confirmed', 'review', 'sent', 'pending'])
+
+  // M3: status reads come from the database only.
+  const calls = providerCalls
+  await read(verifying)
+  await fetch(api + '/orders', { headers: as('fixture-stage-a') })
+  assert.equal((await fetch(api + '/payments/attempts/' + verifying.id + '/status', { headers: as('fixture-stage-a') })).status, 200)
+  await adminOrders(adminApi, { stage: 'processing' })
+  assert.equal(providerCalls, calls)
+
+  // M6: the admin filter is a server-side enum; admin reads carry the account and are never cached; others are refused.
+  const byStage = await stageFilterAgrees(adminApi)
+  for (const [order, stage] of [[failing, 'timed_out'], [verifying, 'processing'], [hooked, 'confirmed'], [reviewed, 'review'],
+    [sent, 'sent'], [pending, 'pending']]) {
+    assert.ok(byStage[stage].includes(order.id), stage)
+  }
+  const adminRead = async query => fetch(adminApi + '/orders?' + query, { headers: { 'X-Order-Test-Admin': 'fixture-admin' } })
+  for (const bad of ['stage=PAID', 'stage=Confirmed', 'stage=', 'stage=pending&stage=sent', 'stage=other']) {
+    const refused = await adminRead(bad)
+    assert.deepEqual([refused.status, (await refused.json()).error.code], [400, 'INVALID_QUERY'], bad)
+  }
+  assert.deepEqual((await (await adminRead('stage=confirmed&state=UNPAID')).json()).data, [])
+  const listed = await adminRead('stage=sent')
+  assert.match(listed.headers.get('cache-control'), /no-store/)
+  const sentRow = (await listed.json()).data.find(order => order.reference === sent.id)
+  assert.deepEqual([sentRow.account, sentRow.sentAt !== null, sentRow.paidAt !== null, sentRow.cancel],
+    [{ uid: 'fixture-stage-a', name: 'Stage Fixture', email: 'stage.fixture@example.test' }, true, true, null])
+  assert.equal((await fetch(adminApi + '/orders?stage=sent')).status, 403)
+})
+
+test('the customer cancel (S2): own pending direct orders only, stock back at once, a repeat is a read, later money goes to review', async t => {
+  const connectionString = process.env.SKS_ORDER_TEST_DATABASE_URL ?? ''
+  assert.match(new URL(connectionString).pathname, /^\/sks_order_test_[a-z0-9]+$/)
+  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString }) })
+  await db.deliveryZone.update({ where: { id: 'local' }, data: { mode: 'FIXED', chargePaise: 5000 } })
+  t.after(async () => { await db.deliveryZone.update({ where: { id: 'local' }, data: { mode: 'CLOSED', chargePaise: null } }); await db.$disconnect() })
+  const day = new Date('2026-12-02T00:00:00Z')
+  await db.customer.createMany({ data: [{ firebaseUid: 'fixture-cancel-a' }, { firebaseUid: 'fixture-cancel-b' }] })
+  await db.product.create({ data: { name: 'Cancel fixture sweet', slug: 'cancel-fixture-sweet', description: 'Customer cancel',
+    category: { create: { name: 'Cancel fixture', slug: 'cancel-fixture' } },
+    variants: { create: [{ sku: 'KS-92-250g', weightGrams: 250, pricePaise: 10000, inventory: { create: { dispatchDate: day, stock: 1 } } },
+      { sku: 'KS-92-500g', weightGrams: 500, pricePaise: 20000, inventory: { create: { dispatchDate: day, stock: 50 } } }] } } })
+  let now = Date.parse('2026-12-01T06:00:00Z')
+  const minute = 60_000
+  const fixtureCustomer = (req, res, next) => { res.locals.customerUid = req.get('X-Order-Test-Actor'); next() }
+  const keySecret = randomUUID()
+  const gatewayPayments = new Map()
+  let providerCalls = 0
+  let created = 0
+  const provider = async (target, init) => {
+    providerCalls++
+    if (target.endsWith('/orders')) return Response.json({ ...JSON.parse(init.body), id: 'order_cancel' + ++created })
+    if (target.endsWith('/payments')) {
+      return Response.json({ items: [...gatewayPayments.values()].filter(payment => payment.order_id === target.split('/').at(-2)) })
+    }
+    return Response.json(gatewayPayments.get(target.split('/').at(-1)))
+  }
+  const credentials = { keyId: 'rzp_test_fixture', keySecret, webhookSecret: randomUUID() }
+  const service = createCommercePaymentService(db, credentials, provider, () => now)
+  const catalog = catalogDatabase(':memory:')
+  const server = createApp(undefined, catalog, false, undefined, async () => true, undefined, undefined,
+    customerOrderRoutes(db, fixtureCustomer, () => now), commercePaymentRoutes(db, fixtureCustomer, credentials, provider, () => now))
+    .listen(0, '127.0.0.1')
+  t.after(() => { catalog.close(); return new Promise(resolve => server.close(resolve)) })
+  await once(server, 'listening')
+  const api = 'http://127.0.0.1:' + server.address().port + '/api/v1'
+  const as = uid => ({ 'Content-Type': 'application/json', 'X-Order-Test-Actor': 'fixture-cancel-' + uid })
+  const send = async (path, uid, body, headers = {}) => {
+    const response = await fetch(api + path, { method: 'POST', headers: { ...as(uid), ...headers }, body: body && JSON.stringify(body) })
+    return { status: response.status, body: await response.json() }
+  }
+  const place = (uid, sku = 'KS-92-500g') => send('/orders', uid, { address: { recipient: 'Cancel Guest', contact: '+919000000094',
+    street: 'Example Street', city: 'Ambur', state: 'Tamil Nadu', pincode: '635802' }, date: '2026-12-02', slotId: 'morning',
+    items: [{ sku, quantity: 1 }] }, { 'Idempotency-Key': randomUUID() })
+  const placed = async (uid, sku) => {
+    const response = await place(uid, sku)
+    assert.equal(response.status, 201, JSON.stringify(response.body))
+    return response.body.data
+  }
+  const attempt = async order => {
+    const response = await send('/payments/attempts', 'a', { orderId: order.id })
+    assert.equal(response.status, 201)
+    return response.body.data.providerOrderId
+  }
+  const cancel = (order, uid = 'a') => send('/orders/' + order.id + '/cancel', uid)
+  const refused = async order => assert.deepEqual(await cancel(order).then(answer => [answer.status, answer.body.error?.code]),
+    [409, 'ORDER_NOT_CANCELLABLE'])
+  const read = async order => (await (await fetch(api + '/orders/' + order.id, { headers: as('a') })).json()).data
+  const row = order => db.commerceOrder.findUniqueOrThrow({ where: { id: order.id }, include: { payment: true } })
+  const captured = (orderId, n, order) => gatewayPayments.set('pay_cancel' + n, { id: 'pay_cancel' + n, order_id: orderId,
+    amount: order.totalPaise, currency: 'INR', status: 'captured', created_at: Math.floor(now / 1000) })
+
+  // The last unit: held by the first order, back for another buyer the moment it is cancelled.
+  const first = await placed('a', 'KS-92-250g')
+  assert.equal((await place('b', 'KS-92-250g')).status, 409)
+  assert.equal((await send('/orders/not-an-order/cancel', 'a')).status, 400)
+  assert.equal((await cancel(first, 'b')).status, 404)
+  now += minute
+  const done = await cancel(first)
+  assert.deepEqual([done.status, done.body.data], [200, { orderId: first.id, status: 'CANCELLED', stage: 'cancelled' }])
+  assert.equal((await place('b', 'KS-92-250g')).status, 201)
+  const ended = await row(first)
+  assert.deepEqual([ended.cancelReason, ended.cancelledAt.getTime(), ended.heldUntil.getTime()], ['customer', now, now])
+  // R1: a repeat answers the same 200 and touches nothing: no write, no Razorpay call.
+  const seen = [JSON.stringify(ended), providerCalls]
+  assert.deepEqual(await cancel(first), done)
+  assert.deepEqual([JSON.stringify(await row(first)), providerCalls], seen)
+  const view = await read(first)
+  assert.deepEqual([view.stage, view.cancelledAt, view.status], ['cancelled', ended.cancelledAt.toISOString(), 'HOLD_EXPIRED'])
+  assert.deepEqual(await send('/payments/attempts', 'a', { orderId: first.id }).then(answer => [answer.status, answer.body.error.code]),
+    [409, 'ORDER_CANCELLED'])
+
+  // Only a pending order: not one that timed out, is being paid (a verified signature), or is paid.
+  const lapsed = await placed('a')
+  const verifying = await placed('a')
+  const verifyingProvider = await attempt(verifying)
+  gatewayPayments.set('pay_cancelauth1', { id: 'pay_cancelauth1', order_id: verifyingProvider, amount: verifying.totalPaise, currency: 'INR',
+    status: 'authorized', created_at: Math.floor(now / 1000) })
+  assert.equal((await send('/payments/verify', 'a', { orderId: verifying.id, razorpay_order_id: verifyingProvider,
+    razorpay_payment_id: 'pay_cancelauth1',
+    razorpay_signature: createHmac('sha256', keySecret).update(verifyingProvider + '|pay_cancelauth1').digest('hex') })).status, 200)
+  await refused(verifying)
+  const paid = await placed('a')
+  const paidProvider = await attempt(paid)
+  captured(paidProvider, 1, paid)
+  assert.equal(await service.reconcile(paidProvider), 'paid')
+  await refused(paid)
+  now += 16 * minute
+  await refused(lapsed)
+
+  // M2: the buyer cancelled, then a payment started before the cancel is captured: review, never confirmed.
+  const late = await placed('a')
+  const lateProvider = await attempt(late)
+  captured(lateProvider, 2, late)
+  now += minute
+  assert.equal((await cancel(late)).status, 200)
+  assert.equal(await service.reconcile(lateProvider), 'review')
+  const reviewed = await row(late)
+  assert.deepEqual([reviewed.paymentState, reviewed.payment.reviewReason], ['PAYMENT_REVIEW', 'CANCELLED'])
+  assert.deepEqual([(await read(late)).stage, (await read(late)).afterClose], ['review', true])
+  await refused(late)
+
+  // M2 races on the order's row lock, both ways: whichever takes the lock first decides.
+  const locker = new pg.Client({ connectionString })
+  await locker.connect()
+  t.after(() => locker.end())
+  const pause = () => new Promise(resolve => setTimeout(resolve, 300))
+  async function race(order, provider, cancelFirst) {
+    await locker.query('BEGIN')
+    await locker.query('SELECT "id" FROM "CommerceOrder" WHERE "id" = $1 FOR UPDATE', [order.id])
+    const first = cancelFirst ? cancel(order) : service.reconcile(provider)
+    await pause()
+    const second = cancelFirst ? service.reconcile(provider) : cancel(order)
+    await pause()
+    await locker.query('COMMIT')
+    return cancelFirst ? [await first, await second] : [await second, await first]
+  }
+  const cancelWins = await placed('a')
+  const cancelWinsProvider = await attempt(cancelWins)
+  captured(cancelWinsProvider, 3, cancelWins)
+  const [cancelled, afterCancel] = await race(cancelWins, cancelWinsProvider, true)
+  assert.deepEqual([cancelled.status, afterCancel], [200, 'review'])
+  assert.deepEqual(await row(cancelWins).then(order => [order.paymentState, order.payment.reviewReason, order.cancelReason]),
+    ['PAYMENT_REVIEW', 'CANCELLED', 'customer'])
+  const captureWins = await placed('a')
+  const captureWinsProvider = await attempt(captureWins)
+  captured(captureWinsProvider, 4, captureWins)
+  const [lost, capturedFirst] = await race(captureWins, captureWinsProvider, false)
+  assert.deepEqual([lost.status, lost.body.error?.code, capturedFirst], [409, 'ORDER_NOT_CANCELLABLE', 'paid'])
+  assert.deepEqual(await row(captureWins).then(order => [order.paymentState, order.cancelledAt]), ['PAID', null])
+})

@@ -133,6 +133,51 @@ Specified in docs/offer-checkout-spec.md (R19). It ships dark with the PostgreSQ
 | `GET /api/v1/admin/delivery-quotes` | `items` adds offer lines after the sweets: `{"name","weight":null,"quantity"}`. A quote's total keeps the coupon off the boxes. A quote for an order of offer boxes alone has no stock to recheck. |
 | Payments, webhook, refunds | Unchanged. The Razorpay order and each payment link ask for the server's `totalPaise`. A capture of an order of offer boxes alone is `CAPTURED` with no stock change; a mixed order still rechecks and takes the sweets' stock. |
 
+### Order stages, payment failures and the customer cancel (contract C)
+
+Source: docs/order-status-spec.md. The types, the stage list in precedence order and the labels are in `shared/orderStages.ts`. The existing `status` field and everything that uses it stay as they are. The fields below are added; one field is removed.
+
+**`stage`** is a new read-only field on every order read: `GET /api/v1/orders`, `GET /api/v1/orders/:id`, `GET /api/v1/admin/orders` and `GET /api/v1/admin/orders/:id`. The server derives it from stored data and its own clock at the time of the read. No body, query or client state sets it, and reads never call Razorpay.
+
+| `stage` | When |
+| --- | --- |
+| `sent` | paid and marked as sent |
+| `confirmed` | paid, not sent |
+| `review` | payment review, including a capture that arrived after the order was cancelled or timed out |
+| `processing` | unpaid, but a verified callback signature or a signed webhook reported a payment that is not recorded as captured yet |
+| `cancelled` | the customer cancelled an unpaid order, or a quote order was cancelled |
+| `timed_out` | unpaid and the payment window passed: a direct order after its 15-minute hold, a quote order after its deadline or link |
+| `awaiting_quote` | quote order, the shop has not set the delivery charge |
+| `pending` | unpaid and the payment window is still open |
+
+When more than one row fits, the first in the table wins. Legacy captured orders in the local workspace map their stored status the same way.
+
+**Customer order reads** also gain:
+- `lastPayment`: `"failed"` or `null`. It is `"failed"` only while the stage is `pending` and the newest payment attempt has a recorded failure, with no later attempt or capture. It never changes the stage.
+- `afterClose`: `true` only with stage `review` when the payment arrived after the order was cancelled or timed out (the page adds "The shop will refund it"); otherwise `false`.
+- `cancelledAt`: the time of a customer cancel, else `null`.
+- `mode` is removed (it was always `"test"`).
+- Customer reads never carry the account uid or the account email. Another customer's order, or a missing one, answers 404 `ORDER_NOT_FOUND`.
+
+**Admin order reads** also gain:
+- `stage` and `lastPayment`, as above.
+- `account`: `{uid, name, email}` from the customer account, next to the existing delivery contact.
+- `paidAt` and `sentAt`: ISO times or `null`. `sentAt` equals `dispatch.at`.
+- `cancel`: `{at, reason}` or `null`. `reason` is `customer`, `not_deliverable` or `customer_asked`. `at` is `null` for quote orders cancelled before this change.
+- The existing `orderStatus` text stays for now; new screens use `stage`.
+
+`GET /api/v1/admin/orders` accepts `stage`, one of the eight values. The filter runs on the server before paging, so pages stay full and the cursor stays right. Any other value answers 400 `INVALID_QUERY`. The existing `state`, `q`, `from`, `to`, `archived` and `cursor` stay and combine with it. Admin reads stay `no-store` and admin only. There is no export and no stage edit.
+
+**`POST /api/v1/orders/:id/cancel`** (existing route, now also for direct orders). No body. Signed-in customer, own order, with the same origin and CSRF checks and the per-customer write limit as the other customer writes.
+- A direct order cancels only while its stage is `pending`, checked again under the order's row lock. It stores the cancel time and reason `customer` and releases the stock hold at once.
+- Success: 200 `{data:{orderId, status:"CANCELLED", stage:"cancelled"}}`. A repeat after the customer's own cancel answers the same 200.
+- Refusals: 400 `INVALID_INPUT` for a malformed id; 404 `ORDER_NOT_FOUND` for a missing order or another customer's; 409 `ORDER_NOT_CANCELLABLE` for a direct order in any other stage (`processing`, `review`, `confirmed`, `sent`, `timed_out`); 429 `RATE_LIMITED`.
+- Quote orders keep their shipped rules and codes: cancellable while awaiting the charge or the payment link, with `QUOTE_NOT_ALLOWED`, `ALREADY_PAID` (409) and `PAYMENT_LINK_UNAVAILABLE` (502). A repeat after the customer's own cancel answers the same 200 here too (today it answers 409 `QUOTE_NOT_ALLOWED`).
+- After a cancel, `POST /api/v1/payments/attempts` for that order answers 409 `ORDER_CANCELLED`. A capture that still arrives goes to payment review (stage `review`) and the refund path; the order is never confirmed.
+- With checkout off, the payment and cancel routes are not mounted, and order and payment writes are refused whatever the storefront build says.
+
+**`payment.failed`** on `POST /api/v1/webhooks/razorpay`: the same raw-body signature check (400 `INVALID_SIGNATURE` when it fails) and the same event-id dedupe as captures. A signed event answers 204. It records a failure time and an internal reason code (mapped from Razorpay's reason; unknown reasons become `other`) on the attempt whose Razorpay order id matches. An unknown order id writes nothing. The code appears in no read, and no description, bank text, method, card, UPI handle, phone or email is stored. It never changes the payment state, a cancel or the expiry. The webhook keeps no rate limit of its own.
+
 ### Customer data deletion
 
 Specified in docs/customer-data-deletion-spec.md (rev 2.1). All four routes sit under the admin mount: Super Admin session, the same-origin `X-SKS-Auth` header and CSRF token on POSTs, `no-store`, and the admin checked again before any read or write of customer data. Each also needs a sign-in in the last 5 minutes, otherwise 403 `REAUTH_REQUIRED`. Limits count per admin uid, not per IP: 10 previews or list reads, and 5 erasures or retries, per 15 minutes (429 `RATE_LIMITED`). The identifier only travels in a POST body. No answer, log line, audit row or stored row holds it, a hash of it, or a full contact detail.
