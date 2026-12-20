@@ -956,3 +956,45 @@ test('a form that only takes Indian numbers can keep the fixed +91 with no picke
   assert.doesNotMatch(html, /<button/)
   assert.match(html.match(/<input name="contact"[^>]*>/)[0], /data-dial="91"/)
 }))
+
+test('the form country gives the starting code: India, a listed country, none for "International", and +91 when the list could not load', async () => {
+  const { resolveOwnCountry, INDIA } = await vite.ssrLoadModule('/src/data/countryPicker.ts')
+  const sg = pickerCountries[2]
+  for (const country of [undefined, '', 'India', ' india ']) assert.equal(resolveOwnCountry(country, [], false), INDIA, JSON.stringify(country))
+  assert.equal(resolveOwnCountry('Singapore', pickerCountries, false), sg)
+  assert.equal(resolveOwnCountry('Singapore', [], false), undefined, 'while the list is on its way the international field shows')
+  assert.equal(resolveOwnCountry('Atlantis', pickerCountries, false), undefined, 'a country with no code gets the full international field')
+  assert.equal(resolveOwnCountry('Singapore', [], true), INDIA, 'the list failed, so the form falls back to +91')
+  assert.equal(resolveOwnCountry('International', pickerCountries, false), undefined, 'an older foreign number stays international')
+  assert.equal(resolveOwnCountry('International', [], true), undefined, 'and is never turned into +91')
+})
+
+test('a country list that fails to load gives an empty list and is asked for again next time', async () => {
+  const server = await createServer({
+    configFile: false, optimizeDeps: { noDiscovery: true, include: [] },
+    ssr: { resolve: { externalConditions: ['node', 'module-sync'] } }, server: { middlewareMode: true, hmr: false, watch: null }, appType: 'custom',
+  })
+  const realFetch = globalThis.fetch
+  let calls = 0
+  const answers = [() => { throw new TypeError('network') }, () => new Response('nope', { status: 503 }), () => new Response(JSON.stringify({ data: 'not a list' })),
+    () => new Response(JSON.stringify({ data: pickerCountries }))]
+  globalThis.fetch = async () => answers[calls++]()
+  try {
+    const { loadCountries } = await server.ssrLoadModule('/src/data/countries.ts')
+    assert.deepEqual(await loadCountries(), [], 'network error')
+    assert.deepEqual(await loadCountries(), [], 'server error')
+    assert.deepEqual(await loadCountries(), [], 'not a list')
+    assert.equal((await loadCountries()).length, pickerCountries.length, 'the fourth try works')
+    assert.equal(calls, 4, 'every failure was retried, the success is kept')
+  } finally { globalThis.fetch = realFetch; await server.close() }
+})
+
+test('a typed or pasted code never switches the chosen country: it is stripped only when it is the chosen code', async () => {
+  const { cleanIndianMobile, cleanNationalNumber } = await vite.ssrLoadModule('/src/components/PhoneField.tsx')
+  assert.equal(cleanIndianMobile('+91 98765 43210'), '9876543210', 'the chosen code, stripped')
+  assert.equal(cleanIndianMobile('+44 7700 900123'), '+447700900123', 'another code is left as typed, so the pattern flags it')
+  assert.equal(cleanNationalNumber('+44 7700 900123', '44', 'GB'), '7700900123')
+  assert.equal(cleanNationalNumber('+65 9123 4567', '44', 'GB'), '+6591234567', 'Singapore digits pasted under the UK code stay put and fail the pattern')
+  assert.doesNotMatch('+6591234567', /^[0-9]{6,13}$/)
+  assert.equal(cleanNationalNumber('0091 98765 43210', '44', 'GB'), '0919876543210', 'another country\'s 00 prefix is not recognised either')
+})

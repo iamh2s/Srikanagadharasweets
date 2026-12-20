@@ -8,9 +8,10 @@ let request: Promise<Country[]> | undefined
 
 // One request for the whole page: the location fields and the phone field share the list (the server caches it for an hour).
 export function loadCountries() {
-  request ??= fetch('/api/v1/locations/countries')
+  // A failed, slow, empty or malformed answer gives [] and is not kept, so the next use asks again; callers fall back to +91.
+  request ??= fetch('/api/v1/locations/countries', { signal: AbortSignal.timeout?.(8000) })
     .then(response => { if (!response.ok) throw new Error(); return response.json() })
-    .then(({ data }) => (countries = Array.isArray(data) ? data : []))
+    .then(({ data }) => { if (!Array.isArray(data) || !data.length) throw new Error(); return (countries = data) })
     .catch(() => { request = undefined; return [] })
   return request
 }

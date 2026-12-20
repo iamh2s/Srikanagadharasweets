@@ -1,8 +1,8 @@
 import { useEffect, useState, type ChangeEvent } from 'react'
 import { Field } from './Field'
 import { CountryPicker } from './CountryPicker'
-import { findCountry, loadCountries, useCountries, type Country } from '../data/countries'
-import { INDIA, pickerGroups } from '../data/countryPicker'
+import { loadCountries, useCountries, type Country } from '../data/countries'
+import { INDIA, pickerGroups, resolveOwnCountry } from '../data/countryPicker'
 
 // An empty country counts as India: the forms start there.
 export const isIndia = (country = '') => ['', 'india'].includes(country.trim().toLowerCase())
@@ -57,15 +57,19 @@ export function PhoneField({ country, label = 'Mobile number', name = 'phone', r
   const [failed, setFailed] = useState(false)
   const startsIndian = isIndia(country)
   // The list loads when the card first opens (or at once, when the form's own country is not India and its code is needed).
-  const list = useCountries(opened || (!startsIndian && !picked))
-  useEffect(() => { if (opened) void loadCountries().then(items => setFailed(!items.length)) }, [opened])
-  const own = startsIndian ? INDIA : findCountry(list, country)
+  const shared = useCountries(opened || (!startsIndian && !picked))
+  const [late, setLate] = useState<Country[]>([]) // the answer to a retry, when the first one had failed
+  const list = shared.length ? shared : late
+  const wantList = opened || (!startsIndian && !picked)
+  // Opening the card asks again after a failure, so a later success fills the list.
+  useEffect(() => { if (wantList) void loadCountries().then(items => { setFailed(!items.length); setLate(items) }) }, [wantList, opened])
+  const own = resolveOwnCountry(country, list, failed)
   const current = (pickCountry && picked) || own
   const india = current?.code === 'IN'
   const abroad = india ? undefined : current
   const dial = current?.dial
   const length = dial && nationalLength(dial)
-  const groups = pickerGroups(list, own && !india ? [INDIA, own] : [INDIA])
+  const groups = pickerGroups(list, own && own.code !== 'IN' ? [INDIA, own] : [INDIA])
   const picker = <CountryPicker current={current} pinned={groups.pinned} rest={groups.rest} status={failed ? 'failed' : list.length ? 'ready' : 'loading'}
     onOpen={() => setOpened(true)} onPick={setPicked} />
 
