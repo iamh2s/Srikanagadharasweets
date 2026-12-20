@@ -29,12 +29,13 @@ export function flagsSupported() {
 }
 
 // The code a form starts with: India, or its own country when the list has it. While the list is on its way a foreign
-// country has no code yet (the international field shows); if the list could not load, +91. "International" (an older
-// foreign number in the admin editor) is deliberately codeless and never becomes +91.
-export function resolveOwnCountry(country: string | undefined, list: Country[], failed: boolean) {
+// country has no code yet (the international field shows). If the list could not load, a blank or Indian box gets +91 and a
+// foreign one the same international field (never +91 beside Singapore). "International" (an older foreign number in the
+// admin editor) is deliberately codeless and never becomes +91.
+export function resolveOwnCountry(country: string | undefined, list: Country[]) {
   const name = (country ?? '').trim().toLowerCase()
   if (name === 'international') return undefined
-  if (name === '' || name === 'india' || failed) return INDIA
+  if (name === '' || name === 'india') return INDIA
   return list.find(item => item.name.toLowerCase() === name && item.dial)
 }
 
