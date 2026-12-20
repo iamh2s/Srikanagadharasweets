@@ -294,3 +294,13 @@ test('R1: a repeat of the customer’s own cancel is one read: no lock, no write
     server.close()
   }
 })
+
+test('I1: a resolved review never says "the shop will refund it": paid or sent orders with a leftover review reason have afterClose false', () => {
+  for (const reviewReason of ['HOLD_EXPIRED', 'CANCELLED']) {
+    for (const extra of [{}, { dispatchedAt: new Date(start + 2 * minute) }]) {
+      const fields = customerStageFields(order({ paymentState: 'PAID', paidAt: new Date(start + minute), ...extra,
+        payment: { reportedAt: new Date(start), failedAt: null, reviewReason }, captures: [late] }), start + 3 * minute)
+      assert.deepEqual([fields.stage, fields.afterClose], [extra.dispatchedAt ? 'sent' : 'confirmed', false])
+    }
+  }
+})

@@ -63,7 +63,7 @@ export function guestCartRoutes(
       const unitPricePaise = variants.get(line.sku)?.pricePaise ?? null
       return { ...line, id: line.sku, unitPricePaise, totalPaise: unitPricePaise === null ? null : unitPricePaise * line.quantity }
     })
-    res.json({ data: { mode: 'test', currency: 'INR', items,
+    res.json({ data: { currency: 'INR', items,
       subtotalPaise: items.reduce((total, item) => total + (item.totalPaise ?? 0), 0) } })
   }
   function save(res: Response, lines: Line[]) {

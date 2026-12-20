@@ -262,7 +262,8 @@ test('local commerce uses delivery fixtures and server prices without accepting 
     const response = await quote(body)
     assert.equal(response.status, 200)
     const { data } = await response.json()
-    assert.equal(data.mode, 'test')
+    // No payment mode reaches customers (it was always 'test').
+    assert.equal('mode' in data, false)
     assert.equal(data.subtotalPaise, 32000)
     assert.equal(data.totalPaise, 37000)
     assert.equal((await quote({ ...body, totalPaise: 1 })).status, 400)
@@ -279,8 +280,10 @@ test('local commerce uses delivery fixtures and server prices without accepting 
     const ownerHeaders = { ...writeHeaders, Cookie: cookie.split(';')[0] }
     const owner = await (await fetch(root + '/cart', { headers: ownerHeaders })).json()
     assert.equal(owner.data.subtotalPaise, 32000)
+    assert.equal('mode' in owner.data, false)
     const visitor = await (await fetch(root + '/cart')).json()
     assert.deepEqual(visitor.data.items, [])
+    assert.equal('mode' in visitor.data, false)
     const line = root + '/cart/items/KS-1-250g'
     assert.equal((await fetch(line, { method: 'DELETE', headers: { Cookie: ownerHeaders.Cookie } })).status, 403)
     const updated = await fetch(line, { method: 'PATCH', headers: ownerHeaders, body: JSON.stringify({ quantity: 3 }) })
