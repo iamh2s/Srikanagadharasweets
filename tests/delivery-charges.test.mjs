@@ -569,3 +569,26 @@ test('an order with an offer box tells the shopper to call or WhatsApp their cho
   const paid = plain(renderToString(createElement(MemoryRouter, null, createElement(checkout.PaymentSuccessful, { reference: 'R1', amount: 156000, whatsApp: false, offerBox: true }))))
   assert.ok(paid.includes('Call or WhatsApp us with your choice of sweets.'))
 })
+
+const tooMany = { status: 429, body: { error: { code: 'RATE_LIMITED', message: 'Please try again later.' } } }
+
+test('a 429 shows the server\'s own text: the customer profile save and sign-out say it, and so do the admin write helpers', async () => {
+  const { serverMessage, ServerMessage, profileSaveMessage, signOutMessage } = await vite.ssrLoadModule('/src/data/serverMessage.ts')
+  assert.equal(serverMessage(tooMany.body), 'Please try again later.')
+  for (const body of [null, undefined, {}, { error: {} }, { error: { message: '' } }, { error: { message: 42 } }, { error: { message: 'x'.repeat(201) } }, '<html>429</html>'])
+    assert.equal(serverMessage(body), undefined, JSON.stringify(body)?.slice(0, 30))
+  assert.equal(profileSaveMessage(429, tooMany.body), 'Please try again later.')
+  assert.equal(profileSaveMessage(401, tooMany.body), 'Sign in again to continue.', 'a 401 keeps its own words')
+  assert.equal(profileSaveMessage(500, null), 'Your details could not be saved. Retry or continue without saving.', 'no server text, so the fixed words')
+  assert.equal(signOutMessage(new ServerMessage('Please try again later.')), 'Please try again later.')
+  assert.equal(signOutMessage(new TypeError('Failed to fetch')), 'Sign-out could not be confirmed. Please try again.', 'a network error keeps the fixed words, never the browser\'s text')
+
+  const { couponRequest } = await couponsModule()
+  const coupon = await withFetch(tooMany, () => couponRequest('POST', '', { code: 'TEST10', percentOff: 10 }, 'c'))
+  assert.equal(coupon.error?.message, 'Please try again later.')
+  assert.equal(coupon.error?.code, 'RATE_LIMITED')
+  const { adminPost } = await panelModule()
+  const quote = await withFetch(tooMany, () => adminPost('/admin/delivery-quotes/x', {}, 'c'))
+  assert.equal(quote.error?.message, 'Please try again later.')
+  assert.equal(quote.error?.status, 429)
+})

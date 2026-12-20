@@ -14,6 +14,7 @@ import { emailSignInMessage, emailSignInOn, shouldFocusHeading, signInAllowed, s
 import { Field, RequiredNote } from '../components/Field'
 import StoreLoading from '../components/StoreLoading'
 import { UserRound } from 'lucide-react'
+import { ServerMessage, serverMessage, signOutMessage } from '../data/serverMessage'
 import { postgresCheckoutEnabled } from './PostgresCheckoutPayment'
 import PaymentReview from './PaymentReview'
 
@@ -36,7 +37,10 @@ async function request<T>(endpoint: string, init?: RequestInit): Promise<T> {
   const response = await fetch('/api/v1/auth' + endpoint, { cache: 'no-store', ...init })
   if (response.status === 204) return undefined as T
   const body = await response.json().catch(() => null)
-  if (!response.ok || !body) throw new Error(body?.error?.message ?? 'The sign-in service is unavailable.')
+  if (!response.ok || !body) {
+    const message = serverMessage(body)
+    throw message ? new ServerMessage(message) : new Error('The sign-in service is unavailable.')
+  }
   return body.data
 }
 
@@ -221,8 +225,8 @@ export default function FirebaseAccount({ admin = false, renderAdmin, wrapSignIn
       window.dispatchEvent(new Event('sks-session-ended'))
       setNotice(all ? 'All sessions were signed out.' : 'You are signed out.')
       if (admin) routerNavigate(adminPath, { replace: true })
-    } catch {
-      reportError('Sign-out could not be confirmed. Please try again.')
+    } catch (error) {
+      reportError(signOutMessage(error))
     } finally { endMutation() }
   }
 
