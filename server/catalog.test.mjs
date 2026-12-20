@@ -154,10 +154,12 @@ test('only enquiries that pass the security check count toward the enquiry limit
     .listen(0, '127.0.0.1')
   t.after(async () => { await new Promise(resolve => server.close(resolve)); catalog.close() })
   await once(server, 'listening')
+  // A new email each time: one email has its own, smaller limit.
+  let sent = 0
   const post = token => fetch('http://127.0.0.1:' + server.address().port + '/api/v1/inquiries', {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Inquiry-Request': '1',
       'Idempotency-Key': randomUUID(), 'X-Captcha-Token': token },
-    body: JSON.stringify({ name: 'Fixture Customer', email: 'customer@example.invalid',
+    body: JSON.stringify({ name: 'Fixture Customer', email: 'customer' + ++sent + '@example.invalid',
       subject: 'Fixture enquiry', message: 'A test enquiry.' }),
   })
   for (let i = 0; i < 12; i++) assert.equal((await post('invalid')).status, 403)
@@ -800,10 +802,11 @@ test('two signed clients get their own /api and enquiry limits', async t => {
   const captcha = { siteKey: 'fixture-site-key', verify: async token => token === 'fixture-valid' }
   const enquiries = await start(createApp(undefined, catalog, false, undefined, undefined, undefined, undefined, undefined, undefined, undefined, false,
     undefined, { originLock: originLock({ secret: lockSecret, edge: 'vercel' }, quiet) }, true, { captcha }))
+  let sent = 0
   const post = address => fetch(enquiries + '/api/v1/inquiries', {
     method: 'POST', headers: { ...signed(address), 'Content-Type': 'application/json', 'X-Inquiry-Request': '1',
       'Idempotency-Key': randomUUID(), 'X-Captcha-Token': 'fixture-valid' },
-    body: JSON.stringify({ name: 'Fixture Customer', email: 'customer@example.invalid', subject: 'Fixture enquiry', message: 'A test enquiry.' }),
+    body: JSON.stringify({ name: 'Fixture Customer', email: 'customer' + ++sent + '@example.invalid', subject: 'Fixture enquiry', message: 'A test enquiry.' }),
   })
   const enquiryKeys = []
   for (let i = 0; i < 10; i++) {
@@ -814,6 +817,7 @@ test('two signed clients get their own /api and enquiry limits', async t => {
   assert.equal((await post('192.0.2.1')).status, 429)
   const other = await post('192.0.2.2')
   assert.equal(other.status, 201)
-  assert.equal(enquiryKeys[0].length, 2)
+  // The /api limit, the address limit and the email limit.
+  assert.equal(enquiryKeys[0].length, 3)
   assert.deepEqual(keys(other).filter(key => enquiryKeys[0].includes(key)), [])
 })

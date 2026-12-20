@@ -1,6 +1,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { Router, json, type ErrorRequestHandler, type Request, type RequestHandler, type Response } from 'express'
 import { ipKeyGenerator } from 'express-rate-limit'
+import { applyLimits, formLimit, readsOnly, type LimitStores } from './writeLimits.js'
 import { z } from 'zod'
 import { logAuthSessionFailure, type AuthSessionStage, type AdminMappingDenial, type AdminSignInDenial } from './authDiagnostics.js'
 
@@ -20,6 +21,8 @@ type Headers = {
   secure: boolean
   requireMfa?: boolean
   captcha?: { siteKey: string; verify: (token: string, action?: string) => Promise<boolean> }
+  // Shared stores for the per-client write limits below; omitted in tests and local development.
+  limitStores?: LimitStores
   // True only while WhatsApp order messages are fully configured; the checkout then shows the opt-in box.
   whatsappOrderMessages?: boolean
 }
@@ -96,6 +99,24 @@ export function identityRoutes(
       console.warn(JSON.stringify({ event: 'admin_activity_not_persisted', requestId, action }))
     }
   }
+  // Per-client write limits, counted after the session, origin and CSRF checks, so refused requests never count.
+  const window = 15 * 60_000
+  const stores = config.limitStores
+  const customerWrites = formLimit(stores, { name: 'customer-writes', limit: 30, windowMs: window, skip: readsOnly,
+    key: (_req, res) => res.locals.customerUid })
+  const adminWrites = formLimit(stores, { name: 'admin-writes', limit: 120, windowMs: window, skip: readsOnly,
+    key: (_req, res) => res.locals.adminUid })
+  // Pictures and videos travel as large JSON bodies; anything over 64 KB, or of unknown length, counts as an upload.
+  const upload = (req: Request) => {
+    const length = req.get('Content-Length')
+    return length === undefined ? req.get('Transfer-Encoding') !== undefined : Number(length) > 64 * 1024
+  }
+  const adminUploads = formLimit(stores, { name: 'admin-uploads', limit: 20, windowMs: window,
+    skip: req => readsOnly(req) || !upload(req), key: (_req, res) => res.locals.adminUid })
+  // Signing out needs no session, so it counts per address, before any session lookup.
+  const logoutLimit = formLimit(stores, { name: 'logout', limit: 30, windowMs: window })
+  const revokeLimit = formLimit(stores, { name: 'session-revoke', limit: 5, windowMs: window,
+    key: (_req, res) => (res.locals.revokeSession as Session | undefined)?.uid })
   type Scope = 'customer' | 'admin'
   const cookieName = (scope: Scope) => {
     const name = scope === 'admin' ? 'sks_admin_session' : 'sks_session'
@@ -259,7 +280,7 @@ export function identityRoutes(
     if (session?.role !== 'superAdmin') return fail(res, 403, 'ADMIN_ACCESS_DENIED', 'Administrator access is unavailable.')
     res.json({ data: { role: session.role, permissions: ['dashboard:read'] } })
   })
-  router.post('/logout', async (req, res) => {
+  router.post('/logout', logoutLimit, async (req, res) => {
     const scope = scopeInput.safeParse(req.query.intent)
     if (!scope.success) return fail(res, 400, 'INVALID_INPUT', 'Choose a valid session type.')
     const hash = tokenHash(req, scope.data)
@@ -270,12 +291,18 @@ export function identityRoutes(
     res.clearCookie(cookieName(scope.data), cookieOptions(scope.data))
     res.sendStatus(204)
   })
-  router.post('/session/revoke', async (req, res) => {
+  router.post('/session/revoke', async (req, res, next) => {
     const scope = scopeInput.safeParse(req.query.intent)
     if (!scope.success) return fail(res, 400, 'INVALID_INPUT', 'Choose a valid session type.')
     if (!validCsrf(req, tokenHash(req, scope.data))) return fail(res, 403, 'CSRF_DENIED', 'Request unavailable.')
     const session = await current(req, scope.data)
     if (!session) return fail(res, 401, 'SIGN_IN_REQUIRED', 'Sign in to revoke your sessions.')
+    res.locals.revokeSession = session
+    res.locals.revokeScope = scope.data
+    next()
+  }, revokeLimit, async (req, res) => {
+    const session = res.locals.revokeSession as Session
+    const scope = { data: res.locals.revokeScope as Scope }
     await services.sessions.revokeAll(session.uid)
     if (session.role === 'superAdmin') audit('admin_sessions_revoked', res.locals.requestId)
     await services.revokeFirebase(session.uid)
@@ -296,7 +323,10 @@ export function identityRoutes(
       return fail(res, 403, 'CSRF_DENIED', 'Request unavailable.')
     }
     res.locals.customerUid = session.uid
-    next()
+    // Counted once per request, even where a route checks the session twice.
+    if (res.locals.customerLimitsApplied) return next()
+    res.locals.customerLimitsApplied = true
+    return applyLimits([customerWrites], req, res, next)
   }
   const adminOnly: RequestHandler = async (req, res, next) => {
     res.set('Cache-Control', 'no-store')
@@ -308,7 +338,10 @@ export function identityRoutes(
     res.locals.adminUid = session.uid
     res.locals.adminAuthTime = session.authTime
     res.locals.adminSessionVersion = session.adminVersion ?? 0
-    next()
+    // Handlers re-check the admin after an upload (recheckAdmin); that second check never counts again.
+    if (res.locals.adminLimitsApplied) return next()
+    res.locals.adminLimitsApplied = true
+    return applyLimits([adminWrites, adminUploads], req, res, next)
   }
   router.get('/checkout-profile', customerOnly, async (req, res) => {
     const details = await services.checkoutProfile(res.locals.customerUid)

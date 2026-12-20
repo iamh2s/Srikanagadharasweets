@@ -122,6 +122,11 @@ let stopWhatsApp: ReturnType<typeof startWhatsAppLoop> | undefined
 // FIREBASE AUTHENTICATION
 // ======================================================
 
+// One shared store per limiter prefix (Redis in production; in memory elsewhere).
+const rateLimitStore = (prefix: string) => isProduction && foundation
+  ? redisRateLimitStore(foundation.redis, prefix)
+  : undefined
+
 const captcha = env.TURNSTILE_SITE_KEY && env.TURNSTILE_SECRET_KEY && env.AUTH_ORIGIN
   ? turnstile(env.TURNSTILE_SITE_KEY, env.TURNSTILE_SECRET_KEY, new URL(env.AUTH_ORIGIN).hostname)
   : undefined
@@ -146,6 +151,7 @@ const identity =
           captcha,
           secure: isProduction,
           whatsappOrderMessages: Boolean(whatsapp),
+          limitStores: rateLimitStore,
         },
         (event, requestId, reason) => console.info(JSON.stringify({ event, requestId, reason })),
       )
@@ -164,10 +170,6 @@ const publicCatalog =
 // ======================================================
 // CUSTOMER ORDERS
 // ======================================================
-
-const rateLimitStore = (prefix: string) => isProduction && foundation
-  ? redisRateLimitStore(foundation.redis, prefix)
-  : undefined
 
 const orders =
   foundation &&
@@ -295,7 +297,7 @@ const app = createApp(
   identity?.customerOnly,
   { store: rateLimitStore('sks:rate:api:'), trustedProxies, originLock: lock },
   enableTestOrders || checkoutOn,
-  { captcha, store: rateLimitStore('sks:rate:inquiries:') },
+  { captcha, stores: rateLimitStore },
   persistentManagement,
   foundation ? announcementStore(foundation.prisma) : undefined,
   foundation ? deliveryZoneStore(foundation.prisma).find : undefined,

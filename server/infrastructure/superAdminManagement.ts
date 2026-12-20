@@ -3,6 +3,7 @@ import { z } from 'zod'
 import type { Prisma, PrismaClient } from '../generated/prisma/client.js'
 import { recentAdminAuth } from '../security/identity.js'
 import { adminFailure, recordAction, strongId } from './adminCatalog.js'
+import { canonicalGmail } from '../inquiries.js'
 
 const gmail = z.string().trim().toLowerCase().pipe(z.email().max(254).refine(value => value.endsWith('@gmail.com') && !value.startsWith('+')))
 const lifetime = 24 * 60 * 60_000
@@ -10,10 +11,7 @@ const pendingLimit = 10
 // Audit actor of the one-time startup owner UID repair, which has no administrator UID of its own.
 export const ownerRepairActor = 'startup-owner-repair'
 // Gmail ignores case, dots and +tags, so these spellings reach the same mailbox. The domain stays in the key (audit R-1).
-export const canonicalGmail = (email: string) => {
-  const [mailbox, domain] = email.toLowerCase().split('@')
-  return mailbox.split('+')[0].replaceAll('.', '') + '@' + domain
-}
+export { canonicalGmail }
 const invitationInput = z.strictObject({ email: gmail })
 const stateInput = z.strictObject({ action: z.enum(['revoke', 'restore']) })
 export const normaliseAdminEmail = (email?: string) => gmail.safeParse(email).data
