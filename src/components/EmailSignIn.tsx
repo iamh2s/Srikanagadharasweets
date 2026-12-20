@@ -4,10 +4,10 @@ import {
   type Auth, type User,
 } from '@firebase/auth'
 import { Field, RequiredNote } from './Field'
-import { emailSignInMessage, resendWaitSeconds, verifyReturnUrl } from '../data/signInGate'
+import { emailSignInMessage, resendWaitSeconds, verifyReturnUrl, type EmailStep } from '../data/signInGate'
 import './EmailSignIn.css'
 
-type Step = 'signin' | 'create' | 'forgot' | 'check'
+type Step = EmailStep
 type Problem = { message: string; field: 'email' | 'password' | null }
 
 const SAME_ANSWER = 'If an account uses this email, we’ve sent a link to reset the password.'
@@ -17,8 +17,10 @@ const fallback = 'Email sign-in could not be completed. Please try again.'
 // the security check: every Firebase call runs through its authenticate(), and the session is only asked for once the email
 // is verified (the server answers 401 for an unverified password user and the call would use up the security-check token).
 // The email and password live in the form's own fields and in this page's memory only; nothing is stored or logged.
-export default function EmailSignIn({ above, busy, allowed, next, auth, establish, authenticate, holdIdentity, signOutNow }: {
-  above?: ReactNode // "Continue with Google": shown on every step but the check step
+export default function EmailSignIn({ above, startAt = 'signin', onStep, busy, allowed, next, auth, establish, authenticate, holdIdentity, signOutNow }: {
+  above?: ReactNode // "Continue with Google": shown on the sign-in and create steps only
+  startAt?: Step
+  onStep?: (step: Step) => void // the page names its heading after the step and moves focus to it
   busy: boolean
   allowed: boolean // the security check has passed (or this build has none)
   next: string | null
@@ -28,7 +30,7 @@ export default function EmailSignIn({ above, busy, allowed, next, auth, establis
   holdIdentity: (hold: boolean) => void // keep the Firebase identity in memory between steps instead of signing it out
   signOutNow: () => Promise<void>
 }) {
-  const [step, setStep] = useState<Step>('signin')
+  const [step, setStep] = useState<Step>(startAt)
   const [show, setShow] = useState(false)
   const [email, setEmail] = useState('')
   const [problem, setProblem] = useState<Problem | null>(null)
@@ -55,6 +57,7 @@ export default function EmailSignIn({ above, busy, allowed, next, auth, establis
     else lead.current?.focus()
   }, [problem])
   useEffect(() => { if (step === 'check') lead.current?.focus() }, [step])
+  useEffect(() => { onStep?.(step) }, [step]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const go = (to: Step) => { setStep(to); setProblem(null); setNote(''); setShow(false) }
   const read = (event: FormEvent<HTMLFormElement>) => {
@@ -193,8 +196,8 @@ export default function EmailSignIn({ above, busy, allowed, next, auth, establis
   </div>
 
   return <div className="cc-stack ks-email-signin">
-    {above}
-    <p className="cc-account-divider"><span>or</span></p>
+    {/* "Send reset link" needs no security check, so the Google button and its "or" only confuse there. */}
+    {step !== 'forgot' && <>{above}<p className="cc-account-divider"><span>or</span></p></>}
     <form ref={form} key={step} className="ks-form" onSubmit={step === 'create' ? create : step === 'forgot' ? reset : signIn} onInput={clear}>
       <RequiredNote />
       {step === 'forgot' ? <Field label="Email">

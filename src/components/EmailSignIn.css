@@ -11,4 +11,5 @@
   cursor: pointer;
 }
 .ks-email-signin .cc-link, .ks-email-signin .ks-show-password { min-width: 44px; }
+.cc-account-card h2[tabindex="-1"]:focus-visible { outline: 3px solid currentColor; outline-offset: 4px; }
 .ks-email-signin :focus-visible { outline: 3px solid currentColor; outline-offset: 2px; }

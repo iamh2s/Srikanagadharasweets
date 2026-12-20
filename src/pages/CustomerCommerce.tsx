@@ -371,7 +371,7 @@ function OrderDetails() {
     {order.gift && <p>Gift packaging requested</p>}
     {pathname.endsWith('/confirmation') && <p><Link className="cc-link" to={'/account/orders/' + order.ref}>View order details</Link></p>}
     <Link className="cc-link" to="/account/orders">View order history</Link></Panel> :
-    <Panel title="Order unavailable"><p>Check the reference and use the browser where you placed the demo order.</p><Link className="cc-link" to="/track-order">Look up an order</Link></Panel>
+    <Panel title="Order unavailable"><p>Check the reference and try again, or contact the shop.</p><Link className="cc-link" to="/track-order">Look up an order</Link></Panel>
 }
 function History() {
   const orders = saved(ordersKey, isOrder)
@@ -467,7 +467,7 @@ function AccountOrders({ orderId }: { orderId?: string }) {
 function Tracking() {
   const navigate = useNavigate()
   const [ref, setRef] = useState('')
-  return <Panel title="Find a demo order"><p>Enter the reference from an order placed in this browser.</p><form className="ks-form" onSubmit={e => {
+  return <Panel title="Find an order"><p>Enter the reference from an order placed in this browser.</p><form className="ks-form" onSubmit={e => {
     e.preventDefault(); navigate('/order-status?ref=' + encodeURIComponent(ref.trim().toUpperCase()))
   }}><RequiredNote />
     <Field label="Order reference">

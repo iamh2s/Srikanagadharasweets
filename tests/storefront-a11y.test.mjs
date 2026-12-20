@@ -775,3 +775,60 @@ test('no committed build setting turns email sign-in on: production and Vercel b
     assert.doesNotMatch(text.replace(/^#.*$/gm, ''), /VITE_EMAIL_SIGN_IN/, path + ' must not set VITE_EMAIL_SIGN_IN (only a commented example is allowed)')
   }
 })
+
+test('the sign-in heading names the email step: Create an account, Reset your password', () => {
+  assert.equal(gate.signInHeading('signin'), 'Sign in')
+  assert.equal(gate.signInHeading('create'), 'Create an account')
+  assert.equal(gate.signInHeading('forgot'), 'Reset your password')
+  assert.equal(gate.signInHeading('check'), 'Sign in')
+})
+
+test('a step change moves focus to the heading, except at the start and on the check step (which focuses its own text)', () => {
+  for (const [from, to] of [['signin', 'create'], ['signin', 'forgot'], ['create', 'signin'], ['forgot', 'signin'], ['check', 'signin']]) assert.equal(gate.shouldFocusHeading(from, to), true, from + ' to ' + to)
+  assert.equal(gate.shouldFocusHeading('signin', 'signin'), false, 'the first render keeps the page where it is')
+  assert.equal(gate.shouldFocusHeading('signin', 'check'), false)
+})
+
+test('the forgot-password step has no Google button and no "or"; the other steps keep them', () => {
+  const props = { busy: false, allowed: false, next: null, auth: () => ({}), establish: async () => {}, authenticate: async () => {}, holdIdentity: () => {}, signOutNow: async () => {}, onStep: () => {},
+    above: createElement('button', { type: 'button' }, 'Continue with Google') }
+  const forgot = renderToString(createElement(emailSignIn.default, { ...props, startAt: 'forgot' }))
+  assert.doesNotMatch(forgot, /Continue with Google/)
+  assert.doesNotMatch(forgot, />or</)
+  assert.match(forgot, /Send reset link/)
+  assert.match(forgot, /Back to sign in/)
+  for (const startAt of ['signin', 'create']) {
+    const html = renderToString(createElement(emailSignIn.default, { ...props, startAt }))
+    assert.match(html, /Continue with Google/, startAt)
+    assert.match(html, />or</, startAt)
+  }
+})
+
+test('Sign in and Create account stay disabled until the security box passes; only the forgot step is free of it', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const props = { busy: false, next: null, auth: () => ({}), establish: async () => {}, authenticate: async () => {}, holdIdentity: () => {}, signOutNow: async () => {}, onStep: () => {} }
+  const submit = (html) => /<button[^>]*type="submit"[^>]*>/.exec(html)?.[0] ?? ''
+  for (const startAt of ['signin', 'create']) {
+    assert.match(submit(renderToString(createElement(emailSignIn.default, { ...props, startAt, allowed: false }))), /disabled=""/, startAt + ' waits for the box')
+    assert.doesNotMatch(submit(renderToString(createElement(emailSignIn.default, { ...props, startAt, allowed: true }))), /disabled/, startAt + ' opens once it passes')
+  }
+  assert.doesNotMatch(submit(renderToString(createElement(emailSignIn.default, { ...props, startAt: 'forgot', allowed: false }))), /disabled/, 'Send reset link needs no box')
+  // The page keeps Google behind the same gate and hides the tick hint on the forgot step only.
+  const page = await readFile('src/pages/FirebaseAccount.tsx', 'utf8')
+  assert.match(page, /const googleButton = <button[^>]*disabled=\{busy \|\| !canSignIn\}/)
+  assert.match(page, /allowed=\{canSignIn\}/)
+  assert.equal(page.match(/emailStep === 'forgot'/g)?.length, 1, 'the tick hint is the only thing the page hides on the forgot step')
+})
+
+test('the order lookup and the unknown-order page use plain shop wording, with no "demo"', () => postgresCheckout(({ CustomerCommerce }) => {
+  const page = (route, name) => renderToString(createElement(MemoryRouter, { initialEntries: [route] }, createElement(CustomerCommerce, { page: name, cart: [], cartTotal: 0 })))
+  const track = page('/track-order', 'track-order')
+  assert.match(track, />Find an order</)
+  assert.doesNotMatch(track, /demo/i)
+  assert.match(track, /Find order/, 'the button and the link target stay')
+  const unknown = page('/order-status?ref=KS-0000000000000000', 'order-status')
+  assert.match(unknown, />Order unavailable</)
+  assert.match(unknown, /Check the reference and try again, or contact the shop\./)
+  assert.match(unknown, /href="\/track-order"[^>]*>Look up an order</, 'the link stays')
+  assert.doesNotMatch(unknown, /demo/i)
+}))
