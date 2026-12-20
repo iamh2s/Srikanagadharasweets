@@ -61,7 +61,7 @@ export function AdminAnalytics({ overview = false, persistent = false }: { overv
     {report === undefined && <p role="status">Loading analytics…</p>}
     {report && !sales && !persistent && <p>Payment reporting is unavailable.</p>}
     {sales && <dl className="ks-admin-report-metrics">
-      <div><dt>Gross test revenue</dt><dd>{money(sales.revenuePaise)}</dd></div>
+      <div><dt>Gross revenue</dt><dd>{money(sales.revenuePaise)}</dd></div>
       <div><dt>Verified orders</dt><dd>{sales.orderCount}</dd></div>
       <div><dt>Average order value</dt><dd>{money(sales.averagePaise)}</dd></div>
       <div><dt>Recorded delivery fees</dt><dd>{money(sales.deliveryPaise)}</dd></div>

@@ -1049,7 +1049,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
     : operating.checkoutMode === 'razorpay_test' ? 'Razorpay Test Mode is enabled. Payments in this environment are not real sales.' : undefined
   const orderRows = (data: StoreOrder[]) => <>
     {orderStatus === 'loading' && <p role="status">Loading orders…</p>}
-    {orderStatus === 'ready' && !data.length && <p className="ks-admin-empty">{hasOrderFilters || orders.length ? 'No orders match these filters.' : persistent ? section === ordersSection && orderArchived ? 'No archived orders.' : 'No orders have been recorded yet.' : 'No active verified test orders.'}</p>}
+    {orderStatus === 'ready' && !data.length && <p className="ks-admin-empty">{hasOrderFilters || orders.length ? 'No orders match these filters.' : persistent ? section === ordersSection && orderArchived ? 'No archived orders.' : 'No orders have been recorded yet.' : 'No active verified orders.'}</p>}
     {data.map(order => <article className="ks-admin-row" key={order.reference}>
       <div><h3>{formatPrice(order.amountPaise / 100)}</h3>
         <p>{new Date(order.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST</p>
@@ -1122,7 +1122,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
               : catalogStatus === 'ready' ? catalog.length : catalogStatus === 'failed' ? 'Unavailable' : 'Loading…',
             to: 'products', icon: Package,
           },
-          { title: persistent ? 'Recent orders' : 'Active test orders', value: orderStatus === 'ready' ? orders.length : orderStatus === 'failed' ? 'Unavailable' : 'Loading...', to: 'orders', icon: ClipboardList },
+          { title: persistent ? 'Recent orders' : 'Active orders', value: orderStatus === 'ready' ? orders.length : orderStatus === 'failed' ? 'Unavailable' : 'Loading...', to: 'orders', icon: ClipboardList },
           { title: 'Recent open enquiries', value: inquiryStatus === 'ready' ? inquiries.filter((i) => i.status !== 'Resolved').length : inquiryStatus === 'failed' ? 'Unavailable' : 'Loading...', to: 'inquiries', icon: Mail },
         ].map(({ title, value, to, icon: Icon }) => <Link key={to} to={adminPath + '/' + to}><Icon size={22} /><span>{title}</span><strong>{value}</strong><ArrowRight className="ks-admin-metric-arrow" size={16} /></Link>)}</div>
         <AdminAnalytics overview persistent={persistent} />
@@ -1168,7 +1168,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
         </article>)}
       </section>}
       {section === ordersSection && <section className="ks-admin-panel">
-        <div className="ks-admin-panel-title"><h2>{persistent ? 'Order history' : 'Verified test orders'}</h2><div className="ks-admin-record-actions">
+        <div className="ks-admin-panel-title"><h2>{persistent ? 'Order history' : 'Verified orders'}</h2><div className="ks-admin-record-actions">
           <button type="button" className="ks-admin-edit" disabled={removing} onClick={() => setOrderRefresh(value => value + 1)}>Refresh</button>
           <button type="button" className="ks-admin-edit ks-admin-remove" disabled={removing || orderArchived || orderStatus !== 'ready' || !orders.length}
             onClick={() => void removeRecords('orders')}>Archive all orders</button>

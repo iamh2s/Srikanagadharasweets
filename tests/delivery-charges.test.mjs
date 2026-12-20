@@ -719,12 +719,12 @@ test('a failed pay or cancel shows the server\'s own words, never the browser\'s
   assert.equal(actionMessage(noText.error), ACTION_FAILED, 'a proxy page is not shown')
 })
 
-test('no customer or admin screen says "test payment", "test total" or "test checkout"', () => {
+test('no customer or admin screen says "test payment", "test total", "test checkout", "test order" or "test revenue"', () => {
   // The old stack (TestPayment.tsx) is untouched and local-only; every other screen is checked.
   for (const file of ['CustomerCommerce', 'PostgresCheckoutPayment', 'OrderLanding', 'PaymentReview', 'AdminPage', 'AdminReporting', 'AdminDeliveryQuotes', 'AdminDeliveryZones', 'AdminInventory']) {
     let source = ''
     try { source = readFileSync(new URL('../src/pages/' + file + '.tsx', import.meta.url), 'utf8') } catch { assert.fail(file + ' is missing') }
-    const lines = source.split(/\r?\n/).filter(line => /test payment|test total|test checkout|razorpay test payment|verified razorpay test/i.test(line))
+    const lines = source.split(/\r?\n/).filter(line => /test payment|test total|test checkout|test orders?\b|test revenue|razorpay test payment|verified razorpay test/i.test(line))
     assert.deepEqual(lines, [], file)
   }
 })
