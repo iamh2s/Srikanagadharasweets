@@ -49,7 +49,7 @@ export function AdminAnalytics({ overview = false, persistent = false }: { overv
         <option value="units">Units sold</option><option value="revenue">Item revenue</option>
       </select></label>
     </div>}
-    <p>{persistent ? 'Sales totals appear only when live payments can be verified.' : 'Verified Razorpay test payments in INR. Totals include delivery fees and archived orders, grouped by order date in IST.'}</p>
+    <p>{persistent ? 'Sales totals appear only when live payments can be verified.' : 'Verified Razorpay payments in INR. Totals include delivery fees and archived orders, grouped by order date in IST.'}</p>
     {persistent && report && <dl className="ks-admin-report-metrics">
       <div><dt>Active managed products</dt><dd>{report.activeProducts}</dd></div>
       <div><dt>Archived managed products</dt><dd>{report.archivedProducts}</dd></div>
@@ -59,9 +59,9 @@ export function AdminAnalytics({ overview = false, persistent = false }: { overv
     </dl>}
     {report === null && <button type="button" className="ks-admin-edit" onClick={retry}>Retry analytics</button>}
     {report === undefined && <p role="status">Loading analytics…</p>}
-    {report && !sales && !persistent && <p>Test payment reporting is unavailable.</p>}
+    {report && !sales && !persistent && <p>Payment reporting is unavailable.</p>}
     {sales && <dl className="ks-admin-report-metrics">
-      <div><dt>Gross test revenue</dt><dd>{money(sales.revenuePaise)}</dd></div>
+      <div><dt>Gross revenue</dt><dd>{money(sales.revenuePaise)}</dd></div>
       <div><dt>Verified orders</dt><dd>{sales.orderCount}</dd></div>
       <div><dt>Average order value</dt><dd>{money(sales.averagePaise)}</dd></div>
       <div><dt>Recorded delivery fees</dt><dd>{money(sales.deliveryPaise)}</dd></div>

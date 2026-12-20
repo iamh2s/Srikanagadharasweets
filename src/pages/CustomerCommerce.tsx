@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowRight, Gift, Heart, MapPin, Package, Search } from 'lucide-react'
 import type { CartLine } from '../components/ShoppingOverlays'
 import { formatPrice } from '../data/storefront'
@@ -13,6 +13,8 @@ import { PhoneField } from '../components/PhoneField'
 import { Field, RequiredNote } from '../components/Field'
 import StoreLoading from '../components/StoreLoading'
 import { reportFieldError, validFormEmail } from '../data/formValidation'
+import { checkoutIsOpen, oldOrderPageTarget, orderLabel } from '../data/orderStage'
+import { OrderLanding } from './OrderLanding'
 import { profileSaveMessage } from '../data/serverMessage'
 import { COUPON_REFUSALS, CouponBox, couponProblem, intentKey } from './CouponCheckout'
 import { ChoiceLine, hasOffer, isOfferSku, offerQuantityProblem, orderSku } from './OfferCheckout'
@@ -28,8 +30,7 @@ type Address = { name: string; street: string; city: string; state: string; pin:
 type OrderItem = { name: string; weight: string; quantity: number; total: number }
 type Order = { ref: string; date: string; items: OrderItem[]; subtotal: number; gift: boolean }
 const ordersKey = 'kanagadhara.demo.orders.v1'
-const localCheckout = ['localhost', '127.0.0.1'].includes(window.location.hostname)
-const demoAddressesEnabled = import.meta.env.DEV && localCheckout
+const demoAddressesEnabled = import.meta.env.DEV && ['localhost', '127.0.0.1'].includes(window.location.hostname)
 const addressesKey = 'kanagadhara.demo.addresses.v1'
 const blankAddress: Address = { name: '', street: '', city: '', state: '', pin: '' }
 const sampleAddress: Address = { name: 'Sample Guest', street: '12 Example Street', city: 'Chennai', state: 'Tamil Nadu', pin: '600001' }
@@ -118,6 +119,20 @@ export function WhatsAppOptIn({ offered, gift, checked, change, label = 'This is
   </div>
 }
 type Bag = Pick<Props, 'cart' | 'cartTotal'>
+
+// Checkout shows only when this build has the Postgres checkout flag AND the server says it is open; otherwise the unavailable page.
+function CheckoutGate({ children }: { children: ReactNode }) {
+  const [open, setOpen] = useState<boolean | null>(postgresCheckoutEnabled ? null : false)
+  useEffect(() => {
+    if (!postgresCheckoutEnabled) return
+    const controller = new AbortController()
+    fetch('/api/v1/checkout/status', { cache: 'no-store', signal: controller.signal }).then(response => response.ok ? response.json() : null)
+      .then(body => setOpen(checkoutIsOpen(body))).catch(() => { if (!controller.signal.aborted) setOpen(false) })
+    return () => controller.abort()
+  }, [])
+  if (open === null) return <StoreLoading inline />
+  return open ? <>{children}</> : <CheckoutUnavailable />
+}
 
 function CheckoutUnavailable() {
   return <Panel title="Online checkout is unavailable">
@@ -217,7 +232,7 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
 
   async function review(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (busy || !localCheckout) return
+    if (busy) return
     if (!validFormEmail(email.trim())) return reportFieldError(event.currentTarget, 'email', 'Enter an email address like name@example.com')
     const tooMany = offerQuantityProblem(cart)
     if (tooMany) { setClosed(false); return setError(tooMany) }
@@ -273,7 +288,6 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
   const quote = postgresCheckoutEnabled && delivery?.mode === 'QUOTE'
 
   return <div className="cc-grid"><div className="cc-stack">
-    <p className="cc-notice">Test checkout. Use sample details and Razorpay test payment methods.</p>
     {delivery ? <Panel title={quote ? 'Review and place your order' : 'Review and pay'} focus>
       {detailsSaved && <p role="status">Contact and delivery details saved to your account.</p>}
       <h3>Delivery address</h3><p>{addressText(address)}</p><h3>Contact number</h3><p>+91 {contact}</p>
@@ -382,6 +396,8 @@ function History() {
 }
 type AccountOrder = QuoteFields & {
   id: string; status: string; totalPaise: number; createdAt: string
+  // The server's own stage (contract C); an older server has none and the status text shows as before.
+  stage?: string; lastPayment?: 'failed' | null; afterClose?: boolean; heldUntil?: string
   subtotalPaise?: number; deliveryPaise?: number; dispatchDate?: string; deliverySlot?: string
   deliveryAddress?: { recipient?: string; contact?: string; email?: string; street?: string; city?: string; state?: string; pincode?: string }
   items: { sku: string; productName: string; weightGrams?: number | null; weightLabel?: string; quantity: number; lineTotalPaise: number }[]
@@ -457,7 +473,7 @@ function AccountOrders({ orderId }: { orderId?: string }) {
     {!loading && !failure && !orders.length && <p>No orders are linked to this Google account yet.</p>}
     {failure !== 401 && orders.length > 0 && <ul className="cc-list">{orders.map(order => <li key={order.id}>
       {orderId ? <strong>{order.id}</strong> : <Link className="cc-link" to={'/account/orders/' + order.id}>{order.id}</Link>}
-      <p>{orderDate.format(new Date(order.createdAt))} · {formatPrice(order.totalPaise / 100)} · {order.status.replace(/_/g, ' ').toLowerCase()}</p>
+      <p>{orderDate.format(new Date(order.createdAt))} · {formatPrice(order.totalPaise / 100)} · {orderLabel(order)}</p>
       {orderId && <AccountOrderDetails order={order} changed={() => setRetry(value => value + 1)} />}
     </li>)}</ul>}
     {orderId && <Link className="cc-link" to="/account/orders">View order history</Link>}
@@ -478,7 +494,7 @@ function Tracking() {
 }
 export function PaymentSuccessful({ reference, amount, whatsApp, offerBox = false }: { reference: string; amount: number; whatsApp: boolean; offerBox?: boolean }) {
   return <Panel title="Payment successful">
-    <p>Your Razorpay test payment was verified.</p><p>Reference {reference}</p>
+    <p>Your payment was verified.</p><p>Reference {reference}</p>
     <p>Amount {formatOfferPrice(amount)}</p>
     {whatsApp && <p>We’ll send your confirmation on WhatsApp.</p>}
     {offerBox && <ChoiceLine />}
@@ -488,12 +504,14 @@ export function PaymentSuccessful({ reference, amount, whatsApp, offerBox = fals
 function PaymentStatus() {
   const [params] = useSearchParams()
   const { state } = useLocation()
-  const orderId = postgresCheckoutEnabled ? params.get('order') ?? '' : ''
+  const orderId = params.get('order') ?? ''
   const reference = params.get('reference') ?? ''
   const [attempt, setAttempt] = useState<{ status: string; amount: number; whatsappOptIn?: boolean } | null>(null)
   const [checking, setChecking] = useState(true)
   const [refresh, setRefresh] = useState(0)
+  const landing = /^[a-f0-9-]{36}$/i.test(orderId)
   useEffect(() => {
+    if (landing) return
     const controller = new AbortController()
     setAttempt(null)
     setChecking(true)
@@ -513,7 +531,9 @@ function PaymentStatus() {
       signal: controller.signal, headers: { 'Idempotency-Key': token },
     }).then(setAttempt).catch(() => {}).finally(() => { if (!controller.signal.aborted) setChecking(false) })
     return () => controller.abort()
-  }, [orderId, reference, refresh, state])
+  }, [landing, orderId, reference, refresh, state])
+  // The order page reads the order from the server and shows what its stage says (never what the browser hints).
+  if (landing) return <OrderLanding key={orderId} orderId={orderId} details={order => Array.isArray((order as { items?: unknown }).items) ? <AccountOrderDetails order={order as unknown as AccountOrder} /> : null} />
   if (checking) return <Panel title="Checking payment"><p role="status">Confirming your payment with the server.</p></Panel>
   if (attempt?.status === 'captured' || attempt?.status === 'PAID') {
     return <PaymentSuccessful reference={orderId || reference} amount={attempt.amount} whatsApp={attempt.whatsappOptIn === true} offerBox={state?.offerBox === true} />
@@ -537,10 +557,11 @@ const titles: Record<string, string> = { 'payment/status': 'Payment status', che
 export function CustomerCommerce({ page, cart, cartTotal }: Props) {
   const { pathname } = useLocation()
   const accountOrderId = /^\/account\/orders\/([a-f0-9-]{36})\/?$/i.exec(pathname)?.[1]
+  // The demo order pages are gone for signed-in shops: a confirmation link opens the order page, the rest the account's orders.
+  const redirect = firebaseSignInEnabled ? oldOrderPageTarget(pathname) : null
   return <div className="customer-commerce module-content-wrap" data-clarity-mask="True" data-account-page={page === 'account' && firebaseSignInEnabled || undefined}><header><Link className="cc-link" to={page.startsWith('account/') ? '/account' : '/shop-all#catalog'}>{page.startsWith('account/') ? 'Back to account' : 'Back to shop'}</Link>
     <h1>{titles[page]}</h1></header>
-    {page === 'checkout' && (localCheckout
-      ? <Checkout cart={cart} cartTotal={cartTotal} /> : <CheckoutUnavailable />)}
+    {page === 'checkout' && <CheckoutGate><Checkout cart={cart} cartTotal={cartTotal} /></CheckoutGate>}
     {page === 'account' && (firebaseSignInEnabled ? <Suspense fallback={<StoreLoading inline />}><FirebaseAccount /></Suspense> : <>
       <p className="cc-account-intro">Your demo orders, addresses and favourites are saved in this browser.</p>
       <nav aria-label="Account tools" className="cc-hub">
@@ -555,9 +576,11 @@ export function CustomerCommerce({ page, cart, cartTotal }: Props) {
     </>)}
     {page === 'account/orders' && (firebaseSignInEnabled ? <AccountOrders /> : <History />)}
     {page === 'account/addresses' && (demoAddressesEnabled ? <AddressBook /> : <Panel title="Address book"><p>Delivery details can be saved to your account during checkout.</p></Panel>)}
+    {redirect ? <Navigate to={redirect} replace /> : <>
     {page === 'order-status' && (firebaseSignInEnabled && accountOrderId
       ? <AccountOrders key={accountOrderId} orderId={accountOrderId} /> : <OrderDetails />)}
     {page === 'track-order' && <Tracking />}
+    </>}
     {page === 'payment/status' && <PaymentStatus />}
   </div>
 }
