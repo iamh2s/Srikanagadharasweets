@@ -31,6 +31,15 @@ export function cleanPhoneInput(typed: string, dial?: string, code?: string) {
   return digitsOnly(code === 'IN' ? cleanIndianMobile(compact) : cleanNationalNumber(compact, dial, code ?? ''), MOST_DIGITS)
 }
 
+// The number to show after a change of country: the typed text is cleaned again for the new code, so a "+65 9123 4567" pasted
+// under GB (stored as 6591234567) loses its 65 under Singapore. It goes back to the typed text only while the box still holds
+// what that text gave, so an edited number is never rebuilt from older text.
+type Dialling = { dial?: string; code?: string }
+export function recleanForCountry(value: string, typed: string, from: Dialling, to: Dialling) {
+  const source = typed && cleanPhoneInput(typed, from.dial, from.code) === value ? typed : value
+  return cleanPhoneInput(source, to.dial, to.code)
+}
+
 // The national number for a country with dialling code dial: separators, a typed "+dial" or "00dial" and one trunk 0 go.
 // "07700 900123" (GB, 44) gives 7700900123; "+1 (415) 555-0123" (US, 1) gives 4155550123.
 export function cleanNationalNumber(typed: string, dial: string, code: string) {
@@ -78,12 +87,13 @@ export function PhoneField({ country, onCountry, label = 'Mobile number', name =
   const wantList = opened || !startsIndian
   // Opening the card asks again after a failure, so a later success fills the list.
   useEffect(() => { if (wantList) void loadCountries().then(items => { setFailed(!items.length); setLate(items) }) }, [wantList, opens])
-  const own = resolveOwnCountry(country, list, failed)
+  const own = resolveOwnCountry(country, list)
   // The button follows the form's Country box (and a pick sets the box through onCountry), so there is one country.
   const [followed, setFollowed] = useState<string>()
   const follow = followBox(picked, country, own, followed)
   if (follow.followed !== followed) { setFollowed(follow.followed); setPicked(follow.picked) }
-  const current = (pickCountry && picked) || own
+  const listDown = failed && !own // a foreign country in the box and no list: the code is unknown, so none is shown
+  const current = (pickCountry && !listDown && picked) || own
   const india = current?.code === 'IN'
   const dial = current?.dial
   const length = dial && nationalLength(dial)
@@ -93,13 +103,14 @@ export function PhoneField({ country, onCountry, label = 'Mobile number', name =
 
   // A number already typed is cleaned again for a new country's code ("+65 9123 4567" under Singapore loses its +65).
   const box = useRef<HTMLInputElement>(null)
-  const lastCode = useRef(current?.code)
+  const last = useRef({ code: current?.code, dial, typed: '' }) // the country the box was last cleaned for, and the text typed
   useEffect(() => {
-    if (lastCode.current === current?.code) return // only a change of country, never the first render
-    lastCode.current = current?.code
+    const before = last.current
+    if (before.code === current?.code) return // only a change of country, never the first render
+    last.current = { code: current?.code, dial, typed: before.typed }
     const input = box.current
     if (!input?.value) return
-    const cleaned = cleanPhoneInput(input.value, dial, current?.code)
+    const cleaned = recleanForCountry(input.value, before.typed, before, { dial, code: current?.code })
     if (cleaned === input.value) return
     if (onChange) onChange(cleaned)
     else input.value = cleaned
@@ -108,6 +119,7 @@ export function PhoneField({ country, onCountry, label = 'Mobile number', name =
 
   function change(event: ChangeEvent<HTMLInputElement>) {
     const typed = event.target.value
+    last.current.typed = typed
     const cleaned = cleanPhoneInput(typed, dial, current?.code)
     if (onChange) onChange(cleaned)
     else if (cleaned !== typed) event.target.value = cleaned

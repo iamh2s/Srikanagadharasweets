@@ -67,6 +67,15 @@ export function LocationFields({ value, change, checkout = false, className }: {
   const postcodes = useOptions<string>('postalcodes?' + postalQuery,
     Boolean(country && (!fields.state || state) && (fields.city.trim() || fields.pincode.trim().length >= 2)))
 
+  // The list spelling ("India", not "india") on leaving the Country box and when Enter submits from it: the form reads the box's
+  // own value, so it is set here as well as in the state.
+  function fixSpelling(input: HTMLInputElement) {
+    const next = listSpelling(fields, countries)
+    if (next === fields) return
+    input.value = next.country
+    setFields(next)
+  }
+
   function field(key: keyof LocationValues, label: string, autoComplete: string, options: string[]) {
     const pin = key === 'pincode'
     return <>
@@ -75,6 +84,7 @@ export function LocationFields({ value, change, checkout = false, className }: {
           required={checkout} maxLength={pin ? 16 : 80}
           readOnly={checkout && key === 'country'}
           onBlur={key === 'country' && !checkout ? () => setFields(listSpelling(fields, countries)) : undefined}
+          onKeyDown={key === 'country' && !checkout ? event => { if (event.key === 'Enter') fixSpelling(event.currentTarget) } : undefined}
           inputMode={pin && (checkout || india) ? 'numeric' : undefined}
           placeholder={pin && india ? '600001' : undefined}
           pattern={pin && checkout ? '[1-9][0-9]{5}' : checkout ? '.*\\S.*' : undefined}
