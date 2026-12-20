@@ -1211,3 +1211,11 @@ test('the Country box applies the list spelling on blur and when Enter submits s
   assert.match(source, /onKeyDown=\{key === 'country' && !checkout \? event => \{ if \(event\.key === 'Enter'\) fixSpelling\(event\.currentTarget\) \}/)
   assert.match(source, /function fixSpelling\(input: HTMLInputElement\) \{[^}]*input\.value = next\.country/)
 })
+
+// ---- The website names only the shop Gmail (owner, 20 Dec) ----
+test('the contact email is the shop address unless a build sets VITE_STORE_CONTACT_EMAIL', async () => {
+  const contact = await vite.ssrLoadModule('/src/data/storeContact.ts')
+  const { storeEmail } = await vite.ssrLoadModule('/shared/storeLocation.ts')
+  assert.equal(contact.storeContactEmail, storeEmail)
+  assert.equal(contact.storeEmailLink('Hello').startsWith('mailto:' + storeEmail + '?'), true)
+})

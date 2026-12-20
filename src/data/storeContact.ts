@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import { internationalPhone } from '../../shared/storeLocation'
+import { internationalPhone, storeEmail } from '../../shared/storeLocation'
 export { storeAddress, storeEmail, storePhone } from '../../shared/storeLocation'
 
 const configuredEmail = import.meta.env.VITE_STORE_CONTACT_EMAIL?.trim() ?? ''
@@ -9,7 +9,7 @@ export const prebookingPhoneHref = 'tel:+919677209077'
 
 export const storeContactEmail = /^[\w.+-]+@[a-z\d.-]+\.[a-z]{2,}$/i.test(configuredEmail)
   ? configuredEmail
-  : 'shakshagroupllp@gmail.com'
+  : storeEmail
 
 export function storeEmailLink(subject: string, body = '') {
   return `mailto:${storeContactEmail}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`
