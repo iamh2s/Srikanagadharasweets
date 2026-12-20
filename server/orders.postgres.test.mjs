@@ -1196,8 +1196,8 @@ test('administrator invitations require verified Google sign-in and revocation i
   const adminSession = credentials[valid.findIndex(value => value.status === 200)]
   assert(adminSession)
   assert.equal((await signIn(createToken(secondUid))).status, 403)
-  // Six refusals so far; the four successful sign-ins never count. Four more reach ten, then the window is closed.
-  for (let i = 0; i < 4; i++) assert.equal((await signIn(createToken(secondUid))).status, 403)
+  // Five refusals count so far: the refused security check and the four successful sign-ins never count. Five more reach ten, then the window is closed.
+  for (let i = 0; i < 5; i++) assert.equal((await signIn(createToken(secondUid))).status, 403)
   assert.equal((await signIn(createToken(secondUid))).status, 429)
   network = randomUUID()
 
