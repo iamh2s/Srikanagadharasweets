@@ -1904,6 +1904,14 @@ test('order stages: payment failures, the processing marker, DB-only reads and t
   assert.ok(!JSON.stringify(failedView).includes('insufficient') && !('failureCode' in failedView))
   // Another customer's order is not found; the stage never shows it.
   assert.equal(await read(failing, 'fixture-stage-b'), 404)
+  // O-1: pressing Pay again is a new try on the same Razorpay order, so the earlier failure no longer shows; a later one does.
+  const retry = await fetch(api + '/payments/attempts', { method: 'POST', headers: as('fixture-stage-a'), body: JSON.stringify({ orderId: failing.id }) })
+  assert.deepEqual([retry.status, (await retry.json()).data.providerOrderId], [200, failingProvider])
+  assert.deepEqual([(await paymentRow(failing)).failedAt, (await paymentRow(failing)).failureCode], [null, null])
+  const retriedView = await read(failing)
+  assert.deepEqual([retriedView.stage, retriedView.lastPayment], ['pending', null])
+  assert.equal((await hook(failure(failingProvider, 5, 'card_declined'), 'stage_fail_retry')).status, 204)
+  assert.deepEqual([(await read(failing)).lastPayment, (await paymentRow(failing)).failureCode], ['failed', 'declined'])
 
   // M4: "processing" only from a verified signature on this order's own Razorpay order.
   const verifying = await place()
