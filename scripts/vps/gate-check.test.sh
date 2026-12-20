@@ -43,5 +43,27 @@ run "manual: staging with the production shop" 1 "" EVENT_NAME=workflow_dispatch
 run "manual: production with the staging shop" 1 "" EVENT_NAME=workflow_dispatch INPUT_SHOP=sksstaging INPUT_ENV=production INPUT_SHA=
 run "manual: bad shop name" 1 "" EVENT_NAME=workflow_dispatch INPUT_SHOP=Bad INPUT_ENV=staging INPUT_SHA=
 run "any other event" 1 "" EVENT_NAME=push
+# Second block: the deploy job looks at the tip of main again right before sending (AS-L1). Fake curl, same style.
+tr -d '\r' <"${wf}" | sed -n '/# tip-check begin/,/# tip-check end/p' | sed 's/^ \{10\}//' >"${tmp}/tip.block"
+[[ "$(grep -c 'tip-check' "${tmp}/tip.block")" -eq 2 ]] || { echo "FAIL: the tip-check markers are not both in the workflow"; exit 1; }
+{ echo 'set -euo pipefail'; cat "${tmp}/tip.block"; } >"${tmp}/tip.sh"
+printf '#!/usr/bin/env bash\n[[ "${FAKE_TIP}" != fail ]] || exit 1\necho "${FAKE_TIP}"\n' >"${tmp}/bin/curl"; chmod +x "${tmp}/bin/curl"
+run() {
+  local name="$1" want="$2" outs="$3" rc got; shift 3
+  : >"${tmp}/out"
+  set +e
+  env -i PATH="${tmp}/bin:/usr/bin:/bin" GITHUB_OUTPUT="${tmp}/out" REPO=o/r SHA="${A}" FAKE_TIP="${A}" "$@" bash "${tmp}/tip.sh" >"${tmp}/log" 2>&1
+  rc=$?
+  set -e
+  got="$(tr '\n' ' ' <"${tmp}/out")"
+  if [[ "${rc}" -ne "${want}" ]]; then echo "FAIL ${name}: exit ${rc}, wanted ${want}"; sed 's/^/    /' "${tmp}/log"; fails=$((fails + 1)); return; fi
+  if [[ -n "${outs}" && "${got}" != "${outs} " ]]; then echo "FAIL ${name}: outputs '${got}', wanted '${outs}'"; fails=$((fails + 1)); return; fi
+  echo "ok   ${name}"
+}
+run "deploy: automatic, still the newest commit" 0 "go=true" EVENT_NAME=workflow_run
+run "deploy: automatic, a newer commit arrived while waiting" 0 "go=false" EVENT_NAME=workflow_run FAKE_TIP="${B}"
+run "deploy: automatic, tip unreadable (API error)" 1 "" EVENT_NAME=workflow_run FAKE_TIP=fail
+run "deploy: automatic, answer is not a commit" 1 "" EVENT_NAME=workflow_run FAKE_TIP=oops
+run "deploy: manual runs never look at the tip" 0 "go=true" EVENT_NAME=workflow_dispatch FAKE_TIP="${B}"
 [[ "${fails}" -eq 0 ]] || { echo "gate-check: ${fails} failed"; exit 1; }
 echo "gate-check: all checks passed"

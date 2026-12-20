@@ -188,7 +188,27 @@ jobs:
           name: release-${{ needs.build.outputs.sha }}
           path: ${{ runner.temp }}/in
 
+      - name: Is this still the newest commit of main? (automatic runs only)
+        id: tip
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          SHA: ${{ needs.build.outputs.sha }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # tip-check begin (scripts/vps/gate-check.test.sh runs exactly this block with a fake curl)
+          # AS-L1: this job may have waited behind a newer deploy, so look again right before sending. Public API, no token: permissions stay {}.
+          go=true
+          if [[ "${EVENT_NAME}" == workflow_run ]]; then
+            tip="$(curl -fsS --max-time 20 -H 'Accept: application/vnd.github.sha' "https://api.github.com/repos/${REPO}/commits/main")"
+            [[ "${tip}" =~ ^[0-9a-f]{40}$ ]] || { echo "Could not read the tip of main."; exit 1; }
+            if [[ "${tip}" != "${SHA}" ]]; then go=false; echo "A newer commit is on main; this older run sends nothing."; fi
+          fi
+          echo "go=${go}" >>"${GITHUB_OUTPUT}"
+          # tip-check end
+
       - name: Send it to the server
+        if: steps.tip.outputs.go == 'true'
         env:
           SHOP: ${{ needs.gate.outputs.shop }}
           SHA: ${{ needs.build.outputs.sha }}
