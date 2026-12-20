@@ -1122,3 +1122,23 @@ test('the India PIN box brings up the number keyboard on any form, not only at c
   const abroad = renderToString(createElement(LocationFields, { value: { country: 'United Kingdom', state: '', city: '', pincode: '' }, change() {} })).match(/<input[^>]*name="pincode"[^>]*>/)?.[0] ?? ''
   assert.doesNotMatch(abroad, /inputMode="numeric"/, 'a UK postcode has letters')
 })
+
+// ---- L-9: a paste with words before the number is cleaned before it is cut ----
+test('a number pasted after words is cleaned first: "Call me on +91 98765 43210" gives 9876543210', async () => {
+  const { cleanPhoneInput } = await vite.ssrLoadModule('/src/components/PhoneField.tsx')
+  assert.equal(cleanPhoneInput('Call me on +91 98765 43210', '91', 'IN'), '9876543210')
+  assert.equal(cleanPhoneInput('Mobile: +91 98765 43210', '91', 'IN'), '9876543210')
+  assert.equal(cleanPhoneInput('Phone number is 098765 43210 thanks', '91', 'IN'), '9876543210')
+  assert.equal(cleanPhoneInput('Call me on +44 7700 900123', '44', 'GB'), '7700900123')
+  assert.equal(cleanPhoneInput('Mobile: +65 9123 4567', undefined, undefined), '+6591234567', 'no country: the full number keeps its +')
+  // Too many digits is cut at the 15-digit ceiling and nothing more, so an over-long number still fails the pattern
+  // instead of being trimmed into a different, valid-looking one.
+  assert.equal(cleanPhoneInput('+91 98765 43210 12345 6789', '91', 'IN').length, 15)
+  assert.doesNotMatch(cleanPhoneInput('+91 98765 43210 12345', '91', 'IN'), /^[6-9][0-9]{9}$/)
+})
+
+test('the phone box leaves room for a long pasted line before the cleaner runs', () => phoneModules(({ PhoneField }) => {
+  const box = renderToString(createElement(PhoneField, { country: 'India' })).match(/<input[^>]*name="phone"[^>]*>/)?.[0] ?? ''
+  const limit = /maxLength="(\d+)"/.exec(box)?.[1]
+  assert.ok(limit && Number(limit) >= 40, 'maxLength ' + limit)
+}))

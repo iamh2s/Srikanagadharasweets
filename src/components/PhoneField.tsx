@@ -21,11 +21,14 @@ const keepsZero = ['IT', 'SM', 'VA']
 
 // What the phone box keeps: digits only, whatever was typed or pasted. A typed "+code" is stripped only when it is the chosen
 // country's ("+91 98765 43210" gives 9876543210); another code leaves its digits for the pattern to flag. With no code chosen the
-// full international number keeps one leading "+" and digits.
+// full international number keeps one leading "+" and digits. Text around the number ("Call me on +91 98765 43210") is dropped.
+// The digits are cut at 15, the most a phone number has; a number a few digits too long is not trimmed into a valid-looking one,
+// it stays long and the pattern flags it.
+const MOST_DIGITS = 15
 export function cleanPhoneInput(typed: string, dial?: string, code?: string) {
-  if (!dial) return (/^[^\d]*\+/.test(typed) ? '+' : '') + digitsOnly(typed)
+  if (!dial) return (/^[^\d]*\+/.test(typed) ? '+' : '') + digitsOnly(typed, MOST_DIGITS)
   const compact = typed.replace(/[^\d+]/g, '')
-  return digitsOnly(code === 'IN' ? cleanIndianMobile(compact) : cleanNationalNumber(compact, dial, code ?? ''))
+  return digitsOnly(code === 'IN' ? cleanIndianMobile(compact) : cleanNationalNumber(compact, dial, code ?? ''), MOST_DIGITS)
 }
 
 // The national number for a country with dialling code dial: separators, a typed "+dial" or "00dial" and one trunk 0 go.
@@ -99,8 +102,8 @@ export function PhoneField({ country, label = 'Mobile number', name = 'phone', r
   // The hint names the code, so screen readers hear it with the field.
   return <Field label={dial ? label : label + ' with country code'} className={pickCountry ? 'ks-phone-field' : undefined} prefix={pickCountry ? picker : dial ? '+' + dial : null}
     hint={india ? '10 digits, after the fixed +91' : dial ? `Digits after the fixed +${dial}` : 'Start with + and the country code, digits only'}>
-    {/* maxLength leaves room for a pasted "+91 98765 43210"; the change handler cuts it to the digits. */}
-    <input name={name} type="tel" required={required} value={value} defaultValue={defaultValue} onChange={change} maxLength={20}
+    {/* maxLength leaves room for a pasted line such as "Call me on +91 98765 43210" (the browser cuts a paste before the change handler can clean it); the handler keeps the digits. */}
+    <input name={name} type="tel" required={required} value={value} defaultValue={defaultValue} onChange={change} maxLength={40}
       inputMode={dial ? 'numeric' : undefined} autoComplete={dial ? 'tel-national' : 'tel'} data-dial={dial} {...rule} />
   </Field>
 }
