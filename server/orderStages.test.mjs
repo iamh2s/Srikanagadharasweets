@@ -304,3 +304,15 @@ test('I1: a resolved review never says "the shop will refund it": paid or sent o
     }
   }
 })
+
+test('S3: no error message a customer can get says "test" or "demo" (codes stay as they are)', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const files = ['razorpayTest.ts', 'delivery.ts', 'guestCart.ts', 'infrastructure/customerOrders.ts', 'infrastructure/commercePayments.ts']
+  const messages = []
+  for (const file of files) {
+    const source = await readFile(new URL('./' + file, import.meta.url), 'utf8')
+    for (const [, , message] of source.matchAll(/(?:fail|error)\(res, \d{3}, '[A-Z_]+', (['"`])((?:(?!\1).)*)\1/g)) messages.push(file + ': ' + message)
+  }
+  assert.ok(messages.length > 20, 'the scan finds the route messages')
+  assert.deepEqual(messages.filter(line => /\b(test|demo)\b/i.test(line.split(': ').slice(1).join(': '))), [])
+})
