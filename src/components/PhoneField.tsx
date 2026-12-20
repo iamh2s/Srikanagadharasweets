@@ -64,6 +64,7 @@ export function PhoneField({ country, label = 'Mobile number', name = 'phone', r
 }) {
   const [picked, setPicked] = useState<Country | null>(null)
   const [opened, setOpened] = useState(false)
+  const [opens, setOpens] = useState(0) // each opening of the card, so a failed list is asked for again
   const [failed, setFailed] = useState(false)
   const startsIndian = isIndia(country)
   // The list loads when the card first opens (or at once, when the form's own country is not India and its code is needed).
@@ -72,7 +73,7 @@ export function PhoneField({ country, label = 'Mobile number', name = 'phone', r
   const list = shared.length ? shared : late
   const wantList = opened || (!startsIndian && !picked)
   // Opening the card asks again after a failure, so a later success fills the list.
-  useEffect(() => { if (wantList) void loadCountries().then(items => { setFailed(!items.length); setLate(items) }) }, [wantList, opened])
+  useEffect(() => { if (wantList) void loadCountries().then(items => { setFailed(!items.length); setLate(items) }) }, [wantList, opens])
   const own = resolveOwnCountry(country, list, failed)
   const current = (pickCountry && picked) || own
   const india = current?.code === 'IN'
@@ -80,7 +81,7 @@ export function PhoneField({ country, label = 'Mobile number', name = 'phone', r
   const length = dial && nationalLength(dial)
   const groups = pickerGroups(list, own && own.code !== 'IN' ? [INDIA, own] : [INDIA])
   const picker = <CountryPicker current={current} pinned={groups.pinned} rest={groups.rest} status={failed ? 'failed' : list.length ? 'ready' : 'loading'}
-    onOpen={() => setOpened(true)} onPick={setPicked} />
+    onOpen={() => { setOpened(true); setOpens(count => count + 1) }} onPick={setPicked} />
 
   function change(event: ChangeEvent<HTMLInputElement>) {
     const typed = event.target.value

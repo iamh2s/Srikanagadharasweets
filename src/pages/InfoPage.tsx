@@ -118,7 +118,7 @@ function EnquiryForm({ topic }: { topic: Topic }) {
         <fieldset>
           <legend>Your message</legend>
           {isGift ? <div className="ks-form-pair">
-            <Field label="Approximate quantity"><input name="quantity" required inputMode="numeric" pattern="[1-9][0-9]*" maxLength={6} autoComplete="off" data-error="Enter a whole number, 1 or more" onChange={keepClean(digitsOnly)} /></Field>
+            <Field label="Approximate quantity"><input name="quantity" required inputMode="numeric" pattern="[1-9][0-9]*" maxLength={20} autoComplete="off" data-error="Enter a whole number, 1 or more" onChange={keepClean(text => digitsOnly(text, 6))} /></Field>
             <Field label="Preferred date"><input name="date" type="date" /></Field>
           </div> : <Field label="Order reference"><input name="reference" maxLength={80} /></Field>}
           <MessageField label={isGift ? 'Products, pack sizes and delivery' : 'What happened'} name="details" max={1200}

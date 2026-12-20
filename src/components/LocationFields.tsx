@@ -61,9 +61,9 @@ export function LocationFields({ value, change, checkout = false, className }: {
     return <>
       <Field label={label} hint={pin && checkout ? '6 digits' : undefined}>
         <input name={key} autoComplete={autoComplete} list={id + key} value={fields[key]}
-          required={checkout} maxLength={pin ? (checkout ? 6 : 16) : 80}
+          required={checkout} maxLength={pin ? 16 : 80}
           readOnly={checkout && key === 'country'}
-          inputMode={pin && checkout ? 'numeric' : undefined}
+          inputMode={pin && (checkout || india) ? 'numeric' : undefined}
           placeholder={pin && india ? '600001' : undefined}
           pattern={pin && checkout ? '[1-9][0-9]{5}' : checkout ? '.*\\S.*' : undefined}
           data-error={pin ? 'Enter a 6-digit PIN code' : 'Enter your ' + label.toLowerCase()}

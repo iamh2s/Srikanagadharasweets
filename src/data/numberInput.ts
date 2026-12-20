@@ -9,11 +9,14 @@ export function digitsOnly(typed: string, max?: number) {
   return max === undefined ? digits : digits.slice(0, max)
 }
 
-// Money: digits and one decimal point, at most `places` decimals. "12a.5.0" gives "12.50".
-export function decimalOnly(typed: string, places = 2) {
-  const kept = typed.replace(/[^\d.]/g, '')
+// Money: digits and one decimal point, at most `places` decimals, cut to `max` characters after cleaning. "12a.5.0" gives "12.50".
+// A dot before the first digit is dropped ("Rs. 1,250.50" gives "1250.50") unless the shopper typed it first (".5").
+export function decimalOnly(typed: string, places = 2, max?: number) {
+  let kept = typed.replace(/[^\d.]/g, '')
+  if (!typed.trimStart().startsWith('.')) kept = kept.replace(/^\.+/, '')
   const dot = kept.indexOf('.')
-  return dot < 0 ? kept : kept.slice(0, dot + 1) + kept.slice(dot + 1).replace(/\./g, '').slice(0, places)
+  const clean = dot < 0 ? kept : kept.slice(0, dot + 1) + kept.slice(dot + 1).replace(/\./g, '').slice(0, places)
+  return max === undefined ? clean : clean.slice(0, max)
 }
 
 // India's PIN code is six digits; other countries' postcodes (UK, Canada) have letters, so they stay as typed.

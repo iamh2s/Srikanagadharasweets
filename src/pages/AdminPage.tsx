@@ -249,7 +249,7 @@ function ProductEditor({ product, names, save, close, remove, csrfToken }: {
           if (source instanceof HTMLInputElement) source.setCustomValidity('')
         }} /></Field>
       {imageSrc && <img className="ks-admin-product-photo" src={imageSrc} alt={imagePreview.url ? 'Selected product image preview' : 'Current product image'} />}
-      <fieldset><legend>Price by weight in rupees</legend><div className="ks-admin-prices">{weights.map((w) => <Field key={w} label={w}><input name={w} required inputMode="decimal" pattern="[0-9]+(\.[0-9]{1,2})?" maxLength={9} autoComplete="off" data-error="Enter a price like 250 or 250.50" onChange={keepClean(decimalOnly)} defaultValue={product?.prices[w]} /></Field>)}</div></fieldset>
+      <fieldset><legend>Price by weight in rupees</legend><div className="ks-admin-prices">{weights.map((w) => <Field key={w} label={w}><input name={w} required inputMode="decimal" pattern="[0-9]+(\.[0-9]{1,2})?" maxLength={20} autoComplete="off" data-error="Enter a price like 250 or 250.50" onChange={keepClean(text => decimalOnly(text, 2, 9))} defaultValue={product?.prices[w]} /></Field>)}</div></fieldset>
       <label className="ks-admin-checkbox"><input name="bestSeller" type="checkbox" checked={bestSeller} onChange={event => {
         setBestSeller(event.target.checked)
         if (!event.target.checked) videoPreview.select(null)
@@ -512,9 +512,9 @@ function SpecialOfferEditor({ offer, csrfToken, close, save, remove }: {
       <Field label="Offer details and what's included"><textarea name="details" rows={5} required maxLength={5000} defaultValue={offer?.details} /></Field>
       <fieldset><legend>Pricing and discount</legend>
         <div className="ks-form-pair">
-          <Field label="Original combo price (₹)"><input name="basePrice" inputMode="decimal" pattern="[0-9]+(\.[0-9]{1,2})?" maxLength={9} autoComplete="off" data-error="Enter a price like 750 or 750.50" onChange={keepClean(decimalOnly)}
+          <Field label="Original combo price (₹)"><input name="basePrice" inputMode="decimal" pattern="[0-9]+(\.[0-9]{1,2})?" maxLength={20} autoComplete="off" data-error="Enter a price like 750 or 750.50" onChange={keepClean(text => decimalOnly(text, 2, 9))}
             defaultValue={offer?.basePricePaise == null ? '' : (offer.basePricePaise / 100).toFixed(2)} /></Field>
-          <Field label="Discount (%)"><input name="discountPercent" inputMode="numeric" pattern="[0-9]{1,2}" maxLength={2} autoComplete="off" data-error="Enter a whole number from 0 to 90" onChange={keepClean(digitsOnly)} required defaultValue={offer?.discountPercent ?? 0} /></Field>
+          <Field label="Discount (%)"><input name="discountPercent" inputMode="numeric" pattern="[0-9]{1,2}" maxLength={20} autoComplete="off" data-error="Enter a whole number from 0 to 90" onChange={keepClean(text => digitsOnly(text, 2))} required defaultValue={offer?.discountPercent ?? 0} /></Field>
         </div>
         <small>Leave the original price blank for custom combos quoted by the shop. The discounted price is calculated from the original price.</small>
       </fieldset>

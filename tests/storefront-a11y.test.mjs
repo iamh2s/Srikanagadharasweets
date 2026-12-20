@@ -1063,3 +1063,50 @@ test('admin money and count boxes are text boxes with a decimal or numeric keypa
     assert.doesNotMatch(source, /type="number"/, file + ' has no number box')
   }
 })
+
+// ---- M-2: the browser cuts a paste to maxLength BEFORE onChange can clean it ----
+test('a pasted number with words and commas is cleaned first and cut to the real limit after', async () => {
+  const { digitsOnly, decimalOnly } = await vite.ssrLoadModule('/src/data/numberInput.ts')
+  const quantity = text => digitsOnly(text, 6)
+  assert.equal(quantity('Qty 250 pcs'), '250')
+  assert.equal(quantity('approx 250'), '250')
+  assert.equal(quantity('1,00,000 pcs'), '100000')
+  assert.equal(quantity('12345678'), '123456', 'longer than the limit: cut after cleaning')
+  assert.equal(digitsOnly('about 25 or so', 2), '25')
+  assert.equal(digitsOnly('Rs 12345', 6), '12345')
+  const price = text => decimalOnly(text, 2, 9)
+  assert.equal(price('Rs. 1,250.50'), '1250.50', 'a dot before the first digit is ignored')
+  assert.equal(price('₹ .5'), '5')
+  assert.equal(price('.5'), '.5', 'a dot the shopper typed first stays')
+  assert.equal(price('1234567890.123'), '123456789', 'cut to nine characters after cleaning')
+  assert.equal(price('12a.5.0'), '12.50')
+  assert.equal(decimalOnly('1.999'), '1.99', 'the old two-argument form is unchanged')
+})
+
+test('boxes that clean a paste leave room for the raw text instead of letting the browser cut it first', () => {
+  const room = (file, pattern) => {
+    const source = readFileSync(new URL('../src/' + file, import.meta.url), 'utf8')
+    const inputs = source.match(pattern) ?? []
+    assert.ok(inputs.length, file + ' ' + pattern)
+    for (const input of inputs) {
+      const limit = /maxLength=\{(\d+)\}/.exec(input)?.[1]
+      assert.ok(limit === undefined || Number(limit) >= 20, file + ': ' + input.slice(0, 80) + ' cuts a paste at ' + limit)
+    }
+  }
+  room('pages/InfoPage.tsx', /<input[^>]*name="quantity"[^>]*>/g)
+  room('pages/AdminInventory.tsx', /<input[^>]*name="stock"[^>]*>/g)
+  room('pages/AdminCoupons.tsx', /<input[^>]*name=\{?[`"][^>]*percent[^>]*>/g)
+  room('pages/AdminPage.tsx', /<input[^>]*name="(?:basePrice|discountPercent)"[^>]*>/g)
+  room('pages/AdminPage.tsx', /<input name=\{w\}[^>]*>/g)
+  const location = readFileSync(new URL('../src/components/LocationFields.tsx', import.meta.url), 'utf8')
+  assert.doesNotMatch(location, /checkout \? 6 : 16/, 'the PIN box does not cut a pasted "PIN 600 001" to six raw characters')
+})
+
+test('the India PIN box brings up the number keyboard on any form, not only at checkout', async () => {
+  const { LocationFields } = await vite.ssrLoadModule('/src/components/LocationFields.tsx')
+  const pin = checkout => renderToString(createElement(LocationFields, { checkout, value: { country: 'India', state: 'Tamil Nadu', city: 'Chennai', pincode: '' }, change() {} })).match(/<input[^>]*name="pincode"[^>]*>/)?.[0] ?? ''
+  assert.match(pin(true), /inputMode="numeric"/)
+  assert.match(pin(false), /inputMode="numeric"/)
+  const abroad = renderToString(createElement(LocationFields, { value: { country: 'United Kingdom', state: '', city: '', pincode: '' }, change() {} })).match(/<input[^>]*name="pincode"[^>]*>/)?.[0] ?? ''
+  assert.doesNotMatch(abroad, /inputMode="numeric"/, 'a UK postcode has letters')
+})

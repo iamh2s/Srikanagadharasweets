@@ -87,7 +87,7 @@ export function AdminInventory({ csrfToken }: { csrfToken: string }) {
       </div>
       <form className="ks-admin-tools" onSubmit={event => void save(event, item)}>
         <Field label="Stock">
-          <input name="stock" inputMode="numeric" pattern="[0-9]{1,6}" maxLength={6} autoComplete="off" data-error="Enter the stock as a whole number" onChange={keepClean(digitsOnly)}
+          <input name="stock" inputMode="numeric" pattern="[0-9]{1,6}" maxLength={20} autoComplete="off" data-error="Enter the stock as a whole number" onChange={keepClean(text => digitsOnly(text, 6))}
             required aria-label={'Stock for ' + item.sku} defaultValue={item.stock ?? undefined} />
         </Field>
         <button type="submit" className="ks-admin-edit" disabled={pending !== null} aria-busy={pending === item.id}>
