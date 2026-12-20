@@ -1,6 +1,9 @@
-import type { ChangeEvent } from 'react'
+import { useEffect, useState, type ChangeEvent } from 'react'
 import { Field } from './Field'
-import { findCountry, useCountries } from '../data/countries'
+import { CountryPicker } from './CountryPicker'
+import { loadCountries, useCountries, type Country } from '../data/countries'
+import { INDIA, pickerGroups, resolveOwnCountry } from '../data/countryPicker'
+import { digitsOnly } from '../data/numberInput'
 
 // An empty country counts as India: the forms start there.
 export const isIndia = (country = '') => ['', 'india'].includes(country.trim().toLowerCase())
@@ -15,6 +18,15 @@ export function cleanIndianMobile(typed: string) {
 
 // Italy, San Marino and the Vatican keep their leading 0: it is part of the number, not a trunk prefix.
 const keepsZero = ['IT', 'SM', 'VA']
+
+// What the phone box keeps: digits only, whatever was typed or pasted. A typed "+code" is stripped only when it is the chosen
+// country's ("+91 98765 43210" gives 9876543210); another code leaves its digits for the pattern to flag. With no code chosen the
+// full international number keeps one leading "+" and digits.
+export function cleanPhoneInput(typed: string, dial?: string, code?: string) {
+  if (!dial) return (/^[^\d]*\+/.test(typed) ? '+' : '') + digitsOnly(typed)
+  const compact = typed.replace(/[^\d+]/g, '')
+  return digitsOnly(code === 'IN' ? cleanIndianMobile(compact) : cleanNationalNumber(compact, dial, code ?? ''))
+}
 
 // The national number for a country with dialling code dial: separators, a typed "+dial" or "00dial" and one trunk 0 go.
 // "07700 900123" (GB, 44) gives 7700900123; "+1 (415) 555-0123" (US, 1) gives 4155550123.
@@ -36,11 +48,13 @@ export function submittedPhone(form: HTMLFormElement, name = 'phone') {
   return field instanceof HTMLInputElement ? fullPhone(field.value.trim(), field.dataset.dial) : ''
 }
 
-// One mobile number field for every form. The chosen country's dialling code sits in front as fixed, uneditable text:
-// +91 and the 10 digits for India; for another country "+code" and its national number. A country without a known
-// code gets the full international field. Controlled when value is given, otherwise uncontrolled.
-export function PhoneField({ country, label = 'Mobile number', name = 'phone', required, value, defaultValue, onChange }: {
+// One mobile number field for every form. A country-code button sits in front of the number: India (+91, 10 digits) to start,
+// or the form's own country when it has a dialling code, until the visitor picks one from the list. Another country takes
+// its national number after "+code"; with no code at all the field is the full international number. Controlled when value
+// is given, otherwise uncontrolled. pickCountry={false} keeps a fixed code with no list, for a form the server only takes Indian numbers on.
+export function PhoneField({ country, label = 'Mobile number', name = 'phone', required, value, defaultValue, onChange, pickCountry = true }: {
   country?: string
+  pickCountry?: boolean
   label?: string
   name?: string
   required?: boolean
@@ -48,14 +62,29 @@ export function PhoneField({ country, label = 'Mobile number', name = 'phone', r
   defaultValue?: string
   onChange?: (value: string) => void
 }) {
-  const india = isIndia(country)
-  const abroad = findCountry(useCountries(!india), country)
-  const dial = india ? '91' : abroad?.dial
+  const [picked, setPicked] = useState<Country | null>(null)
+  const [opened, setOpened] = useState(false)
+  const [failed, setFailed] = useState(false)
+  const startsIndian = isIndia(country)
+  // The list loads when the card first opens (or at once, when the form's own country is not India and its code is needed).
+  const shared = useCountries(opened || (!startsIndian && !picked))
+  const [late, setLate] = useState<Country[]>([]) // the answer to a retry, when the first one had failed
+  const list = shared.length ? shared : late
+  const wantList = opened || (!startsIndian && !picked)
+  // Opening the card asks again after a failure, so a later success fills the list.
+  useEffect(() => { if (wantList) void loadCountries().then(items => { setFailed(!items.length); setLate(items) }) }, [wantList, opened])
+  const own = resolveOwnCountry(country, list, failed)
+  const current = (pickCountry && picked) || own
+  const india = current?.code === 'IN'
+  const dial = current?.dial
   const length = dial && nationalLength(dial)
+  const groups = pickerGroups(list, own && own.code !== 'IN' ? [INDIA, own] : [INDIA])
+  const picker = <CountryPicker current={current} pinned={groups.pinned} rest={groups.rest} status={failed ? 'failed' : list.length ? 'ready' : 'loading'}
+    onOpen={() => setOpened(true)} onPick={setPicked} />
 
   function change(event: ChangeEvent<HTMLInputElement>) {
     const typed = event.target.value
-    const cleaned = india ? cleanIndianMobile(typed) : dial && abroad ? cleanNationalNumber(typed, dial, abroad.code) : typed
+    const cleaned = cleanPhoneInput(typed, dial, current?.code)
     if (onChange) onChange(cleaned)
     else if (cleaned !== typed) event.target.value = cleaned
   }
@@ -67,7 +96,7 @@ export function PhoneField({ country, label = 'Mobile number', name = 'phone', r
       : { pattern: '\\+[1-9][0-9]{7,14}', placeholder: '+6591234567', 'data-error': 'Enter + and the country code, then the number, digits only' }
 
   // The hint names the code, so screen readers hear it with the field.
-  return <Field label={dial ? label : label + ' with country code'} prefix={dial ? '+' + dial : null}
+  return <Field label={dial ? label : label + ' with country code'} className={pickCountry ? 'ks-phone-field' : undefined} prefix={pickCountry ? picker : dial ? '+' + dial : null}
     hint={india ? '10 digits, after the fixed +91' : dial ? `Digits after the fixed +${dial}` : 'Start with + and the country code, digits only'}>
     {/* maxLength leaves room for a pasted "+91 98765 43210"; the change handler cuts it to the digits. */}
     <input name={name} type="tel" required={required} value={value} defaultValue={defaultValue} onChange={change} maxLength={20}

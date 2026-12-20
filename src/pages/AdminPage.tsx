@@ -4,8 +4,9 @@ import { Link, useLocation } from 'react-router-dom'
 import { ArrowRight, Boxes, ChartNoAxesColumnIncreasing, ClipboardList, History, IndianRupee, LayoutDashboard, Mail, Package, PackageCheck, Percent, TicketPercent, Pencil, Search, Trash2, Truck, UserRoundCog, UserRoundX, X } from 'lucide-react'
 import { categories, formatPrice } from '../data/storefront'
 import { reportFieldError } from '../data/formValidation'
+import { decimalOnly, digitsOnly, keepClean } from '../data/numberInput'
 import StoreLoading from '../components/StoreLoading'
-import { PhoneField, fullPhone } from '../components/PhoneField'
+import { PhoneField, submittedPhone } from '../components/PhoneField'
 import { Field, RequiredNote } from '../components/Field'
 import { validImageUrl } from '../../shared/catalogImageSource'
 import type { OrderWhatsApp } from '../../shared/whatsapp'
@@ -178,6 +179,8 @@ function ProductEditor({ product, names, save, close, remove, csrfToken }: {
     if (!file && (!imageUrl || !validImageUrl(imageUrl))) {
       return reportFieldError(element, 'image', 'Enter a valid HTTPS image URL or product asset path, or upload an image.')
     }
+    const lowPrice = weights.find(weight => !(Number(form.get(weight)) >= 1)) // the number boxes are text now, so the old min=1 is checked here
+    if (lowPrice) return reportFieldError(element, lowPrice, 'Enter a price of 1 rupee or more.')
     const pricePaise = Object.fromEntries(weights.map(weight => [weight, Math.round(Number(form.get(weight)) * 100)]))
     setSaving(true)
     setError('')
@@ -246,7 +249,7 @@ function ProductEditor({ product, names, save, close, remove, csrfToken }: {
           if (source instanceof HTMLInputElement) source.setCustomValidity('')
         }} /></Field>
       {imageSrc && <img className="ks-admin-product-photo" src={imageSrc} alt={imagePreview.url ? 'Selected product image preview' : 'Current product image'} />}
-      <fieldset><legend>Price by weight in rupees</legend><div className="ks-admin-prices">{weights.map((w) => <Field key={w} label={w}><input name={w} type="number" required min="1" max="999999" step="0.01" defaultValue={product?.prices[w]} /></Field>)}</div></fieldset>
+      <fieldset><legend>Price by weight in rupees</legend><div className="ks-admin-prices">{weights.map((w) => <Field key={w} label={w}><input name={w} required inputMode="decimal" pattern="[0-9]+(\.[0-9]{1,2})?" maxLength={9} autoComplete="off" data-error="Enter a price like 250 or 250.50" onChange={keepClean(decimalOnly)} defaultValue={product?.prices[w]} /></Field>)}</div></fieldset>
       <label className="ks-admin-checkbox"><input name="bestSeller" type="checkbox" checked={bestSeller} onChange={event => {
         setBestSeller(event.target.checked)
         if (!event.target.checked) videoPreview.select(null)
@@ -423,6 +426,8 @@ function SpecialOfferEditor({ offer, csrfToken, close, save, remove }: {
     if (!title) return reportFieldError(element, 'title', 'Enter an offer title.')
     if (!description) return reportFieldError(element, 'description', 'Enter a short description.')
     if (!details) return reportFieldError(element, 'details', 'Enter the offer details.')
+    if (discountPercent > 90) return reportFieldError(element, 'discountPercent', 'Enter a whole number from 0 to 90.')
+    if (basePrice && !(Number(basePrice) >= 1)) return reportFieldError(element, 'basePrice', 'Enter a price of 1 rupee or more.')
     if (!basePrice && discountPercent > 0) {
       const price = element.elements.namedItem('basePrice')
       if (price instanceof HTMLInputElement) price.focus()
@@ -507,9 +512,9 @@ function SpecialOfferEditor({ offer, csrfToken, close, save, remove }: {
       <Field label="Offer details and what's included"><textarea name="details" rows={5} required maxLength={5000} defaultValue={offer?.details} /></Field>
       <fieldset><legend>Pricing and discount</legend>
         <div className="ks-form-pair">
-          <Field label="Original combo price (₹)"><input name="basePrice" type="number" min="1" max="999999" step="0.01"
+          <Field label="Original combo price (₹)"><input name="basePrice" inputMode="decimal" pattern="[0-9]+(\.[0-9]{1,2})?" maxLength={9} autoComplete="off" data-error="Enter a price like 750 or 750.50" onChange={keepClean(decimalOnly)}
             defaultValue={offer?.basePricePaise == null ? '' : (offer.basePricePaise / 100).toFixed(2)} /></Field>
-          <Field label="Discount (%)"><input name="discountPercent" type="number" min="0" max="90" step="1" required defaultValue={offer?.discountPercent ?? 0} /></Field>
+          <Field label="Discount (%)"><input name="discountPercent" inputMode="numeric" pattern="[0-9]{1,2}" maxLength={2} autoComplete="off" data-error="Enter a whole number from 0 to 90" onChange={keepClean(digitsOnly)} required defaultValue={offer?.discountPercent ?? 0} /></Field>
         </div>
         <small>Leave the original price blank for custom combos quoted by the shop. The discounted price is calculated from the original price.</small>
       </fieldset>
@@ -625,7 +630,7 @@ export function EnquiryEditor({ item, csrfToken, save, close }: {
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
   const [requestId] = useState(() => crypto.randomUUID())
-  // New enquiries are +91; an older enquiry with a foreign number keeps the full international field, so saving never changes it.
+  // New enquiries start at +91; an older enquiry with a foreign number keeps the full international field until a code is picked, so saving never changes it.
   const stored = item?.phone ?? ''
   const indian = !stored || /^\+91[6-9]\d{9}$/.test(stored)
   const phoneCountry = indian ? 'India' : 'International'
@@ -634,7 +639,7 @@ export function EnquiryEditor({ item, csrfToken, save, close }: {
     if (saving) return
     const form = new FormData(event.currentTarget)
     const fields = Object.fromEntries(form)
-    const phone = fullPhone(String(fields.phone).trim(), indian ? '91' : undefined) || undefined
+    const phone = submittedPhone(event.currentTarget) || undefined // the code the picker shows, so a picked country counts
     setSaving(true)
     setError('')
     try {

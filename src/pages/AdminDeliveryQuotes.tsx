@@ -4,6 +4,7 @@ import { adminPath } from '../data/adminRoute'
 import { formatPrice } from '../data/storefront'
 import { Field } from '../components/Field'
 import { reportFieldError } from '../data/formValidation'
+import { decimalOnly } from '../data/numberInput'
 import { rupeesToPaise } from './AdminDeliveryZones'
 import { authWrite } from './PostgresCheckoutPayment'
 import { chargeLine, orderNumber, quoteTime, safePayUrl, type EndedCharge } from './QuoteOrders'
@@ -202,7 +203,7 @@ export function WaitingCard({ order, csrfToken, now, today, reload }: {
     {showForm && <form className="ks-form ks-admin-zone-fields" onSubmit={event => void send(event)} noValidate>
       <Field label="Delivery charge (₹)">
         <input name={name('charge')} inputMode="decimal" autoComplete="off" value={draft.charge} disabled={busy}
-          onChange={event => setDraft(current => ({ ...current, charge: event.target.value }))} />
+          onChange={event => setDraft(current => ({ ...current, charge: decimalOnly(event.target.value) }))} />
       </Field>
       <fieldset className="ks-admin-choices" disabled={busy}>
         <legend>Send</legend>
