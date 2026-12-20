@@ -1037,7 +1037,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
   const hasOrderFilters = section === ordersSection && Boolean(orderQuery.trim() || orderFrom || orderTo || orderPayment)
   const catalogEmpty = catalog.length ? 'No products match these filters.' : archived ? 'No archived products.' : 'The managed catalog has no products yet.'
   const checkoutStatus = operating.checkoutMode === 'disabled' ? 'Online checkout is disabled in this environment.'
-    : operating.checkoutMode === 'razorpay_test' ? 'Razorpay Test Mode is enabled. Orders in this environment use test payments.' : undefined
+    : operating.checkoutMode === 'razorpay_test' ? 'Razorpay Test Mode is enabled. Payments in this environment are not real sales.' : undefined
   const orderRows = (data: StoreOrder[]) => <>
     {orderStatus === 'loading' && <p role="status">Loading orders…</p>}
     {orderStatus === 'ready' && !data.length && <p className="ks-admin-empty">{hasOrderFilters || orders.length ? 'No orders match these filters.' : persistent ? section === ordersSection && orderArchived ? 'No archived orders.' : 'No orders have been recorded yet.' : 'No active verified test orders.'}</p>}
@@ -1063,7 +1063,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
           {order.providerPaymentId && <><dt>Razorpay payment</dt><dd>{order.providerPaymentId}</dd></>}
         </dl><ul>{order.quote.lines.map(line => <li key={line.sku}>{line.quantity} × {line.name} ({line.weight}) · {formatPrice(line.totalPaise / 100)}</li>)}</ul></>}
         {order.adminNote && <p><strong>Internal note</strong> {order.adminNote}</p>}
-      </div><div className="ks-admin-record-actions"><span className="ks-admin-pill">{order.orderStatus ?? 'Test payment verified'}</span>
+      </div><div className="ks-admin-record-actions"><span className="ks-admin-pill">{order.orderStatus ?? 'Payment verified'}</span>
         {persistent && section === ordersSection && !orderArchived && <button className="ks-admin-edit" type="button"
           disabled={removing || orderStatus !== 'ready'} onClick={() => setOrderEdit(order)}>Edit note</button>}
         {section === ordersSection && (orderArchived
