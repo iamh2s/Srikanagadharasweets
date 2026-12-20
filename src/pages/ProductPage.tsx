@@ -299,7 +299,7 @@ export function ProductPage({
   ), [collectionProducts, query])
 
   /*
-   * ENQUIRY SWEETS
+   * PRICE-PENDING SWEETS (search suggestions only)
    */
   const collectionEnquiries = useMemo(() =>
     !wishlistOnly && (page === 'shop-all' || page === 'sweets')
@@ -310,10 +310,6 @@ export function ProductPage({
         )
       : [], [wishlistOnly, page, activeCategory])
 
-  const filteredEnquiries = useMemo(() => collectionEnquiries.filter(
-    (sweet) => matchesProduct(sweet, query),
-  ), [collectionEnquiries, query])
-
   const filteredProducts = useMemo(() => {
     if (sort !== 'price-low' && sort !== 'price-high') return matchingProducts
     const direction = sort === 'price-low' ? 1 : -1
@@ -321,7 +317,7 @@ export function ProductPage({
       a.prices[weights[a.id] ?? '250g'] - b.prices[weights[b.id] ?? '250g']
     ))
   }, [matchingProducts, sort, weights])
-  const resultCount = filteredProducts.length + filteredEnquiries.length
+  const resultCount = filteredProducts.length // the price-pending sweets are search suggestions only, not tiles
 
   /*
    * PAGE TITLE

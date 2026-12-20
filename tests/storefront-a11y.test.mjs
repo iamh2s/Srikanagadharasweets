@@ -832,3 +832,32 @@ test('the order lookup and the unknown-order page use plain shop wording, with n
   assert.match(unknown, /href="\/track-order"[^>]*>Look up an order</, 'the link stays')
   assert.doesNotMatch(unknown, /demo/i)
 }))
+
+// The "N products" line must match the tiles on the page. The price-pending sweets feed only the search suggestions.
+test('the product count equals the product tiles on the shop, a category page and a partial search', async () => {
+  const { ProductPage } = await vite.ssrLoadModule('/src/pages/ProductPage.tsx')
+  const prices = { '250g': 100, '500g': 190, '1kg': 370 }
+  const item = (id, name, category) => ({ id, name, description: name + ' made fresh', category, image: '/brand/x.webp', prices })
+  const products = [item(1, 'Kaju Katli', 'Traditional Sweets'), item(2, 'Boondi Laddu', 'Traditional Sweets'),
+    item(3, 'Carrot Halwa', 'Traditional Sweets'), item(4, 'Badam Halwa', 'Dry Fruit Sweets'), item(5, 'Mysore Pak', 'Ghee Sweets')]
+  const categories = [['Traditional Sweets', 'traditional-sweets'], ['Dry Fruit Sweets', 'dry-fruit-sweets'], ['Ghee Sweets', 'ghee-sweets']]
+    .map(([name, slug]) => ({ name, slug, route: 'sweets', image: '/brand/x.webp' }))
+  const render = (path, page, list) => renderToString(createElement(MemoryRouter, { initialEntries: [path] }, createElement(ProductPage, {
+    page, products: list, categories, weights: {}, onWeightChange() {}, onAddToCart() {}, wishlist: [], onToggleWishlist() {},
+    catalogSearch: '', onNavigate() {}, wishlistOnly: false, offerFeed: {}, collections: [], onViewProduct() {},
+  })))
+  const shown = html => Number(/role="status">(\d+)(?:<!-- -->)? (?:<!-- -->)?product/.exec(html)?.[1])
+  const tiles = html => (html.match(/<article/g) ?? []).length
+  const cases = [
+    ['all products', render('/shop-all', 'shop-all', products), 5],
+    ['a category page', render('/sweets/traditional-sweets', 'sweets', products.filter(p => p.category === 'Traditional Sweets')), 3],
+    ['a search that matches part of the list', render('/shop-all?q=halwa', 'shop-all', products), 2],
+  ]
+  for (const [name, html, expected] of cases) {
+    assert.equal(tiles(html), expected, name + ': tiles')
+    assert.equal(shown(html), expected, name + ': the count follows the tiles')
+  }
+  const none = render('/shop-all?q=halwa', 'shop-all', products.filter(p => !/halwa/i.test(p.name)))
+  assert.match(none, /No matching products/, 'a search that only the price-pending sweets match is an empty result')
+  assert.equal(shown(none), 0)
+})
