@@ -819,3 +819,16 @@ test('Sign in and Create account stay disabled until the security box passes; on
   assert.match(page, /allowed=\{canSignIn\}/)
   assert.equal(page.match(/emailStep === 'forgot'/g)?.length, 1, 'the tick hint is the only thing the page hides on the forgot step')
 })
+
+test('the order lookup and the unknown-order page use plain shop wording, with no "demo"', () => postgresCheckout(({ CustomerCommerce }) => {
+  const page = (route, name) => renderToString(createElement(MemoryRouter, { initialEntries: [route] }, createElement(CustomerCommerce, { page: name, cart: [], cartTotal: 0 })))
+  const track = page('/track-order', 'track-order')
+  assert.match(track, />Find an order</)
+  assert.doesNotMatch(track, /demo/i)
+  assert.match(track, /Find order/, 'the button and the link target stay')
+  const unknown = page('/order-status?ref=KS-0000000000000000', 'order-status')
+  assert.match(unknown, />Order unavailable</)
+  assert.match(unknown, /Check the reference and try again, or contact the shop\./)
+  assert.match(unknown, /href="\/track-order"[^>]*>Look up an order</, 'the link stays')
+  assert.doesNotMatch(unknown, /demo/i)
+}))
