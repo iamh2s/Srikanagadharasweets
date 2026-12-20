@@ -125,9 +125,10 @@ const settings = z.object({
     }
   }
   const identityKeys = ['FIREBASE_PROJECT_ID', 'SUPER_ADMIN_UID', 'AUTH_ORIGIN'] as const
-  if (value.TURNSTILE_SITE_KEY || value.TURNSTILE_SECRET_KEY || (value.NODE_ENV === 'production' && value.AUTH_ORIGIN)) {
+  // Production always has the CAPTCHA: without it the public forms would take sends unchecked.
+  if (value.TURNSTILE_SITE_KEY || value.TURNSTILE_SECRET_KEY || value.NODE_ENV === 'production') {
     for (const key of ['TURNSTILE_SITE_KEY', 'TURNSTILE_SECRET_KEY', 'AUTH_ORIGIN'] as const) {
-      if (!value[key]) ctx.addIssue({ code: 'custom', path: [key], message: 'Required for sign-in CAPTCHA.' })
+      if (!value[key]) ctx.addIssue({ code: 'custom', path: [key], message: 'Required for the CAPTCHA.' })
     }
   }
   if (identityKeys.some(key => value[key])) {

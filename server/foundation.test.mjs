@@ -74,6 +74,16 @@ test('production Firebase sign-in requires both CAPTCHA keys', () => {
   assert.equal(readEnvironment({ ...production, TURNSTILE_SITE_KEY: 'fixture-site', TURNSTILE_SECRET_KEY: 'fixture-secret' }).TURNSTILE_SITE_KEY, 'fixture-site')
 })
 
+test('production never starts without the form CAPTCHA, even with sign-in off', () => {
+  // Without these the enquiry forms would take sends unchecked.
+  const production = { NODE_ENV: 'production', APP_MODE: 'foundation', DATABASE_URL: 'postgresql://localhost/sks', REDIS_URL: 'redis://localhost',
+    ORIGIN_LOCK_EDGE: 'vercel', ORIGIN_LOCK_SECRET: 'E1' + 'f'.repeat(38) }
+  assert.throws(() => readEnvironment(production), /TURNSTILE_SITE_KEY, TURNSTILE_SECRET_KEY, AUTH_ORIGIN/)
+  assert.throws(() => readEnvironment({ ...production, TURNSTILE_SITE_KEY: 'fixture-site', TURNSTILE_SECRET_KEY: 'fixture-secret' }), /AUTH_ORIGIN/)
+  // Development keeps starting without them.
+  assert.equal(readEnvironment({ ...production, NODE_ENV: 'development' }).TURNSTILE_SITE_KEY, undefined)
+})
+
 test('every sign-in passes the CAPTCHA, and verified Google administrators need nothing more', async t => {
   const origin = 'https://store.example.invalid'
   let captchaRequests = 0
