@@ -1192,3 +1192,11 @@ test('both InfoPage forms hand a picked country to the Country box', () => {
   const page = readFileSync(new URL('../src/pages/InfoPage.tsx', import.meta.url), 'utf8')
   assert.equal(page.match(/<PhoneField country=\{place\.country\} onCountry=\{country => setPlace\(placeAfterPick\(place, country\)\)\}/g)?.length, 2)
 })
+
+// ---- The website names only the shop Gmail (owner, 20 Dec) ----
+test('the contact email is the shop address unless a build sets VITE_STORE_CONTACT_EMAIL', async () => {
+  const contact = await vite.ssrLoadModule('/src/data/storeContact.ts')
+  const { storeEmail } = await vite.ssrLoadModule('/shared/storeLocation.ts')
+  assert.equal(contact.storeContactEmail, storeEmail)
+  assert.equal(contact.storeEmailLink('Hello').startsWith('mailto:' + storeEmail + '?'), true)
+})
