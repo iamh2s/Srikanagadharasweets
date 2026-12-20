@@ -40,7 +40,13 @@ export function redisRateLimitStore(
     prefix,
     init(config) { options = config },
     increment(key) { return execute(store => store.increment(key)) },
-    decrement(key) { return execute(store => store.decrement(key)) },
+    // The limiter takes a count back after the response, where nothing catches a rejection: a throw here would end the
+    // process. A missed take-back only leaves one count too many, which errs closed. The line names the limiter, never the key.
+    decrement(key) {
+      return execute(store => store.decrement(key)).catch(() => {
+        console.warn(JSON.stringify({ event: 'rate_limit_decrement_failed', prefix }))
+      })
+    },
     resetKey(key) { return execute(store => store.resetKey(key)) },
   }
 }

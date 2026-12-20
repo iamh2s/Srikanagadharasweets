@@ -627,6 +627,61 @@ test('API limiter waits for Redis, fails closed, and retries initialization', as
   assert.equal((await request('192.0.2.2')).status, 429)
 })
 
+test('a failed take-back in the Redis limit store is logged and never ends the process; counting still fails closed', async t => {
+  const { redisRateLimitStore } = await import('./dist/server/infrastructure/redisRateLimitStore.js')
+  const { formLimit } = await import('./dist/server/security/writeLimits.js')
+  let hits = 0
+  let writesFail = false
+  const redis = {
+    isReady: true,
+    withCommandOptions() { return this },
+    async sendCommand(args) {
+      if (args[0] === 'SCRIPT') return 'fixture-sha'
+      if (args[0] === 'EVALSHA') {
+        if (writesFail === 'all') throw new Error('Simulated Redis timeout')
+        return [++hits, 60000]
+      }
+      // DECR (a take-back) and DEL (a reset) fail, as during a Redis blip.
+      if (writesFail) throw new Error('Simulated Redis timeout')
+      return 1
+    },
+  }
+  const rejections = []
+  const onRejection = reason => rejections.push(reason)
+  process.on('unhandledRejection', onRejection)
+  t.after(() => process.off('unhandledRejection', onRejection))
+  const warnings = []
+  t.mock.method(console, 'warn', line => warnings.push(String(line)))
+  const store = () => redisRateLimitStore(redis, 'sks:rate:fixture-takeback:')
+  const app = express()
+  // Counts only 201s, so every refused send is taken back.
+  app.post('/send', formLimit(prefix => prefix === 'sks:rate:fixture-takeback:' ? store() : undefined,
+    { name: 'fixture-takeback', limit: 5, windowMs: 60_000, counts: res => res.statusCode === 201 }),
+    (req, res) => res.status(req.query.ok ? 201 : 409).json({}))
+  app.use((error, _req, res, _next) => res.status(503).json({ error: { code: error.name } }))
+  const server = app.listen(0, '127.0.0.1')
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  await once(server, 'listening')
+  const send = query => fetch('http://127.0.0.1:' + server.address().port + '/send' + query, { method: 'POST' })
+  writesFail = true
+  assert.equal((await send('')).status, 409)
+  // The take-back runs after the response: give it time to settle.
+  await new Promise(resolve => setTimeout(resolve, 50))
+  assert.deepEqual(rejections, [])
+  assert.equal((await send('?ok=1')).status, 201)
+  // One redacted line: the limiter's prefix only, never the key.
+  assert.deepEqual(warnings.filter(line => line.includes('rate_limit_decrement_failed')),
+    [JSON.stringify({ event: 'rate_limit_decrement_failed', prefix: 'sks:rate:fixture-takeback:' })])
+  // Counting and resets still fail closed.
+  const direct = store()
+  await direct.init({ windowMs: 60_000 })
+  await assert.rejects(direct.resetKey('fixture'), isDependencyUnavailable)
+  writesFail = 'all'
+  await assert.rejects(direct.increment('fixture'), isDependencyUnavailable)
+  await direct.decrement('fixture')
+  assert.equal((await send('?ok=1')).status, 503)
+})
+
 test('only refused sign-ins count toward the sign-in limit, never successes, 429s or 503s', async t => {
   let failures = 0
   const { router } = identityRoutes({
