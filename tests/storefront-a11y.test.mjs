@@ -803,3 +803,19 @@ test('the forgot-password step has no Google button and no "or"; the other steps
     assert.match(html, />or</, startAt)
   }
 })
+
+test('Sign in and Create account stay disabled until the security box passes; only the forgot step is free of it', async () => {
+  const { readFile } = await import('node:fs/promises')
+  const props = { busy: false, next: null, auth: () => ({}), establish: async () => {}, authenticate: async () => {}, holdIdentity: () => {}, signOutNow: async () => {}, onStep: () => {} }
+  const submit = (html) => /<button[^>]*type="submit"[^>]*>/.exec(html)?.[0] ?? ''
+  for (const startAt of ['signin', 'create']) {
+    assert.match(submit(renderToString(createElement(emailSignIn.default, { ...props, startAt, allowed: false }))), /disabled=""/, startAt + ' waits for the box')
+    assert.doesNotMatch(submit(renderToString(createElement(emailSignIn.default, { ...props, startAt, allowed: true }))), /disabled/, startAt + ' opens once it passes')
+  }
+  assert.doesNotMatch(submit(renderToString(createElement(emailSignIn.default, { ...props, startAt: 'forgot', allowed: false }))), /disabled/, 'Send reset link needs no box')
+  // The page keeps Google behind the same gate and hides the tick hint on the forgot step only.
+  const page = await readFile('src/pages/FirebaseAccount.tsx', 'utf8')
+  assert.match(page, /const googleButton = <button[^>]*disabled=\{busy \|\| !canSignIn\}/)
+  assert.match(page, /allowed=\{canSignIn\}/)
+  assert.equal(page.match(/emailStep === 'forgot'/g)?.length, 1, 'the tick hint is the only thing the page hides on the forgot step')
+})
