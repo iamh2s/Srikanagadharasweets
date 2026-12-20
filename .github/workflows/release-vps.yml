@@ -1,8 +1,14 @@
 name: Release to VPS
 
-# Manual only. Ships one commit of main to one shop on the VPS (docs/HOSTINGER_VPS_PLAN.md section 9).
-# The deploy job waits for the owner's approval on the "production" (or "staging") environment, which allows main only.
+# Ships one commit of main to one shop on the VPS (docs/HOSTINGER_VPS_PLAN.md section 9).
+# Two ways in. (1) workflow_dispatch: the owner starts it for staging or production (production is NEVER started any other way).
+# (2) workflow_run: after a green "Security checks" push run on main, the TEST shop (sksstaging, environment staging) deploys that commit by itself.
+# The deploy job waits for the approval rules of the "production" (or "staging") environment, which allows main only.
 on:
+  workflow_run:
+    workflows: ["Security checks"]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       shop:
@@ -21,50 +27,94 @@ on:
 
 permissions: {}
 
-concurrency:
-  group: release-vps-${{ inputs.shop }}
-  cancel-in-progress: false
-
 jobs:
+  gate:
+    name: Choose what to deploy
+    # The automatic path needs ALL of: a push-run (never pull_request, never a fork), on main, that finished green, from this repository.
+    # The same conditions are checked again in the script below, so a mistake in this line cannot open the path alone.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.event == 'push' &&
+       github.event.workflow_run.head_branch == 'main' &&
+       github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.head_repository.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      go: ${{ steps.pick.outputs.go }}
+      shop: ${{ steps.pick.outputs.shop }}
+      environment: ${{ steps.pick.outputs.environment }}
+      sha: ${{ steps.pick.outputs.sha }}
+    steps:
+      - name: Check the inputs and pick the commit
+        id: pick
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_SHOP: ${{ inputs.shop }}
+          INPUT_SHA: ${{ inputs.sha }}
+          INPUT_ENV: ${{ inputs.environment }}
+          RUN_EVENT: ${{ github.event.workflow_run.event }}
+          RUN_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          RUN_CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          RUN_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_REPO: ${{ github.event.workflow_run.head_repository.full_name }}
+          THIS_REPO: ${{ github.repository }}
+          GH_REF: ${{ github.ref }}
+          GH_SHA: ${{ github.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # gate-check begin (scripts/vps/gate-check.test.sh runs exactly this block with a fake gh)
+          [[ "${GH_REF}" == refs/heads/main ]] || { echo "Run this workflow from main only."; exit 1; }
+          go=true
+          if [[ "${EVENT_NAME}" == workflow_run ]]; then
+            # Automatic staging deploy: only a green push-run on main from this repository, only the TEST shop. Production is never started this way.
+            [[ "${RUN_EVENT}" == push && "${RUN_BRANCH}" == main && "${RUN_CONCLUSION}" == success && "${RUN_REPO}" == "${THIS_REPO}" ]] || { echo "Not an eligible Security checks run."; exit 1; }
+            shop=sksstaging; target=staging; sha="${RUN_SHA}"
+          elif [[ "${EVENT_NAME}" == workflow_dispatch ]]; then
+            shop="${INPUT_SHOP}"; target="${INPUT_ENV}"; sha="${INPUT_SHA:-${GH_SHA}}"
+          else
+            echo "Unexpected event."; exit 1
+          fi
+          [[ "${shop}" =~ ^[a-z][a-z0-9]{1,23}$ ]] || { echo "Bad shop name."; exit 1; }
+          # DK-L1: one deploy key serves both environments, so the workflow binds each environment to its own shop. Otherwise a staging approval
+          # could build with the staging settings and deploy to the production shop.
+          case "${target}:${shop}" in staging:sksstaging|production:sksprod) ;; *) echo "environment ${target} and shop ${shop} do not belong together."; exit 1 ;; esac
+          [[ "${sha}" =~ ^[0-9a-f]{40}$ ]] || { echo "The commit must be 40 lowercase hex characters."; exit 1; }
+          if [[ "${EVENT_NAME}" == workflow_run ]]; then
+            # Checks can finish out of order. Only the newest commit of main deploys by itself; an older one would roll the test shop back.
+            tip="$(gh api "repos/${THIS_REPO}/commits/main" --jq .sha)"
+            [[ "${tip}" =~ ^[0-9a-f]{40}$ ]] || { echo "Could not read the tip of main."; exit 1; }
+            if [[ "${tip}" != "${sha}" ]]; then go=false; echo "A newer commit is on main; its own run deploys it. Nothing to do for this one."; fi
+          fi
+          { echo "go=${go}"; echo "shop=${shop}"; echo "environment=${target}"; echo "sha=${sha}"; } >>"${GITHUB_OUTPUT}"
+          # gate-check end
+
   build:
     name: Build the release archive
+    needs: gate
+    if: needs.gate.outputs.go == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: read
       actions: read
     outputs:
-      sha: ${{ steps.pick.outputs.sha }}
+      sha: ${{ needs.gate.outputs.sha }}
     steps:
-      - name: Check the inputs and pick the commit
-        id: pick
-        env:
-          SHOP: ${{ inputs.shop }}
-          REQUESTED_SHA: ${{ inputs.sha }}
-          TARGET_ENV: ${{ inputs.environment }}
-          GH_REF: ${{ github.ref }}
-          GH_SHA: ${{ github.sha }}
-        run: |
-          set -euo pipefail
-          [[ "${GH_REF}" == refs/heads/main ]] || { echo "Run this workflow from main only."; exit 1; }
-          [[ "${SHOP}" =~ ^[a-z][a-z0-9]{1,23}$ ]] || { echo "Bad shop name."; exit 1; }
-          # DK-L1: one deploy key serves both environments, so the workflow binds each environment to its own shop. Otherwise a staging approval
-          # could build with the staging settings and deploy to the production shop.
-          case "${TARGET_ENV}:${SHOP}" in staging:sksstaging|production:sksprod) ;; *) echo "environment ${TARGET_ENV} and shop ${SHOP} do not belong together."; exit 1 ;; esac
-          sha="${REQUESTED_SHA:-${GH_SHA}}"
-          [[ "${sha}" =~ ^[0-9a-f]{40}$ ]] || { echo "The commit must be 40 lowercase hex characters."; exit 1; }
-          echo "sha=${sha}" >>"${GITHUB_OUTPUT}"
-
       - uses: actions/checkout@v6
         with:
-          ref: ${{ steps.pick.outputs.sha }}
+          ref: ${{ needs.gate.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
 
       - name: Confirm the commit is on main and its security checks passed
         env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ steps.pick.outputs.sha }}
+          SHA: ${{ needs.gate.outputs.sha }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
@@ -82,8 +132,8 @@ jobs:
 
       - name: Build (public settings come from a repository variable, never from a secret)
         env:
-          SHOP: ${{ inputs.shop }}
-          TARGET: ${{ inputs.environment }}
+          SHOP: ${{ needs.gate.outputs.shop }}
+          TARGET: ${{ needs.gate.outputs.environment }}
           VPS_VITE_ENV_STAGING: ${{ vars.VPS_VITE_ENV_STAGING }}
           VPS_VITE_ENV_PRODUCTION: ${{ vars.VPS_VITE_ENV_PRODUCTION }}
         run: |
@@ -103,28 +153,34 @@ jobs:
 
       - name: Make and check the archive
         env:
-          SHOP: ${{ inputs.shop }}
-          SHA: ${{ steps.pick.outputs.sha }}
+          SHOP: ${{ needs.gate.outputs.shop }}
+          SHA: ${{ needs.gate.outputs.sha }}
         run: |
           set -euo pipefail
           node scripts/vps/sks-verify-release.mjs --selftest
           bash scripts/vps/deploy-key-check.test.sh
+          bash scripts/vps/gate-check.test.sh
           node scripts/vps/make-release.mjs --shop "${SHOP}" --sha "${SHA}" --out "${RUNNER_TEMP}/release.tar.gz"
           ls -l "${RUNNER_TEMP}/release.tar.gz"
 
       - uses: actions/upload-artifact@v6
         with:
-          name: release-${{ steps.pick.outputs.sha }}
+          name: release-${{ needs.gate.outputs.sha }}
           path: ${{ runner.temp }}/release.tar.gz
           if-no-files-found: error
           retention-days: 7
 
   deploy:
     name: Deploy to the VPS
-    needs: build
+    needs: [gate, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    environment: ${{ inputs.environment }}
+    environment: ${{ needs.gate.outputs.environment }}
+    # One deploy per environment at a time. A newer deploy that is waiting replaces an older one that is still waiting; a deploy that is already
+    # running is never cancelled. The group sits on this job (not the workflow) so runs that skip (red checks, older commits) never take a place in the queue.
+    concurrency:
+      group: release-vps-${{ needs.gate.outputs.environment }}
+      cancel-in-progress: false
     permissions: {}
     steps:
       - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0 (pinned by commit: this job holds the deploy key)
@@ -134,7 +190,7 @@ jobs:
 
       - name: Send it to the server
         env:
-          SHOP: ${{ inputs.shop }}
+          SHOP: ${{ needs.gate.outputs.shop }}
           SHA: ${{ needs.build.outputs.sha }}
           DEPLOY_KEY: ${{ secrets.VPS_DEPLOY_KEY }}
           KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}

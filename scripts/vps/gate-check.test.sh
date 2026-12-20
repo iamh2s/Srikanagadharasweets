@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Runs the "Choose what to deploy" script of .github/workflows/release-vps.yml (the block between "gate-check begin/end") with a FAKE gh and made-up
+# event values, so what is tested is what ships. It proves the automatic path opens only for a green push-run on main from this repository, only for
+# staging, only for the newest commit of main; and that a manual run keeps its old rules. Nothing is contacted.
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+wf="${here}/../../.github/workflows/release-vps.yml"
+tmp="$(mktemp -d)"; trap 'rm -rf "${tmp}"' EXIT
+tr -d '\r' <"${wf}" | sed -n '/# gate-check begin/,/# gate-check end/p' | sed 's/^ \{10\}//' >"${tmp}/block.sh"
+[[ "$(grep -c 'gate-check' "${tmp}/block.sh")" -eq 2 ]] || { echo "FAIL: the begin and end markers are not both in the workflow"; exit 1; }
+{ echo 'set -euo pipefail'; cat "${tmp}/block.sh"; } >"${tmp}/pick.sh"
+mkdir "${tmp}/bin"; printf '#!/usr/bin/env bash\necho "${FAKE_TIP}"\n' >"${tmp}/bin/gh"; chmod +x "${tmp}/bin/gh"
+
+A=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa; B=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+fails=0
+# run <name> <expected exit> <expected outputs, or empty> <VAR=value>...
+run() {
+  local name="$1" want="$2" outs="$3" rc got; shift 3
+  : >"${tmp}/out"
+  set +e
+  env -i PATH="${tmp}/bin:/usr/bin:/bin" GITHUB_OUTPUT="${tmp}/out" THIS_REPO=o/r GH_REF=refs/heads/main GH_SHA="${A}" FAKE_TIP="${A}" "$@" bash "${tmp}/pick.sh" >"${tmp}/log" 2>&1
+  rc=$?
+  set -e
+  got="$(tr '\n' ' ' <"${tmp}/out")"
+  if [[ "${rc}" -ne "${want}" ]]; then echo "FAIL ${name}: exit ${rc}, wanted ${want}"; sed 's/^/    /' "${tmp}/log"; fails=$((fails + 1)); return; fi
+  if [[ -n "${outs}" && "${got}" != "${outs} " ]]; then echo "FAIL ${name}: outputs '${got}', wanted '${outs}'"; fails=$((fails + 1)); return; fi
+  echo "ok   ${name}"
+}
+WR=(EVENT_NAME=workflow_run RUN_EVENT=push RUN_BRANCH=main RUN_CONCLUSION=success RUN_REPO=o/r RUN_SHA="${A}")
+run "automatic: green push run on main, newest commit" 0 "go=true shop=sksstaging environment=staging sha=${A}" "${WR[@]}"
+run "automatic: an older commit is skipped, not failed" 0 "go=false shop=sksstaging environment=staging sha=${A}" "${WR[@]}" FAKE_TIP="${B}"
+run "automatic: tip of main unreadable" 1 "" "${WR[@]}" FAKE_TIP=oops
+run "automatic: pull_request run" 1 "" "${WR[@]}" RUN_EVENT=pull_request
+run "automatic: branch other than main" 1 "" "${WR[@]}" RUN_BRANCH=feature
+run "automatic: checks failed" 1 "" "${WR[@]}" RUN_CONCLUSION=failure
+run "automatic: checks cancelled" 1 "" "${WR[@]}" RUN_CONCLUSION=cancelled
+run "automatic: run from another repository" 1 "" "${WR[@]}" RUN_REPO=evil/r
+run "automatic: commit is not 40 hex" 1 "" "${WR[@]}" RUN_SHA=abc FAKE_TIP=abc
+run "automatic: workflow not running from main" 1 "" "${WR[@]}" GH_REF=refs/heads/other
+run "manual: production, empty commit = tip" 0 "go=true shop=sksprod environment=production sha=${A}" EVENT_NAME=workflow_dispatch INPUT_SHOP=sksprod INPUT_ENV=production INPUT_SHA=
+run "manual: staging, older commit given" 0 "go=true shop=sksstaging environment=staging sha=${B}" EVENT_NAME=workflow_dispatch INPUT_SHOP=sksstaging INPUT_ENV=staging INPUT_SHA="${B}" FAKE_TIP="${A}"
+run "manual: staging with the production shop" 1 "" EVENT_NAME=workflow_dispatch INPUT_SHOP=sksprod INPUT_ENV=staging INPUT_SHA=
+run "manual: production with the staging shop" 1 "" EVENT_NAME=workflow_dispatch INPUT_SHOP=sksstaging INPUT_ENV=production INPUT_SHA=
+run "manual: bad shop name" 1 "" EVENT_NAME=workflow_dispatch INPUT_SHOP=Bad INPUT_ENV=staging INPUT_SHA=
+run "any other event" 1 "" EVENT_NAME=push
+[[ "${fails}" -eq 0 ]] || { echo "gate-check: ${fails} failed"; exit 1; }
+echo "gate-check: all checks passed"
