@@ -135,7 +135,7 @@ Specified in docs/offer-checkout-spec.md (R19). It ships dark with the PostgreSQ
 
 ### Order stages, payment failures and the customer cancel (contract C)
 
-Source: docs/order-status-spec.md. The existing `status` field and everything that uses it stay as they are. The fields below are added; one field is removed.
+Source: docs/order-status-spec.md. The types, the stage list in precedence order and the labels are in `shared/orderStages.ts`. The existing `status` field and everything that uses it stay as they are. The fields below are added; one field is removed.
 
 **`stage`** is a new read-only field on every order read: `GET /api/v1/orders`, `GET /api/v1/orders/:id`, `GET /api/v1/admin/orders` and `GET /api/v1/admin/orders/:id`. The server derives it from stored data and its own clock at the time of the read. No body, query or client state sets it, and reads never call Razorpay.
 
