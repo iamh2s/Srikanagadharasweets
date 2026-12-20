@@ -361,10 +361,15 @@ test('one email sends 4 queries and 5 order enquiries per IST day, each group it
   const orders = { email: 'fixture.orders@example.test' }
   for (let i = 0; i < 5; i++) assert.equal((await send({ ...orders, subject: i % 2 ? bulk : festival })).status, 201)
   await refused({ ...orders, subject: bulk }, orderLimit)
-  // A new day in India opens both again.
+  // One phone with a new email each time: four queries, then refused by the phone's count.
+  const phone = { phone: '+919000000003' }
+  for (let i = 0; i < 4; i++) assert.equal((await send({ ...phone, email: 'fixture.call' + i + '@example.test' })).status, 201)
+  await refused({ ...phone, email: 'fixture.call8@example.test' }, queryLimit)
+  // A new day in India opens the email and the phone counts again.
   t.mock.timers.setTime(lateEvening + 91 * 60_000)
   assert.equal((await send({})).status, 201)
   assert.equal((await send({ ...orders, subject: bulk })).status, 201)
+  assert.equal((await send({ ...phone, email: 'fixture.call9@example.test' })).status, 201)
   // Not per address: one address sends for five people (one mobile network) and nobody is refused.
   for (let i = 0; i < 5; i++) assert.equal((await send({ email: 'fixture.shared' + i + '@example.test' }, { from: '198.51.100.250' })).status, 201)
   assert.ok(!h.stores.keys.some(key => /fixture|example/i.test(key)))
