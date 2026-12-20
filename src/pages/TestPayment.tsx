@@ -3,6 +3,7 @@ import { orderSku } from './OfferCheckout'
 import { useNavigate } from 'react-router-dom'
 import type { CartLine } from '../components/ShoppingOverlays'
 import { formatOfferPrice } from '../data/specialOfferClient'
+import { ServerMessage, serverMessage } from '../data/serverMessage'
 
 type PaymentResult = { razorpay_payment_id: string; razorpay_order_id: string; razorpay_signature: string }
 type PaymentOptions = {
@@ -21,7 +22,11 @@ export async function readCheckout<T>(url: string, init?: RequestInit): Promise<
   const body = await response.json().catch(() => null)
   if (response.status === 401 || body?.error?.code === 'CSRF_DENIED') window.dispatchEvent(new Event('sks-refresh-checkout'))
   // The error keeps the server's code, such as DELIVERY_UNAVAILABLE, for callers that answer it differently.
-  if (!response.ok) throw Object.assign(new Error(body?.error?.message ?? 'Test checkout is unavailable.'), { code: body?.error?.code as string | undefined })
+  // The server's own short text is a ServerMessage, which screens may show as it is; anything else is not.
+  if (!response.ok) {
+    const message = serverMessage(body)
+    throw Object.assign(message ? new ServerMessage(message) : new Error('Checkout is unavailable.'), { code: body?.error?.code as string | undefined })
+  }
   if (!body || !Object.prototype.hasOwnProperty.call(body, 'data')) throw new Error('Checkout could not connect to the payment server.')
   return body.data
 }

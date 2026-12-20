@@ -4,6 +4,7 @@ import { formatPrice } from '../data/storefront'
 import {
   AFTER_CLOSE_LINE, bagClearedOnce, clearsBag, keepChecking, landingOf, orderLabel, PAYMENT_FAILED_LINE, POLL_EVERY_MS, timeLeft,
 } from '../data/orderStage'
+import { ServerMessage } from '../data/serverMessage'
 import { openPayment } from './openPayment'
 import { authWrite } from './PostgresCheckoutPayment'
 import { readCheckout } from './TestPayment'
@@ -12,6 +13,9 @@ export type LandingOrder = {
   id: string; stage?: string; status?: string; lastPayment?: 'failed' | null; afterClose?: boolean; totalPaise: number; heldUntil?: string
   deliveryAddress?: { recipient?: string; contact?: string; email?: string }
 }
+export const ACTION_FAILED = 'Something went wrong. Please try again.'
+// Only text the server (or this page) chose is shown; a browser's "Failed to fetch" or a proxy's error page never is.
+export const actionMessage = (error: unknown) => (error instanceof ServerMessage ? error.message : ACTION_FAILED)
 export const orderNumber = (id: string) => id.slice(0, 8).toUpperCase()
 
 // A panel whose heading takes focus when the view changes, so a screen reader hears what the order became.
@@ -125,13 +129,13 @@ export function OrderLanding({ orderId, details, bagCleared }: { orderId: string
 
   async function csrf() {
     const profile = await fetch('/api/v1/auth/checkout-profile', { cache: 'no-store' }).then(response => response.ok ? response.json() : null).catch(() => null)
-    if (!profile?.data?.csrfToken) throw new Error('Sign in again to continue.')
+    if (!profile?.data?.csrfToken) throw new ServerMessage('Sign in again to continue.')
     return profile.data.csrfToken as string
   }
   async function act(run: (csrfToken: string) => Promise<void>) {
     if (busy) return
     setBusy(true); setError('')
-    try { await run(await csrf()) } catch (err) { setError(err instanceof Error ? err.message : 'Something went wrong. Please try again.') }
+    try { await run(await csrf()) } catch (err) { setError(actionMessage(err)) }
     finally { setBusy(false); again() }
   }
   const pay = () => act(csrfToken => order ? openPayment({

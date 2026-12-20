@@ -700,6 +700,25 @@ test('checkout opens only when the build has the flag and the server says it is 
   assert.equal(oldOrderPageTarget('/payment/status'), null)
 })
 
+test('a failed pay or cancel shows the server\'s own words, never the browser\'s "Failed to fetch"', async () => {
+  const { actionMessage, ACTION_FAILED } = await vite.ssrLoadModule('/src/pages/OrderLanding.tsx')
+  const { ServerMessage } = await vite.ssrLoadModule('/src/data/serverMessage.ts')
+  const { readCheckout } = await vite.ssrLoadModule('/src/pages/TestPayment.tsx')
+  assert.equal(actionMessage(new TypeError('Failed to fetch')), ACTION_FAILED)
+  assert.equal(actionMessage(new Error('NetworkError when attempting to fetch resource.')), ACTION_FAILED)
+  assert.equal(actionMessage('boom'), ACTION_FAILED)
+  assert.equal(actionMessage(new ServerMessage('Please try again later.')), 'Please try again later.')
+  // readCheckout turns the server's error text into a ServerMessage, and a network failure stays the browser's own error.
+  const limited = await withFetch(tooMany, () => readCheckout('/orders/x/cancel', { method: 'POST' }))
+  assert.ok(limited.error instanceof ServerMessage)
+  assert.equal(actionMessage(limited.error), 'Please try again later.')
+  const real = globalThis.fetch
+  globalThis.fetch = async () => { throw new TypeError('Failed to fetch') }
+  try { await readCheckout('/orders/x/cancel', { method: 'POST' }).then(() => assert.fail('should reject'), error => assert.equal(actionMessage(error), ACTION_FAILED)) } finally { globalThis.fetch = real }
+  const noText = await withFetch({ status: 502, body: '<html>Bad gateway</html>' }, () => readCheckout('/orders/x/cancel', { method: 'POST' }))
+  assert.equal(actionMessage(noText.error), ACTION_FAILED, 'a proxy page is not shown')
+})
+
 test('no customer or admin screen says "test payment", "test total" or "test checkout"', () => {
   // The old stack (TestPayment.tsx) is untouched and local-only; every other screen is checked.
   for (const file of ['CustomerCommerce', 'PostgresCheckoutPayment', 'OrderLanding', 'PaymentReview', 'AdminPage', 'AdminReporting', 'AdminDeliveryQuotes', 'AdminDeliveryZones', 'AdminInventory']) {

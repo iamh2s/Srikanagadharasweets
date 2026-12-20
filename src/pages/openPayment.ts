@@ -1,5 +1,6 @@
 import { loadCheckout, readCheckout } from './TestPayment'
 import { authWrite } from './PostgresCheckoutPayment'
+import { ServerMessage } from '../data/serverMessage'
 
 type Attempt = { orderId: string; providerOrderId: string | null; keyId: string; currency: string; amountPaise: number; status: string }
 type PaymentResult = { razorpay_payment_id: string; razorpay_order_id: string; razorpay_signature: string }
@@ -15,7 +16,7 @@ export async function openPayment({ orderId, totalPaise, prefill, csrfToken, don
   const attempt = await readCheckout<Attempt>('/payments/attempts', { method: 'POST', headers, body: JSON.stringify({ orderId }) })
   if (attempt.status === 'PAID') return done()
   if (attempt.status !== 'PENDING' || !attempt.providerOrderId || attempt.amountPaise !== totalPaise) {
-    throw new Error('This order is unavailable for payment. Check its status.')
+    throw new ServerMessage('This order is unavailable for payment. Check its status.')
   }
   const Checkout = await loadCheckout()
   const options = {
