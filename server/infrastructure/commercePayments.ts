@@ -250,7 +250,13 @@ export function commercePaymentRoutes(
     // A quote order is paid only through the link the shop sends (docs/delivery-quotes-spec.md §2).
     if (order.quoteState) return fail(res, 409, 'QUOTE_ORDER', 'This order is paid with the link the shop sends. Open it from My orders.')
     if (order.cancelledAt) return fail(res, 409, 'ORDER_CANCELLED', 'This order was cancelled.')
-    if (order.payment?.providerOrderId) return res.json({ data: describe(order) })
+    if (order.payment?.providerOrderId) {
+      // Pay pressed again is a new try on the same Razorpay order: the last try's failure no longer describes it (O-1).
+      if (order.payment.failedAt) {
+        await db.commercePayment.updateMany({ where: { orderId: order.id, failedAt: { not: null } }, data: { failedAt: null, failureCode: null } })
+      }
+      return res.json({ data: describe(order) })
+    }
     // Closing refuses only a new attempt; one opened before it answers above, so its buyer can still pay (PG2-L2).
     if (closing) return fail(res, 503, 'CHECKOUT_CLOSED', quoteMessages.CHECKOUT_CLOSED)
     if (order.heldUntil.getTime() <= now()) return fail(res, 409, 'HOLD_EXPIRED', 'This stock hold has expired.')
