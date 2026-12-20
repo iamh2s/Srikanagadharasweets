@@ -183,7 +183,8 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   // One browser client makes well over 240 requests a minute across this whole flow; the limiter has its own tests.
   // The storefront reads its offers from PostgreSQL, as the live checkout does, so the offer the shopper adds is the row the order route prices.
   api = createApp(2000, { ...catalog, specialOffers: () => foundationSpecialOfferStore(db) }, false, undefined, async () => true, identity.router, postgresCatalog(db), orders, payments,
-    undefined, false, undefined, undefined, true, undefined, { admin, enquiries: postgresEnquiries(db), origin }, undefined, deliveryZoneStore(db).find)
+    undefined, false, undefined, undefined, true, undefined, { admin, enquiries: postgresEnquiries(db), origin }, undefined, deliveryZoneStore(db).find,
+    undefined, { open: true, closing: false })
   assert.equal(await db.commerceOrder.count(), 0)
   await db.customer.create({ data: { firebaseUid: 'fixture-buyer', checkoutDetails: savedDetails } })
   // Every delivery zone starts closed; the buyer is local, at a fixture charge.
@@ -292,15 +293,15 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   assert.equal(await run("[...document.querySelectorAll('.cc-total')].find(row => row.textContent.startsWith('Delivery'))?.querySelector('strong').textContent"), '₹90', 'the reserved order’s charge comes from the server')
   assert.equal((await db.customer.findUniqueOrThrow({ where: { firebaseUid: 'fixture-buyer' } })).checkoutDetails.email, 'fixture@example.invalid')
   await click('Pay with Razorpay')
-  await wait("location.pathname==='/payment/status' && document.body?.innerText.includes('Payment successful')")
+  await wait("location.pathname==='/payment/status' && document.body?.innerText.includes('Order confirmed')")
   await send('Page.reload')
-  await wait("document.body?.innerText.includes('Payment successful')")
+  await wait("document.body?.innerText.includes('Order confirmed')")
   assert.equal((await db.inventoryDay.findFirst()).stock, 1)
   await send('Page.navigate', { url: origin + '/checkout' })
   await wait("document.body?.innerText.includes('Fill sample details')")
   await reserve()
   await click('Pay with Razorpay')
-  await wait("document.body?.innerText.includes('Checkout closed')")
+  await wait("document.body?.innerText.includes('Payment not completed')")
   assert.equal(await signIn('browser-superadmin-fixture-token', 'admin'), 200)
   assert.equal(await run("fetch('/api/v1/auth/me').then(async response => (await response.json()).data.role)"), 'customer')
   assert.equal(await run("fetch('/api/v1/auth/me?intent=admin').then(async response => (await response.json()).data.role)"), 'superAdmin')
@@ -354,7 +355,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   assert.deepEqual([couponOrder.couponCode, couponOrder.couponPercent, couponOrder.subtotalPaise, couponOrder.discountPaise, couponOrder.totalPaise],
     ['TEST10', 10, 18000, 1800, 25200])
   assert.deepEqual(await run("[...document.querySelectorAll('.cc-total')].map(row => row.textContent).filter(text => !text.startsWith('Estimated'))"),
-    ['Items₹180', 'Coupon TEST10 (10% off sweets)−₹18', 'Delivery₹90', 'Test total₹252'])
+    ['Items₹180', 'Coupon TEST10 (10% off sweets)−₹18', 'Delivery₹90', 'Total₹252'])
   for (const width of [320, 1440]) {
     await send('Emulation.setDeviceMetricsOverride', { width, height: 844, deviceScaleFactor: 1, mobile: width < 600 })
     assert.equal(await run('document.documentElement.scrollWidth <= innerWidth'), true, 'checkout with a coupon at ' + width + ' px')
@@ -363,7 +364,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
   // The gateway is asked for the discounted total, and the admin's Check Razorpay settles it.
   await click('Pay with Razorpay')
-  await wait("document.body?.innerText.includes('Checkout closed')")
+  await wait("document.body?.innerText.includes('Payment not completed')")
   assert.equal(created.get('order_fixture3').amount, 25200, 'Razorpay is asked for the discounted total')
   await send('Page.navigate', { url: origin + '/adminofkanagadhara' })
   await wait("document.body?.innerText.includes('Check Razorpay')")
@@ -410,7 +411,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
     [93000, 75000, 'TEST10', 1800, 100200], 'the server prices the box and takes the coupon off the sweets only')
   assert.deepEqual((await db.commerceOrderOfferLine.findMany({ where: { orderId: boxOrder.id } })).map(line => [line.offerId, line.title, line.quantity, line.unitPricePaise, line.lineTotalPaise]),
     [[box.id, 'ASSORTED SWEETS', 1, 75000, 75000]])
-  assert.deepEqual(await run(totals), ['Items₹930', 'Coupon TEST10 (10% off sweets)−₹18', 'Delivery₹90', 'Test total₹1,002'])
+  assert.deepEqual(await run(totals), ['Items₹930', 'Coupon TEST10 (10% off sweets)−₹18', 'Delivery₹90', 'Total₹1,002'])
   assert.equal(await run("document.body.innerText.includes('These prices are estimates') || document.querySelectorAll('.cc-items li b').length > 0 || [...document.querySelectorAll('.cc-total')].some(row => row.textContent.startsWith('Estimated'))"), false, 'once reserved, only the server amounts show')
   assert.equal(await run("document.querySelectorAll('.cc-items li').length"), 2, 'the bag stays in view')
   for (const width of [320, 1440]) {
@@ -420,7 +421,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
   const stockBefore = (await db.inventoryDay.findFirstOrThrow()).stock
   await click('Pay with Razorpay')
-  await wait("document.body?.innerText.includes('Checkout closed')")
+  await wait("document.body?.innerText.includes('Payment not completed')")
   assert.equal([...created.values()].at(-1).amount, 100200, 'Razorpay is asked for the server total')
   await send('Page.navigate', { url: origin + '/adminofkanagadhara' })
   await wait("document.body?.innerText.includes('Check Razorpay')")

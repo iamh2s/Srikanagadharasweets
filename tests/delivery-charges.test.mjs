@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { after, before, test } from 'node:test'
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
@@ -568,6 +569,213 @@ test('an order with an offer box tells the shopper to call or WhatsApp their cho
   assert.ok(!plainOrder.includes('Call or WhatsApp'))
   const paid = plain(renderToString(createElement(MemoryRouter, null, createElement(checkout.PaymentSuccessful, { reference: 'R1', amount: 156000, whatsApp: false, offerBox: true }))))
   assert.ok(paid.includes('Call or WhatsApp us with your choice of sweets.'))
+})
+
+// ---- Order stages: the customer's landing page (docs/order-status-spec.md §3, contract C) ----
+test('the page treats an order as confirmed ONLY when the server stage says so, whatever the browser hints', async () => {
+  const { landingOf, keepChecking, POLL_EVERY_MS, POLL_FOR_MS, clearsBag } = await vite.ssrLoadModule('/src/data/orderStage.ts')
+  assert.equal(landingOf('confirmed'), 'confirmed')
+  assert.equal(landingOf('sent'), 'confirmed')
+  assert.equal(landingOf('processing'), 'checking')
+  assert.equal(landingOf('review'), 'checking')
+  assert.equal(landingOf('pending'), 'pending')
+  assert.equal(landingOf('timed_out'), 'timed_out')
+  assert.equal(landingOf('cancelled'), 'cancelled')
+  assert.equal(landingOf('awaiting_quote'), 'waiting')
+  // A client "success", the old status text or anything unknown is never confirmed.
+  for (const hint of [undefined, null, '', 'success', 'paid', 'PAID', 'captured', 'CONFIRMED', 'Order confirmed', 42, {}]) {
+    assert.equal(landingOf(hint), 'unknown', String(hint))
+    assert.equal(clearsBag(hint), false)
+  }
+  assert.equal(clearsBag('confirmed'), true)
+  assert.equal(clearsBag('pending'), false)
+  // Polling: at most one request every 3 s, for 60 s, only while the server is checking.
+  assert.ok(POLL_EVERY_MS >= 3000)
+  assert.equal(POLL_FOR_MS, 60000)
+  assert.equal(keepChecking('processing', 0), true)
+  assert.equal(keepChecking('review', POLL_FOR_MS - 1), true)
+  assert.equal(keepChecking('review', POLL_FOR_MS), false)
+  for (const stage of ['pending', 'confirmed', 'sent', 'cancelled', 'timed_out', 'awaiting_quote', undefined]) assert.equal(keepChecking(stage, 0), false, String(stage))
+})
+
+test('time left, the bag clears once per order, and account labels come from the stage', async () => {
+  const { timeLeft, bagClearedOnce, orderLabel } = await vite.ssrLoadModule('/src/data/orderStage.ts')
+  const now = Date.parse('2026-12-20T10:00:00Z')
+  assert.equal(timeLeft('2026-12-20T10:12:30Z', now), '12 min 30 s')
+  assert.equal(timeLeft('2026-12-20T10:00:45Z', now), '45 s')
+  assert.equal(timeLeft('2026-12-20T09:59:59Z', now), null, 'passed')
+  assert.equal(timeLeft(undefined, now), null)
+  assert.equal(timeLeft('not a time', now), null)
+  const store = new Map()
+  const storage = { getItem: key => store.get(key) ?? null, setItem: (key, value) => { store.set(key, value) } }
+  assert.equal(bagClearedOnce(storage, 'order-1'), true, 'the first time clears')
+  assert.equal(bagClearedOnce(storage, 'order-1'), false, 'a later visit to the same page does not')
+  assert.equal(bagClearedOnce(storage, 'order-2'), true)
+  assert.equal(bagClearedOnce({ getItem() { throw new Error('blocked') }, setItem() { throw new Error('blocked') } }, 'order-3'), false, 'storage that cannot be used never clears a bag a second time')
+  assert.equal(orderLabel({ stage: 'confirmed', status: 'PAID' }), 'Order confirmed')
+  assert.equal(orderLabel({ stage: 'timed_out', status: 'HOLD_EXPIRED' }), 'Order not confirmed: time ran out')
+  assert.equal(orderLabel({ stage: 'review', status: 'PAYMENT_REVIEW' }), 'Processing: checking your payment')
+  assert.equal(orderLabel({ stage: 'cancelled', status: 'CANCELLED' }), 'Order cancelled', 'a cancelled quote order is no longer "awaiting payment"')
+  assert.equal(orderLabel({ status: 'AWAITING_PAYMENT' }), 'awaiting payment', 'an older server without a stage keeps its text')
+})
+
+const landingOrder = (fields = {}) => ({ id: '3f2b8c1e-aaaa-bbbb-cccc-1234567890ab', stage: 'pending', lastPayment: null, afterClose: false, totalPaise: 25200,
+  heldUntil: '2026-12-20T10:12:30Z', items: [], ...fields })
+async function landing(fields, props = {}) {
+  const { OrderLandingView } = await vite.ssrLoadModule('/src/pages/OrderLanding.tsx')
+  const html = renderToString(createElement(MemoryRouter, null, createElement(OrderLandingView, { order: landingOrder(fields), now: Date.parse('2026-12-20T10:00:00Z'),
+    stalled: false, busy: false, error: '', pay() {}, cancel() {}, refresh() {}, ...props })))
+  return plain(html)
+}
+
+test('Order confirmed shows for a confirmed or sent order only, with the reference, the amount and a link to the order', async () => {
+  for (const stage of ['confirmed', 'sent']) {
+    const html = await landing({ stage })
+    assert.match(html, /<h2[^>]*>Order confirmed<\/h2>/, stage)
+    assert.match(html, /3F2B8C1E/, 'the order number')
+    assert.match(html, /₹252/)
+    assert.match(html, /href="\/account\/orders\/3f2b8c1e-aaaa-bbbb-cccc-1234567890ab"/)
+    assert.doesNotMatch(html, /Pay now|Cancel order/)
+  }
+  // The server says pending while the browser reported a success: the page is not "confirmed".
+  const notYet = await landing({ stage: 'pending' })
+  assert.doesNotMatch(notYet, /Order confirmed/)
+})
+
+test('a pending order says payment was not completed with Pay now and Cancel order, and adds the fixed line after a failed payment', async () => {
+  const html = await landing({ stage: 'pending' })
+  assert.match(html, /<h2[^>]*>Payment not completed<\/h2>/)
+  assert.match(html, /12 min 30 s/)
+  assert.match(html, />Pay now<\/button>/)
+  assert.match(html, />Cancel order<\/button>/)
+  assert.doesNotMatch(html, /did not go through/)
+  const failed = await landing({ stage: 'pending', lastPayment: 'failed' })
+  assert.ok(failed.includes('Your payment did not go through. If your bank shows a debit, contact the shop with this reference.'))
+  const busy = await landing({ stage: 'pending' }, { busy: true })
+  assert.match(busy, /<button[^>]*disabled[^>]*>Pay now/)
+  assert.match((await landing({ stage: 'pending' }, { error: 'Please try again later.' })), /<p role="alert"[^>]*>Please try again later\.<\/p>/)
+})
+
+test('timed out, cancelled and waiting orders each have their own view with a way on', async () => {
+  const timedOut = await landing({ stage: 'timed_out' })
+  assert.match(timedOut, /Time ran out and your sweets were released/)
+  assert.match(timedOut, />Shop again<\/a>/)
+  assert.doesNotMatch(timedOut, /Pay now|Order confirmed/)
+  const cancelled = await landing({ stage: 'cancelled' })
+  assert.match(cancelled, /<h2[^>]*>Order cancelled<\/h2>/)
+  assert.match(cancelled, />Shop again<\/a>/)
+  const waiting = await landing({ stage: 'awaiting_quote' })
+  assert.match(waiting, /Waiting for the delivery charge/)
+  const unknown = await landing({ stage: undefined })
+  assert.doesNotMatch(unknown, /Order confirmed/)
+  assert.match(unknown, /Refresh/)
+})
+
+test('processing and review say "We are checking your payment", never failed, and a late payment gets the refund line', async () => {
+  for (const stage of ['processing', 'review']) {
+    const html = await landing({ stage })
+    assert.match(html, /<h2[^>]*>We are checking your payment<\/h2>/, stage)
+    assert.match(html, /role="status"/)
+    assert.doesNotMatch(html, /not completed|did not go through|Pay now|Cancel order|not confirmed/i, stage)
+    assert.doesNotMatch(html, /after the order closed/)
+    assert.doesNotMatch(html, />Refresh/, 'no refresh button while it is still checking')
+  }
+  const late = await landing({ stage: 'review', afterClose: true })
+  assert.ok(late.includes('This payment arrived after the order closed. The shop will refund it.'))
+  const stalled = await landing({ stage: 'processing' }, { stalled: true })
+  assert.match(stalled, />Refresh<\/button>/)
+})
+
+test('checkout opens only when the build has the flag and the server says it is open; the old order pages redirect', async () => {
+  const { checkoutIsOpen, oldOrderPageTarget } = await vite.ssrLoadModule('/src/data/orderStage.ts')
+  assert.equal(checkoutIsOpen({ data: { open: true, closing: false } }), true)
+  for (const body of [null, undefined, {}, { data: {} }, { data: { open: false } }, { data: { open: 'true' } }, { open: true }, 'open']) assert.equal(checkoutIsOpen(body), false, JSON.stringify(body))
+  const id = '3f2b8c1e-aaaa-bbbb-cccc-1234567890ab'
+  assert.equal(oldOrderPageTarget('/orders/' + id + '/confirmation'), '/payment/status?order=' + id)
+  assert.equal(oldOrderPageTarget('/order-status'), '/account/orders')
+  assert.equal(oldOrderPageTarget('/track-order'), '/account/orders')
+  assert.equal(oldOrderPageTarget('/order-status/'), '/account/orders')
+  assert.equal(oldOrderPageTarget('/account/orders/' + id), null, 'an account order page stays')
+  assert.equal(oldOrderPageTarget('/orders/KS-1A2B3C4D5E6F7A8B/confirmation'), '/account/orders', 'a demo reference has no order to open')
+  assert.equal(oldOrderPageTarget('/payment/status'), null)
+})
+
+test('a failed pay or cancel shows the server\'s own words, never the browser\'s "Failed to fetch"', async () => {
+  const { actionMessage, ACTION_FAILED } = await vite.ssrLoadModule('/src/pages/OrderLanding.tsx')
+  const { ServerMessage } = await vite.ssrLoadModule('/src/data/serverMessage.ts')
+  const { readCheckout } = await vite.ssrLoadModule('/src/pages/TestPayment.tsx')
+  assert.equal(actionMessage(new TypeError('Failed to fetch')), ACTION_FAILED)
+  assert.equal(actionMessage(new Error('NetworkError when attempting to fetch resource.')), ACTION_FAILED)
+  assert.equal(actionMessage('boom'), ACTION_FAILED)
+  assert.equal(actionMessage(new ServerMessage('Please try again later.')), 'Please try again later.')
+  // readCheckout turns the server's error text into a ServerMessage, and a network failure stays the browser's own error.
+  const limited = await withFetch(tooMany, () => readCheckout('/orders/x/cancel', { method: 'POST' }))
+  assert.ok(limited.error instanceof ServerMessage)
+  assert.equal(actionMessage(limited.error), 'Please try again later.')
+  const real = globalThis.fetch
+  globalThis.fetch = async () => { throw new TypeError('Failed to fetch') }
+  try { await readCheckout('/orders/x/cancel', { method: 'POST' }).then(() => assert.fail('should reject'), error => assert.equal(actionMessage(error), ACTION_FAILED)) } finally { globalThis.fetch = real }
+  const noText = await withFetch({ status: 502, body: '<html>Bad gateway</html>' }, () => readCheckout('/orders/x/cancel', { method: 'POST' }))
+  assert.equal(actionMessage(noText.error), ACTION_FAILED, 'a proxy page is not shown')
+})
+
+test('no customer or admin screen says "test payment", "test total", "test checkout", "test order" or "test revenue"', () => {
+  // The old stack (TestPayment.tsx) is untouched and local-only; every other screen is checked.
+  for (const file of ['CustomerCommerce', 'PostgresCheckoutPayment', 'OrderLanding', 'PaymentReview', 'AdminPage', 'AdminReporting', 'AdminDeliveryQuotes', 'AdminDeliveryZones', 'AdminInventory']) {
+    let source = ''
+    try { source = readFileSync(new URL('../src/pages/' + file + '.tsx', import.meta.url), 'utf8') } catch { assert.fail(file + ' is missing') }
+    const lines = source.split(/\r?\n/).filter(line => /test payment|test total|test checkout|test orders?\b|test revenue|razorpay test payment|verified razorpay test/i.test(line))
+    assert.deepEqual(lines, [], file)
+  }
+})
+
+// ---- Order stages: the admin orders list (S4) ----
+const adminOrder = (fields = {}) => ({ reference: '3f2b8c1e-aaaa-bbbb-cccc-1234567890ab', stage: 'confirmed', createdAt: '2026-12-20T04:30:00Z', amountPaise: 25200,
+  account: { uid: 'uid-123', name: 'Meena S', email: 'meena@example.com' }, paidAt: '2026-12-20T04:35:00Z', sentAt: null, cancel: null,
+  providerOrderId: 'order_ABC', providerPaymentId: 'pay_XYZ', ...fields })
+async function adminMeta(fields) {
+  const { AdminOrderMeta } = await vite.ssrLoadModule('/src/pages/AdminOrderStage.tsx')
+  return plain(renderToString(createElement(AdminOrderMeta, { order: adminOrder(fields) })))
+}
+
+test('the admin order row shows the short reference with the full id, the customer account, the stage and the times in IST', async () => {
+  const html = await adminMeta()
+  assert.match(html, /3F2B8C1E/)
+  assert.ok(html.includes('3f2b8c1e-aaaa-bbbb-cccc-1234567890ab'))
+  assert.ok(html.includes('Meena S') && html.includes('meena@example.com') && html.includes('uid-123'))
+  assert.match(html, /<span[^>]*ks-admin-pill[^>]*>Confirmed<\/span>/)
+  assert.match(html, /Paid<\/dt><dd>20 Dec 2026, 10:05 am IST/)
+  assert.match(html, /Sent<\/dt><dd>Not sent yet/)
+  const sent = await adminMeta({ stage: 'sent', sentAt: '2026-12-21T05:00:00Z' })
+  assert.match(sent, />Sent<\/span>/)
+  assert.match(sent, /Sent<\/dt><dd>21 Dec 2026, 10:30 am IST/)
+})
+
+test('every stage has its admin label, a cancelled order shows who and when, and an older server without a stage still renders', async () => {
+  const { adminStageLabels } = await vite.ssrLoadModule('/shared/orderStages.ts')
+  for (const [stage, label] of Object.entries(adminStageLabels)) assert.match(await adminMeta({ stage }), new RegExp('ks-admin-pill[^>]*>' + label + '<'), stage)
+  const cancelled = await adminMeta({ stage: 'cancelled', paidAt: null, cancel: { at: '2026-12-20T05:00:00Z', reason: 'customer' } })
+  assert.match(cancelled, /Cancelled<\/dt><dd>20 Dec 2026, 10:30 am IST \(by the customer\)/)
+  assert.match(await adminMeta({ stage: 'cancelled', paidAt: null, cancel: { at: null, reason: 'not_deliverable' } }), /Cancelled<\/dt><dd>time not recorded \(not deliverable\)/)
+  assert.match(await adminMeta({ stage: 'cancelled', paidAt: null, cancel: { at: null, reason: 'customer_asked' } }), /customer asked/)
+  assert.match(await adminMeta({ paidAt: null }), /Paid<\/dt><dd>Not paid/)
+  const old = await adminMeta({ stage: undefined, account: undefined, paidAt: undefined, sentAt: undefined, orderStatus: 'Paid' })
+  assert.match(old, /ks-admin-pill[^>]*>Paid</)
+  assert.doesNotMatch(old, /undefined|null/)
+})
+
+test('the stage filter offers the eight stages, sends stage to the server and never filters in the browser', async () => {
+  const { adminStageOptions, stageFilterParam } = await vite.ssrLoadModule('/src/pages/AdminOrderStage.tsx')
+  const { orderStages } = await vite.ssrLoadModule('/shared/orderStages.ts')
+  assert.deepEqual(adminStageOptions.map(option => option.value), ['', ...orderStages])
+  assert.equal(adminStageOptions[0].label, 'All stages')
+  assert.equal(stageFilterParam('review'), 'review')
+  assert.equal(stageFilterParam(''), null)
+  assert.equal(stageFilterParam('paid'), null, 'a value that is not a stage is never sent')
+  assert.equal(stageFilterParam('timed_out'), 'timed_out')
+  const page = readFileSync(new URL('../src/pages/AdminPage.tsx', import.meta.url), 'utf8')
+  assert.match(page, /params\.set\('stage', /)
+  assert.doesNotMatch(page, /orders\.filter\([^)]*stage/)
 })
 
 const tooMany = { status: 429, body: { error: { code: 'RATE_LIMITED', message: 'Please try again later.' } } }

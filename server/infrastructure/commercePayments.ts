@@ -8,6 +8,7 @@ import { isDependencyUnavailable } from './dependencyUnavailable.js'
 import { capturesNotVerified, capturesToRefund, deliveryQuoteAdminRoutes, quoteMessages } from './deliveryQuoteRoutes.js'
 import { deliveryQuoteService, heldByOthers } from './deliveryQuoteService.js'
 import { linkedPayment, paymentLinkClient, providerLink, type LinkedPayment } from './paymentLinks.js'
+import { failureCode, orderStage } from './orderStage.js'
 
 const orderId = z.string().regex(/^order_[A-Za-z0-9]{1,64}$/)
 const paymentId = z.string().regex(/^pay_[A-Za-z0-9]{1,64}$/)
@@ -17,6 +18,8 @@ const callback = input.extend({ razorpay_order_id: orderId, razorpay_payment_id:
 const providerOrder = z.object({ id: orderId, amount: z.number().int(), currency: z.literal('INR'), receipt: z.string() })
 // Razorpay's payment entity. Its `created_at` (Unix seconds) judges the hold (docs/delivery-quotes-spec.md §4 rule 5).
 const providerPayment = linkedPayment
+// A failed payment keeps only its order and two reason fields, read through failureCode's fixed list (M1).
+const failedPayment = z.object({ id: paymentId, order_id: orderId, error_code: z.unknown(), error_reason: z.unknown() })
 export type CaptureEvent = { eventId: string; payloadHash: string }
 // A quote order's payment: the row its link belongs to. The core fills `failed` with the CREATING rows it ended, whose
 // links the caller cancels after commit (§4 rule 7).
@@ -26,7 +29,11 @@ export type CaptureOutcome = 'unknown' | 'duplicate' | 'conflict' | 'recorded' |
 export type ApplyCapture = (gateway: LinkedPayment, event?: CaptureEvent, forcedReview?: ReviewReason,
   target?: CaptureTarget, actor?: string) => Promise<CaptureOutcome>
 type Credentials = { keyId: string; keySecret: string; webhookSecret?: string; mode?: 'test' | 'live' }
-const orderSelect = { id: true, totalPaise: true, heldUntil: true, expiresAt: true, paymentState: true, quoteState: true, payment: true } as const
+const orderSelect = { id: true, totalPaise: true, heldUntil: true, expiresAt: true, paymentState: true, quoteState: true, payment: true,
+  cancelledAt: true } as const
+// What orderStage reads, for the customer cancel.
+const stageInclude = { quotes: { where: { state: 'ACTIVE' } }, captures: { select: { providerPaymentId: true } },
+  payment: { select: { reportedAt: true, failedAt: true, reviewReason: true } } } satisfies Prisma.CommerceOrderInclude
 const firstReconcileDelay = 10 * 60_000
 const reconcileInterval = 15 * 60_000
 const lookback = 24 * 60 * 60_000
@@ -114,6 +121,8 @@ export function createCommercePaymentService(db: PrismaClient, { keyId, keySecre
       return state === 'CAPTURED' ? 'paid' as const : 'review' as const
     }
     if (forcedReview) return settle('REVIEW', forcedReview)
+    // M2: the customer cancelled first (under this same row lock); the money waits for a refund, the order is never confirmed.
+    if (order.cancelledAt) return settle('REVIEW', 'CANCELLED')
     if (gateway.amount !== order.totalPaise || gateway.currency !== 'INR') return settle('REVIEW', 'AMOUNT_OR_CURRENCY')
     if (gateway.created_at * 1000 >= order.heldUntil.getTime()) return settle('REVIEW', 'HOLD_EXPIRED')
     const ids = order.lines.map(line => line.variantId)
@@ -216,6 +225,23 @@ export function commercePaymentRoutes(
         : order.heldUntil.getTime() <= now() ? 'HOLD_EXPIRED' : order.payment?.state ?? 'UNPAID',
   })
 
+  // The order's own attempt only (its Razorpay order), under the order lock and deduplicated by event ID. It never changes
+  // the payment state, a cancel or the hold; an order we don't know is not written.
+  const recordFailure = (gateway: z.infer<typeof failedPayment>, event: CaptureEvent) => db.$transaction(async tx => {
+    const row = await tx.commercePayment.findUnique({ where: { providerOrderId: gateway.order_id }, select: { orderId: true } })
+    if (!row) return 'unknown'
+    await tx.$queryRaw`SELECT "id" FROM "CommerceOrder" WHERE "id" = ${row.orderId}::uuid FOR UPDATE`
+    const prior = await tx.commercePaymentEvent.findUnique({ where: { eventId: event.eventId } })
+    if (prior) return prior.paymentId === row.orderId && prior.payloadHash === event.payloadHash ? 'duplicate' : 'conflict'
+    await tx.commercePayment.update({ where: { orderId: row.orderId },
+      data: { failedAt: new Date(now()), failureCode: failureCode(gateway.error_reason, gateway.error_code) } })
+    await tx.commercePaymentEvent.create({ data: { ...event, paymentId: row.orderId } })
+    return 'recorded'
+  }, { isolationLevel: 'ReadCommitted' })
+  // "Processing" (M4): set once, only from verified evidence of a payment on this order's own Razorpay order.
+  const reported = (id: string, providerOrderId: string) => db.commercePayment.updateMany({
+    where: { orderId: id, providerOrderId, reportedAt: null }, data: { reportedAt: new Date(now()) } })
+
   routes.post('/payments/attempts', customerOnly, parser, async (req, res) => {
     const result = input.safeParse(req.body)
     if (!result.success) return fail(res, 400, 'INVALID_INPUT', 'Provide an order ID.')
@@ -223,6 +249,7 @@ export function commercePaymentRoutes(
     if (!order) return fail(res, 404, 'ORDER_NOT_FOUND', 'Order unavailable.')
     // A quote order is paid only through the link the shop sends (docs/delivery-quotes-spec.md §2).
     if (order.quoteState) return fail(res, 409, 'QUOTE_ORDER', 'This order is paid with the link the shop sends. Open it from My orders.')
+    if (order.cancelledAt) return fail(res, 409, 'ORDER_CANCELLED', 'This order was cancelled.')
     if (order.payment?.providerOrderId) return res.json({ data: describe(order) })
     // Closing refuses only a new attempt; one opened before it answers above, so its buyer can still pay (PG2-L2).
     if (closing) return fail(res, 503, 'CHECKOUT_CLOSED', quoteMessages.CHECKOUT_CLOSED)
@@ -285,6 +312,7 @@ export function commercePaymentRoutes(
       return fail(res, 400, 'INVALID_PAYMENT', 'Payment verification failed.')
     }
     try {
+      await reported(order.id, stored)
       if (order.payment?.providerPaymentId !== data.razorpay_payment_id) {
         const payment = providerPayment.parse(await provider('payments/' + data.razorpay_payment_id))
         if (payment.id !== data.razorpay_payment_id || payment.order_id !== stored) {
@@ -309,8 +337,17 @@ export function commercePaymentRoutes(
       return fail(res, 400, 'INVALID_INPUT', 'Invalid webhook body.')
     }
     const kind = envelope?.event
-    if (kind !== 'payment.captured' && !linkEvents.has(kind)) return res.sendStatus(204)
+    if (kind !== 'payment.captured' && kind !== 'payment.failed' && !linkEvents.has(kind)) return res.sendStatus(204)
     const eventId = req.get('X-Razorpay-Event-Id') ?? ''
+    if (kind === 'payment.failed') {
+      if (!/^[A-Za-z0-9_-]{1,100}$/.test(eventId)) return fail(res, 400, 'INVALID_INPUT', 'Invalid failure event.')
+      const failed = failedPayment.safeParse(envelope.payload?.payment?.entity)
+      const outcome = failed.success
+        ? await recordFailure(failed.data, { eventId, payloadHash: createHash('sha256').update(req.body).digest('hex') }) : 'unknown'
+      if (outcome === 'conflict') return fail(res, 409, 'EVENT_CONFLICT', 'Webhook event ID conflicts.')
+      if (outcome === 'unknown') console.info(JSON.stringify({ event: 'payment_webhook_not_ours', kind }))
+      return res.sendStatus(204)
+    }
     const payment = providerPayment.safeParse(envelope.payload?.payment?.entity)
     const link = webhookLink.safeParse(envelope.payload?.payment_link?.entity)
     // The payment's created_at when the signed payload has a payment, else the event's (§4 bounded 503).
@@ -342,6 +379,7 @@ export function commercePaymentRoutes(
           ? await db.commercePayment.findUnique({ where: { providerOrderId: gateway.order_id }, select: { orderId: true } }) : null
         if (known) {
           orderId = known.orderId
+          await reported(known.orderId, gateway.order_id!)
           // Every order gains the re-fetch: Razorpay's own status and created_at, never the webhook body's (rule 5).
           const fetched = await links.payment(gateway.id, deadline)
           if (fetched.order_id !== gateway.order_id) throw new Error('The payment does not match its order.')
@@ -373,9 +411,38 @@ export function commercePaymentRoutes(
   routes.post('/orders/:id/cancel', customerOnly, async (req, res) => {
     const id = z.uuid().safeParse(req.params.id)
     if (!id.success) return fail(res, 400, 'INVALID_INPUT', 'Provide an order ID.')
-    const result = await quotes.cancelOrder(id.data, 'CUSTOMER_CANCELLED', { customerUid: res.locals.customerUid })
-    if (result.status === 200) return res.json({ data: { orderId: id.data, status: 'CANCELLED' } })
-    fail(res, result.status, result.code, quoteMessages[result.code] ?? 'Order unavailable.')
+    const done = () => res.json({ data: { orderId: id.data, status: 'CANCELLED', stage: 'cancelled' } })
+    // R1: a repeat of the customer's own cancel is a pure read, before any Razorpay call, lock or write.
+    const ownCancel = async () => {
+      const order = await db.commerceOrder.findFirst({ where: { id: id.data, customer: { firebaseUid: res.locals.customerUid, status: 'ACTIVE' } },
+        include: stageInclude })
+      return order && { order, repeat: order.cancelReason === 'customer' && orderStage(order, now()) === 'cancelled' }
+    }
+    const found = await ownCancel()
+    if (!found) return fail(res, 404, 'ORDER_NOT_FOUND', 'Order unavailable.')
+    if (found.repeat) return done()
+    if (found.order.quoteState) {
+      const result = await quotes.cancelOrder(id.data, 'CUSTOMER_CANCELLED', { customerUid: res.locals.customerUid })
+      // A second tap that lost the race to the first one reads the first one's cancel.
+      if (result.status === 200 || (result.code === 'QUOTE_NOT_ALLOWED' && (await ownCancel())?.repeat)) return done()
+      return fail(res, result.status, result.code, quoteMessages[result.code] ?? 'Order unavailable.')
+    }
+    // A direct order cancels only while pending, decided again under the row lock captures take (M2).
+    const refusal = () => fail(res, 409, 'ORDER_NOT_CANCELLABLE', 'This order can no longer be cancelled.')
+    if (orderStage(found.order, now()) !== 'pending') return refusal()
+    const cancelled = await db.$transaction(async tx => {
+      await tx.$queryRaw`SELECT "id" FROM "CommerceOrder" WHERE "id" = ${id.data}::uuid FOR UPDATE`
+      const order = await tx.commerceOrder.findUniqueOrThrow({ where: { id: id.data }, include: stageInclude })
+      const stage = orderStage(order, now())
+      if (order.cancelReason === 'customer' && stage === 'cancelled') return true
+      if (stage !== 'pending') return false
+      // Ending the hold now releases its stock to other buyers at once (just after createdAt, which the window CHECK needs).
+      const at = new Date(now())
+      await tx.$executeRaw`UPDATE "CommerceOrder" SET "cancelledAt" = ${at}, "cancelReason" = 'customer',
+        "heldUntil" = LEAST("heldUntil", GREATEST(${at}, "createdAt" + interval '1 millisecond')) WHERE "id" = ${id.data}::uuid`
+      return true
+    }, { isolationLevel: 'ReadCommitted' })
+    return cancelled ? done() : refusal()
   })
   if (adminOnly) {
     routes.use('/admin/refunds', commerceRefundRoutes(db, adminOnly, keyId, keySecret, request, now, credentials.mode))

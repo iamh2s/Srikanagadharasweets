@@ -209,7 +209,7 @@ export function deliveryRoutes(
       lines.push({ sku: item.sku, name: variant.name, weight: variant.weight, quantity: item.quantity, unitPricePaise: variant.pricePaise, totalPaise: variant.pricePaise * item.quantity })
     }
     const subtotalPaise = lines.reduce((sum, line) => sum + line.totalPaise, 0)
-    const quote = { mode: 'test', currency: 'INR', lines, slot: delivery.slot, subtotalPaise,
+    const quote = { currency: 'INR', lines, slot: delivery.slot, subtotalPaise,
       deliveryPaise: delivery.chargePaise, totalPaise: subtotalPaise + delivery.chargePaise }
     if (paymentAttempt) {
       const paymentQuote = { ...quote, customerUid: res.locals.customerUid, pincode, ...(customer.data && { customer: customer.data }) }

@@ -970,16 +970,18 @@ test('a form that only takes Indian numbers can keep the fixed +91 with no picke
   assert.match(html.match(/<input name="contact"[^>]*>/)[0], /data-dial="91"/)
 }))
 
-test('the form country gives the starting code: India, a listed country, none for "International", and +91 when the list could not load', async () => {
+test('the form country gives the starting code: India, a listed country, none for "International", and +91 for a blank or Indian box when the list could not load', async () => {
   const { resolveOwnCountry, INDIA } = await vite.ssrLoadModule('/src/data/countryPicker.ts')
   const sg = pickerCountries[2]
-  for (const country of [undefined, '', 'India', ' india ']) assert.equal(resolveOwnCountry(country, [], false), INDIA, JSON.stringify(country))
-  assert.equal(resolveOwnCountry('Singapore', pickerCountries, false), sg)
-  assert.equal(resolveOwnCountry('Singapore', [], false), undefined, 'while the list is on its way the international field shows')
-  assert.equal(resolveOwnCountry('Atlantis', pickerCountries, false), undefined, 'a country with no code gets the full international field')
-  assert.equal(resolveOwnCountry('Singapore', [], true), INDIA, 'the list failed, so the form falls back to +91')
-  assert.equal(resolveOwnCountry('International', pickerCountries, false), undefined, 'an older foreign number stays international')
-  assert.equal(resolveOwnCountry('International', [], true), undefined, 'and is never turned into +91')
+  for (const country of [undefined, '', 'India', ' india ']) assert.equal(resolveOwnCountry(country, []), INDIA, JSON.stringify(country))
+  assert.equal(resolveOwnCountry('Singapore', pickerCountries), sg)
+  assert.equal(resolveOwnCountry('Singapore', []), undefined, 'while the list is on its way the international field shows')
+  assert.equal(resolveOwnCountry('Atlantis', pickerCountries), undefined, 'a country with no code gets the full international field')
+  assert.equal(resolveOwnCountry('Singapore', []), undefined, 'the list failed: a foreign country gets the full international field, never +91 beside Singapore')
+  assert.equal(resolveOwnCountry('', []), INDIA, 'a blank box still falls back to +91 when the list failed')
+  assert.equal(resolveOwnCountry('India', []), INDIA)
+  assert.equal(resolveOwnCountry('International', pickerCountries), undefined, 'an older foreign number stays international')
+  assert.equal(resolveOwnCountry('International', []), undefined, 'and is never turned into +91')
 })
 
 test('a country list that fails to load gives an empty list and is asked for again next time', async () => {
@@ -1151,7 +1153,7 @@ const syncList = [
 
 test('the phone button follows the Country box every time it names a country, and free text leaves it alone', async () => {
   const { followBox, resolveOwnCountry, INDIA } = await vite.ssrLoadModule('/src/data/countryPicker.ts')
-  const own = box => resolveOwnCountry(box, syncList, false)
+  const own = box => resolveOwnCountry(box, syncList)
   let state = { picked: null, followed: undefined }
   const typeBox = box => { state = followBox(state.picked, box, own(box), state.followed); return state.picked?.code }
   assert.equal(typeBox('India'), 'IN', 'both start at India')
@@ -1191,6 +1193,23 @@ test('every country name in the list fits the server\'s 80 characters, so a pick
 test('both InfoPage forms hand a picked country to the Country box', () => {
   const page = readFileSync(new URL('../src/pages/InfoPage.tsx', import.meta.url), 'utf8')
   assert.equal(page.match(/<PhoneField country=\{place\.country\} onCountry=\{country => setPlace\(placeAfterPick\(place, country\)\)\}/g)?.length, 2)
+})
+
+// ---- Lows from the phone-sync review (L-11, L-12, L-13) ----
+test('a number pasted with another country\'s code is fixed when the country changes, as long as the visitor has not edited it', () => phoneModules(({ recleanForCountry }) => {
+  const gb = { dial: '44', code: 'GB' }, sg = { dial: '65', code: 'SG' }
+  // "+65 9123 4567" under GB is stored as 6591234567; the typed text remembers the +65.
+  assert.equal(recleanForCountry('6591234567', '+65 9123 4567', gb, sg), '91234567')
+  assert.equal(recleanForCountry('6591234567', '', gb, sg), '6591234567', 'with no typed text to go back to the digits stay as they are')
+  assert.equal(recleanForCountry('6591234568', '+65 9123 4567', gb, sg), '6591234568', 'an edited number is not rebuilt from older text')
+  assert.equal(recleanForCountry('7700900123', '07700 900123', gb, sg), '7700900123')
+}))
+
+test('the Country box applies the list spelling on blur and when Enter submits straight from it', () => {
+  const source = readFileSync(new URL('../src/components/LocationFields.tsx', import.meta.url), 'utf8')
+  assert.match(source, /onBlur=\{key === 'country' && !checkout \? \(\) => setFields\(listSpelling\(fields, countries\)\)/)
+  assert.match(source, /onKeyDown=\{key === 'country' && !checkout \? event => \{ if \(event\.key === 'Enter'\) fixSpelling\(event\.currentTarget\) \}/)
+  assert.match(source, /function fixSpelling\(input: HTMLInputElement\) \{[^}]*input\.value = next\.country/)
 })
 
 // ---- The website names only the shop Gmail (owner, 20 Dec) ----

@@ -116,7 +116,7 @@ export default function PaymentReview({ csrfToken }: { csrfToken: string }) {
     {loadFailed && <p role="alert">Payments could not be loaded. Refresh the queue to try again.</p>}
     {review && <CaptureGroups toRefund={review.toRefund} notVerified={review.notVerified} counts={review.counts} busy={refunding}
       refund={item => void refund(item)} />}
-    {payments?.length === 0 && <p>No unresolved test payments.</p>}
+    {payments?.length === 0 && <p>No payments need review.</p>}
     {payments?.map(payment => <article className="cc-panel" key={payment.orderId}>
       <p>{formatPrice(payment.order.totalPaise / 100)} · {payment.order.paymentState === 'UNPAID' ? payment.state : payment.order.paymentState}</p>
       <p style={{ overflowWrap: 'anywhere' }}>{payment.orderId}</p>

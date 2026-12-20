@@ -162,7 +162,8 @@ before(async () => {
   await once(server, 'listening')
   api = 'http://127.0.0.1:' + server.address().port + '/api/v1'
   // The admin order list (asOrder) with the same fixture admin.
-  adminServer = express().use('/api/v1/admin', postgresAdminRoutes(db, catalog.specialOffers(), fixtureAdmin)).listen(0, '127.0.0.1')
+  adminServer = express().use('/api/v1/admin', postgresAdminRoutes(db, catalog.specialOffers(), fixtureAdmin,
+    undefined, undefined, undefined, undefined, () => now)).listen(0, '127.0.0.1')
   await once(adminServer, 'listening')
 })
 
@@ -198,6 +199,31 @@ const states = async id => (await order(id)).quotes.map(row => [row.version, row
 const stock = async day => (await db.inventoryDay.findUniqueOrThrow({ where: { variantId_dispatchDate: { variantId, dispatchDate: day } } })).stock
 const capture = async id => (await db.commerceCapture.findUnique({ where: { providerPaymentId: id } }))?.reason
 const toRefund = async () => (await admin('/payment-review')).body
+// Order stages (docs/order-status-spec.md): the admin `?stage=` filter runs in the database and lists exactly the orders
+// whose read names that stage, quote orders included, at the suite's clock.
+async function stagesAgree() {
+  const list = async query => {
+    const rows = []
+    let cursor
+    do {
+      const response = await fetch('http://127.0.0.1:' + adminServer.address().port + '/api/v1/admin/orders?'
+        + new URLSearchParams({ ...query, ...(cursor && { cursor }) }), { headers: { 'X-Order-Test-Admin': 'fixture-admin' } })
+      assert.equal(response.status, 200)
+      const body = await response.json()
+      rows.push(...body.data)
+      cursor = body.nextCursor
+    } while (cursor)
+    return rows
+  }
+  const all = await list({})
+  let listed = 0
+  for (const stage of ['sent', 'confirmed', 'review', 'processing', 'cancelled', 'timed_out', 'awaiting_quote', 'pending']) {
+    const ids = (await list({ stage })).map(row => row.reference).sort()
+    assert.deepEqual(ids, all.filter(row => row.stage === stage).map(row => row.reference).sort(), stage)
+    listed += ids.length
+  }
+  assert.equal(listed, all.length)
+}
 
 async function newBuyer() {
   const uid = 'quote-' + tag + '-' + ++buyers
@@ -236,6 +262,8 @@ test('a quote makes one link, a webhook pays it once, and "Mark as sent" closes 
   const buyer = await newBuyer()
   const placed = await placeOrder(buyer)
   assert.equal(placed.status, 'AWAITING_QUOTE')
+  assert.equal(placed.stage, 'awaiting_quote')
+  await stagesAgree()
   assert.equal(placed.deliveryPaise, 0)
   assert.equal(placed.quote, null)
   assert.equal(Date.parse(placed.quoteDeadline), now + 24 * hour)
@@ -260,6 +288,8 @@ test('a quote makes one link, a webhook pays it once, and "Mark as sent" closes 
     sendAt: '2026-12-03T08:30:00.000Z', notified: true })
   const created = razorpay.calls.filter(item => item.method === 'POST' && item.path === 'payment_links' && item.body.reference_id === link.reference_id)
   assert.equal(created.length, 1)
+  assert.equal((await asBuyer(buyer, '/orders/' + placed.id)).body.data.stage, 'pending')
+  await stagesAgree()
   assert.deepEqual(created[0].body.customer, { name: 'Quote Buyer', contact: buyer.phone, email: buyer.email })
   assert.deepEqual([created[0].body.notify, created[0].body.reminder_enable, created[0].body.accept_partial],
     [{ sms: false, email: false }, false, false])
@@ -409,6 +439,27 @@ test('a capture on a replaced link waits in To refund, and a refund names only t
   assert.ok(razorpay.calls.some(item => item.method === 'POST' && item.path === 'payments/pay_R16C2/refund'))
 })
 
+test('Q1: a link paid after the buyer cancelled reads as review, "the shop will refund it", and is never confirmed', async () => {
+  const buyer = await newBuyer()
+  const placed = await placeOrder(buyer)
+  assert.equal((await quote(placed.id, dateQuote(0))).status, 200)
+  now += minute
+  assert.equal((await asBuyer(buyer, '/orders/' + placed.id + '/cancel', { method: 'POST' })).status, 200)
+  // Razorpay takes the payment on the cancelled link anyway (the same race as above).
+  const old = razorpay.links.get(linkFor(placed.id, 1).id)
+  old.status = 'created'
+  const late = razorpay.pay(old.id, 'pay_R16Q1' + tag)
+  old.status = 'cancelled'
+  assert.equal((await webhook('payment_link.paid', { payment_link: old, payment: late })).status, 204)
+  assert.deepEqual([(await order(placed.id)).paymentState, await capture(late.id)], ['UNPAID', 'QUOTE_SUPERSEDED'])
+  const view = (await asBuyer(buyer, '/orders/' + placed.id)).body.data
+  assert.deepEqual([view.status, view.stage, view.afterClose, view.endedCharge?.refunded], ['CANCELLED', 'review', true, false])
+  assert.ok((await toRefund()).toRefund.some(item => item.providerPaymentId === late.id))
+  // A repeat cancel no longer reads as cancelled: money arrived, so it is refused, and nothing changes.
+  assert.equal((await asBuyer(buyer, '/orders/' + placed.id + '/cancel', { method: 'POST' })).body.error.code, 'QUOTE_NOT_ALLOWED')
+  await stagesAgree()
+})
+
 test('two captures on one link: the earliest binds the review row, the other waits in To refund', async () => {
   const placed = await placeOrder(await newBuyer())
   assert.equal((await quote(placed.id, dateQuote(0))).status, 200)
@@ -497,12 +548,20 @@ test('buyer and admin cancels end the order and its link; the buyer may hold two
   assert.equal((await asBuyer(await newBuyer(), '/orders/' + first.id + '/cancel', { method: 'POST' })).status, 404)
   const cancelled = await asBuyer(buyer, '/orders/' + first.id + '/cancel', { method: 'POST' })
   assert.equal(cancelled.status, 200, JSON.stringify(cancelled.body))
-  assert.deepEqual(cancelled.body.data, { orderId: first.id, status: 'CANCELLED' })
+  assert.deepEqual(cancelled.body.data, { orderId: first.id, status: 'CANCELLED', stage: 'cancelled' })
   const ended = await order(first.id)
   assert.deepEqual([ended.quoteState, ended.quoteEndReason], ['CANCELLED', 'CUSTOMER_CANCELLED'])
+  assert.equal((await asBuyer(buyer, '/orders/' + first.id)).body.data.stage, 'cancelled')
+  await stagesAgree()
   assert.ok(ended.heldUntil.getTime() <= now)
   const cancelledView = (await asBuyer(buyer, '/orders/' + first.id)).body.data
   assert.deepEqual([cancelledView.status, cancelledView.endedCharge], ['CANCELLED', null])
+  assert.deepEqual([ended.cancelReason, cancelledView.cancelledAt], ['customer', ended.cancelledAt.toISOString()])
+  // R1: a repeat of the customer's own cancel is a pure read: the same 200, no Razorpay call, no write, no audit row.
+  const seen = [razorpay.calls.length, await db.adminAuditEvent.count(), JSON.stringify(await order(first.id))]
+  const repeat = await asBuyer(buyer, '/orders/' + first.id + '/cancel', { method: 'POST' })
+  assert.deepEqual([repeat.status, repeat.body.data], [200, cancelled.body.data])
+  assert.deepEqual([razorpay.calls.length, await db.adminAuditEvent.count(), JSON.stringify(await order(first.id))], seen)
   assert.equal((await orderRequest(buyer)).status, 201)
   // Two orders racing for a buyer's last waiting place: one wins.
   const racer = await newBuyer()
@@ -519,6 +578,9 @@ test('buyer and admin cancels end the order and its link; the buyer may hold two
   assert.equal(razorpay.links.get(link.id).status, 'cancelled')
   assert.deepEqual(await states(second.id), [[1, 'CANCELLED']])
   assert.equal(await db.adminAuditEvent.count({ where: { action: 'Delivery quote order cancelled', reference: second.id } }), 1)
+  // The shop's cancel keeps its own reason, and the buyer can't turn it into a cancel of theirs: no 200 for a repeat.
+  assert.equal((await order(second.id)).cancelReason, 'customer_asked')
+  assert.equal((await asBuyer(buyer, '/orders/' + second.id + '/cancel', { method: 'POST' })).body.error.code, 'QUOTE_NOT_ALLOWED')
   assert.equal((await quoteAction(second.id, 'cancel', { version: 1, reason: 'NOT_DELIVERABLE' })).body.error.code, 'QUOTE_NOT_ALLOWED')
   assert.equal((await quote(second.id, dateQuote(1))).body.error.code, 'QUOTE_NOT_ALLOWED')
   assert.equal((await admin('/orders/' + second.id + '/dispatch', { method: 'POST', body: {} })).body.error.code, 'NOT_PAID')
@@ -1204,4 +1266,8 @@ test('live mode (§3.5): a capture not ours is 204, ours is 503 inside 30 minute
   const unsigned = JSON.stringify({ entity: 'event', event: 'payment.captured', created_at: Math.floor(now / 1000),
     payload: { payment: { entity: stranger } } })
   assert.equal((await deliver(unsigned, 'evt' + randomUUID().replaceAll('-', ''), '0'.repeat(64))).status, 400)
+})
+
+test('order stages: after every quote, link, cancel and refund above, the admin stage filter still agrees', async () => {
+  await stagesAgree()
 })

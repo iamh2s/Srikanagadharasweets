@@ -15,6 +15,8 @@ import { deliveryZoneAdminRoutes, deliveryZoneStore } from './deliveryZoneStore.
 import { deliveryZoneNames, type DeliveryZoneId } from '../deliveryZones.js'
 import { chargeSelect, endedCharge } from '../deliveryQuotes.js'
 import { unqueuedWhatsApp } from './whatsapp.js'
+import { adminStageFields, stageWhere } from './orderStage.js'
+import { orderStages } from '../../shared/orderStages.js'
 
 const day = z.iso.date()
 const adminEnquiryInput = enquiryInput.omit({ location: true })
@@ -23,8 +25,9 @@ const paymentState = z.enum(['UNPAID', 'PAID', 'PAYMENT_REVIEW'])
 const orderData = {
   lines: { orderBy: { variantId: 'asc' } },
   offerLines: { orderBy: { offerId: 'asc' } },
-  payment: { select: { providerOrderId: true, providerPaymentId: true, state: true } },
-  customer: { select: { name: true, email: true, phone: true } },
+  payment: { select: { providerOrderId: true, providerPaymentId: true, state: true, reportedAt: true, failedAt: true, reviewReason: true } },
+  customer: { select: { firebaseUid: true, name: true, email: true, phone: true } },
+  quotes: { where: { state: 'ACTIVE' }, take: 1 },
   notifications: { where: { channel: 'WHATSAPP' }, select: { state: true, lastError: true } },
   captures: chargeSelect,
 } satisfies Prisma.CommerceOrderInclude
@@ -36,13 +39,13 @@ const addressInput = z.object({
 
 const addDays = (date: Date, days: number) => new Date(date.getTime() + days * 86_400_000).toISOString().slice(0, 10)
 
-function asOrder(row: Prisma.CommerceOrderGetPayload<{ include: typeof orderData }>) {
+function asOrder(row: Prisma.CommerceOrderGetPayload<{ include: typeof orderData }>, at: number) {
   const date = row.dispatchDate.toISOString().slice(0, 10)
   const [start, end] = row.deliverySlot === 'morning' ? ['09:00', '12:00']
     : row.deliverySlot === 'afternoon' ? ['14:00', '18:00'] : ['', '']
   const address = addressInput.safeParse(row.deliveryAddress).data ?? {}
   return {
-    reference: row.id, amountPaise: row.totalPaise, discountPaise: row.discountPaise, coupon: orderCoupon(row), createdAt: row.createdAt,
+    reference: row.id, ...adminStageFields(row, at), amountPaise: row.totalPaise, discountPaise: row.discountPaise, coupon: orderCoupon(row), createdAt: row.createdAt,
     providerOrderId: row.payment?.providerOrderId, providerPaymentId: row.payment?.providerPaymentId,
     adminNote: row.adminNote, paymentState: row.paymentState, gatewayState: row.payment?.state ?? null,
     // R16: null on FIXED orders; dispatch is set once by "Mark as sent" (docs/delivery-quotes-spec.md §6, §10).
@@ -52,7 +55,7 @@ function asOrder(row: Prisma.CommerceOrderGetPayload<{ include: typeof orderData
     whatsapp: !row.whatsappOptInAt ? null : row.notifications[0]
       ? { state: row.notifications[0].state, lastError: row.notifications[0].lastError } : unqueuedWhatsApp(row),
     orderStatus: row.paymentState === 'PAID' ? 'Paid' : row.paymentState === 'PAYMENT_REVIEW' ? 'Payment review'
-      : row.expiresAt.getTime() <= Date.now() ? 'Expired' : 'Awaiting payment',
+      : row.expiresAt.getTime() <= at ? 'Expired' : 'Awaiting payment',
     quote: { pincode: address.pincode ?? '', slot: { startsAt: start ? date + 'T' + start : date, endsAt: end ? date + 'T' + end : date },
       subtotalPaise: row.subtotalPaise, deliveryPaise: row.deliveryPaise,
       // The zone and expected window snapshotted at order time; null before zones existed and, for the window, on local orders.
@@ -74,7 +77,7 @@ type WorkspaceStatus = {
 
 export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore, adminOnly: RequestHandler, media = adminMedia(),
   directory?: GoogleDirectory, status: WorkspaceStatus = { catalogSource: 'bundled', checkoutMode: 'disabled' },
-  erasures?: Router,
+  erasures?: Router, now = Date.now,
 ) {
   const router = Router()
   router.use(noStore, adminOnly)
@@ -139,13 +142,14 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
 
   router.get('/orders', async (req, res) => {
     const filters = z.strictObject({
-      cursor: identifier.optional(), state: paymentState.optional(), q: z.string().trim().max(100).optional(),
+      cursor: identifier.optional(), state: paymentState.optional(), stage: z.enum(orderStages).optional(),
+      q: z.string().trim().max(100).optional(),
       from: day.optional(), to: day.optional(), archived: archiveFilter,
     }).safeParse(req.query)
     if (!filters.success || (filters.data.from && filters.data.to && filters.data.from > filters.data.to)) {
       return adminFailure(res, 400, 'INVALID_QUERY', 'Check order filters.')
     }
-    const { cursor, state, q, from, to, archived } = filters.data
+    const { cursor, state, stage, q, from, to, archived } = filters.data
     const text = q?.replace(/[\\%_]/g, '\\$&')
     const where: Prisma.CommerceOrderWhereInput = {
       adminArchivedAt: archived === '1' ? { not: null } : null, ...(state && { paymentState: state }),
@@ -164,18 +168,21 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
     }
     const anchor = cursor ? await db.commerceOrder.findFirst({ where: { ...where, id: cursor }, select: { id: true, createdAt: true } }) : null
     if (cursor && !anchor) return adminFailure(res, 404, 'NOT_FOUND', 'Order page unavailable. Refresh to continue.')
+    const at = now()
     const rows = await db.commerceOrder.findMany({
-      where: { AND: [where, ...(anchor ? [{ OR: [{ createdAt: { lt: anchor.createdAt } }, { createdAt: anchor.createdAt, id: { lt: anchor.id } }] }] : [])] },
+      // The stage filter runs in the database before paging; the cursor row may have changed stage since, so it is
+      // found without it.
+      where: { AND: [where, ...(stage ? [stageWhere(stage, at)] : []), ...(anchor ? [{ OR: [{ createdAt: { lt: anchor.createdAt } }, { createdAt: anchor.createdAt, id: { lt: anchor.id } }] }] : [])] },
       include: orderData, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 21,
     })
-    res.json({ data: rows.slice(0, 20).map(asOrder), nextCursor: rows.length > 20 ? rows[19].id : null })
+    res.json({ data: rows.slice(0, 20).map(row => asOrder(row, at)), nextCursor: rows.length > 20 ? rows[19].id : null })
   })
   router.get('/orders/:id', async (req, res) => {
     const id = identifier.safeParse(req.params.id)
     if (!id.success) return adminFailure(res, 400, 'INVALID_INPUT', 'Use a valid order ID.')
     const order = await db.commerceOrder.findUnique({ where: { id: id.data, adminArchivedAt: null }, include: orderData })
     if (!order) return adminFailure(res, 404, 'NOT_FOUND', 'Order unavailable.')
-    res.json({ data: asOrder(order) })
+    res.json({ data: asOrder(order, now()) })
   })
 
   router.patch('/orders/:id', json({ limit: '4kb', inflate: false }), async (req, res) => {
