@@ -64,7 +64,7 @@ export function AddCoupon({ csrfToken, added }: { csrfToken: string; added: (cou
         onChange={event => setFields(current => ({ ...current, code: event.target.value.toUpperCase() }))} />
     </Field>
     <Field label="Discount %">
-      <input name="coupon-percent" inputMode="numeric" maxLength={2} autoComplete="off" value={fields.percent} disabled={busy}
+      <input name="coupon-percent" inputMode="numeric" maxLength={20} autoComplete="off" value={fields.percent} disabled={busy}
         onChange={event => setFields(current => ({ ...current, percent: digitsOnly(event.target.value, 2) }))} />
     </Field>
     <button type="submit" className="ks-admin-primary" disabled={busy} aria-busy={busy}>Add coupon</button>
@@ -113,7 +113,7 @@ export function CouponRow({ coupon, csrfToken, changed }: { coupon: Coupon; csrf
     </div>
     <form className="ks-form ks-admin-zone-fields" onSubmit={savePercent} noValidate>
       <Field label={<>Change %<span className="sr-only"> for {code}</span></>}>
-        <input name={`coupon-${code}-percent`} inputMode="numeric" maxLength={2} autoComplete="off" value={percent} disabled={busy}
+        <input name={`coupon-${code}-percent`} inputMode="numeric" maxLength={20} autoComplete="off" value={percent} disabled={busy}
           onChange={event => setPercent(digitsOnly(event.target.value, 2))} />
       </Field>
       <button type="submit" className="ks-admin-edit" disabled={busy}>Save<span className="sr-only"> the percent for {code}</span></button>
