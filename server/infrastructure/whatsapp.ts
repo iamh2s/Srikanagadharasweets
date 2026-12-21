@@ -3,6 +3,7 @@ import type { Prisma, PrismaClient } from '../generated/prisma/client.js'
 import { deliverySlotLabel } from '../delivery.js'
 import { storedSend } from '../deliveryQuotes.js'
 import type { WhatsAppError } from '../../shared/whatsapp.js'
+import { topics } from '../../shared/supportTopics.js'
 
 // WhatsApp order confirmation (docs/whatsapp-order-messages-spec.md, revision 2): one Utility template per paid,
 // opted-in order, sent through the Meta Cloud API. The payment code is untouched: the sender finds paid, opted-in orders
@@ -40,9 +41,10 @@ export function readWhatsAppConfig(env: Record<string, string | undefined> = pro
 // messages. They ride on R8's switch and credentials; a bad value turns off only what it names.
 export const QUOTE_OPT_IN_LABEL = 'wa-v2'
 export type QuoteMessageConfig = { quote: string, dispatch: string, closed: string, cancelled: string, deliveryCharge: string,
-  shopAlert?: { to: string, template: string } }
+  request: string, shopAlert?: { to: string, template: string } }
 const templateName = /^[a-z0-9_]{1,512}$/
 const mobile = /^\+91[6-9]\d{9}$/
+export const whatsAppMobile = (phone: string) => mobile.test(phone)
 
 export function readQuoteMessages(env: Record<string, string | undefined> = process.env): QuoteMessageConfig | undefined {
   const config = {
@@ -51,6 +53,7 @@ export function readQuoteMessages(env: Record<string, string | undefined> = proc
     closed: env.WHATSAPP_CLOSED_TEMPLATE || 'order_not_completed',
     cancelled: env.WHATSAPP_CANCELLED_TEMPLATE || 'sks_order_cancelled',
     deliveryCharge: env.WHATSAPP_DELIVERY_CHARGE_TEMPLATE || 'sks_delivery_charge',
+    request: env.WHATSAPP_REQUEST_TEMPLATE || 'sks_request_received',
   }
   if (!Object.values(config).every(name => templateName.test(name))) {
     console.warn(JSON.stringify({ event: 'whatsapp_config_invalid', code: 'WHATSAPP_CONFIG_INVALID' }))
@@ -163,6 +166,16 @@ export function deliveryChargeParameters(order: { id: string, buyerName: string 
 export const PAY_BUTTON_BASE = 'https://rzp.io/'
 export const payButtonSuffix = (link: string | null) => link && /^https:\/\/rzp\.io\/[^\s]{1,200}$/.test(link)
   ? link.slice(PAY_BUTTON_BASE.length) : undefined
+
+// sks_request_received's {{1}}..{{3}} (text header, body only): name, enquiry reference, and the form's topic from a fixed map.
+export const REQUEST_TOPICS = { contact: 'Message to the shop', concern: 'Concern', bulk: 'Bulk order', festival: 'Festival preorder' } as const
+export function requestParameters(enquiry: { id: string, name: string, subject: string }) {
+  const subject = enquiry.subject.trim().toLowerCase()
+  const topic = subject === REQUEST_TOPICS.contact.toLowerCase() ? REQUEST_TOPICS.contact
+    : subject === topics['bulk-enquiry'].title.toLowerCase() ? REQUEST_TOPICS.bulk
+      : subject === topics['festival-preorders'].title.toLowerCase() ? REQUEST_TOPICS.festival : REQUEST_TOPICS.concern
+  return [buyerFirstName(enquiry.name), enquiry.id, topic].map(text => sanitize(text, 60))
+}
 
 export type FailureCode = WhatsAppError
 export type Outcome = { kind: 'sent', id: string } | { kind: 'retry' | 'auth' | 'fail', code: FailureCode }
@@ -396,7 +409,62 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
     return counts
   }
 
-  return { enqueue, run }
+  // Enquiry "request received" rows: the same claim, lease, retry and give-up rules on their own table.
+  async function claimEnquiry() {
+    if (!messages) return undefined
+    const [row] = await db.$queryRaw<{ id: string, enquiryId: string, attempts: number, claimToken: string }[]>`
+      WITH due AS (
+        SELECT "id" FROM "EnquiryNotification"
+        WHERE ("state" = 'QUEUED' AND "nextAttemptAt" <= now()) OR ("state" = 'SENDING' AND "leaseUntil" < now())
+        ORDER BY "nextAttemptAt", "id" LIMIT 1 FOR UPDATE SKIP LOCKED
+      )
+      UPDATE "EnquiryNotification" AS n
+      SET "state" = 'SENDING', "leaseUntil" = now() + interval '2 minutes', "claimToken" = gen_random_uuid(), "attempts" = n."attempts" + 1
+      FROM due WHERE n."id" = due."id"
+      RETURNING n."id", n."enquiryId", n."attempts", n."claimToken"::text AS "claimToken"`
+    return row
+  }
+
+  async function enquiryAttempt(enquiryId: string): Promise<Outcome> {
+    const enquiry = await db.customerEnquiry.findUnique({ where: { id: enquiryId },
+      select: { id: true, name: true, subject: true, phone: true, whatsappOptIn: true } })
+    if (!enquiry || !enquiry.whatsappOptIn) return { kind: 'fail', code: 'NOT_ELIGIBLE' }
+    if (!enquiry.phone || !mobile.test(enquiry.phone)) return { kind: 'fail', code: 'INVALID_NUMBER' }
+    return post(enquiry.phone, messages!.request, requestParameters(enquiry))
+  }
+
+  async function recordEnquiry(row: { id: string, attempts: number, claimToken: string }, outcome: Outcome) {
+    const counted = outcome.kind === 'retry'
+    const minutes = counted ? backoffMinutes[Math.min(row.attempts, backoffMinutes.length) - 1] : authBackoffMinutes
+    const exhausted = counted && row.attempts >= maxAttempts
+    const state = outcome.kind === 'sent' ? 'SENT' : outcome.kind === 'fail' || exhausted ? 'FAILED' : 'QUEUED'
+    const error = outcome.kind === 'sent' ? null : exhausted ? 'GAVE_UP' : outcome.code
+    return db.$queryRaw<{ state: string }[]>`UPDATE "EnquiryNotification" SET "state" = ${state}, "lastError" = ${error},
+      "providerMessageId" = ${outcome.kind === 'sent' ? outcome.id : null}, "sentAt" = ${outcome.kind === 'sent' ? new Date() : null},
+      "attempts" = "attempts" - ${counted || outcome.kind !== 'auth' ? 0 : 1}, "leaseUntil" = NULL,
+      "nextAttemptAt" = now() + ${minutes}::int * interval '1 minute'
+      WHERE "id" = ${row.id}::uuid AND "claimToken" = ${row.claimToken}::uuid RETURNING "state"`
+  }
+
+  async function runEnquiries() {
+    const counts = { claimed: 0, sent: 0, retried: 0, failed: 0 }
+    while (counts.claimed < maxRowsPerRun) {
+      const row = await claimEnquiry()
+      if (!row) break
+      counts.claimed++
+      let outcome: Outcome
+      try { outcome = await enquiryAttempt(row.enquiryId) } catch { outcome = { kind: 'retry', code: 'PROVIDER_ERROR' } }
+      if (outcome.kind === 'auth') console.warn(JSON.stringify({ event: 'whatsapp_auth_failed', code: 'AUTH_ERROR' }))
+      const [saved] = await recordEnquiry(row, outcome)
+      if (saved?.state === 'SENT') counts.sent++
+      else if (saved?.state === 'FAILED') counts.failed++
+      else if (saved?.state === 'QUEUED') counts.retried++
+    }
+    if (counts.claimed) console.info(JSON.stringify({ event: 'whatsapp_enquiry_tick', ...counts }))
+    return counts
+  }
+
+  return { enqueue, run, runEnquiries }
 }
 
 // Render: in process and non-reentrant; the next run starts 30 s after the current one finishes. Hostinger runs the same

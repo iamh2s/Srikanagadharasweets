@@ -301,6 +301,24 @@ model CommerceNotification {
   @@index([state, nextAttemptAt])
 }
 
+// The "request received" WhatsApp message of an enquiry: the order outbox's states, one row per enquiry (21 Dec).
+model EnquiryNotification {
+  id                String          @id @default(uuid()) @db.Uuid
+  enquiryId         String          @unique @db.Uuid
+  enquiry           CustomerEnquiry @relation(fields: [enquiryId], references: [id], onDelete: Cascade)
+  state             String          @default("QUEUED") @db.VarChar(16)
+  attempts          Int             @default(0)
+  nextAttemptAt     DateTime        @db.Timestamptz(3)
+  leaseUntil        DateTime?       @db.Timestamptz(3)
+  claimToken        String?         @db.Uuid
+  providerMessageId String?         @db.VarChar(128)
+  lastError         String?         @db.VarChar(32)
+  createdAt         DateTime        @default(now()) @db.Timestamptz(3)
+  sentAt            DateTime?       @db.Timestamptz(3)
+
+  @@index([state, nextAttemptAt])
+}
+
 // R19: one offer line per order and offer, a snapshot of what the customer bought and paid.
 model CommerceOrderOfferLine {
   orderId        String        @db.Uuid
@@ -479,6 +497,9 @@ model CustomerEnquiry {
   source     String    @default("contact") @db.VarChar(16)
   createdAt  DateTime  @default(now()) @db.Timestamptz(3)
   archivedAt DateTime? @db.Timestamptz(3)
+  // The customer ticked "send me a WhatsApp message" on the form (21 Dec).
+  whatsappOptIn Boolean @default(false)
+  notification  EnquiryNotification?
 
   @@index([archivedAt, createdAt, id])
 }

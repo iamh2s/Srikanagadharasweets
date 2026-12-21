@@ -222,7 +222,10 @@ const firebaseAccounts = env.FIREBASE_PROJECT_ID ? getAuth(firebaseAdminApp(env.
 const startup = foundation
   ? erasureStartup(foundation.prisma, foundation.redis, () => {
     if (stopping) return
-    if (whatsapp) stopWhatsApp = startWhatsAppLoop(whatsAppSender(foundation.prisma, whatsapp, fetch, quoteMessages).run)
+    if (whatsapp) {
+      const sender = whatsAppSender(foundation.prisma, whatsapp, fetch, quoteMessages)
+      stopWhatsApp = startWhatsAppLoop(async () => { await sender.run(); await sender.runEnquiries() })
+    }
     if (payments) {
       stopQuoteSweep = startWhatsAppLoop(async () => {
         const counts = await payments.sweep()
@@ -280,7 +283,7 @@ const persistentManagement = foundation && identity && env.POSTGRES_ADMIN_ENABLE
           : env.CHECKOUT_MODE === 'live' ? 'razorpay_live' : closing ? 'closing' : 'disabled',
       }, firebaseAccounts && customerErasureRoutes(foundation.prisma, foundation.redis, firebaseAccounts, identity.adminOnly, rateLimitStore), Date.now,
         Boolean(whatsapp && quoteMessages)),
-      enquiries: postgresEnquiries(foundation.prisma), origin: env.AUTH_ORIGIN }
+      enquiries: postgresEnquiries(foundation.prisma, Boolean(whatsapp && quoteMessages)), origin: env.AUTH_ORIGIN }
   : undefined
 
 const app = createApp(

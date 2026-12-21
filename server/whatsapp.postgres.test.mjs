@@ -8,7 +8,11 @@ import { createApp } from './dist/server/app.js'
 import { catalogDatabase } from './dist/server/catalogDatabase.js'
 import { customerOrderRoutes } from './dist/server/infrastructure/customerOrders.js'
 import { commercePaymentRoutes, createCommercePaymentService } from './dist/server/infrastructure/commercePayments.js'
-import { whatsAppSender } from './dist/server/infrastructure/whatsapp.js'
+import { readQuoteMessages, whatsAppSender } from './dist/server/infrastructure/whatsapp.js'
+import express from 'express'
+import { inquiryRoutes } from './dist/server/inquiries.js'
+import { postgresEnquiries } from './dist/server/infrastructure/postgresEnquiries.js'
+import { topics } from './dist/shared/supportTopics.js'
 
 // WhatsApp order confirmation, spec revision 2 (docs/whatsapp-order-messages-spec.md). Tests never call Meta: the
 // sender's fetch is injected. Phone numbers are fictional (+91 90000 xxxxx) and the token is a fake shape.
@@ -357,4 +361,62 @@ test('order create stores the opt-in only while the feature is on and never for 
   for (const whatsappOptIn of ['yes', 1, null]) {
     assert.equal((await post(on, randomUUID(), { ...input, whatsappOptIn })).status, 400, String(whatsappOptIn))
   }
+})
+
+test('enquiry forms: the contact type, the WhatsApp tick, and one request received message from the stored enquiry', async t => {
+  const logs = captureLogs(t)
+  const fail = (res, status, code, message) => res.status(status).json({ error: { code, message } })
+  const serve = async store => {
+    const server = express().use('/api/v1/inquiries', inquiryRoutes(store, fail)).listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    t.after(() => server.close())
+    return 'http://127.0.0.1:' + server.address().port + '/api/v1/inquiries'
+  }
+  const on = await serve(postgresEnquiries(db, true))
+  const off = await serve(postgresEnquiries(db))
+  const send = async (body, { base = on, id = randomUUID() } = {}) => {
+    const response = await fetch(base, { method: 'POST', body: JSON.stringify(body),
+      headers: { 'Content-Type': 'application/json', 'X-Inquiry-Request': '1', 'Idempotency-Key': id } })
+    return { id, status: response.status, body: await response.json() }
+  }
+  const phone = '+919000071111'
+  const contact = { type: 'contact', name: 'Meena Kumari', phone, message: 'Do you deliver on Sunday?', whatsappOptIn: true }
+  // Contact: name, phone and message, no email or topic; anything else is refused.
+  const first = await send(contact)
+  assert.deepEqual([first.status, first.body.data], [201, { reference: first.id, whatsappQueued: true }])
+  const stored = await db.customerEnquiry.findUniqueOrThrow({ where: { id: first.id } })
+  assert.deepEqual([stored.subject, stored.email, stored.whatsappOptIn], ['Message to the shop', '', true])
+  const repeat = await send(contact, { id: first.id })
+  assert.deepEqual([repeat.status, repeat.body.data.whatsappQueued], [200, true])
+  assert.equal(await db.enquiryNotification.count({ where: { enquiryId: first.id } }), 1, 'a repeat queues nothing more')
+  const { phone: _p, ...noPhone } = contact
+  for (const body of [noPhone, { ...contact, subject: 'Hello' }, { ...contact, whatsappOptIn: 'yes' }, { ...contact, type: 'other' },
+    { ...contact, extra: 1 }, { name: 'A', email: 'a@example.test', subject: 'Raise a concern', message: 'x', whatsappOptIn: true },
+    { name: 'A', subject: 'Raise a concern', message: 'x' }]) {
+    assert.equal((await send(body)).status, 400, JSON.stringify(body))
+  }
+  // Other forms keep email and topic; the tick is optional and nothing is queued without it, off, or for a non-Indian number.
+  const bulk = await send({ name: 'Ravi', email: 'ravi@example.test', phone: '+919000071112', subject: topics['bulk-enquiry'].title,
+    message: '200 boxes for a wedding', whatsappOptIn: true })
+  assert.deepEqual([bulk.status, bulk.body.data.whatsappQueued], [201, true])
+  const plain = await send({ name: 'Anu', email: 'anu@example.test', subject: 'Raise a concern', message: 'Late delivery' })
+  assert.deepEqual([plain.status, plain.body.data.whatsappQueued], [201, false])
+  assert.equal((await send({ ...contact, phone: '+14155550100' })).body.data.whatsappQueued, false)
+  assert.equal((await send(contact, { base: off })).body.data.whatsappQueued, false)
+
+  // Earlier tests may leave due order rows; this run sees only its enquiry rows. Parameters come from the stored enquiry.
+  const graphed = graph(() => ({ body: { messages: [{ id: 'wamid.enquiry' }] } }))
+  const sender = whatsAppSender(db, config, graphed.request, readQuoteMessages({}))
+  assert.deepEqual(await sender.runEnquiries(), { claimed: 2, sent: 2, retried: 0, failed: 0 })
+  const sent = graphed.calls.map(call => [call.body.to, call.body.template.name, call.body.template.components.map(part => part.type),
+    ...call.body.template.components[0].parameters.map(parameter => parameter.text)])
+  assert.deepEqual(sent.sort(), [
+    ['919000071111', 'sks_request_received', ['body'], 'Meena', first.id, 'Message to the shop'],
+    ['919000071112', 'sks_request_received', ['body'], 'Ravi', bulk.id, 'Bulk order'],
+  ].sort())
+  assert.deepEqual(await sender.runEnquiries(), { claimed: 0, sent: 0, retried: 0, failed: 0 }, 'sent once')
+  // Erasing the enquiry takes its message row with it; logs carry codes only.
+  await db.customerEnquiry.delete({ where: { id: first.id } })
+  assert.equal(await db.enquiryNotification.count({ where: { enquiryId: first.id } }), 0)
+  for (const line of logs) assert.ok(!line.includes('9000071111') && !line.includes('9000071112') && !line.includes(config.token), line)
 })

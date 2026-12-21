@@ -16,6 +16,20 @@ export const enquiryInput = z.strictObject({
   message: z.string().trim().min(1).max(1500),
   location: locationInput.optional(),
 })
+// The storefront forms (21 Dec): the contact form sends type "contact" with name, phone and message (no email or topic);
+// any form may ask for a WhatsApp "request received" message, which needs a phone.
+export const CONTACT_SUBJECT = 'Message to the shop'
+export const publicEnquiryInput = enquiryInput.extend({
+  type: z.literal('contact').optional(),
+  email: enquiryInput.shape.email.optional(),
+  subject: enquiryInput.shape.subject.optional(),
+  whatsappOptIn: z.boolean().optional(),
+}).refine(form => form.type === 'contact' ? Boolean(form.phone) && form.subject === undefined : Boolean(form.email && form.subject))
+  .refine(form => !form.whatsappOptIn || Boolean(form.phone))
+  // A contact message without an email keeps the column's empty string; no limit or notice keys on it.
+  .transform(({ type, ...form }) => ({ ...form, email: form.email ?? '', subject: type === 'contact' ? CONTACT_SUBJECT : form.subject ?? '',
+    whatsappOptIn: form.whatsappOptIn ?? false }))
+export type PublicEnquiry = z.output<typeof publicEnquiryInput>
 export const inquiryStatus = z.enum(['New', 'In review', 'Resolved'])
 // The form an enquiry came from is its subject: the bulk and festival forms send their topic's title; every other form is a query.
 const orderTopics = new Set([topics['bulk-enquiry'].title, topics['festival-preorders'].title].map(title => title.toLowerCase()))
@@ -73,7 +87,8 @@ export function inquiryStore(db: DatabaseSync) {
     ...row, location: typeof row.location === 'string' ? JSON.parse(row.location) : null,
   })
   return {
-    create(id: string, fields: z.infer<typeof enquiryInput>) {
+    // The preview store has no WhatsApp: the tick is dropped.
+    create(id: string, { whatsappOptIn: _ignored, ...fields }: PublicEnquiry) {
       const instant = new Date().toISOString()
       const location = fields.location && Object.keys(fields.location).length ? JSON.stringify(fields.location) : null
       const phone = fields.phone ?? null
@@ -90,16 +105,16 @@ export function inquiryStore(db: DatabaseSync) {
   }
 }
 
-export function inquiryRoutes(store: { create: (id: string, fields: z.infer<typeof enquiryInput>) =>
-  'created' | 'repeat' | 'conflict' | Promise<'created' | 'repeat' | 'conflict'> }, fail: (res: Response, status: number, code: string, message: string) => void,
+export function inquiryRoutes(store: { create: (id: string, fields: PublicEnquiry) =>
+  'created' | 'repeat' | 'conflict' | Promise<'created' | 'repeat' | 'conflict'>, whatsappQueued?: (id: string) => Promise<boolean> }, fail: (res: Response, status: number, code: string, message: string) => void,
   captcha?: ReturnType<typeof turnstile>, stores?: LimitStores, exactOrigin?: string) {
   const router = Router()
   const message = 'Please wait before sending another enquiry.'
-  const details = (res: Response) => (res.locals.enquiry as { fields: z.infer<typeof enquiryInput> }).fields
+  const details = (res: Response) => (res.locals.enquiry as { fields: PublicEnquiry }).fields
   // Only checked enquiries count: per address (10 in 5 minutes), then per email and per phone (5 an hour each), so
   // rotating addresses can't flood one inbox and a failed check never locks anyone's email out.
   const perAddress = formLimit(stores, { name: 'inquiries', limit: 10, windowMs: 5 * 60_000, message })
-  const perEmail = formLimit(stores, { name: 'inquiry-email', limit: 5, windowMs: 60 * 60_000, message,
+  const perEmail = formLimit(stores, { name: 'inquiry-email', limit: 5, windowMs: 60 * 60_000, message, skip: (_req, res) => !details(res).email,
     key: (_req, res) => hashedKey('email', canonicalGmail(details(res).email)) })
   const perPhone = formLimit(stores, { name: 'inquiry-phone', limit: 5, windowMs: 60 * 60_000, message,
     skip: (_req, res) => !details(res).phone, key: (_req, res) => hashedKey('phone', details(res).phone ?? '') })
@@ -113,7 +128,7 @@ export function inquiryRoutes(store: { create: (id: string, fields: z.infer<type
       counts: (res: Response) => res.statusCode === 201, retryAfter: secondsToIstMidnight }
     const other = (res: Response) => enquiryGroup(details(res).subject) !== group
     return [
-      formLimit(stores, { ...options, name: 'inquiry-day-' + group + '-email', skip: (_req, res) => other(res),
+      formLimit(stores, { ...options, name: 'inquiry-day-' + group + '-email', skip: (_req, res) => other(res) || !details(res).email,
         key: (_req, res) => hashedKey('email', canonicalGmail(details(res).email)) + ':' + istDate() }),
       formLimit(stores, { ...options, name: 'inquiry-day-' + group + '-phone', skip: (_req, res) => other(res) || !details(res).phone,
         key: (_req, res) => hashedKey('phone', details(res).phone ?? '') + ':' + istDate() }),
@@ -131,7 +146,7 @@ export function inquiryRoutes(store: { create: (id: string, fields: z.infer<type
     }
     next()
   }, json({ limit: '8kb', inflate: false }), async (req, res, next) => {
-    const fields = enquiryInput.safeParse(req.body)
+    const fields = publicEnquiryInput.safeParse(req.body)
     const id = z.uuid().safeParse(req.get('Idempotency-Key'))
     if (!fields.success || !id.success) return fail(res, 400, 'INVALID_INPUT', 'Provide your name, email, topic and message.')
     if (captcha) {
@@ -145,10 +160,10 @@ export function inquiryRoutes(store: { create: (id: string, fields: z.infer<type
     res.locals.enquiry = { id: id.data, fields: fields.data }
     next()
   }, ...dailyLimits, perAddress, perEmail, perPhone, async (_req, res) => {
-    const { id, fields } = res.locals.enquiry as { id: string, fields: z.infer<typeof enquiryInput> }
+    const { id, fields } = res.locals.enquiry as { id: string, fields: PublicEnquiry }
     const result = await store.create(id, fields)
     if (result === 'conflict') return fail(res, 409, 'INQUIRY_CHANGED', 'The enquiry changed. Please try again.')
-    res.status(result === 'created' ? 201 : 200).json({ data: { reference: id } })
+    res.status(result === 'created' ? 201 : 200).json({ data: { reference: id, whatsappQueued: await store.whatsappQueued?.(id) ?? false } })
   })
   const bodyError: ErrorRequestHandler = (error, _req, res, next) => {
     if ([400, 413, 415].includes(error.status)) fail(res, error.status, 'INVALID_INPUT', 'Invalid enquiry details.')
