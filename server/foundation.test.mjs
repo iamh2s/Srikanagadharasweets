@@ -1078,3 +1078,37 @@ test('live mode behind the Cloudflare edge: an unsigned webhook reaches the hand
   assert.equal(attempt.status, 403)
   assert.equal((await attempt.json()).error.code, 'ORIGIN_LOCKED')
 })
+
+test('sessions: a customer stays signed in after 31 idle minutes and for 30 days, while an admin is signed out after 15', async t => {
+  const { firebaseIdentity } = await import('./dist/server/infrastructure/firebaseIdentity.js')
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 22) })
+  // A fake Redis with the commands the session store uses; keys expire on the mocked clock.
+  const store = new Map()
+  const live = key => { const entry = store.get(key); return entry && (entry.until === undefined || entry.until > Date.now()) ? entry : undefined }
+  const set = (key, value, { PX } = {}) => store.set(key, { value, until: PX === undefined ? undefined : Date.now() + PX })
+  const redis = {
+    multi() { const ops = []; const chain = { set: (...args) => { ops.push(args); return chain }, exec: async () => ops.map(args => set(...args)) }; return chain },
+    get: async key => live(key)?.value ?? null,
+    pExpire: async (key, ms) => { const entry = live(key); if (!entry) return false; entry.until = Date.now() + ms; return true },
+    pTTL: async key => { const entry = live(key); return entry ? entry.until - Date.now() : -2 },
+    del: async keys => { for (const key of [keys].flat()) store.delete(key) },
+  }
+  const { sessions } = firebaseIdentity({}, redis, 'sks-test-project', {})
+  const session = (uid, role, lifetime) => ({ uid, role, authTime: 0, expiresAt: Date.now() + lifetime, mfa: role === 'superAdmin' })
+  await sessions.issue('customer-digest', session('customer-idle', 'customer', 30 * 86_400_000))
+  await sessions.issue('admin-digest', session('admin-idle', 'superAdmin', 4 * 3_600_000))
+  t.mock.timers.tick(31 * 60_000)
+  assert.equal((await sessions.read('customer-digest'))?.uid, 'customer-idle')
+  assert.equal(await sessions.read('admin-digest'), null)
+  // A customer still ends at 30 days, and signing out or erasure ends it at once.
+  t.mock.timers.tick(29 * 86_400_000)
+  assert.equal((await sessions.read('customer-digest'))?.uid, 'customer-idle')
+  t.mock.timers.tick(86_400_000)
+  assert.equal(await sessions.read('customer-digest'), null)
+  await sessions.issue('again-digest', session('customer-out', 'customer', 30 * 86_400_000))
+  await sessions.remove('again-digest')
+  assert.equal(await sessions.read('again-digest'), null)
+  await sessions.issue('erased-digest', session('customer-erased', 'customer', 30 * 86_400_000))
+  await sessions.revokeAll('customer-erased')
+  assert.equal(await sessions.read('erased-digest'), null)
+})

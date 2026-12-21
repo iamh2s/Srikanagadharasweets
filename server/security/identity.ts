@@ -6,7 +6,9 @@ import { z } from 'zod'
 import { logAuthSessionFailure, type AuthSessionStage, type AdminMappingDenial, type AdminSignInDenial } from './authDiagnostics.js'
 
 export type Session = { uid: string; role: 'customer' | 'superAdmin'; authTime: number; expiresAt: number; idleExpiresAt?: number; mfa: boolean; photoUrl?: string; adminVersion?: number }
-export const sessionIdleMs = (role: Session['role']) => (role === 'superAdmin' ? 15 : 30) * 60_000
+const customerLifetime = 30 * 24 * 60 * 60_000
+// Owner, 22 Dec: customers are never signed out for being idle, only when the 30 days end; admins after 15 idle minutes.
+export const sessionIdleMs = (role: Session['role']) => role === 'superAdmin' ? 15 * 60_000 : customerLifetime
 export type Identity = { uid: string; provider: string; phone?: string; email?: string; emailVerified: boolean; authTime: number; mfa: boolean; picture?: string }
 export const checkoutDetails = z.strictObject({
   name: z.string().trim().min(1).max(120), email: z.email().max(254),
@@ -60,7 +62,6 @@ const signIn = z.strictObject({
   captchaToken: z.string().min(1).max(2048).optional(),
 })
 const digest = (text: string) => createHash('sha256').update(text).digest('hex')
-const customerLifetime = 12 * 60 * 60_000
 const adminLifetime = 4 * 60 * 60_000
 
 export function recentAdminAuth(authTime: number) {
