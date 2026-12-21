@@ -454,7 +454,7 @@ test('8. unsent WhatsApp rows end FAILED ERASED, sent ones stay, and a sender ho
   await h.client.query(`UPDATE "CommerceNotification" SET "leaseUntil" = now() - interval '1 minute', "nextAttemptAt" = now() WHERE "state" = 'SENDING'`)
   await h.client.query(`UPDATE "CommerceNotification" SET "nextAttemptAt" = now() + interval '1 day' WHERE "channel" = 'WA_SHOP_NEW'`)
   const posts = []
-  const sender = whatsAppSender(h.db, { phoneNumberId: '1', templateName: 'order_confirmed', language: 'en', token: 'fixture', headerImage: 'https://images.example.test/header.jpg' },
+  const sender = whatsAppSender(h.db, { phoneNumberId: '1', templateName: 'order_confirmed', language: 'en', token: 'fixture', headerImageBase: 'https://images.example.test/brand/' },
     async (...args) => { posts.push(args); return new Response(JSON.stringify({ messages: [{ id: 'wamid.x' }] })) },
     { quote: 'quote_ready', dispatch: 'order_sent', closed: 'order_closed' })
   await sender.run()

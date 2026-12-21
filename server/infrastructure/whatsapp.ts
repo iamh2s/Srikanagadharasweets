@@ -12,12 +12,14 @@ export const GRAPH_API = 'https://graph.facebook.com/v23.0'
 // The checkout label version the buyer saw when opting in; change it whenever the label text changes.
 // wa-v1 (until 21 Dec): "Send my order confirmation here." wa-v3: "Send my order confirmation, delivery charge link and order updates here."
 export const WHATSAPP_OPT_IN_LABEL = 'wa-v3'
-export type WhatsAppConfig = { phoneNumberId: string, templateName: string, language: string, token: string, headerImage: string }
-// The picture in the header of the confirmed, cancelled and delivery charge templates (owner, 21 Dec). Meta fetches it,
-// so it must be public: the real shop sets its own by env.
-export const DEFAULT_HEADER_IMAGE = 'https://raw.githubusercontent.com/iamh2s/Srikanagadharasweets/main/public/brand/whatsapp-header.jpg'
-const headerImage = (value?: string) => value && value.length <= 2048 && URL.canParse(value) && new URL(value).protocol === 'https:'
-  ? value : DEFAULT_HEADER_IMAGE
+export type WhatsAppConfig = { phoneNumberId: string, templateName: string, language: string, token: string, headerImageBase: string }
+// The owner's picture in the header of each of the confirmed, cancelled and delivery charge templates (21 Dec). Meta fetches
+// them, so the folder must be public: the real shop sets its own by env.
+export const DEFAULT_HEADER_IMAGE_BASE = 'https://raw.githubusercontent.com/iamh2s/Srikanagadharasweets/main/public/brand/'
+const headerImageBase = (value?: string) => value && value.length <= 2000 && value.endsWith('/') && URL.canParse(value)
+  && new URL(value).protocol === 'https:' ? value : DEFAULT_HEADER_IMAGE_BASE
+export const HEADER_IMAGES = { confirmed: 'whatsapp-confirmed.jpg', cancelled: 'whatsapp-cancelled.jpg',
+  deliveryCharge: 'whatsapp-delivery-charge.jpg' } as const
 
 export function readWhatsAppConfig(env: Record<string, string | undefined> = process.env): WhatsAppConfig | undefined {
   if (env.WHATSAPP_ORDER_MESSAGES !== '1') return undefined
@@ -26,7 +28,7 @@ export function readWhatsAppConfig(env: Record<string, string | undefined> = pro
     templateName: env.WHATSAPP_CONFIRMED_TEMPLATE || 'sks_order_confirmed',
     language: env.WHATSAPP_TEMPLATE_LANGUAGE || 'en',
     token: env.WHATSAPP_ACCESS_TOKEN ?? '',
-    headerImage: headerImage(env.WHATSAPP_HEADER_IMAGE_URL),
+    headerImageBase: headerImageBase(env.WHATSAPP_HEADER_IMAGE_BASE_URL),
   }
   if (/^\d{5,20}$/.test(config.phoneNumberId) && /^[a-z0-9_]{1,512}$/.test(config.templateName)
     && /^[a-z]{2}(?:_[A-Z]{2})?$/.test(config.language) && /^[A-Za-z0-9._~+/=-]{20,1024}$/.test(config.token)) return config
@@ -245,11 +247,11 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
   }
 
   // The confirmed, cancelled and delivery charge templates carry the header picture; delivery charge also a Pay now button.
-  async function post(contact: string, template: string, parameters: string[], extra: { header?: true, button?: string } = {}): Promise<Outcome> {
+  async function post(contact: string, template: string, parameters: string[], extra: { header?: string, button?: string } = {}): Promise<Outcome> {
     const body = {
       messaging_product: 'whatsapp', to: contact.slice(1), type: 'template',
       template: { name: template, language: { code: config.language }, components: [
-        ...extra.header ? [{ type: 'header', parameters: [{ type: 'image', image: { link: config.headerImage } }] }] : [],
+        ...extra.header ? [{ type: 'header', parameters: [{ type: 'image', image: { link: config.headerImageBase + extra.header } }] }] : [],
         { type: 'body', parameters: parameters.map(text => ({ type: 'text', text })) },
         ...extra.button ? [{ type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: extra.button }] }] : [],
       ] },
@@ -281,7 +283,7 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
     if (!order.inWindow) return { kind: 'fail', code: 'GAVE_UP' }
     const contact = (order.deliveryAddress as { contact?: unknown } | null)?.contact
     if (typeof contact !== 'string' || !mobile.test(contact)) return { kind: 'fail', code: 'INVALID_NUMBER' }
-    return post(contact, config.templateName, orderParameters(order), { header: true })
+    return post(contact, config.templateName, orderParameters(order), { header: HEADER_IMAGES.confirmed })
   }
 
   // §7: re-read the order, then send unless the message no longer fits. Times on the injected clock, as holds are.
@@ -315,14 +317,14 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
     // An admin's message (owner, 21 Dec): sent only while the order still fits it.
     if (row.channel === 'WA_CANCELLED') {
       if (order.paymentState !== 'PAID' || order.refundedPaise < order.totalPaise) return fail('NOT_ELIGIBLE')
-      return post(contact, messages.cancelled, cancelledParameters(order), { header: true })
+      return post(contact, messages.cancelled, cancelledParameters(order), { header: HEADER_IMAGES.cancelled })
     }
     if (row.channel.startsWith('WA_DC_')) {
       const button = payButtonSuffix(order.deliveryLinkUrl)
       if (order.deliveryChargeStatus !== 'SENT' || !order.deliveryLinkId || !button || order.deliveryChargePaise === null
         || courierChannel(order.deliveryLinkId) !== row.channel || order.refundedPaise >= order.totalPaise) return fail('NOT_ELIGIBLE')
       return post(contact, messages.deliveryCharge, deliveryChargeParameters({ ...order, deliveryChargePaise: order.deliveryChargePaise }),
-        { header: true, button })
+        { header: HEADER_IMAGES.deliveryCharge, button })
     }
     const version = /^WA_QUOTE_(\d+)$/.exec(row.channel)?.[1]
     if (version) {

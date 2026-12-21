@@ -835,7 +835,7 @@ test('quote-order WhatsApp messages: one row with each change, each checked agai
     calls.push(JSON.parse(init.body))
     return Response.json({ messages: [{ id: 'wamid.R16W' + calls.length }] })
   }
-  const sender = whatsAppSender(db, { phoneNumberId: '1234567890', templateName: 'order_confirmed', language: 'en', token: 'EAAfixture' + 'x'.repeat(40), headerImage: 'https://images.example.test/h.jpg' },
+  const sender = whatsAppSender(db, { phoneNumberId: '1234567890', templateName: 'order_confirmed', language: 'en', token: 'EAAfixture' + 'x'.repeat(40), headerImageBase: 'https://images.example.test/brand/' },
     graph, readQuoteMessages({ SHOP_ALERT_WHATSAPP_TO: '+919000070001', WHATSAPP_SHOP_ALERT_TEMPLATE: 'shop_new_quote_order' }), () => now)
   const run = async () => {
     calls.length = 0
@@ -1019,7 +1019,7 @@ test('a quote order with a coupon: sweets after the discount, then the charge, o
       calls.push(JSON.parse(init.body))
       return Response.json({ messages: [{ id: 'wamid.R17C' + calls.length }] })
     }
-    const sender = whatsAppSender(db, { phoneNumberId: '1234567890', templateName: 'order_confirmed', language: 'en', token: 'EAAfixture' + 'x'.repeat(40), headerImage: 'https://images.example.test/h.jpg' },
+    const sender = whatsAppSender(db, { phoneNumberId: '1234567890', templateName: 'order_confirmed', language: 'en', token: 'EAAfixture' + 'x'.repeat(40), headerImageBase: 'https://images.example.test/brand/' },
       graph, readQuoteMessages({ SHOP_ALERT_WHATSAPP_TO: '+919000070001', WHATSAPP_SHOP_ALERT_TEMPLATE: 'shop_new_quote_order' }), () => now)
     await sender.run()
     const alert = calls.find(call => call.template.name === 'shop_new_quote_order')
@@ -1400,7 +1400,7 @@ test('admin WhatsApp messages: the shop sends the confirmed, cancelled and deliv
   await db.$executeRaw`UPDATE "CommerceNotification" SET "state" = 'FAILED', "lastError" = 'GAVE_UP', "leaseUntil" = NULL
     WHERE "state" IN ('QUEUED', 'SENDING')`
   const calls = []
-  const sender = whatsAppSender(db, { phoneNumberId: '1234567890', templateName: 'order_confirmed', language: 'en', token: 'EAAfixture' + 'x'.repeat(40), headerImage: 'https://images.example.test/h.jpg' },
+  const sender = whatsAppSender(db, { phoneNumberId: '1234567890', templateName: 'order_confirmed', language: 'en', token: 'EAAfixture' + 'x'.repeat(40), headerImageBase: 'https://images.example.test/brand/' },
     async (_target, init) => { calls.push(JSON.parse(init.body)); return Response.json({ messages: [{ id: 'wamid.ADM' + calls.length }] }) },
     readQuoteMessages({}), () => now)
   const sent = async () => {
@@ -1453,6 +1453,7 @@ test('admin WhatsApp messages: the shop sends the confirmed, cancelled and deliv
     assert.deepEqual(await say(order.id, { message: 'delivery_charge' }), [409, 'ALREADY_SENT'])
     assert.deepEqual(await sent(), [['sks_delivery_charge', 'Quote', order.id, '100', '3', '103']])
     assert.deepEqual(calls[0].template.components.map(part => part.type), ['header', 'body', 'button'])
+    assert.equal(calls[0].template.components[0].parameters[0].image.link, 'https://images.example.test/brand/whatsapp-delivery-charge.jpg')
     assert.deepEqual(calls[0].template.components[2], { type: 'button', sub_type: 'url', index: '0',
       parameters: [{ type: 'text', text: link.deliveryLinkUrl.slice('https://rzp.io/'.length) }] })
     assert.equal((await admin('/orders/' + order.id + '/delivery-charge', { method: 'POST', body: { courierRupees: 85 } })).status, 200)
