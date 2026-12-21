@@ -634,6 +634,63 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
     return settleRow(current, linkId, deadline, event, actor, known)
   }
 
-  return { requestQuote, resend, resolveUnfinished, applyLinkPayment, linkEvent, verifyCapture, cancelOrder, check, sweep }
+  // The courier charge for a PAID order (owner, 22 Dec): the shop types what the courier asks; the buyer pays it plus 3 %, rounded
+  // up to the rupee, on a Payment Link of its own that never touches the sweets payment. The order row stays locked while
+  // Razorpay answers, so two senders can't leave two open links.
+  async function deliveryCharge(orderId: string, courierRupees: number, actor: Actor): Promise<Refusal | { status: 200, data: unknown }> {
+    const courierPaise = courierRupees * 100
+    const amountPaise = Math.ceil(courierRupees * 103 / 100) * 100
+    try {
+      return await db.$transaction(async tx => {
+        const [order] = await tx.$queryRaw<{ paymentState: string, deliveryChargeStatus: string, deliveryLinkId: string | null }[]>`
+          SELECT "paymentState"::text AS "paymentState", "deliveryChargeStatus"::text AS "deliveryChargeStatus", "deliveryLinkId"
+          FROM "CommerceOrder" WHERE "id" = ${orderId}::uuid FOR UPDATE`
+        if (!order) return refusal('ORDER_NOT_FOUND', 404)
+        if (order.paymentState !== 'PAID') return refusal('NOT_PAID')
+        if (order.deliveryChargeStatus === 'PAID') return refusal('DELIVERY_ALREADY_PAID')
+        const deadline = Date.now() + 10_000
+        if (order.deliveryLinkId) {
+          // A link that can't be cancelled is read back: paid means done, expired or cancelled means a new one may go out.
+          const old = await links.cancel(order.deliveryLinkId, deadline).catch(() => links.fetch(order.deliveryLinkId!, deadline))
+          if (old.status === 'paid') {
+            await tx.commerceOrder.update({ where: { id: orderId }, data: { deliveryChargeStatus: 'PAID', deliveryPaidAt: new Date(now()) } })
+            return refusal('DELIVERY_ALREADY_PAID')
+          }
+          if (old.status !== 'cancelled' && old.status !== 'expired') throw new Error('The open courier link was not cancelled.')
+        }
+        const link = await links.create({ amountPaise, referenceId: 'dc-' + randomUUID().replaceAll('-', ''), orderId, version: 0,
+          expireBy: new Date(now() + 7 * 86_400_000), description: 'Courier charge for your sweets order', customer: {} }, deadline)
+        if (link.amount !== amountPaise || !trustedShortUrl(link.short_url)) throw new Error('The courier link does not match.')
+        await tx.commerceOrder.update({ where: { id: orderId }, data: { deliveryChargePaise: amountPaise, deliveryLinkId: link.id,
+          deliveryLinkUrl: link.short_url, deliveryChargeStatus: 'SENT' } })
+        await audit(tx, actor, 'Delivery charge sent', orderId, 'courier ₹' + courierRupees + ', buyer pays ' + amountPaise + ' paise')
+        return { status: 200 as const, data: { courierPaise, amountPaise, shortUrl: link.short_url, status: 'SENT' } }
+      }, { maxWait: 5_000, timeout: 20_000 })
+    } catch (error) {
+      console.warn(JSON.stringify({ event: 'delivery_charge_failed', orderId, status: providerStatus(error) ?? null }))
+      return refusal('PAYMENT_LINK_UNAVAILABLE', 502)
+    }
+  }
+
+  // A webhook for a courier link: Razorpay's own state, read back, marks it PAID once. null = not a courier link of ours.
+  async function deliveryLinkEvent(id: string, deadline: number) {
+    const order = await db.commerceOrder.findUnique({ where: { deliveryLinkId: id },
+      select: { id: true, deliveryChargeStatus: true, deliveryChargePaise: true } })
+    if (!order) return null
+    if (order.deliveryChargeStatus === 'PAID') return 'done' as const
+    const link = await links.fetch(id, deadline)
+    if (link.status === 'created' || link.status === 'partially_paid') return 'waiting' as const
+    if (link.status !== 'paid') return 'done' as const
+    if (link.currency !== 'INR' || link.amount_paid !== order.deliveryChargePaise) {
+      console.warn(JSON.stringify({ event: 'delivery_charge_mismatch', orderId: order.id }))
+      return 'done' as const
+    }
+    await db.commerceOrder.updateMany({ where: { id: order.id, deliveryLinkId: id, deliveryChargeStatus: 'SENT' },
+      data: { deliveryChargeStatus: 'PAID', deliveryPaidAt: new Date(now()) } })
+    return 'done' as const
+  }
+
+  return { requestQuote, resend, resolveUnfinished, applyLinkPayment, linkEvent, verifyCapture, cancelOrder, check, sweep, deliveryCharge,
+    deliveryLinkEvent }
 }
 export type DeliveryQuoteService = ReturnType<typeof deliveryQuoteService>

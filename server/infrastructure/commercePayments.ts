@@ -386,15 +386,18 @@ export function commercePaymentRoutes(
           // ours" (L3); a lookup that fails goes to later() through the catch below, as any unconfirmed payment (R16-2).
           const found = await links.byPayment(gateway.id, deadline)
           const row = found && await db.deliveryQuote.findUnique({ where: { referenceId: found.reference_id } })
-          if (!found || !row) return notOurs()
-          orderId = row.orderId
-          outcome = await quotes.linkEvent(row, found.id, deadline, event, found)
+          // A courier link (paid after the sweets) is settled on its own row, never through the order's payment.
+          const courier = found && !row ? await quotes.deliveryLinkEvent(found.id, deadline) : null
+          if (!found || (!row && !courier)) return notOurs()
+          orderId = row?.orderId
+          outcome = courier ?? await quotes.linkEvent(row!, found.id, deadline, event, found)
         }
       } else {
         const row = link.success ? await db.deliveryQuote.findUnique({ where: { referenceId: link.data.reference_id } }) : null
-        if (!link.success || !row) return notOurs()
-        orderId = row.orderId
-        outcome = await quotes.linkEvent(row, link.data.id, deadline, event)
+        const courier = link.success && !row ? await quotes.deliveryLinkEvent(link.data.id, deadline) : null
+        if (!link.success || (!row && !courier)) return notOurs()
+        orderId = row?.orderId
+        outcome = courier ?? await quotes.linkEvent(row!, link.data.id, deadline, event)
       }
       if (outcome === 'conflict') return fail(res, 409, 'EVENT_CONFLICT', 'Webhook event ID conflicts.')
       if (outcome === 'waiting' || outcome === 'pending') return later(orderId)

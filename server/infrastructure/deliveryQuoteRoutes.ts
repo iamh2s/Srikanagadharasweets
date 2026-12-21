@@ -22,6 +22,7 @@ export const quoteMessages: Record<string, string> = {
   PAYMENT_UNCONFIRMED: "Razorpay couldn't be reached to check the payment. Try again in a minute.",
   NOT_PAID: "This order isn't paid yet, so it can't be marked as sent.",
   ALREADY_SENT: 'This order is already marked as sent.',
+  DELIVERY_ALREADY_PAID: 'The customer has already paid the delivery charge. Nothing was sent.',
   QUOTE_CAP: 'This order has had 20 delivery charges. Cancel it and ask the customer to order again.',
   NOTIFY_LIMIT: 'The link has been sent 3 times. Copy it and send it to the customer yourself.',
   ORDER_NOT_FOUND: 'Order unavailable.',
@@ -33,6 +34,7 @@ const cancelInput = versioned.extend({ reason: z.enum(['NOT_DELIVERABLE', 'CUSTO
 // At most 60 printable characters; blank means "not given" (§6).
 const sentText = z.string().max(60).regex(/^[^\p{C}]*$/u).optional().transform(value => value?.trim() || null)
 const dispatchInput = z.strictObject({ courier: sentText, tracking: sentText })
+const courierInput = z.strictObject({ courierRupees: z.number().int().min(1).max(5000) })
 const parser = json({ limit: '1kb', inflate: false })
 const listed = {
   id: true, quoteVersion: true, quoteState: true, createdAt: true, heldUntil: true, paidAt: true, subtotalPaise: true,
@@ -155,6 +157,15 @@ export function deliveryQuoteAdminRoutes(db: PrismaClient, quotes: DeliveryQuote
     const result = await quotes.cancelOrder(id.data, reason, { actor: actor(res), version: input.data.version })
     answer(res, 'code' in result ? result
       : { status: 200, data: { orderId: id.data, quoteState: 'CANCELLED', quoteEndReason: reason, endedCharge: await charged(id.data) } })
+  })
+
+  // The courier charge for a PAID order: a link for the courier fee plus 3 %; sending again replaces an unpaid link.
+  routes.post('/orders/:orderId/delivery-charge', adminOnly, parser, async (req, res) => {
+    const id = orderId.safeParse(req.params.orderId)
+    const input = courierInput.safeParse(req.body)
+    if (!id.success || !input.success) return fail(res, 400, 'INVALID_INPUT')
+    if (!await recheckAdmin(adminOnly, req, res)) return
+    answer(res, await quotes.deliveryCharge(id.data, input.data.courierRupees, actor(res)))
   })
 
   // "Mark as sent" for every PAID order, FIXED and QUOTE alike (§6). It can't be undone in V1.

@@ -1299,8 +1299,12 @@ test('delivery zones price orders on the server, refuse closed zones and snapsho
   const db = new PrismaClient({ adapter: new PrismaPg({ connectionString }) })
   const closeAll = () => db.deliveryZone.updateMany({ data: { mode: 'CLOSED', chargePaise: null, minDays: null, maxDays: null } })
   t.after(async () => { await closeAll(); await db.$disconnect() })
-  assert.deepEqual((await db.deliveryZone.findMany({ orderBy: { id: 'asc' } })).map(zone => [zone.id, zone.chargePaise, zone.minDays]),
-    [['far', null, null], ['india', null, null], ['local', null, null], ['south', null, null], ['tamil-nadu', null, null]], 'seeded closed')
+  // The courier-charge release opens every zone at no charge (days kept, or these defaults; earlier tests close local again);
+  // this test starts them closed.
+  assert.deepEqual((await db.deliveryZone.findMany({ where: { id: { not: 'local' } }, orderBy: { id: 'asc' } })).map(zone => [zone.id, zone.mode,
+    zone.chargePaise, zone.minDays, zone.maxDays]), [['far', 'FIXED', 0, 5, 10], ['india', 'FIXED', 0, 3, 7], ['south', 'FIXED', 0, 2, 4],
+    ['tamil-nadu', 'FIXED', 0, 1, 3]], 'seeded open at no charge')
+  await closeAll()
   await db.customer.create({ data: { firebaseUid: 'fixture-zones' } })
   await db.product.create({ data: { name: 'Zone fixture sweet', slug: 'zone-fixture-sweet', description: 'Delivery zones',
     category: { create: { name: 'Zone fixture', slug: 'zone-fixture' } },

@@ -156,7 +156,8 @@ before(async () => {
   payments = commercePaymentRoutes(db, fixtureCustomer, { keyId: 'rzp_test_fixture', keySecret: randomUUID(), webhookSecret },
     razorpay.request, () => now, fixtureAdmin)
   catalog = catalogDatabase(':memory:')
-  server = createApp(undefined, catalog, false, undefined, async () => true, undefined, undefined, orders, payments)
+  // The whole file runs inside a minute, past the default 240 requests a minute.
+  server = createApp(2000, catalog, false, undefined, async () => true, undefined, undefined, orders, payments)
     .listen(0, '127.0.0.1')
   await once(server, 'listening')
   api = 'http://127.0.0.1:' + server.address().port + '/api/v1'
@@ -1270,4 +1271,64 @@ test('live mode (§3.5): a capture not ours is 204, ours is 503 inside 30 minute
 
 test('order stages: after every quote, link, cancel and refund above, the admin stage filter still agrees', async () => {
   await stagesAgree()
+})
+
+test('courier charge: the shop sends the courier fee plus 3 % on its own link, and paying it never touches the sweets payment', async () => {
+  const placed = await placeOrder(await newBuyer())
+  const send = (id, body) => admin('/orders/' + id + '/delivery-charge', { method: 'POST', body })
+  const refused = (id, body) => send(id, body).then(answer => [answer.status, answer.body.error?.code])
+  const adminOrder = async id => (await (await fetch('http://127.0.0.1:' + adminServer.address().port + '/api/v1/admin/orders/' + id,
+    { headers: { 'X-Order-Test-Admin': 'fixture-admin' } })).json()).data
+  const row = id => db.commerceOrder.findUniqueOrThrow({ where: { id }, include: { payment: true } })
+  // Not paid yet: refused before Razorpay; bad input and unknown orders too.
+  let calls = razorpay.calls.length
+  assert.deepEqual(await refused(placed.id, { courierRupees: 100 }), [409, 'NOT_PAID'])
+  for (const body of [{}, { courierRupees: 0 }, { courierRupees: 5001 }, { courierRupees: 1.5 }, { courierRupees: '100' },
+    { courierRupees: 100, amountPaise: 1 }]) assert.equal((await send(placed.id, body)).status, 400, JSON.stringify(body))
+  assert.deepEqual(await refused(randomUUID(), { courierRupees: 100 }), [404, 'ORDER_NOT_FOUND'])
+  assert.equal(razorpay.calls.length, calls)
+  // Sweets paid (set here; the paid flow is tested above). ₹100 → ₹103 on a fresh link.
+  await db.commerceOrder.update({ where: { id: placed.id }, data: { paymentState: 'PAID', paidAt: new Date(now) } })
+  const sweets = await row(placed.id)
+  const first = await send(placed.id, { courierRupees: 100 })
+  assert.equal(first.status, 200, JSON.stringify(first.body))
+  const linkOf = answer => [...razorpay.links.values()].find(link => link.short_url === answer.body.data.shortUrl)
+  const firstLink = linkOf(first)
+  assert.deepEqual([first.body.data, firstLink.amount], [{ courierPaise: 10000, amountPaise: 10300, shortUrl: firstLink.short_url, status: 'SENT' }, 10300])
+  assert.match(firstLink.reference_id, /^dc-[0-9a-f]{32}$/)
+  // Sent again, ₹85 → ₹87.55, rounded up to ₹88: the open link is cancelled first.
+  const second = await send(placed.id, { courierRupees: 85 })
+  assert.equal(second.status, 200, JSON.stringify(second.body))
+  assert.deepEqual([second.status, second.body.data.courierPaise, second.body.data.amountPaise], [200, 8500, 8800])
+  const secondLink = linkOf(second)
+  assert.deepEqual([razorpay.links.get(firstLink.id).status, secondLink.amount], ['cancelled', 8800])
+  const sent = await row(placed.id)
+  assert.deepEqual([sent.deliveryChargeStatus, sent.deliveryChargePaise, sent.deliveryLinkId, sent.deliveryLinkUrl, sent.deliveryPaidAt],
+    ['SENT', 8800, secondLink.id, secondLink.short_url, null])
+  // The admin's order shows it beside the buyer's phone, for the WhatsApp message.
+  const shown = await adminOrder(placed.id)
+  assert.deepEqual([shown.deliveryChargeStatus, shown.deliveryChargePaise, shown.deliveryLinkUrl, shown.deliveryPaidAt, shown.quote.customer.contact],
+    ['SENT', 8800, secondLink.short_url, null, '+919000079999'])
+  // A late event for the cancelled link changes nothing.
+  assert.equal((await webhook('payment_link.cancelled', { payment_link: razorpay.links.get(firstLink.id) })).status, 204)
+  assert.equal((await row(placed.id)).deliveryChargeStatus, 'SENT')
+  // The buyer pays: PAID once however often Razorpay says so, and the sweets order and payment stay as they were.
+  const payment = razorpay.pay(secondLink.id, 'pay_DC1')
+  const paid = await webhook('payment_link.paid', { payment_link: razorpay.links.get(secondLink.id), payment })
+  assert.equal(paid.status, 204)
+  const done = await row(placed.id)
+  assert.deepEqual([done.deliveryChargeStatus, done.deliveryPaidAt?.getTime(), done.paymentState, done.totalPaise, JSON.stringify(done.payment)],
+    ['PAID', now, 'PAID', sweets.totalPaise, JSON.stringify(sweets.payment)])
+  now += 60_000
+  assert.equal((await deliver(paid.body, paid.eventId)).status, 204)
+  assert.equal((await webhook('payment_link.paid', { payment_link: razorpay.links.get(secondLink.id), payment })).status, 204)
+  assert.equal((await webhook('payment.captured', { payment })).status, 204)
+  assert.equal((await row(placed.id)).deliveryPaidAt.getTime(), done.deliveryPaidAt.getTime())
+  assert.equal((await adminOrder(placed.id)).deliveryChargeStatus, 'PAID')
+  // Paid: refused, and nothing more reaches Razorpay.
+  calls = razorpay.calls.length
+  assert.deepEqual(await refused(placed.id, { courierRupees: 100 }), [409, 'DELIVERY_ALREADY_PAID'])
+  assert.equal(razorpay.calls.length, calls)
+  assert.deepEqual((await db.adminAuditEvent.findMany({ where: { action: 'Delivery charge sent', reference: placed.id } }))
+    .map(event => event.detail).sort(), ['courier ₹100, buyer pays 10300 paise', 'courier ₹85, buyer pays 8800 paise'])
 })

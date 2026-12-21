@@ -171,6 +171,12 @@ model CommerceOrder {
   dispatchedAt   DateTime?           @db.Timestamptz(3)
   courierName    String?             @db.VarChar(60)
   trackingNumber String?             @db.VarChar(60)
+  // The courier charge after payment (owner, 22 Dec): what the buyer pays on its own Payment Link, the 3 % fee included.
+  deliveryChargePaise  Int?
+  deliveryLinkId       String?              @unique @db.VarChar(64)
+  deliveryLinkUrl      String?              @db.VarChar(255)
+  deliveryChargeStatus DeliveryChargeStatus @default(NONE)
+  deliveryPaidAt       DateTime?            @db.Timestamptz(3)
   // The coupon at order time (docs/coupon-codes-spec.md): a copy, so later changes to the code never touch the order.
   couponCode     String?             @db.VarChar(20)
   couponPercent  Int?                @db.SmallInt
@@ -189,6 +195,12 @@ model CommerceOrder {
   @@index([customerId, createdAt, id])
   @@index([dispatchDate, heldUntil])
   @@index([quoteState, heldUntil])
+}
+
+enum DeliveryChargeStatus {
+  NONE
+  SENT
+  PAID
 }
 
 enum OrderPaymentState {

@@ -48,6 +48,9 @@ function asOrder(row: Prisma.CommerceOrderGetPayload<{ include: typeof orderData
     reference: row.id, ...adminStageFields(row, at), amountPaise: row.totalPaise, discountPaise: row.discountPaise, coupon: orderCoupon(row), createdAt: row.createdAt,
     providerOrderId: row.payment?.providerOrderId, providerPaymentId: row.payment?.providerPaymentId,
     adminNote: row.adminNote, paymentState: row.paymentState, gatewayState: row.payment?.state ?? null,
+    // The courier charge after payment: what the buyer pays (fee included), its link for WhatsApp, and whether it is paid.
+    deliveryChargePaise: row.deliveryChargePaise, deliveryChargeStatus: row.deliveryChargeStatus, deliveryLinkUrl: row.deliveryLinkUrl,
+    deliveryPaidAt: row.deliveryPaidAt,
     // R16: null on FIXED orders; dispatch is set once by "Mark as sent" (docs/delivery-quotes-spec.md §6, §10).
     quoteState: row.quoteState, endedCharge: endedCharge(row.paymentState, row.captures), dispatch: row.dispatchedAt ? { at: row.dispatchedAt, courier: row.courierName, tracking: row.trackingNumber } : null,
     // null means only "not opted in". Opted in with no row reads QUEUED (Waiting) only while a message can still come.
