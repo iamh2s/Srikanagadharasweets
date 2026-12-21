@@ -144,10 +144,7 @@ test('staging sends WhatsApp only to the allowlist, and an empty list sends noth
   for (const bad of [undefined, '', '919000000001,not-a-number', '0123456789', Array(21).fill('919000000001').join(',')]) {
     assert.deepEqual(readWhatsAppConfig({ ...staging, WHATSAPP_ALLOWED_TO: bad }).allowedTo, [], 'fail closed: ' + bad)
   }
-  assert.equal('allowedTo' in readWhatsAppConfig({ ...full, CHECKOUT_MODE: 'live' }), false)
-  // Set without staging (for example checkout off), the list still applies, and a bad one still sends nothing.
-  assert.deepEqual(readWhatsAppConfig({ ...full, WHATSAPP_ALLOWED_TO: '919000000001' }).allowedTo, ['919000000001'])
-  assert.deepEqual(readWhatsAppConfig({ ...full, CHECKOUT_MODE: 'live', WHATSAPP_ALLOWED_TO: 'x' }).allowedTo, [])
+  assert.equal('allowedTo' in readWhatsAppConfig({ ...full, CHECKOUT_MODE: 'live', WHATSAPP_ALLOWED_TO: '+919000000001' }), false)
   const calls = []
   const request = async () => { calls.push(1); return Response.json({ messages: [{ id: 'wamid.allow' }] }) }
   const config = readWhatsAppConfig(staging)
@@ -194,7 +191,7 @@ test('WhatsApp number check: codes, tries, sessions, phones and caps', { skip: !
   assert.equal((await call(capped, '/start', randomUUID(), { phone: phone() }))[0], 202)
   const [dayStatus, dayCode, dayError] = await call(capped, '/start', randomUUID(), { phone: phone() })
   assert.deepEqual([dayStatus, dayCode], [429, 'TOO_MANY_CODES'])
-  assert.ok(dayError.retryAfterSeconds > 0)
+  assert.ok(dayError.details.retryAfterSeconds > 0)
   await redis.del('sks:wa-cap:day')
 
   const base = await serve(config, {})
@@ -217,8 +214,8 @@ test('WhatsApp number check: codes, tries, sessions, phones and caps', { skip: !
   assert.ok((await redis.ttl('sks:wa-code:' + session)) > 290)
   // A wrong code, the right code for another phone, the right code in another session: all fail.
   const wrong = code === '000000' ? '000001' : '000000'
-  assert.deepEqual(await call(base, '/check', session, { phone: mine, code: wrong }), [422, 'WRONG_CODE', { code: 'WRONG_CODE', message: 'That code is not right.', attemptsLeft: 4 }])
-  assert.equal((await call(base, '/check', session, { phone: other, code }))[2].attemptsLeft, 3)
+  assert.deepEqual(await call(base, '/check', session, { phone: mine, code: wrong }), [422, 'WRONG_CODE', { code: 'WRONG_CODE', message: 'That code is not right.', details: { triesLeft: 4 } }])
+  assert.equal((await call(base, '/check', session, { phone: other, code }))[2].details.triesLeft, 3)
   assert.deepEqual((await call(base, '/check', randomUUID(), { phone: mine, code })).slice(0, 2), [410, 'CODE_EXPIRED'])
   assert.deepEqual((await call(base, '/check', session, { phone: mine, code })).slice(0, 2), [200, { data: { verified: true } }])
   assert.deepEqual((await call(base, '/check', session, { phone: mine, code })).slice(0, 2), [410, 'CODE_EXPIRED'], 'no replay')

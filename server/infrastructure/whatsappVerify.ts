@@ -52,9 +52,8 @@ export const verifiedWhatsApp = (redis: Redis) => async (res: Response) => {
 export function whatsappVerifyRoutes(redis: Redis, customerOnly: RequestHandler, config: WhatsAppConfig | undefined, template: string,
   stores?: LimitStores, limits = readVerifyLimits({}), request: typeof fetch = fetch) {
   const router = Router()
-  // The extra numbers (retryAfterSeconds, attemptsLeft) sit on the error itself, as the checkout page reads them.
-  const fail = (res: Response, status: number, code: string, message: string, extra = {}) =>
-    res.status(status).json({ error: { code, message, ...extra }, requestId: res.locals.requestId })
+  const fail = (res: Response, status: number, code: string, message: string, details?: object) =>
+    res.status(status).json({ error: { code, message, ...(details && { details }) }, requestId: res.locals.requestId })
   const input = z.strictObject({ phone: z.string().max(20), code: z.string().regex(/^\d{6}$/).optional() })
   // Off, the body, the phone: the cheap checks come before any limit counts.
   const checked: RequestHandler = (req, res, next) => {
@@ -116,7 +115,7 @@ export function whatsappVerifyRoutes(redis: Redis, customerOnly: RequestHandler,
       await redis.del(codeKey(session))
       return fail(res, 429, 'TOO_MANY_ATTEMPTS', 'Too many wrong codes. Ask for a new one.')
     }
-    return fail(res, 422, 'WRONG_CODE', 'That code is not right.', { attemptsLeft: MAX_ATTEMPTS - tries! })
+    return fail(res, 422, 'WRONG_CODE', 'That code is not right.', { triesLeft: MAX_ATTEMPTS - tries! })
   })
   return router
 }
