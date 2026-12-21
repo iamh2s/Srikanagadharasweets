@@ -241,7 +241,7 @@ Signed-in customers only, with the customer session, CSRF and origin checks of t
 - `POST /api/v1/whatsapp/verify/check` `{phone, code}` → `200 {"data": {"verified": true}}`, and the code is used up. A wrong code, or the code for another phone, is `422 WRONG_CODE` with `error.details.triesLeft`; the fifth wrong try removes the code with `429 TOO_MANY_ATTEMPTS`; no code (expired, used, replaced or another session's) is `410 CODE_EXPIRED`. The comparison is constant-time, and the try count is atomic.
 - A right code marks that phone verified for the session for 30 minutes. With WhatsApp on, an order with `whatsappOptIn: true` is refused with `409 WHATSAPP_NOT_VERIFIED` unless its contact equals that phone, read inside the order transaction. Enquiry forms keep the plain tick.
 
-On staging (`CHECKOUT_MODE=staging`) every WhatsApp message (order, admin, enquiry and code) goes only to the numbers in `WHATSAPP_ALLOWED_TO` (up to 20, comma-separated, digits with country code, a leading "+" allowed; compared by digits). An empty list or any bad entry sends nothing and logs a code. Production has no list. Logs carry codes only, never a phone number or a code.
+On staging (`CHECKOUT_MODE=staging`), or whenever `WHATSAPP_ALLOWED_TO` is set, every WhatsApp message (order, admin, enquiry and code) goes only to the numbers in `WHATSAPP_ALLOWED_TO` (up to 20, comma-separated, digits with country code, a leading "+" allowed; compared by digits). An empty list or any bad entry sends nothing and logs a code. A production run without the variable has no list. Logs carry codes only, never a phone number or a code.
 
 ### Admin WhatsApp messages
 

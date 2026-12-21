@@ -144,7 +144,10 @@ test('staging sends WhatsApp only to the allowlist, and an empty list sends noth
   for (const bad of [undefined, '', '919000000001,not-a-number', '0123456789', Array(21).fill('919000000001').join(',')]) {
     assert.deepEqual(readWhatsAppConfig({ ...staging, WHATSAPP_ALLOWED_TO: bad }).allowedTo, [], 'fail closed: ' + bad)
   }
-  assert.equal('allowedTo' in readWhatsAppConfig({ ...full, CHECKOUT_MODE: 'live', WHATSAPP_ALLOWED_TO: '+919000000001' }), false)
+  assert.equal('allowedTo' in readWhatsAppConfig({ ...full, CHECKOUT_MODE: 'live' }), false)
+  // Set without staging (for example checkout off), the list still applies, and a bad one still sends nothing.
+  assert.deepEqual(readWhatsAppConfig({ ...full, WHATSAPP_ALLOWED_TO: '919000000001' }).allowedTo, ['919000000001'])
+  assert.deepEqual(readWhatsAppConfig({ ...full, CHECKOUT_MODE: 'live', WHATSAPP_ALLOWED_TO: 'x' }).allowedTo, [])
   const calls = []
   const request = async () => { calls.push(1); return Response.json({ messages: [{ id: 'wamid.allow' }] }) }
   const config = readWhatsAppConfig(staging)

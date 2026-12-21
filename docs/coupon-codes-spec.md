@@ -163,7 +163,7 @@ Lines keep their full prices. The line CHECK (`lineTotalPaise = quantity * unitP
     `req.body.couponCode` and its key reads `res.locals.customerUid`. The repo's two existing limiters run before
     `json()` (inquiries.ts:92, adminSession.ts:87). A copy of that pattern would see no body, skip every request and
     limit nothing.
-  - **No IP backstop (C3).** A per-IP limit waits for the origin lock (auditor SK-1). Throwaway accounts are handled by
+  - **No IP backstop (C3).** Per-IP limit: planned. Throwaway accounts are handled by
     the Firebase console check on the pre-payments list.
   - Over the limit: 429 `COUPON_TRIES`, "Too many tries. Please wait a few minutes."
 - **Response:** `publicOrder` (:33-47) adds `discountPaise` and `coupon: { code, percentOff } | null`.
@@ -364,8 +364,7 @@ Mutants to catch:
 6. **Code shape:** 3–20 characters, letters A–Z and digits 0–9, in any case.
 7. **No separate "check code" endpoint:** the code is checked when the order is reserved, and the reserved order shows
    the discount before payment. That adds no public lookup that would help someone guess codes.
-8. **Wrong-code limit:** 10 per 15 minutes for each signed-in customer. There is no per-IP limit on today's hosting
-   (C3, SK-1).
+8. **Wrong-code limit:** 10 per 15 minutes for each signed-in customer. Per-IP limit: planned (C3).
 9. **At most 100 codes.**
 10. **Release:** Release 17, built on R16. Backend builds the server part after R16's server part lands. Frontend builds
     the screens against this contract.
