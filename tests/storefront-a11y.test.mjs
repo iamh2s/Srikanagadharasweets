@@ -1400,3 +1400,17 @@ test('a pasted PIN or phone keeps only its digits: "600 001" gives 600001, lette
   assert.equal(cleanPhoneInput('98765 43210', '91', 'IN'), '9876543210')
   assert.equal(cleanPhoneInput('+91 98765-4x3210', '91', 'IN'), '9876543210')
 })
+
+test('the session timer waits at most a day: a 30-day deadline does not overflow setTimeout and fire at once', async () => {
+  const { sessionTimerDelay } = await vite.ssrLoadModule('/src/data/sessionTimer.ts')
+  const now = 1_000_000
+  assert.equal(sessionTimerDelay(now - 5000, now), 500, 'a deadline already past waits the 0.5 s floor')
+  assert.equal(sessionTimerDelay(now + 60_000, now), 60_100, 'a near deadline waits until it, plus 100 ms')
+  assert.equal(sessionTimerDelay(now + 30 * 86_400_000, now), 86_400_000, '30 days is cut to one day, under the 2^31-1 ms limit')
+  assert.ok(sessionTimerDelay(now + 1e15, now) <= 2 ** 31 - 1)
+  const read = path => readFileSync(new URL('../src/' + path, import.meta.url), 'utf8')
+  for (const path of ['components/Navbar.tsx', 'pages/FirebaseAccount.tsx']) {
+    assert.match(read(path), /sessionTimerDelay\(deadline\)/, path)
+    assert.doesNotMatch(read(path), /Math\.max\(500, deadline/, path + ' still uses the raw delay')
+  }
+})

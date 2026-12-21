@@ -17,6 +17,7 @@ import { UserRound } from 'lucide-react'
 import { ServerMessage, serverMessage, signOutMessage } from '../data/serverMessage'
 import { postgresCheckoutEnabled } from './PostgresCheckoutPayment'
 import PaymentReview from './PaymentReview'
+import { sessionTimerDelay } from '../data/sessionTimer'
 
 let authInstance: ReturnType<typeof initializeAuth> | undefined
 function browserAuth() {
@@ -121,7 +122,7 @@ export default function FirebaseAccount({ admin = false, renderAdmin, wrapSignIn
     if (!sessionDeadline || busy) return
     const deadline = Date.parse(sessionDeadline)
     if (!Number.isFinite(deadline)) return
-    const timer = window.setTimeout(() => refresh(true), Math.max(500, deadline - Date.now() + 100))
+    const timer = window.setTimeout(() => refresh(true), sessionTimerDelay(deadline))
     return () => window.clearTimeout(timer)
   }, [sessionDeadline, busy, refresh])
 
