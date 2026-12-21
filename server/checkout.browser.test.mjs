@@ -191,11 +191,10 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   await db.deliveryZone.update({ where: { id: 'local' }, data: { mode: 'FIXED', chargePaise: 5000 } })
   const { data: delivery } = await (await fetch(origin + '/api/v1/pincodes/635802')).json()
   const fixtureProduct = await db.product.create({ data: {
-    name: 'Fixture Mysore Pak', slug: 'fixture-mysore-pak', description: 'Browser fixture',
+    name: 'Fixture Mysore Pak', slug: 'fixture-mysore-pak', description: 'Browser fixture', stockLeftGrams: 2 * 250,
     category: { create: { name: 'Fixture', slug: 'fixture' } },
     variants: { create: [
-      { sku: 'KS-1-250g', weightGrams: 250, pricePaise: 18000,
-        inventory: { create: { dispatchDate: new Date(delivery.earliestDate + 'T00:00:00Z'), stock: 2 } } },
+      { sku: 'KS-1-250g', weightGrams: 250, pricePaise: 18000 },
       { sku: 'KS-1-500g', weightGrams: 500, pricePaise: 35000 },
       { sku: 'KS-1-1kg', weightGrams: 1000, pricePaise: 64000 },
     ] },
@@ -296,7 +295,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   await wait("location.pathname==='/payment/status' && document.body?.innerText.includes('Order confirmed')")
   await send('Page.reload')
   await wait("document.body?.innerText.includes('Order confirmed')")
-  assert.equal((await db.inventoryDay.findFirst()).stock, 1)
+  assert.equal((await db.product.findUniqueOrThrow({ where: { slug: 'fixture-mysore-pak' } })).stockLeftGrams / 250, 1)
   await send('Page.navigate', { url: origin + '/checkout' })
   await wait("document.body?.innerText.includes('Fill sample details')")
   await reserve()
@@ -309,7 +308,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   await wait("document.body?.innerText.includes('Check Razorpay')")
   await click('Check Razorpay')
   await wait("document.body?.innerText.includes('Payment confirmed and stock updated.')")
-  assert.equal((await db.inventoryDay.findFirst()).stock, 0)
+  assert.equal((await db.product.findUniqueOrThrow({ where: { slug: 'fixture-mysore-pak' } })).stockLeftGrams / 250, 0)
   assert.equal(await db.commerceOrder.count({ where: { paymentState: 'PAID' } }), 2)
 
   // R17 coupons, driven in Chrome: the admin adds TEST10 through the real route, a wrong code is refused at the box, an empty box
@@ -322,7 +321,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
     })).status;
   })()`)
   assert.equal(couponAdd, 201)
-  await db.inventoryDay.updateMany({ data: { stock: 5 } })
+  await db.product.update({ where: { slug: 'fixture-mysore-pak' }, data: { stockLeftGrams: 5 * 250 } })
   const couponBox = "document.querySelector('input[name=coupon-code]')"
   const typeCode = async text => {
     await run(`(field => { field.focus(); field.select() })(${couponBox})`)
@@ -380,7 +379,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   // R19 offer boxes, driven in Chrome: ASSORTED SWEETS goes in the bag with a sweet, the shopper sees estimates and the coupon note,
   // the reserved order shows only the server's amounts (the coupon takes its percent off the sweets alone), and after the test
   // payment the order is PAID, with the offer line and the call line.
-  await db.inventoryDay.updateMany({ data: { stock: 9 } })
+  await db.product.update({ where: { slug: 'fixture-mysore-pak' }, data: { stockLeftGrams: 9 * 250 } })
   const box = await db.specialOffer.findFirstOrThrow({ where: { seedKey: 'assorted-sweets' } })
   assert.equal(box.basePricePaise, 75000)
   await send('Page.navigate', { url: origin + '/special-offers' })
@@ -419,7 +418,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
     assert.equal(await run('document.documentElement.scrollWidth <= innerWidth'), true, 'checkout with an offer box at ' + width + ' px')
   }
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
-  const stockBefore = (await db.inventoryDay.findFirstOrThrow()).stock
+  const stockBefore = (await db.product.findUniqueOrThrow({ where: { slug: 'fixture-mysore-pak' } })).stockLeftGrams / 250
   await click('Pay with Razorpay')
   await wait("document.body?.innerText.includes('Payment not completed')")
   assert.equal([...created.values()].at(-1).amount, 100200, 'Razorpay is asked for the server total')
@@ -428,7 +427,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   await click('Check Razorpay')
   await wait("document.body?.innerText.includes('Payment confirmed and stock updated.')")
   assert.equal((await db.commerceOrder.findUniqueOrThrow({ where: { id: boxOrder.id } })).paymentState, 'PAID')
-  assert.equal((await db.inventoryDay.findFirstOrThrow()).stock, stockBefore - 1, 'only the sweet leaves stock; the box holds none')
+  assert.equal((await db.product.findUniqueOrThrow({ where: { slug: 'fixture-mysore-pak' } })).stockLeftGrams / 250, stockBefore - 1, 'only the sweet leaves stock; the box holds none')
   await send('Page.navigate', { url: origin + '/account/orders/' + boxOrder.id })
   await wait("document.body?.innerText.includes('Offer box')")
   assert.equal(await run("[...document.querySelectorAll('.customer-commerce li')].find(li => li.textContent.includes('ASSORTED SWEETS') && !li.querySelector('li'))?.textContent"), 'ASSORTED SWEETS · Offer box × 1 · ₹750')

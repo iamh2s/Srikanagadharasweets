@@ -39,7 +39,7 @@ export function recordAction(tx: Prisma.TransactionClient, res: Response, action
 function product(row: Prisma.ProductGetPayload<{ include: typeof shape }>) {
   return {
     id: row.id, name: row.name, slug: row.slug, category: row.category.name, categorySlug: row.category.slug,
-    description: row.description, bestSeller: row.featured, inStock: row.inStock,
+    description: row.description, bestSeller: row.featured, inStock: row.inStock, stockLeftGrams: row.stockLeftGrams,
     active: row.active, image: row.media[0]?.objectKey ?? '', videoUrl: row.videoObjectKey,
     variants: stages.flatMap(([weight, grams]) => {
       const variant = row.variants.find(item => item.weightGrams === grams)
@@ -73,6 +73,23 @@ export function adminCatalog(db: PrismaClient, media: ReturnType<typeof adminMed
     })
     if (!variant) return adminFailure(res, 404, 'NOT_FOUND', 'Weight unavailable.')
     res.json({ data: { id: id.data, outOfStock } })
+  })
+
+  // The amount left of one sweet, in grams; null = always available. Setting it unticks the sweet's weights.
+  router.patch('/products/:id/stock-left', json({ limit: '1kb', inflate: false }), async (req, res) => {
+    const id = strongId.safeParse(req.params.id)
+    const body = z.strictObject({ grams: z.number().int().min(0).max(1_000_000).nullable() }).safeParse(req.body)
+    if (!id.success || !body.success) return adminFailure(res, 400, 'INVALID_INPUT', 'Enter the grams left, from 0 to 1000000, or none.')
+    const grams = body.data.grams
+    const found = await db.$transaction(async tx => {
+      const [product] = await tx.product.updateManyAndReturn({ where: { id: id.data }, data: { stockLeftGrams: grams }, select: { slug: true } })
+      if (!product) return false
+      await tx.productVariant.updateMany({ where: { productId: id.data }, data: { outOfStock: false } })
+      await recordAction(tx, res, 'Stock left set', product.slug, grams === null ? 'always available' : grams + ' g')
+      return true
+    })
+    if (!found) return adminFailure(res, 404, 'NOT_FOUND', 'Sweet unavailable.')
+    res.json({ data: { stockLeftGrams: grams } })
   })
 
   router.get('/products', async (req, res) => {

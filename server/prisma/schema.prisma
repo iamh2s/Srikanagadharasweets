@@ -98,6 +98,8 @@ model Product {
   active      Boolean          @default(true)
   featured    Boolean          @default(false)
   inStock     Boolean          @default(true)
+  // Grams left to sell across all weights; null = always available (sweets are made fresh). Taken on capture.
+  stockLeftGrams Int?
   videoObjectKey String?       @db.VarChar(512)
   createdAt   DateTime         @default(now()) @db.Timestamptz(3)
   updatedAt   DateTime         @updatedAt @db.Timestamptz(3)

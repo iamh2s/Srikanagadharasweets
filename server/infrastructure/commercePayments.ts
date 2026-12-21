@@ -6,7 +6,7 @@ import { receiptMatch, requestRazorpay, verifiesRazorpaySignature } from '../raz
 import { commerceRefundRoutes } from './commerceRefunds.js'
 import { isDependencyUnavailable } from './dependencyUnavailable.js'
 import { capturesNotVerified, capturesToRefund, deliveryQuoteAdminRoutes, quoteMessages } from './deliveryQuoteRoutes.js'
-import { deliveryQuoteService, heldByOthers } from './deliveryQuoteService.js'
+import { deliveryQuoteService, productStock, stockFits } from './deliveryQuoteService.js'
 import { linkedPayment, paymentLinkClient, providerLink, type LinkedPayment } from './paymentLinks.js'
 import { failureCode, orderStage } from './orderStage.js'
 
@@ -129,22 +129,12 @@ export function createCommercePaymentService(db: PrismaClient, { keyId, keySecre
     if (!ids.length && !order.offerLines.length) return settle('REVIEW', 'STOCK_UNAVAILABLE')
     // Offer boxes hold no stock (R19); with no sweets there is no stock to check or take, and no empty IN () (audit O-2).
     if (!ids.length) return settle('CAPTURED')
-    const stock = await tx.$queryRaw<{ variantId: number; stock: number }[]>`
-      SELECT "variantId", "stock" FROM "InventoryDay"
-      WHERE "dispatchDate" = ${order.dispatchDate}::date AND "variantId" IN (${Prisma.join(ids)})
-      ORDER BY "variantId" FOR UPDATE`
+    // Only a sweet with an amount left is checked and taken from (in grams); the others are made fresh.
+    const stock = await productStock(tx, order.lines, true)
     // A released hold (heldUntil past, or ended early) reserves nothing: other open holds come first (rule 6).
-    const held = verifiedAt >= order.heldUntil ? await heldByOthers(tx, order.id, order.dispatchDate, ids, verifiedAt) : new Map<number, number>()
-    // No stock row for the day means unlimited (sweets are made fresh); only an existing row is checked and taken from.
-    if (order.lines.some(line => (stock.find(row => row.variantId === line.variantId)?.stock ?? Infinity) - (held.get(line.variantId) ?? 0)
-      < line.quantity)) {
-      return settle('REVIEW', 'STOCK_UNAVAILABLE')
-    }
-    for (const line of order.lines.filter(item => stock.some(row => row.variantId === item.variantId))) {
-      await tx.inventoryDay.update({
-        where: { variantId_dispatchDate: { variantId: line.variantId, dispatchDate: order.dispatchDate } },
-        data: { stock: { decrement: line.quantity } },
-      })
+    if (!await stockFits(tx, stock, verifiedAt >= order.heldUntil ? verifiedAt : null, order.id)) return settle('REVIEW', 'STOCK_UNAVAILABLE')
+    for (const row of stock) {
+      await tx.$executeRaw`UPDATE "Product" SET "stockLeftGrams" = "stockLeftGrams" - ${row.need} WHERE "id" = ${row.id}`
     }
     return settle('CAPTURED')
   }, { isolationLevel: 'ReadCommitted' })

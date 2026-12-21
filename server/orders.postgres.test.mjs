@@ -54,10 +54,10 @@ test('PostgreSQL serializes stock holds and applies verified Razorpay captures o
   await db.customer.createMany({ data: [{ firebaseUid: 'fixture-a' }, { firebaseUid: 'fixture-b' }] })
   const day = new Date('2026-11-26T00:00:00Z')
   await db.product.create({ data: {
-    name: 'Fixture sweet', slug: 'fixture-sweet', description: 'Stock exercise',
+    name: 'Fixture sweet', slug: 'fixture-sweet', description: 'Stock exercise', stockLeftGrams: 250,
     category: { create: { name: 'Fixture', slug: 'fixture' } },
     variants: { create: [
-      { sku: 'KS-1-250g', weightGrams: 250, pricePaise: 18000, inventory: { create: { dispatchDate: day, stock: 1 } } },
+      { sku: 'KS-1-250g', weightGrams: 250, pricePaise: 18000 },
       // No stock row means unlimited (sweets are made fresh); this weight is refused because the admin ticked it.
       { sku: 'KS-1-500g', weightGrams: 500, pricePaise: 35000, outOfStock: true },
     ] },
@@ -216,10 +216,12 @@ test('PostgreSQL serializes stock holds and applies verified Razorpay captures o
   assert.equal((await webhook(captured, 'test_event_1')).status, 204)
   api = openApi
   assert.equal(await db.commercePaymentEvent.count(), 1)
-  assert.equal((await db.inventoryDay.findFirst()).stock, 0)
+  // The amount left is in grams on the sweet; one 250 g box is one unit here.
+  const units = async () => (await db.product.findUniqueOrThrow({ where: { slug: 'fixture-sweet' } })).stockLeftGrams / 250
+  const setUnits = count => db.product.update({ where: { slug: 'fixture-sweet' }, data: { stockLeftGrams: count * 250 } })
+  assert.equal(await units(), 0)
   assert.equal((await post(other.uid, randomUUID())).status, 409)
-  const inventory = await db.inventoryDay.findFirstOrThrow()
-  await db.inventoryDay.update({ where: { variantId_dispatchDate: { variantId: inventory.variantId, dispatchDate: day } }, data: { stock: 2 } })
+  await setUnits(2)
   const wrong = await createOrder()
   const wrongAttempt = await createPayment(wrong.id)
   const wrongCapture = { ...captured, id: 'pay_fixture2', order_id: wrongAttempt.providerOrderId, amount: 1 }
@@ -233,7 +235,7 @@ test('PostgreSQL serializes stock holds and applies verified Razorpay captures o
   gatewayPayments.set(lateCapture.id, lateCapture)
   assert.equal((await webhook(lateCapture, 'test_event_3')).status, 204)
   assert.equal((await db.commercePayment.findUnique({ where: { orderId: late.id } })).reviewReason, 'HOLD_EXPIRED')
-  assert.equal((await db.inventoryDay.findFirst()).stock, 2)
+  assert.equal(await units(), 2)
   const reviewUrl = api + '/admin/payment-review'
   assert.equal((await fetch(reviewUrl)).status, 403)
   const adminHeaders = { 'X-Order-Test-Admin': 'fixture-admin' }
@@ -264,7 +266,7 @@ test('PostgreSQL serializes stock holds and applies verified Razorpay captures o
   const reconcile = () => fetch(reviewUrl + '/' + missed.id + '/reconcile', { method: 'POST', headers: adminHeaders })
   assert.equal((await (await reconcile()).json()).data.outcome, 'paid')
   assert.equal((await (await reconcile()).json()).data.outcome, 'duplicate')
-  assert.equal((await db.inventoryDay.findFirst()).stock, 1)
+  assert.equal(await units(), 1)
   const schedule = createCommercePaymentService(db, { keyId: 'rzp_test_fixture', keySecret: secret }, provider, () => now)
   const automatic = await createOrder()
   const automaticAttempt = await createPayment(automatic.id)
@@ -274,10 +276,10 @@ test('PostgreSQL serializes stock holds and applies verified Razorpay captures o
   const workers = await Promise.all([schedule.reconcileDue(), schedule.reconcileDue()])
   assert.deepEqual(workers.map(worker => worker.checked).sort(), [0, 1])
   assert.equal(workers.reduce((sum, worker) => sum + worker.paid, 0), 1)
-  assert.equal((await db.inventoryDay.findFirst()).stock, 0)
+  assert.equal(await units(), 0)
   assert.equal((await db.commercePayment.findUnique({ where: { orderId: automatic.id } })).reconcileChecks, 1)
 
-  await db.inventoryDay.update({ where: { variantId_dispatchDate: { variantId: inventory.variantId, dispatchDate: day } }, data: { stock: 1 } })
+  await setUnits(1)
   const retry = await createOrder()
   const retryAttempt = await createPayment(retry.id)
   failingProvider.add(retryAttempt.providerOrderId)
@@ -289,7 +291,7 @@ test('PostgreSQL serializes stock holds and applies verified Razorpay captures o
   gatewayPayments.set('pay_fixture6', { ...captured, id: 'pay_fixture6', order_id: retryAttempt.providerOrderId, created_at: Math.floor(now / 1000) })
   assert.equal((await schedule.reconcileDue()).review, 1)
   assert.equal((await db.commercePayment.findUnique({ where: { orderId: retry.id } })).reviewReason, 'HOLD_EXPIRED')
-  assert.equal((await db.inventoryDay.findFirst()).stock, 1)
+  assert.equal(await units(), 1)
 
   // The shared applyCapture for FIXED orders (docs/delivery-quotes-spec.md §4 rules 3, 5, 6). A payment Razorpay made before
   // heldUntil, applied after it: PAID while the unit is still free...
@@ -300,10 +302,10 @@ test('PostgreSQL serializes stock holds and applies verified Razorpay captures o
   gatewayPayments.set(onTime.id, onTime)
   now += 16 * 60_000
   assert.equal((await webhook(onTime, 'test_event_7')).status, 204)
-  assert.deepEqual([(await db.commerceOrder.findUnique({ where: { id: stillFree.id } })).paymentState, (await db.inventoryDay.findFirst()).stock,
+  assert.deepEqual([(await db.commerceOrder.findUnique({ where: { id: stillFree.id } })).paymentState, await units(),
     await capturedRow('pay_fixture7')], ['PAID', 0, 'APPLIED'])
   // ...and REVIEW STOCK_UNAVAILABLE when another order's open hold took it meanwhile.
-  await db.inventoryDay.update({ where: { variantId_dispatchDate: { variantId: inventory.variantId, dispatchDate: day } }, data: { stock: 1 } })
+  await setUnits(1)
   const released = await createOrder()
   const releasedAttempt = await createPayment(released.id)
   const beforeRelease = { ...captured, id: 'pay_fixture8', order_id: releasedAttempt.providerOrderId, created_at: Math.floor(now / 1000) }
@@ -312,7 +314,7 @@ test('PostgreSQL serializes stock holds and applies verified Razorpay captures o
   await createOrder()
   assert.equal((await webhook(beforeRelease, 'test_event_8')).status, 204)
   assert.deepEqual([(await db.commerceOrder.findUnique({ where: { id: released.id } })).paymentState,
-    (await db.commercePayment.findUnique({ where: { orderId: released.id } })).reviewReason, (await db.inventoryDay.findFirst()).stock,
+    (await db.commercePayment.findUnique({ where: { orderId: released.id } })).reviewReason, await units(),
     await capturedRow('pay_fixture8')], ['PAYMENT_REVIEW', 'STOCK_UNAVAILABLE', 1, 'APPLIED'])
   // A second payment id is DUPLICATE_CAPTURE, kept with its id for a refund, on a PAID order and on a REVIEW order alike.
   for (const [placed, attempt, id, state, reviewReason] of [[stillFree, stillFreeAttempt, 'pay_fixture9', 'PAID', 'DUPLICATE_CAPTURE'],
@@ -324,11 +326,11 @@ test('PostgreSQL serializes stock holds and applies verified Razorpay captures o
     assert.deepEqual([(await db.commerceOrder.findUnique({ where: { id: placed.id } })).paymentState, payment.reviewReason,
       payment.providerPaymentId === id, await capturedRow(id)], [state, reviewReason, false, 'DUPLICATE_CAPTURE'], id)
   }
-  assert.equal((await db.inventoryDay.findFirst()).stock, 1)
+  assert.equal(await units(), 1)
 
   // A --once pass exits 1 only when every due check failed (auditor RC-L2): two due payments, Razorpay refusing both,
   // then refusing one of them.
-  await db.inventoryDay.update({ where: { variantId_dispatchDate: { variantId: inventory.variantId, dispatchDate: day } }, data: { stock: 3 } })
+  await setUnits(3)
   const due = []
   for (let i = 0; i < 2; i++) due.push((await createPayment((await createOrder()).id)).providerOrderId)
   assert.equal(await db.commercePayment.count({ where: { state: 'PENDING' } }), 2)
@@ -1427,6 +1429,54 @@ test('sweets are made fresh: no stock rows are needed, and a weight is refused o
   assert.equal((await order('KS-93-500g', 1)).status, 201)
 })
 
+test('a sweet with an amount left: grams across its weights, one winner in a race, and old day stock rows ignored', async t => {
+  const connectionString = process.env.SKS_ORDER_TEST_DATABASE_URL ?? ''
+  assert.match(new URL(connectionString).pathname, /^\/sks_order_test_[a-z0-9]+$/)
+  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString }) })
+  t.after(async () => {
+    await db.deliveryZone.updateMany({ data: { mode: 'CLOSED', chargePaise: null, minDays: null, maxDays: null } })
+    await db.$disconnect()
+  })
+  await db.customer.createMany({ data: [{ firebaseUid: 'fixture-left' }, { firebaseUid: 'fixture-left-b' }] })
+  const sweet = await db.product.create({ data: { name: 'Left fixture sweet', slug: 'left-fixture-sweet', description: 'Amount left',
+    stockLeftGrams: 1000, category: { create: { name: 'Left fixture', slug: 'left-fixture' } },
+    variants: { create: [{ sku: 'KS-94-250g', weightGrams: 250, pricePaise: 10000 }, { sku: 'KS-94-500g', weightGrams: 500, pricePaise: 19000 },
+      { sku: 'KS-94-1kg', weightGrams: 1000, pricePaise: 36000 }] } }, include: { variants: true } })
+  await db.deliveryZone.update({ where: { id: 'south' }, data: { mode: 'FIXED', chargePaise: 12000, minDays: 2, maxDays: 4 } })
+  const actor = (req, res, next) => { res.locals.customerUid = req.get('X-Order-Test-Actor') ?? 'fixture-left'; next() }
+  const catalog = catalogDatabase(':memory:')
+  const server = createApp(undefined, catalog, false, undefined, async () => true, undefined, undefined,
+    customerOrderRoutes(db, actor), undefined, undefined, false, undefined, undefined, true, undefined, undefined, undefined,
+    deliveryZoneStore(db).find).listen(0, '127.0.0.1')
+  t.after(() => { catalog.close(); return new Promise(resolve => server.close(resolve)) })
+  await once(server, 'listening')
+  const api = 'http://127.0.0.1:' + server.address().port + '/api/v1'
+  const date = (await (await fetch(api + '/pincodes/560001')).json()).data.earliestDate
+  // An old per-day row of 0 is no longer read: only the amount on the sweet counts.
+  await db.inventoryDay.create({ data: { variantId: sweet.variants[0].id, dispatchDate: new Date(date + 'T00:00:00Z'), stock: 0 } })
+  const order = (items, uid = 'fixture-left') => fetch(api + '/orders', { method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': randomUUID(), 'X-Order-Test-Actor': uid },
+    body: JSON.stringify({ address: { recipient: 'Left Guest', contact: '+919000000094', street: 'Example Street', city: 'Example',
+      state: 'Example', pincode: '560001' }, date, slotId: 'dispatch', items }) })
+  const left = (sku, quantity) => ({ sku: 'KS-94-' + sku, quantity })
+  const before = await db.commerceOrder.count()
+  // 1000 g left, two buyers at once want 1 kg each (one as 500 g + 2 × 250 g): exactly one order is made.
+  const race = await Promise.all([order([left('1kg', 1)]), order([left('500g', 1), left('250g', 2)], 'fixture-left-b')])
+  assert.deepEqual(race.map(response => response.status).sort(), [201, 409])
+  assert.equal((await race.find(response => response.status === 409).json()).error.code, 'STOCK_UNAVAILABLE')
+  assert.equal(await db.commerceOrder.count(), before + 1)
+  // The open hold keeps it: even 250 g more is refused, and an unpaid hold takes nothing from the amount itself.
+  assert.equal((await order([left('250g', 1)])).status, 409)
+  assert.equal((await db.product.findUniqueOrThrow({ where: { id: sweet.id } })).stockLeftGrams, 1000)
+  // More made: 750 g fits exactly beside the hold, then nothing more.
+  await db.product.update({ where: { id: sweet.id }, data: { stockLeftGrams: 1750 } })
+  assert.equal((await order([left('500g', 1), left('250g', 1)])).status, 201)
+  assert.equal((await order([left('250g', 1)])).status, 409)
+  // None set: always available again.
+  await db.product.update({ where: { id: sweet.id }, data: { stockLeftGrams: null } })
+  assert.equal((await order([left('1kg', 20)])).status, 201)
+})
+
 test('a QUOTE zone places orders that wait for the shop\'s charge, at most two open per customer', async t => {
   const connectionString = process.env.SKS_ORDER_TEST_DATABASE_URL ?? ''
   assert.match(new URL(connectionString).pathname, /^\/sks_order_test_[a-z0-9]+$/)
@@ -1670,7 +1720,7 @@ test('special offers: priced from the offer row, kept as a snapshot, never disco
   await db.customer.createMany({ data: [{ firebaseUid: 'fixture-offer-a' }, { firebaseUid: 'fixture-offer-b' }] })
   const sweet = await db.product.create({ data: { name: 'Offer fixture sweet', slug: 'offer-fixture-sweet', description: 'Offer checkout',
     category: { create: { name: 'Offer fixture', slug: 'offer-fixture' } },
-    variants: { create: [{ sku: 'KS-81-250g', weightGrams: 250, pricePaise: 10000, inventory: { create: { dispatchDate: day, stock: 50 } } }] } },
+    stockLeftGrams: 50 * 250, variants: { create: [{ sku: 'KS-81-250g', weightGrams: 250, pricePaise: 10000 }] } },
     include: { variants: true } })
   const variantId = sweet.variants[0].id
   const offer = data => db.specialOffer.create({ data: { kind: 'special', description: 'd', details: 'x', published: true, ...data } })
@@ -1708,7 +1758,7 @@ test('special offers: priced from the offer row, kept as a snapshot, never disco
       headers: { 'Content-Type': 'application/json', 'X-Order-Test-Actor': uid, 'Idempotency-Key': key } })
     return { status: response.status, body: await response.json() }
   }
-  const stock = async () => (await db.inventoryDay.findUniqueOrThrow({ where: { variantId_dispatchDate: { variantId, dispatchDate: day } } })).stock
+  const stock = async () => (await db.product.findUniqueOrThrow({ where: { id: sweet.id } })).stockLeftGrams / 250
   const rows = async () => [await db.commerceOrder.count(), await db.commerceOrderLine.count(), await db.commerceOrderOfferLine.count()]
 
   // Offer only: the price comes from the row (₹750 × 2), the delivery from the zone; nothing touches the sweets' stock.
@@ -2053,8 +2103,8 @@ test('the customer cancel (S2): own pending direct orders only, stock back at on
   await db.customer.createMany({ data: [{ firebaseUid: 'fixture-cancel-a' }, { firebaseUid: 'fixture-cancel-b' }] })
   await db.product.create({ data: { name: 'Cancel fixture sweet', slug: 'cancel-fixture-sweet', description: 'Customer cancel',
     category: { create: { name: 'Cancel fixture', slug: 'cancel-fixture' } },
-    variants: { create: [{ sku: 'KS-92-250g', weightGrams: 250, pricePaise: 10000, inventory: { create: { dispatchDate: day, stock: 1 } } },
-      { sku: 'KS-92-500g', weightGrams: 500, pricePaise: 20000, inventory: { create: { dispatchDate: day, stock: 50 } } }] } } })
+    stockLeftGrams: 250, variants: { create: [{ sku: 'KS-92-250g', weightGrams: 250, pricePaise: 10000 },
+      { sku: 'KS-92-500g', weightGrams: 500, pricePaise: 20000 }] } } })
   let now = Date.parse('2026-12-01T06:00:00Z')
   const minute = 60_000
   const fixtureCustomer = (req, res, next) => { res.locals.customerUid = req.get('X-Order-Test-Actor'); next() }
@@ -2114,6 +2164,8 @@ test('the customer cancel (S2): own pending direct orders only, stock back at on
   const done = await cancel(first)
   assert.deepEqual([done.status, done.body.data], [200, { orderId: first.id, status: 'CANCELLED', stage: 'cancelled' }])
   assert.equal((await place('b', 'KS-92-250g')).status, 201)
+  // The rest of this test needs no limit.
+  await db.product.updateMany({ where: { variants: { some: { sku: 'KS-92-250g' } } }, data: { stockLeftGrams: null } })
   const ended = await row(first)
   assert.deepEqual([ended.cancelReason, ended.cancelledAt.getTime(), ended.heldUntil.getTime()], ['customer', now, now])
   // R1: a repeat answers the same 200 and touches nothing: no write, no Razorpay call.

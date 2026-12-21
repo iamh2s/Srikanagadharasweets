@@ -135,8 +135,7 @@ before(async () => {
   const product = await db.product.create({ data: {
     name: 'Quote fixture sweet', slug: 'quote-fixture-' + tag, description: 'Delivery quote exercise',
     category: { create: { name: 'Quote fixture ' + tag, slug: 'quote-fixture-' + tag } },
-    variants: { create: [{ sku, weightGrams: 250, pricePaise: 20000,
-      inventory: { create: days.map(dispatchDate => ({ dispatchDate, stock: 50 })) } }] },
+    stockLeftGrams: 1000 * 250, variants: { create: [{ sku, weightGrams: 250, pricePaise: 20000 }] },
   }, include: { variants: true } })
   variantId = product.variants[0].id
   const fixtureCustomer = (req, res, next) => {
@@ -196,7 +195,9 @@ const soonQuote = (version, deliveryPaise = 4000) => ({ deliveryPaise, send: { k
 const linkFor = (orderId, version) => [...razorpay.links.values()].find(link => link.reference_id === orderId + ':' + version)
 const order = id => db.commerceOrder.findUniqueOrThrow({ where: { id }, include: { quotes: { orderBy: { version: 'asc' } }, payment: true } })
 const states = async id => (await order(id)).quotes.map(row => [row.version, row.state])
-const stock = async day => (await db.inventoryDay.findUniqueOrThrow({ where: { variantId_dispatchDate: { variantId, dispatchDate: day } } })).stock
+// The amount left is per sweet in grams, across days now; one 250 g box is one unit here.
+const sweetOf = () => ({ variants: { some: { id: variantId } } })
+const stock = async () => (await db.product.findFirstOrThrow({ where: sweetOf() })).stockLeftGrams / 250
 const capture = async id => (await db.commerceCapture.findUnique({ where: { providerPaymentId: id } }))?.reason
 const toRefund = async () => (await admin('/payment-review')).body
 // Order stages (docs/order-status-spec.md): the admin `?stage=` filter runs in the database and lists exactly the orders
@@ -929,16 +930,15 @@ test('AUDIT-B: after a create Razorpay could not answer, a changed quote with a 
 test('R16-1: after transaction B refuses for stock, a re-quote for a later day goes through', async () => {
   const placed = await placeOrder(await newBuyer())
   // A "soon" quote moves the order to today; the last units go while Razorpay is still making the link.
-  const today = { variantId_dispatchDate: { variantId, dispatchDate: days[0] } }
-  const before = await stock(days[0])
-  razorpay.beforeCreate(() => db.inventoryDay.update({ where: today, data: { stock: 0 } }))
+  const before = await stock()
+  razorpay.beforeCreate(() => db.product.updateMany({ where: sweetOf(), data: { stockLeftGrams: 0 } }))
   try {
     const refused = await quote(placed.id, soonQuote(0))
     assert.deepEqual([refused.status, refused.body.error.code], [409, 'STOCK_UNAVAILABLE'])
     assert.deepEqual(await states(placed.id), [[1, 'FAILED']])
     assert.equal(razorpay.links.get(linkFor(placed.id, 1).id).status, 'cancelled')
   } finally {
-    await db.inventoryDay.update({ where: today, data: { stock: before } })
+    await db.product.updateMany({ where: sweetOf(), data: { stockLeftGrams: before * 250 } })
   }
   const later = await quote(placed.id, { deliveryPaise: 6000, send: { kind: 'DATE', date: '2026-12-04' }, version: 0 })
   assert.equal(later.status, 200, JSON.stringify(later.body))

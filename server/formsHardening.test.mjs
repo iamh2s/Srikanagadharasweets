@@ -189,6 +189,7 @@ export const inventory = {
   'PATCH /api/v1/admin/orders/:id': admin(4),
   'PATCH /api/v1/admin/products/:id': admin(upload),
   'PATCH /api/v1/admin/variants/:id/out-of-stock': admin(1),
+  'PATCH /api/v1/admin/products/:id/stock-left': admin(1),
   'POST /api/v1/admin/administrators': admin(1),
   'POST /api/v1/admin/categories': admin(1),
   'POST /api/v1/admin/coupons': admin(1),

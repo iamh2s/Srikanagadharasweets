@@ -11,7 +11,7 @@ import { providerStatus, trustedShortUrl, type LinkCustomer, type PaymentLinkCli
 import { enqueueMessage } from './whatsapp.js'
 
 // The shop's delivery quote (docs/delivery-quotes-spec.md §3–§5): claim, Razorpay Payment Link, commit, then notify.
-// Lock order everywhere: the order row, then its DeliveryQuote rows, then InventoryDay rows.
+// Lock order everywhere: the order row, then its DeliveryQuote rows, then Product rows.
 
 export type Actor = { uid: string, requestId: string }
 export type Refusal = { status: 400 | 404 | 409 | 502 | 503, code: string }
@@ -36,11 +36,37 @@ const capturedOn = (link: ProviderLink) => (link.payments ?? []).filter(item => 
 const open = (order: LockedOrder) => (order.quoteState === 'AWAITING_QUOTE' || order.quoteState === 'QUOTED')
   && order.paymentState === 'UNPAID'
 
-// Units other unpaid orders hold on `day`, by variant: the hold rule of customerOrders.ts (§3 step 6, §4 rule 6).
-export async function heldByOthers(tx: Prisma.TransactionClient, orderId: string, day: Date, ids: number[], instant: Date) {
-  const held = await tx.commerceOrderLine.groupBy({ by: ['variantId'], where: { variantId: { in: ids }, orderId: { not: orderId },
-    order: { dispatchDate: day, heldUntil: { gt: instant }, paymentState: { not: 'PAID' } } }, _sum: { quantity: true } })
-  return new Map(held.map(row => [row.variantId, row._sum.quantity ?? 0]))
+type StockLine = { variantId: number, weightGrams: number, quantity: number }
+export type LimitedStock = { id: number, stockLeftGrams: number, need: number }
+
+// Sweets are made fresh: only a product with an amount left (stockLeftGrams) is limited, in grams across its weights and all
+// days (InventoryDay is no longer read). Returns those products with the grams these lines need, in id order, locked if asked.
+export async function productStock(tx: Prisma.TransactionClient, lines: StockLine[], lock: boolean): Promise<LimitedStock[]> {
+  if (!lines.length) return []
+  const variants = await tx.productVariant.findMany({ where: { id: { in: lines.map(line => line.variantId) } },
+    select: { id: true, productId: true } })
+  const need = new Map<number, number>()
+  for (const line of lines) {
+    const productId = variants.find(variant => variant.id === line.variantId)!.productId
+    need.set(productId, (need.get(productId) ?? 0) + line.weightGrams * line.quantity)
+  }
+  const rows = await tx.$queryRaw<{ id: number, stockLeftGrams: number }[]>`SELECT "id", "stockLeftGrams" FROM "Product"
+    WHERE "id" IN (${Prisma.join([...need.keys()])}) AND "stockLeftGrams" IS NOT NULL
+    ORDER BY "id" ${lock ? Prisma.sql`FOR UPDATE` : Prisma.empty}`
+  return rows.map(row => ({ ...row, need: need.get(row.id)! }))
+}
+
+// Whether each product's need fits after the grams other open unpaid orders hold at `instant` (the hold rule of
+// customerOrders.ts, §3 step 6, §4 rule 6); a null instant counts no other holds.
+export async function stockFits(tx: Prisma.TransactionClient, stock: LimitedStock[], instant: Date | null, orderId: string | null) {
+  if (!stock.length) return true
+  const held = instant === null ? [] : await tx.$queryRaw<{ productId: number, grams: number }[]>`
+    SELECT v."productId", SUM(l."weightGrams" * l."quantity")::int AS "grams"
+    FROM "CommerceOrderLine" l JOIN "ProductVariant" v ON v."id" = l."variantId" JOIN "CommerceOrder" o ON o."id" = l."orderId"
+    WHERE v."productId" IN (${Prisma.join(stock.map(row => row.id))}) AND o."heldUntil" > ${instant} AND o."paymentState" <> 'PAID'
+      ${orderId === null ? Prisma.empty : Prisma.sql`AND o."id" <> ${orderId}::uuid`}
+    GROUP BY v."productId"`
+  return stock.every(row => row.stockLeftGrams - (held.find(item => item.productId === row.id)?.grams ?? 0) >= row.need)
 }
 
 export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient, applyCapture: ApplyCapture, now = Date.now,
@@ -52,20 +78,12 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
   const audit = (tx: Prisma.TransactionClient, actor: Actor, action: string, reference: string, detail: string) =>
     tx.adminAuditEvent.create({ data: { actor: actor.uid, requestId: actor.requestId, action, reference, detail } })
 
-  // The order's units on `day` after every other open hold; the rows are locked in transaction B, only read in A.
-  async function stockFits(tx: Prisma.TransactionClient, orderId: string, day: Date, lock: boolean) {
-    const lines = await tx.commerceOrderLine.findMany({ where: { orderId }, select: { variantId: true, quantity: true } })
-    const ids = lines.map(line => line.variantId).sort((a, b) => a - b)
+  // The order's grams after every other open hold; the Product rows are locked in transaction B, only read in A.
+  async function orderFits(tx: Prisma.TransactionClient, orderId: string, lock: boolean) {
+    const lines = await tx.commerceOrderLine.findMany({ where: { orderId }, select: { variantId: true, weightGrams: true, quantity: true } })
     // Offer boxes hold no stock (R19): an order of boxes alone fits, and no IN () list is ever empty (audit O-2).
-    if (!ids.length) return await tx.commerceOrderOfferLine.count({ where: { orderId } }) > 0
-    const stock = lock
-      ? await tx.$queryRaw<{ variantId: number, stock: number }[]>`SELECT "variantId", "stock" FROM "InventoryDay"
-          WHERE "dispatchDate" = ${day}::date AND "variantId" IN (${Prisma.join(ids)}) ORDER BY "variantId" FOR UPDATE`
-      : await tx.inventoryDay.findMany({ where: { dispatchDate: day, variantId: { in: ids } }, select: { variantId: true, stock: true } })
-    const held = await heldByOthers(tx, orderId, day, ids, new Date(now()))
-    // No stock row for the day means unlimited (sweets are made fresh).
-    return lines.every(line => (stock.find(row => row.variantId === line.variantId)?.stock ?? Infinity)
-      - (held.get(line.variantId) ?? 0) >= line.quantity)
+    if (!lines.length) return await tx.commerceOrderOfferLine.count({ where: { orderId } }) > 0
+    return stockFits(tx, await productStock(tx, lines, lock), new Date(now()), orderId)
   }
 
   // The buyer's checkout profile, never the delivery contact: a gift's contact is the receiver (§3 step 3).
@@ -139,7 +157,7 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
       // A taken-over attempt keeps its stored send time and link lifetime: its link may already exist with them.
       const plan = prior ?? sendPlan(input.send, now())!
       const day = istDay(plan.sendAt)
-      if (day.getTime() !== order.dispatchDate.getTime() && !await stockFits(tx, orderId, day, false)) {
+      if (day.getTime() !== order.dispatchDate.getTime() && !await orderFits(tx, orderId, false)) {
         return { refused: refusal('STOCK_UNAVAILABLE') }
       }
       const leaseToken = randomUUID()
@@ -185,7 +203,7 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
       }
       const day = istDay(current.sendAt)
       const moved = day.getTime() !== order.dispatchDate.getTime()
-      if (moved && !await stockFits(tx, order.id, day, true)) {
+      if (moved && !await orderFits(tx, order.id, true)) {
         // The old link is already cancelled: the order waits for a new quote or its heldUntil, with no active link.
         await tx.deliveryQuote.update({ where: { id: current.id }, data: { state: 'FAILED' } })
         await tx.deliveryQuote.updateMany({ where: { orderId: order.id, state: 'CANCELLING' }, data: { state: 'CANCELLED', leaseUntil: null } })

@@ -4,6 +4,7 @@ import { rateLimit, type Store } from 'express-rate-limit'
 import { z } from 'zod'
 import { Prisma, type PrismaClient } from '../generated/prisma/client.js'
 import { deliveryQuote } from '../delivery.js'
+import { productStock, stockFits } from './deliveryQuoteService.js'
 import { zoneFor, type DeliveryZoneRow } from '../deliveryZones.js'
 import { chargeSelect, endedCharge, ORDER_TAIL, orderAmounts, QUOTE_HOLD, QUOTE_LIMIT, storedSend } from '../deliveryQuotes.js'
 import type { testPaymentStore } from '../razorpayTest.js'
@@ -119,12 +120,9 @@ export function customerOrderRoutes(
       })
       if (available.length !== sweets.length) return { error: 'STOCK_UNAVAILABLE' } as const
       const dispatchDate = new Date(date + 'T00:00:00.000Z')
-      const variantIds = available.map(variant => variant.id)
-      // Boxes alone hold no stock, and an IN () list is never empty (audit O-2).
-      const stock = variantIds.length === 0 ? [] : await tx.$queryRaw<{ variantId: number; stock: number }[]>`
-        SELECT "variantId", "stock" FROM "InventoryDay"
-        WHERE "dispatchDate" = ${dispatchDate}::date AND "variantId" IN (${Prisma.join(variantIds)})
-        ORDER BY "variantId" FOR UPDATE`
+      // Sweets with an amount left are locked here, before the zone, coupon and offer rows, and checked below.
+      const stock = await productStock(tx, available.map(variant => ({ variantId: variant.id, weightGrams: variant.weightGrams,
+        quantity: sweets.find(item => item.sku === variant.sku)!.quantity })), true)
       const instant = now()
       // The charge comes only from the zone row read here; FOR SHARE holds an admin edit until this order commits.
       const zoneId = zoneFor(address.pincode)
@@ -148,12 +146,7 @@ export function customerOrderRoutes(
         quoteState: { in: ['AWAITING_QUOTE', 'QUOTED'] }, paymentState: 'UNPAID', heldUntil: { gt: new Date(instant) } } }) >= QUOTE_LIMIT) {
         return { error: 'QUOTE_LIMIT' } as const
       }
-      const held = variantIds.length === 0 ? [] : await tx.commerceOrderLine.groupBy({
-        by: ['variantId'], where: { variantId: { in: variantIds }, order: {
-          dispatchDate, heldUntil: { gt: new Date(instant) }, paymentState: { not: 'PAID' },
-        } },
-        _sum: { quantity: true },
-      })
+      if (!await stockFits(tx, stock, new Date(instant), null)) return { error: 'STOCK_UNAVAILABLE' } as const
       const requested = new Map(items.map(item => [item.sku, item.quantity]))
       const lines = available.map(variant => {
         const quantity = requested.get(variant.sku)!
@@ -161,11 +154,6 @@ export function customerOrderRoutes(
           weightGrams: variant.weightGrams, quantity, unitPricePaise: variant.pricePaise,
           lineTotalPaise: variant.pricePaise * quantity }
       })
-      // Sweets are made fresh: a weight with no stock row for the day is unlimited; an older row still counts.
-      if (lines.some(line => line.quantity + (held.find(item => item.variantId === line.variantId)?._sum.quantity ?? 0)
-          > (stock.find(item => item.variantId === line.variantId)?.stock ?? Infinity))) {
-        return { error: 'STOCK_UNAVAILABLE' } as const
-      }
       const offerLines = offers.map(offer => {
         const quantity = boxes.find(box => box.id === offer.id)!.quantity
         const unitPricePaise = offerPrice(offer.basePricePaise, offer.discountPercent)
