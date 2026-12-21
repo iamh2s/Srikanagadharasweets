@@ -1378,3 +1378,107 @@ test('courier charge on a refunded order: a full refund cancels the open link, a
   const shown = await adminOrder(paid.id)
   assert.deepEqual([shown.deliveryChargeStatus, shown.deliveryChargePaise, shown.courierRefundDue], ['PAID', 8800, true])
 })
+
+test('admin WhatsApp messages: the shop sends the confirmed, cancelled and delivery charge templates from stored order data only', async () => {
+  const on = express().use('/api/v1/admin', postgresAdminRoutes(db, catalog.specialOffers(), (req, res, next) => {
+    res.locals.adminUid = 'fixture-admin'
+    res.locals.requestId = randomUUID()
+    next()
+  }, undefined, undefined, undefined, undefined, () => now, true)).listen(0, '127.0.0.1')
+  await once(on, 'listening')
+  const base = 'http://127.0.0.1:' + on.address().port + '/api/v1/admin'
+  const say = async (id, body, server = base) => {
+    const response = await fetch(server + '/orders/' + id + '/whatsapp', { method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Order-Test-Admin': 'fixture-admin' }, body: JSON.stringify(body) })
+    const text = await response.text()
+    return [response.status, text ? JSON.parse(text).error?.code ?? JSON.parse(text).status : null]
+  }
+  const shown = async id => (await (await fetch(base + '/orders/' + id)).json()).data.whatsappMessages
+  const logged = []
+  const keep = { info: console.info, warn: console.warn, error: console.error }
+  for (const level of Object.keys(keep)) console[level] = (...args) => { logged.push(args.join(' ')); keep[level](...args) }
+  await db.$executeRaw`UPDATE "CommerceNotification" SET "state" = 'FAILED', "lastError" = 'GAVE_UP', "leaseUntil" = NULL
+    WHERE "state" IN ('QUEUED', 'SENDING')`
+  const calls = []
+  const sender = whatsAppSender(db, { phoneNumberId: '1234567890', templateName: 'order_confirmed', language: 'en', token: 'EAAfixture' + 'x'.repeat(40) },
+    async (_target, init) => { calls.push(JSON.parse(init.body)); return Response.json({ messages: [{ id: 'wamid.ADM' + calls.length }] }) },
+    readQuoteMessages({}), () => now)
+  const sent = async () => {
+    calls.length = 0
+    await sender.run()
+    return calls.map(call => [call.template.name, ...call.template.components[0].parameters.map(parameter => parameter.text)])
+  }
+  async function paidOrder(label = 'wa-v2') {
+    const placed = await placeOrder(await newBuyer())
+    const suffix = randomUUID().replaceAll('-', '')
+    await db.commerceOrder.update({ where: { id: placed.id }, data: { paymentState: 'PAID', paidAt: new Date(),
+      ...(label && { whatsappOptInAt: new Date(now), whatsappOptInLabel: label }) } })
+    await db.commercePayment.create({ data: { orderId: placed.id, providerOrderId: 'order_' + suffix, providerPaymentId: 'pay_' + suffix,
+      state: 'CAPTURED', verifiedAt: new Date(now) } })
+    mine.push(placed.id)
+    return db.commerceOrder.findUniqueOrThrow({ where: { id: placed.id } })
+  }
+  const mine = []
+  try {
+    const order = await paidOrder()
+    // Off, a bad body, an unknown order.
+    assert.deepEqual(await say(order.id, { message: 'order_confirmed' }, 'http://127.0.0.1:' + adminServer.address().port + '/api/v1/admin'),
+      [409, 'WHATSAPP_OFF'])
+    for (const body of [{}, { message: 'hello' }, { message: 'order_confirmed', name: 'Someone Else' }, { message: ['order_confirmed'] }]) {
+      assert.equal((await say(order.id, body))[0], 422, JSON.stringify(body))
+    }
+    assert.deepEqual(await say(randomUUID(), { message: 'order_confirmed' }), [404, 'NOT_FOUND'])
+
+    // Confirmed: the automatic message gave up, so the shop sends it once more on the same row; never twice.
+    await db.commerceNotification.create({ data: { orderId: order.id, channel: 'WHATSAPP', state: 'FAILED', lastError: 'GAVE_UP',
+      nextAttemptAt: new Date() } })
+    assert.deepEqual(await shown(order.id), { enabled: true, optedIn: true,
+      allowed: { order_confirmed: true, order_cancelled: false, delivery_charge: false }, status: { order_confirmed: 'failed' } })
+    assert.deepEqual(await say(order.id, { message: 'order_confirmed' }), [202, 'queued'])
+    assert.deepEqual(await say(order.id, { message: 'order_confirmed' }), [409, 'ALREADY_SENT'])
+    assert.equal((await shown(order.id)).status.order_confirmed, 'queued')
+    const confirmed = await sent()
+    assert.deepEqual(confirmed.map(call => call.slice(0, 4)), [['order_confirmed', 'Quote', order.id,
+      (order.totalPaise / 100).toLocaleString('en-IN')]])
+    assert.equal((await shown(order.id)).status.order_confirmed, 'sent')
+    assert.equal(await db.adminAuditEvent.count({ where: { action: 'WhatsApp message queued', reference: order.id, detail: 'order_confirmed' } }), 1)
+
+    // Delivery charge: only for an open courier link, once per link; a new link can go again. Amounts from the stored charge.
+    assert.deepEqual(await say(order.id, { message: 'delivery_charge' }), [409, 'NOT_ALLOWED_NOW'])
+    assert.equal((await admin('/orders/' + order.id + '/delivery-charge', { method: 'POST', body: { courierRupees: 100 } })).status, 200)
+    const link = await db.commerceOrder.findUniqueOrThrow({ where: { id: order.id } })
+    assert.equal((await shown(order.id)).allowed.delivery_charge, true)
+    assert.deepEqual(await say(order.id, { message: 'delivery_charge' }), [202, 'queued'])
+    assert.deepEqual(await say(order.id, { message: 'delivery_charge' }), [409, 'ALREADY_SENT'])
+    assert.deepEqual(await sent(), [['delivery_charge', 'Quote', order.id, '100', '3', '103', link.deliveryLinkUrl]])
+    assert.equal((await admin('/orders/' + order.id + '/delivery-charge', { method: 'POST', body: { courierRupees: 85 } })).status, 200)
+    const relinked = await db.commerceOrder.findUniqueOrThrow({ where: { id: order.id } })
+    assert.deepEqual([(await shown(order.id)).status.delivery_charge, (await shown(order.id)).allowed.delivery_charge], [undefined, true])
+    assert.deepEqual(await say(order.id, { message: 'delivery_charge' }), [202, 'queued'])
+    assert.deepEqual(await sent(), [['delivery_charge', 'Quote', order.id, '85', '3', '88', relinked.deliveryLinkUrl]])
+
+    // Cancelled: only once the payment is refunded in full; the amount is what was refunded.
+    assert.deepEqual(await say(order.id, { message: 'order_cancelled' }), [409, 'NOT_ALLOWED_NOW'])
+    assert.equal((await refund({ orderId: order.id, amountPaise: order.totalPaise, reason: 'CUSTOMER_REQUEST' })).status, 201)
+    assert.deepEqual(await shown(order.id), { enabled: true, optedIn: true,
+      allowed: { order_confirmed: false, order_cancelled: true, delivery_charge: false },
+      status: { order_confirmed: 'sent', delivery_charge: 'sent' } })
+    assert.deepEqual(await say(order.id, { message: 'order_cancelled' }), [202, 'queued'])
+    assert.deepEqual(await sent(), [['order_cancelled', 'Quote', order.id, (order.totalPaise / 100).toLocaleString('en-IN')]])
+
+    // The confirmation consent (wa-v1) covers only the confirmation; no opt-in covers nothing.
+    const confirmationOnly = await paidOrder('wa-v1')
+    await refund({ orderId: confirmationOnly.id, amountPaise: confirmationOnly.totalPaise, reason: 'CUSTOMER_REQUEST' })
+    assert.deepEqual(await say(confirmationOnly.id, { message: 'order_cancelled' }), [409, 'NO_WHATSAPP_OPT_IN'])
+    const none = await paidOrder(null)
+    assert.deepEqual(await say(none.id, { message: 'order_confirmed' }), [409, 'NO_WHATSAPP_OPT_IN'])
+    assert.equal((await shown(none.id)).optedIn, false)
+    // Codes only in the logs: never the phone number, the token or the link.
+    for (const line of logged) assert.doesNotMatch(line, /9000079999|EAAfixture|rzp\.io|https:/)
+  } finally {
+    // Back on the suite clock, so later files' automatic sender does not take these paid, opted-in orders.
+    await db.commerceOrder.updateMany({ where: { id: { in: mine } }, data: { paidAt: new Date(now) } })
+    Object.assign(console, keep)
+    on.close()
+  }
+})

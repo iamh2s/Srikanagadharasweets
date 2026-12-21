@@ -278,7 +278,8 @@ const persistentManagement = foundation && identity && env.POSTGRES_ADMIN_ENABLE
   ? { admin: postgresAdminRoutes(foundation.prisma, catalog.specialOffers(), identity.adminOnly, undefined, googleDirectory, {
         catalogSource: env.CATALOG_SOURCE, checkoutMode: enableTestPayments || env.CHECKOUT_MODE === 'staging' ? 'razorpay_test'
           : env.CHECKOUT_MODE === 'live' ? 'razorpay_live' : closing ? 'closing' : 'disabled',
-      }, firebaseAccounts && customerErasureRoutes(foundation.prisma, foundation.redis, firebaseAccounts, identity.adminOnly, rateLimitStore)),
+      }, firebaseAccounts && customerErasureRoutes(foundation.prisma, foundation.redis, firebaseAccounts, identity.adminOnly, rateLimitStore), Date.now,
+        Boolean(whatsapp && quoteMessages)),
       enquiries: postgresEnquiries(foundation.prisma), origin: env.AUTH_ORIGIN }
   : undefined
 

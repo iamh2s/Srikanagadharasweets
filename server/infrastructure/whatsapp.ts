@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type { Prisma, PrismaClient } from '../generated/prisma/client.js'
 import { deliverySlotLabel } from '../delivery.js'
 import { storedSend } from '../deliveryQuotes.js'
@@ -29,7 +30,8 @@ export function readWhatsAppConfig(env: Record<string, string | undefined> = pro
 // R16 quote orders (docs/delivery-quotes-spec.md §7): the label a quote order's buyer ticked, and the templates of its
 // messages. They ride on R8's switch and credentials; a bad value turns off only what it names.
 export const QUOTE_OPT_IN_LABEL = 'wa-v2'
-export type QuoteMessageConfig = { quote: string, dispatch: string, closed: string, shopAlert?: { to: string, template: string } }
+export type QuoteMessageConfig = { quote: string, dispatch: string, closed: string, cancelled: string, deliveryCharge: string,
+  shopAlert?: { to: string, template: string } }
 const templateName = /^[a-z0-9_]{1,512}$/
 const mobile = /^\+91[6-9]\d{9}$/
 
@@ -38,6 +40,8 @@ export function readQuoteMessages(env: Record<string, string | undefined> = proc
     quote: env.WHATSAPP_QUOTE_TEMPLATE || 'delivery_quote',
     dispatch: env.WHATSAPP_DISPATCH_TEMPLATE || 'order_on_the_way',
     closed: env.WHATSAPP_CLOSED_TEMPLATE || 'order_not_completed',
+    cancelled: env.WHATSAPP_CANCELLED_TEMPLATE || 'order_cancelled',
+    deliveryCharge: env.WHATSAPP_DELIVERY_CHARGE_TEMPLATE || 'delivery_charge',
   }
   if (!Object.values(config).every(name => templateName.test(name))) {
     console.warn(JSON.stringify({ event: 'whatsapp_config_invalid', code: 'WHATSAPP_CONFIG_INVALID' }))
@@ -127,6 +131,26 @@ export const shopAlertParameters = (order: { id: string, subtotalPaise: number, 
   [order.id, rupees(order.subtotalPaise - order.discountPaise), String((order.deliveryAddress as { pincode?: unknown } | null)?.pincode ?? ''),
     istTime(order.heldUntil)].map(text => sanitize(text, 60))
 
+// The messages an admin sends by hand (owner, 21 Dec). The confirmation consent (wa-v1) covers only the confirmation;
+// the cancelled and delivery charge messages need the order-updates consent (wa-v2).
+export const ADMIN_MESSAGES = ['order_confirmed', 'order_cancelled', 'delivery_charge'] as const
+export type AdminMessage = typeof ADMIN_MESSAGES[number]
+export const UPDATE_OPT_IN_LABELS = new Set([QUOTE_OPT_IN_LABEL])
+// One row per courier link (the column holds 16 characters, a link id more), so a new link can be sent again.
+export const courierChannel = (linkId: string) => 'WA_DC_' + createHash('sha256').update(linkId).digest('hex').slice(0, 10)
+// The courier fee behind a stored charge: the charge is ceil(courier × 1.03) whole rupees, which grows by more than a
+// rupee per courier rupee, so floor(charge / 1.03) gives the courier rupees back exactly (deliveryQuoteService.ts).
+export const courierRupees = (chargePaise: number) => Math.floor(chargePaise / 103)
+// order_cancelled's {{1}}..{{3}}: name, order id, the amount refunded.
+export const cancelledParameters = (order: { id: string, buyerName: string | null, refundedPaise: number }) =>
+  [buyerFirstName(order.buyerName), order.id, rupees(order.refundedPaise)].map(text => sanitize(text, 60))
+// delivery_charge's {{1}}..{{6}}: name, order id, courier, online payment fee, total, and the link whole (it was checked when stored).
+export function deliveryChargeParameters(order: { id: string, buyerName: string | null, deliveryChargePaise: number, deliveryLinkUrl: string }) {
+  const courier = courierRupees(order.deliveryChargePaise) * 100
+  return [buyerFirstName(order.buyerName), order.id, rupees(courier), rupees(order.deliveryChargePaise - courier),
+    rupees(order.deliveryChargePaise), order.deliveryLinkUrl].map((text, index) => index === 5 ? text : sanitize(text, 60))
+}
+
 export type FailureCode = WhatsAppError
 export type Outcome = { kind: 'sent', id: string } | { kind: 'retry' | 'auth' | 'fail', code: FailureCode }
 const throttling = new Set([4, 80007, 130429, 131048, 131056])
@@ -160,7 +184,7 @@ export function unqueuedWhatsApp(order: { paymentState: string, paidAt: Date | n
   if (order.paymentState === 'UNPAID' && order.expiresAt.getTime() <= now) return { state: 'FAILED' as const, lastError: 'NOT_ELIGIBLE' as const }
   return { state: 'QUEUED' as const, lastError: null }
 }
-export type QuoteChannel = `WA_QUOTE_${number}` | 'WA_DISPATCH' | 'WA_CLOSED' | 'WA_SHOP_NEW'
+export type QuoteChannel = `WA_QUOTE_${number}` | 'WA_DISPATCH' | 'WA_CLOSED' | 'WA_SHOP_NEW' | 'WA_CANCELLED' | `WA_DC_${string}`
 // One row per order and channel, written in the transaction that makes the change (§7). The buyer rows only for a quote
 // order whose buyer ticked the wa-v2 box; the sender checks each row again before it sends.
 export function enqueueMessage(tx: Prisma.TransactionClient, orderId: string, channel: QuoteChannel) {
@@ -177,7 +201,8 @@ type Recheck = { id: string, totalPaise: number, dispatchDate: Date, deliverySlo
   buyerName: string | null, eligible: boolean, inWindow: boolean }
 type QuoteRecheck = { id: string, subtotalPaise: number, discountPaise: number, paymentState: string, quoteState: string | null, quoteEndReason: string | null,
   heldUntil: Date, dispatchedAt: Date | null, courierName: string | null, trackingNumber: string | null, deliveryAddress: unknown,
-  whatsappOptInLabel: string | null, buyerName: string | null, captured: boolean }
+  whatsappOptInLabel: string | null, buyerName: string | null, captured: boolean, totalPaise: number, refundedPaise: number,
+  deliveryChargeStatus: string, deliveryChargePaise: number | null, deliveryLinkId: string | null, deliveryLinkUrl: string | null }
 
 // `messages` adds the quote-order rows (§7); without it the sender claims R8's confirmations only, as before.
 export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request: typeof fetch = fetch, messages?: QuoteMessageConfig,
@@ -250,7 +275,10 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
     const [order] = await db.$queryRaw<QuoteRecheck[]>`
       SELECT o."id", o."subtotalPaise", o."discountPaise", o."paymentState"::text AS "paymentState", o."quoteState", o."quoteEndReason", o."heldUntil",
         o."dispatchedAt", o."courierName", o."trackingNumber", o."deliveryAddress", o."whatsappOptInLabel", c."name" AS "buyerName",
-        EXISTS (SELECT 1 FROM "CommerceCapture" k WHERE k."orderId" = o."id") AS "captured"
+        EXISTS (SELECT 1 FROM "CommerceCapture" k WHERE k."orderId" = o."id") AS "captured", o."totalPaise",
+        (SELECT COALESCE(SUM(r."amountPaise"), 0) FROM "CommerceRefund" r
+          WHERE r."orderId" = o."id" AND r."providerPaymentId" IS NULL AND r."state" <> 'FAILED')::int AS "refundedPaise",
+        o."deliveryChargeStatus"::text AS "deliveryChargeStatus", o."deliveryChargePaise", o."deliveryLinkId", o."deliveryLinkUrl"
       FROM "CommerceOrder" o JOIN "Customer" c ON c."id" = o."customerId" WHERE o."id" = ${row.orderId}::uuid`
     // The shop's own alert has no customer contact in it; every other channel ends for an erased order.
     if (row.channel !== 'WA_SHOP_NEW' && erased(order)) return fail('ERASED')
@@ -265,6 +293,17 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
     if (order.whatsappOptInLabel !== QUOTE_OPT_IN_LABEL) return fail('NOT_ELIGIBLE')
     const contact = (order.deliveryAddress as { contact?: unknown } | null)?.contact
     if (typeof contact !== 'string' || !mobile.test(contact)) return fail('INVALID_NUMBER')
+    // An admin's message (owner, 21 Dec): sent only while the order still fits it.
+    if (row.channel === 'WA_CANCELLED') {
+      if (order.paymentState !== 'PAID' || order.refundedPaise < order.totalPaise) return fail('NOT_ELIGIBLE')
+      return post(contact, messages.cancelled, cancelledParameters(order))
+    }
+    if (row.channel.startsWith('WA_DC_')) {
+      if (order.deliveryChargeStatus !== 'SENT' || !order.deliveryLinkId || !order.deliveryLinkUrl || order.deliveryChargePaise === null
+        || courierChannel(order.deliveryLinkId) !== row.channel || order.refundedPaise >= order.totalPaise) return fail('NOT_ELIGIBLE')
+      return post(contact, messages.deliveryCharge, deliveryChargeParameters({ ...order, deliveryChargePaise: order.deliveryChargePaise,
+        deliveryLinkUrl: order.deliveryLinkUrl }))
+    }
     const version = /^WA_QUOTE_(\d+)$/.exec(row.channel)?.[1]
     if (version) {
       const quote = await db.deliveryQuote.findUnique({ where: { orderId_version: { orderId: order.id, version: Number(version) } } })

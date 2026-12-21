@@ -14,7 +14,7 @@ import { couponAdminRoutes, orderCoupon } from './couponStore.js'
 import { deliveryZoneAdminRoutes, deliveryZoneStore } from './deliveryZoneStore.js'
 import { deliveryZoneNames, type DeliveryZoneId } from '../deliveryZones.js'
 import { chargeSelect, endedCharge } from '../deliveryQuotes.js'
-import { unqueuedWhatsApp } from './whatsapp.js'
+import { ADMIN_MESSAGES, courierChannel, SEND_WINDOW_HOURS, UPDATE_OPT_IN_LABELS, unqueuedWhatsApp, type AdminMessage } from './whatsapp.js'
 import { adminStageFields, stageWhere } from './orderStage.js'
 import { orderStages } from '../../shared/orderStages.js'
 
@@ -28,7 +28,7 @@ const orderData = {
   payment: { select: { providerOrderId: true, providerPaymentId: true, state: true, reportedAt: true, failedAt: true, reviewReason: true } },
   customer: { select: { firebaseUid: true, name: true, email: true, phone: true } },
   quotes: { where: { state: 'ACTIVE' }, take: 1 },
-  notifications: { where: { channel: 'WHATSAPP' }, select: { state: true, lastError: true } },
+  notifications: { select: { channel: true, state: true, lastError: true } },
   captures: chargeSelect,
   refunds: { where: { providerPaymentId: null, state: { not: 'FAILED' } }, select: { amountPaise: true } },
 } satisfies Prisma.CommerceOrderInclude
@@ -40,7 +40,37 @@ const addressInput = z.object({
 
 const addDays = (date: Date, days: number) => new Date(date.getTime() + days * 86_400_000).toISOString().slice(0, 10)
 
-function asOrder(row: Prisma.CommerceOrderGetPayload<{ include: typeof orderData }>, at: number) {
+type OrderRow = Prisma.CommerceOrderGetPayload<{ include: typeof orderData }>
+const automaticRow = (row: OrderRow) => row.notifications.find(notification => notification.channel === 'WHATSAPP')
+const messageStatus = (state?: string) => state === undefined ? undefined : state === 'SENT' ? 'sent' as const
+  : state === 'FAILED' ? 'failed' as const : 'queued' as const
+// The admin's WhatsApp messages (owner, 21 Dec): which may go now, and each one's state. The route and the JSON share it.
+function whatsAppMessages(row: OrderRow, enabled: boolean) {
+  const rows = new Map(row.notifications.map(notification => [notification.channel, notification.state]))
+  const automatic = rows.get('WHATSAPP')
+  const refundedInFull = row.refunds.reduce((sum, refund) => sum + refund.amountPaise, 0) >= row.totalPaise
+  const status: Partial<Record<AdminMessage, 'queued' | 'sent' | 'failed'>> = {
+    // No row yet on a paid, opted-in order: the automatic confirmation may still come (or gave up), as the old field shows.
+    order_confirmed: messageStatus(automatic ?? (row.paymentState === 'PAID' && row.whatsappOptInAt ? unqueuedWhatsApp(row).state : undefined)),
+    order_cancelled: messageStatus(rows.get('WA_CANCELLED')),
+    delivery_charge: messageStatus(row.deliveryLinkId ? rows.get(courierChannel(row.deliveryLinkId)) : undefined),
+  }
+  const consent = (message: AdminMessage) => Boolean(row.whatsappOptInAt)
+    && (message === 'order_confirmed' || UPDATE_OPT_IN_LABELS.has(row.whatsappOptInLabel ?? ''))
+  const fits: Record<AdminMessage, boolean> = {
+    // The confirmation keeps the sender's rule: only within 24 h of payment (SEND_WINDOW_HOURS).
+    order_confirmed: row.paymentState === 'PAID' && Boolean(row.paidAt) && row.paidAt!.getTime() > Date.now() - SEND_WINDOW_HOURS * 3_600_000,
+    order_cancelled: row.paymentState === 'PAID' && refundedInFull,
+    delivery_charge: row.deliveryChargeStatus === 'SENT' && Boolean(row.deliveryLinkId && row.deliveryLinkUrl) && !refundedInFull,
+  }
+  const done = (message: AdminMessage) => status[message] === 'queued' || status[message] === 'sent'
+  const allowed = Object.fromEntries(ADMIN_MESSAGES.map(message =>
+    [message, enabled && consent(message) && fits[message] && !done(message)])) as Record<AdminMessage, boolean>
+  for (const message of ADMIN_MESSAGES) if (status[message] === undefined) delete status[message]
+  return { public: { enabled, optedIn: Boolean(row.whatsappOptInAt), allowed, status }, consent, fits, done }
+}
+
+function asOrder(row: OrderRow, at: number, whatsappEnabled = false) {
   const date = row.dispatchDate.toISOString().slice(0, 10)
   const [start, end] = row.deliverySlot === 'morning' ? ['09:00', '12:00']
     : row.deliverySlot === 'afternoon' ? ['14:00', '18:00'] : ['', '']
@@ -58,8 +88,9 @@ function asOrder(row: Prisma.CommerceOrderGetPayload<{ include: typeof orderData
     quoteState: row.quoteState, endedCharge: endedCharge(row.paymentState, row.captures), dispatch: row.dispatchedAt ? { at: row.dispatchedAt, courier: row.courierName, tracking: row.trackingNumber } : null,
     // null means only "not opted in". Opted in with no row reads QUEUED (Waiting) only while a message can still come.
     // Never the phone number or provider text.
-    whatsapp: !row.whatsappOptInAt ? null : row.notifications[0]
-      ? { state: row.notifications[0].state, lastError: row.notifications[0].lastError } : unqueuedWhatsApp(row),
+    whatsapp: !row.whatsappOptInAt ? null : automaticRow(row)
+      ? { state: automaticRow(row)!.state, lastError: automaticRow(row)!.lastError } : unqueuedWhatsApp(row),
+    whatsappMessages: whatsAppMessages(row, whatsappEnabled).public,
     orderStatus: row.paymentState === 'PAID' ? 'Paid' : row.paymentState === 'PAYMENT_REVIEW' ? 'Payment review'
       : row.expiresAt.getTime() <= at ? 'Expired' : 'Awaiting payment',
     quote: { pincode: address.pincode ?? '', slot: { startsAt: start ? date + 'T' + start : date, endsAt: end ? date + 'T' + end : date },
@@ -83,7 +114,7 @@ type WorkspaceStatus = {
 
 export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore, adminOnly: RequestHandler, media = adminMedia(),
   directory?: GoogleDirectory, status: WorkspaceStatus = { catalogSource: 'bundled', checkoutMode: 'disabled' },
-  erasures?: Router, now = Date.now,
+  erasures?: Router, now = Date.now, whatsappEnabled = false,
 ) {
   const router = Router()
   router.use(noStore, adminOnly)
@@ -181,14 +212,50 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
       where: { AND: [where, ...(stage ? [stageWhere(stage, at)] : []), ...(anchor ? [{ OR: [{ createdAt: { lt: anchor.createdAt } }, { createdAt: anchor.createdAt, id: { lt: anchor.id } }] }] : [])] },
       include: orderData, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 21,
     })
-    res.json({ data: rows.slice(0, 20).map(row => asOrder(row, at)), nextCursor: rows.length > 20 ? rows[19].id : null })
+    res.json({ data: rows.slice(0, 20).map(row => asOrder(row, at, whatsappEnabled)), nextCursor: rows.length > 20 ? rows[19].id : null })
   })
   router.get('/orders/:id', async (req, res) => {
     const id = identifier.safeParse(req.params.id)
     if (!id.success) return adminFailure(res, 400, 'INVALID_INPUT', 'Use a valid order ID.')
     const order = await db.commerceOrder.findUnique({ where: { id: id.data, adminArchivedAt: null }, include: orderData })
     if (!order) return adminFailure(res, 404, 'NOT_FOUND', 'Order unavailable.')
-    res.json({ data: asOrder(order, now()) })
+    res.json({ data: asOrder(order, now(), whatsappEnabled) })
+  })
+
+  // An admin sends one of three WhatsApp templates (owner, 21 Dec). Only the message name comes from the client; the
+  // sender builds every parameter from the stored order when it sends, through the outbox and its retries.
+  router.post('/orders/:orderId/whatsapp', json({ limit: '1kb', inflate: false }), async (req, res) => {
+    const id = identifier.safeParse(req.params.orderId)
+    const input = z.strictObject({ message: z.enum(ADMIN_MESSAGES) }).safeParse(req.body)
+    if (!input.success) return adminFailure(res, 422, 'INVALID_MESSAGE', 'Choose order_confirmed, order_cancelled or delivery_charge.')
+    if (!id.success) return adminFailure(res, 404, 'NOT_FOUND', 'Order unavailable.')
+    const message = input.data.message
+    const outcome = await db.$transaction(async tx => {
+      await tx.$queryRaw`SELECT "id" FROM "CommerceOrder" WHERE "id" = ${id.data}::uuid FOR UPDATE`
+      const row = await tx.commerceOrder.findFirst({ where: { id: id.data, adminArchivedAt: null }, include: orderData })
+      if (!row) return 'NOT_FOUND'
+      if (!whatsappEnabled) return 'WHATSAPP_OFF'
+      const state = whatsAppMessages(row, true)
+      if (!state.consent(message)) return 'NO_WHATSAPP_OPT_IN'
+      if (state.done(message)) return 'ALREADY_SENT'
+      if (!state.fits[message]) return 'NOT_ALLOWED_NOW'
+      const channel = message === 'order_confirmed' ? 'WHATSAPP' : message === 'order_cancelled' ? 'WA_CANCELLED' : courierChannel(row.deliveryLinkId!)
+      // The automatic confirmation's own row, so it is never sent twice; a failed row is queued again from now.
+      const queued = await tx.$executeRaw`INSERT INTO "CommerceNotification" ("id", "orderId", "channel", "state", "attempts", "nextAttemptAt", "createdAt")
+        VALUES (gen_random_uuid(), ${id.data}::uuid, ${channel}, 'QUEUED', 0, now(), now())
+        ON CONFLICT ("orderId", "channel") DO UPDATE SET "state" = 'QUEUED', "attempts" = 0, "nextAttemptAt" = now(),
+          "leaseUntil" = NULL, "claimToken" = NULL, "lastError" = NULL, "providerMessageId" = NULL, "sentAt" = NULL
+        WHERE "CommerceNotification"."state" = 'FAILED'`
+      if (!queued) return 'ALREADY_SENT'
+      await recordAction(tx, res, 'WhatsApp message queued', id.data, message)
+      return 'QUEUED'
+    })
+    const errors = { NOT_FOUND: [404, 'Order unavailable.'], WHATSAPP_OFF: [409, 'WhatsApp messages are switched off.'],
+      NO_WHATSAPP_OPT_IN: [409, 'The customer did not agree to this WhatsApp message.'],
+      ALREADY_SENT: [409, 'This message is already queued or sent for this order.'],
+      NOT_ALLOWED_NOW: [409, 'This message does not fit the order right now.'] } as const
+    if (outcome !== 'QUEUED') return adminFailure(res, errors[outcome][0], outcome, errors[outcome][1])
+    res.status(202).json({ status: 'queued' })
   })
 
   router.patch('/orders/:id', json({ limit: '4kb', inflate: false }), async (req, res) => {
