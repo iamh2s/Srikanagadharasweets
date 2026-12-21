@@ -326,6 +326,8 @@ export function identityRoutes(
       return fail(res, 403, 'CSRF_DENIED', 'Request unavailable.')
     }
     res.locals.customerUid = session.uid
+    // The session's own key (a hash of its cookie), for state tied to this sign-in such as the WhatsApp number check.
+    res.locals.customerSession = tokenHash(req, 'customer')
     // Counted once per request, even where a route checks the session twice.
     if (res.locals.customerLimitsApplied) return next()
     res.locals.customerLimitsApplied = true

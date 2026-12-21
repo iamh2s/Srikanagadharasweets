@@ -3,7 +3,9 @@ import type { PublicEnquiry } from '../inquiries.js'
 import type { PrismaClient } from '../generated/prisma/client.js'
 import { whatsAppMobile } from './whatsapp.js'
 
-// `whatsappRequests`: WhatsApp messages are on, so an opted-in enquiry with an Indian mobile queues "request received".
+// `whatsappRequests`: WhatsApp messages are on, so an opted-in enquiry with an Indian mobile queues "request received":
+// at most one per phone in 24 hours and 50 a day in all (auditor, 21 Dec). The enquiry is kept either way.
+const REQUESTS_PER_DAY = 50
 export function postgresEnquiries(db: PrismaClient, whatsappRequests = false) {
   return {
     create(id: string, fields: PublicEnquiry) {
@@ -15,8 +17,13 @@ export function postgresEnquiries(db: PrismaClient, whatsappRequests = false) {
         })
         if (inserted.count) {
           if (whatsappRequests && fields.whatsappOptIn && phone && whatsAppMobile(phone)) {
+            // One lock for both counts, so two forms at once cannot both take the last place.
+            await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('sks:enquiry-whatsapp'))`
             await tx.$executeRaw`INSERT INTO "EnquiryNotification" ("id", "enquiryId", "state", "attempts", "nextAttemptAt", "createdAt")
-              VALUES (gen_random_uuid(), ${id}::uuid, 'QUEUED', 0, now(), now())`
+              SELECT gen_random_uuid(), ${id}::uuid, 'QUEUED', 0, now(), now()
+              WHERE (SELECT count(*) FROM "EnquiryNotification" WHERE "createdAt" > now() - interval '1 day') < ${REQUESTS_PER_DAY}
+                AND NOT EXISTS (SELECT 1 FROM "EnquiryNotification" n JOIN "CustomerEnquiry" e ON e."id" = n."enquiryId"
+                  WHERE e."phone" = ${phone} AND n."createdAt" > now() - interval '1 day')`
           }
           return 'created' as const
         }

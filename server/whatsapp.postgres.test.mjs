@@ -315,8 +315,10 @@ test('order create stores the opt-in only while the feature is on and never for 
   const catalog = catalogDatabase(':memory:')
   const at = Date.parse('2026-11-25T05:00:00Z')
   const payments = commercePaymentRoutes(db, fixtureCustomer, credentials, async () => { throw new Error('no Razorpay calls') }, () => at)
+  // The phone this session proved with a WhatsApp code (the code routes have their own tests).
+  let verified = '+919000099999'
   const servers = await Promise.all([true, false].map(async whatsapp => {
-    const orders = customerOrderRoutes(db, fixtureCustomer, () => at, true, undefined, whatsapp)
+    const orders = customerOrderRoutes(db, fixtureCustomer, () => at, true, undefined, whatsapp, false, undefined, false, async () => verified)
     const server = createApp(undefined, catalog, false, undefined, async () => true, undefined, undefined, orders, payments).listen(0, '127.0.0.1')
     await once(server, 'listening')
     return server
@@ -346,6 +348,15 @@ test('order create stores the opt-in only while the feature is on and never for 
   assert.equal(created.status, 201)
   assert.deepEqual(await stored(created), ['2026-11-25T05:00:00.000Z', 'wa-v3'])
   assert.equal((await post(on, chosen, { ...input, whatsappOptIn: true })).status, 200)
+  // The tick counts only for the proved number: another one, or none, is refused; a repeat of a placed order still answers.
+  for (const other of ['+919000088888', undefined]) {
+    verified = other
+    const refused = await post(on, randomUUID(), { ...input, whatsappOptIn: true })
+    assert.deepEqual([refused.status, (await refused.json()).error.code], [409, 'WHATSAPP_NOT_VERIFIED'])
+  }
+  assert.equal((await post(on, chosen, { ...input, whatsappOptIn: true })).status, 200)
+  assert.equal((await post(on, randomUUID(), input)).status, 201, 'no tick needs no code')
+  verified = '+919000099999'
   assert.equal((await post(on, chosen, input)).status, 409, 'a different choice is a different intent')
   assert.deepEqual(await stored(await post(off, randomUUID(), { ...input, whatsappOptIn: true })), [null, null], 'nothing stored while off')
   const gift = { ...input, address: { ...input.address, giftMessage: 'Happy Diwali' } }
@@ -390,7 +401,7 @@ test('enquiry forms: the contact type, the WhatsApp tick, and one request receiv
   assert.deepEqual([repeat.status, repeat.body.data.whatsappQueued], [200, true])
   assert.equal(await db.enquiryNotification.count({ where: { enquiryId: first.id } }), 1, 'a repeat queues nothing more')
   const { phone: _p, ...noPhone } = contact
-  for (const body of [noPhone, { ...contact, subject: 'Hello' }, { ...contact, whatsappOptIn: 'yes' }, { ...contact, type: 'other' },
+  for (const body of [noPhone, { ...contact, whatsappOptIn: 'yes' }, { ...contact, type: 'other' },
     { ...contact, extra: 1 }, { name: 'A', email: 'a@example.test', subject: 'Raise a concern', message: 'x', whatsappOptIn: true },
     { name: 'A', subject: 'Raise a concern', message: 'x' }]) {
     assert.equal((await send(body)).status, 400, JSON.stringify(body))
@@ -401,7 +412,11 @@ test('enquiry forms: the contact type, the WhatsApp tick, and one request receiv
   assert.deepEqual([bulk.status, bulk.body.data.whatsappQueued], [201, true])
   const plain = await send({ name: 'Anu', email: 'anu@example.test', subject: 'Raise a concern', message: 'Late delivery' })
   assert.deepEqual([plain.status, plain.body.data.whatsappQueued], [201, false])
-  assert.equal((await send({ ...contact, phone: '+14155550100' })).body.data.whatsappQueued, false)
+  const foreign = await send({ ...contact, phone: '+14155550100' })
+  assert.deepEqual([foreign.status, foreign.body.error.code], [422, 'WHATSAPP_INDIA_ONLY'])
+  assert.equal((await send({ ...contact, whatsappOptIn: false, phone: '+14155550100' })).status, 201, 'no tick, any number')
+  const sameDay = await send({ ...contact, subject: 'Contact us' })
+  assert.deepEqual([sameDay.status, sameDay.body.data.whatsappQueued], [201, false], 'one message per phone a day')
   assert.equal((await send(contact, { base: off })).body.data.whatsappQueued, false)
 
   // Earlier tests may leave due order rows; this run sees only its enquiry rows. Parameters come from the stored enquiry.
@@ -411,10 +426,21 @@ test('enquiry forms: the contact type, the WhatsApp tick, and one request receiv
   const sent = graphed.calls.map(call => [call.body.to, call.body.template.name, call.body.template.components.map(part => part.type),
     ...call.body.template.components[0].parameters.map(parameter => parameter.text)])
   assert.deepEqual(sent.sort(), [
-    ['919000071111', 'sks_request_received', ['body'], 'Meena', first.id, 'Message to the shop'],
-    ['919000071112', 'sks_request_received', ['body'], 'Ravi', bulk.id, 'Bulk order'],
+    ['919000071111', 'sks_request_received', ['body'], 'there', first.id, 'Message to the shop'],
+    ['919000071112', 'sks_request_received', ['body'], 'there', bulk.id, 'Bulk order'],
   ].sort())
   assert.deepEqual(await sender.runEnquiries(), { claimed: 0, sent: 0, retried: 0, failed: 0 }, 'sent once')
+  // 50 a day in all: with 50 rows today, a new number gets none.
+  const filler = await db.$queryRaw`SELECT count(*)::int AS n FROM "EnquiryNotification" WHERE "createdAt" > now() - interval '1 day'`
+  const extra = []
+  for (let i = filler[0].n; i < 50; i++) {
+    const id = randomUUID()
+    extra.push(id)
+    await db.customerEnquiry.create({ data: { id, name: 'Filler', email: '', subject: 'Message to the shop', message: 'x', phone: '+9190000' + String(72000 + i),
+      notification: { create: { state: 'SENT', nextAttemptAt: new Date() } } } })
+  }
+  assert.equal((await send({ ...contact, phone: '+919000079990' })).body.data.whatsappQueued, false, 'the day cap')
+  await db.customerEnquiry.deleteMany({ where: { id: { in: extra } } })
   // Erasing the enquiry takes its message row with it; logs carry codes only.
   await db.customerEnquiry.delete({ where: { id: first.id } })
   assert.equal(await db.enquiryNotification.count({ where: { enquiryId: first.id } }), 0)

@@ -16,15 +16,15 @@ export const enquiryInput = z.strictObject({
   message: z.string().trim().min(1).max(1500),
   location: locationInput.optional(),
 })
-// The storefront forms (21 Dec): the contact form sends type "contact" with name, phone and message (no email or topic);
-// any form may ask for a WhatsApp "request received" message, which needs a phone.
+// The storefront forms (21 Dec) name their type; the contact form sends name, phone and message and may leave out the email,
+// and its stored topic is fixed. Any form may ask for a WhatsApp "request received" message, which needs a phone.
 export const CONTACT_SUBJECT = 'Message to the shop'
 export const publicEnquiryInput = enquiryInput.extend({
-  type: z.literal('contact').optional(),
+  type: z.enum(['contact', 'grievance', 'bulk', 'festival']).optional(),
   email: enquiryInput.shape.email.optional(),
   subject: enquiryInput.shape.subject.optional(),
   whatsappOptIn: z.boolean().optional(),
-}).refine(form => form.type === 'contact' ? Boolean(form.phone) && form.subject === undefined : Boolean(form.email && form.subject))
+}).refine(form => form.type === 'contact' ? Boolean(form.phone) : Boolean(form.email && form.subject))
   .refine(form => !form.whatsappOptIn || Boolean(form.phone))
   // A contact message without an email keeps the column's empty string; no limit or notice keys on it.
   .transform(({ type, ...form }) => ({ ...form, email: form.email ?? '', subject: type === 'contact' ? CONTACT_SUBJECT : form.subject ?? '',
@@ -149,6 +149,9 @@ export function inquiryRoutes(store: { create: (id: string, fields: PublicEnquir
     const fields = publicEnquiryInput.safeParse(req.body)
     const id = z.uuid().safeParse(req.get('Idempotency-Key'))
     if (!fields.success || !id.success) return fail(res, 400, 'INVALID_INPUT', 'Provide your name, email, topic and message.')
+    if (fields.data.whatsappOptIn && !/^\+91[6-9]\d{9}$/.test(fields.data.phone ?? '')) {
+      return fail(res, 422, 'WHATSAPP_INDIA_ONLY', 'WhatsApp messages go to Indian mobile numbers only. Untick WhatsApp or use a +91 number.')
+    }
     if (captcha) {
       const token = z.string().min(1).max(2048).safeParse(req.get('X-Captcha-Token'))
       if (!token.success) return fail(res, 403, 'CAPTCHA_REQUIRED', 'Please complete the security check.')

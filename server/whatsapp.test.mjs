@@ -1,6 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { buyerFirstName, classify, orderParameters, readWhatsAppConfig, sanitize, startWhatsAppLoop } from './dist/server/infrastructure/whatsapp.js'
+import { buyerFirstName, classify, orderParameters, readWhatsAppConfig, sanitize, sendTemplate, startWhatsAppLoop } from './dist/server/infrastructure/whatsapp.js'
+import { once } from 'node:events'
+import { randomUUID } from 'node:crypto'
+import express from 'express'
+import { createClient } from 'redis'
+import { readVerifyLimits, verifiedWhatsApp, whatsappVerifyRoutes } from './dist/server/infrastructure/whatsappVerify.js'
 
 // A fake token shape only; never a real one.
 const token = 'EAAfixture' + 'x'.repeat(40)
@@ -130,4 +135,128 @@ test('the sender loop never overlaps itself, waits after each run, and stops cle
   await new Promise(resolve => setTimeout(resolve, 50))
   assert.equal(runs, finished, 'no run after stop')
   assert.equal(active, 0)
+})
+
+test('staging sends WhatsApp only to the allowlist, and an empty list sends nothing', async t => {
+  const warn = t.mock.method(console, 'warn', () => {})
+  const staging = { ...full, CHECKOUT_MODE: 'staging', WHATSAPP_ALLOWED_TO: ' +919000000001, not-a-number,+919000000002' }
+  assert.deepEqual(readWhatsAppConfig(staging).allowedTo, ['+919000000001', '+919000000002'])
+  assert.deepEqual(readWhatsAppConfig({ ...staging, WHATSAPP_ALLOWED_TO: undefined }).allowedTo, [])
+  assert.equal('allowedTo' in readWhatsAppConfig({ ...full, CHECKOUT_MODE: 'live', WHATSAPP_ALLOWED_TO: '+919000000001' }), false)
+  const calls = []
+  const request = async () => { calls.push(1); return Response.json({ messages: [{ id: 'wamid.allow' }] }) }
+  const config = readWhatsAppConfig(staging)
+  assert.deepEqual(await sendTemplate(config, request, '+919000000003', 'sks_order_confirmed', []), { kind: 'fail', code: 'NOT_ELIGIBLE' })
+  assert.deepEqual(await sendTemplate({ ...config, allowedTo: [] }, request, '+919000000001', 'sks_order_confirmed', []),
+    { kind: 'fail', code: 'NOT_ELIGIBLE' })
+  assert.equal(calls.length, 0)
+  assert.deepEqual(await sendTemplate(config, request, '+919000000001', 'sks_order_confirmed', []), { kind: 'sent', id: 'wamid.allow' })
+  assert.deepEqual(warn.mock.calls.map(call => JSON.parse(call.arguments[0]).code), ['WHATSAPP_NOT_ALLOWLISTED', 'WHATSAPP_ALLOWLIST_EMPTY'])
+})
+
+const redisUrl = process.env.SKS_RATE_LIMIT_TEST_REDIS_URL
+test('WhatsApp number check: codes, tries, sessions, phones and caps', { skip: !redisUrl && 'requires disposable Redis' }, async t => {
+  const redis = createClient({ url: redisUrl })
+  await redis.connect()
+  t.after(() => redis.quit())
+  await redis.del('sks:wa-cap:day')
+  const logs = []
+  for (const method of ['log', 'info', 'warn', 'error']) t.mock.method(console, method, (...args) => { logs.push(args.map(String).join(' ')) })
+  const config = readWhatsAppConfig(full)
+  let answer = () => Response.json({ messages: [{ id: 'wamid.code' }] })
+  const sent = []
+  const request = async (_target, init) => { sent.push(JSON.parse(init.body)); return answer() }
+  // A signed-in customer whose session key comes from a header; without one, no session.
+  const customer = (req, res, next) => { res.locals.customerSession = req.get('X-Session') ?? ''; next() }
+  const serve = async (configured, limits) => {
+    const server = express().use('/verify', whatsappVerifyRoutes(redis, customer, configured, 'sks_whatsapp_code', undefined,
+      { ...readVerifyLimits({}), ...limits }, request)).listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    t.after(() => server.close())
+    return 'http://127.0.0.1:' + server.address().port + '/verify'
+  }
+  const call = async (base, path, session, body) => {
+    const response = await fetch(base + path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Session': session },
+      body: JSON.stringify(body) })
+    const json = await response.json()
+    return [response.status, json.error ? json.error.code : json, json.error]
+  }
+  const lastCode = () => sent.at(-1).template.components[0].parameters[0].text
+  const phone = () => '+9190000' + String(Math.floor(10_000 + Math.random() * 89_999))
+
+  // The global day cap first, on its own counter.
+  const capped = await serve(config, { perDay: 1 })
+  assert.equal((await call(capped, '/start', randomUUID(), { phone: phone() }))[0], 202)
+  const [dayStatus, dayCode, dayError] = await call(capped, '/start', randomUUID(), { phone: phone() })
+  assert.deepEqual([dayStatus, dayCode], [429, 'TOO_MANY_CODES'])
+  assert.ok(dayError.retryAfterSeconds > 0)
+  await redis.del('sks:wa-cap:day')
+
+  const base = await serve(config, {})
+  assert.deepEqual((await call(await serve(undefined, {}), '/start', randomUUID(), { phone: phone() })).slice(0, 2), [409, 'WHATSAPP_OFF'])
+  assert.deepEqual((await call(base, '/start', '', { phone: phone() })).slice(0, 2), [401, 'SIGN_IN_REQUIRED'])
+  assert.deepEqual((await call(base, '/start', 'a', { phone: '98765' })).slice(0, 2), [422, 'INVALID_PHONE'])
+  assert.deepEqual((await call(base, '/start', 'a', { phone: '+14155550100' })).slice(0, 2), [422, 'WHATSAPP_INDIA_ONLY'])
+  assert.deepEqual((await call(base, '/start', 'a', { phone: phone(), extra: 1 })).slice(0, 2), [422, 'INVALID_INPUT'])
+
+  // Start: a 6-digit code in the body and the copy-code button; only its HMAC is stored, for 5 minutes.
+  const session = randomUUID(), mine = phone(), other = phone()
+  assert.deepEqual((await call(base, '/start', session, { phone: mine })).slice(0, 2), [202, { status: 'sent', resendInSeconds: 60 }])
+  const code = lastCode()
+  assert.match(code, /^\d{6}$/)
+  assert.deepEqual(sent.at(-1).template, { name: 'sks_whatsapp_code', language: { code: 'en' }, components: [
+    { type: 'body', parameters: [{ type: 'text', text: code }] },
+    { type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: code }] }] })
+  const stored = await redis.hGetAll('sks:wa-code:' + session)
+  assert.ok(!JSON.stringify(stored).includes(code) && !JSON.stringify(stored).includes(mine.slice(3)))
+  assert.ok((await redis.ttl('sks:wa-code:' + session)) > 290)
+  // A wrong code, the right code for another phone, the right code in another session: all fail.
+  const wrong = code === '000000' ? '000001' : '000000'
+  assert.deepEqual(await call(base, '/check', session, { phone: mine, code: wrong }), [422, 'WRONG_CODE', { code: 'WRONG_CODE', message: 'That code is not right.', attemptsLeft: 4 }])
+  assert.equal((await call(base, '/check', session, { phone: other, code }))[2].attemptsLeft, 3)
+  assert.deepEqual((await call(base, '/check', randomUUID(), { phone: mine, code })).slice(0, 2), [410, 'CODE_EXPIRED'])
+  assert.deepEqual((await call(base, '/check', session, { phone: mine, code }))[0], 200)
+  assert.deepEqual((await call(base, '/check', session, { phone: mine, code })).slice(0, 2), [410, 'CODE_EXPIRED'], 'no replay')
+  assert.equal(await verifiedWhatsApp(redis)({ locals: { customerSession: session } }), mine)
+  assert.equal(await verifiedWhatsApp(redis)({ locals: { customerSession: randomUUID() } }), undefined)
+
+  // A resend replaces the code; 5 wrong tries lock it, even for the right code after.
+  const again = randomUUID(), number = phone()
+  await call(base, '/start', again, { phone: number })
+  const old = lastCode()
+  await call(base, '/start', again, { phone: number })
+  const fresh = lastCode()
+  if (old !== fresh) assert.equal((await call(base, '/check', again, { phone: number, code: old }))[1], 'WRONG_CODE')
+  const bad = fresh === '999999' ? '999998' : '999999'
+  for (let i = old !== fresh ? 2 : 1; i < 5; i++) assert.equal((await call(base, '/check', again, { phone: number, code: bad }))[1], 'WRONG_CODE')
+  assert.deepEqual((await call(base, '/check', again, { phone: number, code: bad })).slice(0, 2), [429, 'TOO_MANY_ATTEMPTS'])
+  assert.deepEqual((await call(base, '/check', again, { phone: number, code: fresh })).slice(0, 2), [410, 'CODE_EXPIRED'], 'locked')
+  // Expiry.
+  const late = randomUUID(), latePhone = phone()
+  await call(base, '/start', late, { phone: latePhone })
+  await redis.pExpire('sks:wa-code:' + late, 1)
+  await new Promise(resolve => setTimeout(resolve, 20))
+  assert.deepEqual((await call(base, '/check', late, { phone: latePhone, code: lastCode() })).slice(0, 2), [410, 'CODE_EXPIRED'])
+
+  // Per session and per phone caps.
+  const busy = randomUUID()
+  const limited = await serve(config, { perSession: 2, perPhone: 2 })
+  for (let i = 0; i < 2; i++) assert.equal((await call(limited, '/start', busy, { phone: phone() }))[0], 202)
+  assert.deepEqual((await call(limited, '/start', busy, { phone: phone() })).slice(0, 2), [429, 'TOO_MANY_CODES'])
+  const shared = phone()
+  for (let i = 0; i < 2; i++) assert.equal((await call(limited, '/start', randomUUID(), { phone: shared }))[0], 202)
+  assert.deepEqual((await call(limited, '/start', randomUUID(), { phone: shared })).slice(0, 2), [429, 'TOO_MANY_CODES'])
+
+  // One answer whether or not the number is on WhatsApp; other provider errors are generic, and the code is removed.
+  answer = () => Response.json({ error: { code: 131026 } }, { status: 400 })
+  assert.deepEqual((await call(base, '/start', randomUUID(), { phone: phone() }))[0], 202)
+  answer = () => Response.json({ error: { code: 1 } }, { status: 500 })
+  const failed = randomUUID()
+  assert.deepEqual((await call(base, '/start', failed, { phone: phone() })).slice(0, 2), [502, 'WHATSAPP_SEND_FAILED'])
+  assert.equal(await redis.exists('sks:wa-code:' + failed), 0)
+
+  // Logs carry codes only: no code and no phone.
+  const codes = sent.map(body => body.template.components[0].parameters[0].text)
+  const phones = sent.map(body => body.to.slice(2))
+  for (const line of logs) for (const secret of [...codes, ...phones]) assert.ok(!line.includes(secret), line)
 })

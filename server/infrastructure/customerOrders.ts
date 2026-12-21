@@ -70,6 +70,8 @@ export function customerOrderRoutes(
   prisma: PrismaClient, customerOnly: RequestHandler, now = Date.now, allowCheckout = true,
   localHistory?: ReturnType<typeof testPaymentStore>['customerHistory'], whatsapp = false, shopAlert = false, couponStore?: Store,
   closing = false,
+  // With WhatsApp on, the tick counts only for the number this session proved with a code (21 Dec).
+  whatsappVerified?: (res: Response) => Promise<string | undefined>,
 ) {
   const router = Router()
   const fail = (res: Response, status: number, code: string, message: string) =>
@@ -109,6 +111,9 @@ export function customerOrderRoutes(
         where: { customerId_idempotencyKey: { customerId: owner.id, idempotencyKey: key.data } }, include: orderLines,
       })
       if (prior) return prior.intentHash === hash ? { order: prior, created: false } as const : { error: 'ORDER_CHANGED' } as const
+      // Re-read inside the transaction: the verified phone must be this order's contact, and still within its 30 minutes.
+      if (optIn && whatsapp && whatsappVerified && address.giftMessage === undefined
+        && await whatsappVerified(res) !== address.contact) return { error: 'WHATSAPP_NOT_VERIFIED' } as const
 
       const sweets = items.filter(item => item.sku.startsWith('KS-'))
       const boxes = items.filter(item => item.sku.startsWith('OFFER-')).map(item => ({ id: Number(item.sku.slice(6)), quantity: item.quantity }))
@@ -188,6 +193,7 @@ export function customerOrderRoutes(
     if ('error' in result && result.error) {
       const descriptions = {
         ACCOUNT_UNAVAILABLE: 'Customer access is unavailable.', ORDER_CHANGED: 'This request key belongs to another order.',
+        WHATSAPP_NOT_VERIFIED: 'Confirm your WhatsApp number with the code first, or untick WhatsApp messages.',
         STOCK_UNAVAILABLE: 'One or more items are unavailable in the requested quantity.',
         SLOT_UNAVAILABLE: 'Choose an available delivery date and slot.', ORDER_LIMIT: 'Order total exceeds the allowed limit.',
         DELIVERY_UNAVAILABLE: 'Delivery to this PIN code is not open yet. Please call the shop to order.',

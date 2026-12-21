@@ -129,6 +129,7 @@ export function createApp(
   starting?: () => boolean,
   // Public, cacheable for a minute: whether the storefront may take orders, and whether the shop is closing (§3.2).
   checkoutStatus?: { open: boolean, closing: boolean },
+  whatsappVerify?: express.RequestHandler,
 ) {
   const app = express()
 
@@ -345,6 +346,9 @@ export function createApp(
       res.set('Cache-Control', 'public, max-age=60').json({ data: checkoutStatus })
     })
   }
+
+  // The checkout WhatsApp number check (21 Dec): signed-in customers only, inside the router.
+  if (whatsappVerify) app.use('/api/v1/whatsapp/verify', whatsappVerify)
 
   if (orderRouter) {
     app.use(

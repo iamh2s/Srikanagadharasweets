@@ -13,7 +13,9 @@ export const GRAPH_API = 'https://graph.facebook.com/v23.0'
 // The checkout label version the buyer saw when opting in; change it whenever the label text changes.
 // wa-v1 (until 21 Dec): "Send my order confirmation here." wa-v3: "Send my order confirmation, delivery charge link and order updates here."
 export const WHATSAPP_OPT_IN_LABEL = 'wa-v3'
-export type WhatsAppConfig = { phoneNumberId: string, templateName: string, language: string, token: string, headerImageBase: string }
+export type WhatsAppConfig = { phoneNumberId: string, templateName: string, language: string, token: string, headerImageBase: string,
+  // Staging only (CHECKOUT_MODE=staging): the numbers any message may go to; empty sends nothing. Production has none.
+  allowedTo?: string[] }
 // The owner's picture in the header of each of the confirmed, cancelled and delivery charge templates (21 Dec). Meta fetches
 // them, so the folder must be public: the real shop sets its own by env.
 export const DEFAULT_HEADER_IMAGE_BASE = 'https://raw.githubusercontent.com/iamh2s/Srikanagadharasweets/main/public/brand/'
@@ -30,6 +32,8 @@ export function readWhatsAppConfig(env: Record<string, string | undefined> = pro
     language: env.WHATSAPP_TEMPLATE_LANGUAGE || 'en',
     token: env.WHATSAPP_ACCESS_TOKEN ?? '',
     headerImageBase: headerImageBase(env.WHATSAPP_HEADER_IMAGE_BASE_URL),
+    ...(env.CHECKOUT_MODE === 'staging' && { allowedTo: (env.WHATSAPP_ALLOWED_TO ?? '').split(',').map(number => number.trim())
+      .filter(number => /^\+[1-9]\d{7,14}$/.test(number)) }),
   }
   if (/^\d{5,20}$/.test(config.phoneNumberId) && /^[a-z0-9_]{1,512}$/.test(config.templateName)
     && /^[a-z]{2}(?:_[A-Z]{2})?$/.test(config.language) && /^[A-Za-z0-9._~+/=-]{20,1024}$/.test(config.token)) return config
@@ -169,12 +173,35 @@ export const payButtonSuffix = (link: string | null) => link && /^https:\/\/rzp\
 
 // sks_request_received's {{1}}..{{3}} (text header, body only): name, enquiry reference, and the form's topic from a fixed map.
 export const REQUEST_TOPICS = { contact: 'Message to the shop', concern: 'Concern', bulk: 'Bulk order', festival: 'Festival preorder' } as const
-export function requestParameters(enquiry: { id: string, name: string, subject: string }) {
+// No typed text goes out: {{1}} is the fixed word "there" ("Hello there,"), never the typed name (auditor, 21 Dec).
+export function requestParameters(enquiry: { id: string, subject: string }) {
   const subject = enquiry.subject.trim().toLowerCase()
   const topic = subject === REQUEST_TOPICS.contact.toLowerCase() ? REQUEST_TOPICS.contact
     : subject === topics['bulk-enquiry'].title.toLowerCase() ? REQUEST_TOPICS.bulk
       : subject === topics['festival-preorders'].title.toLowerCase() ? REQUEST_TOPICS.festival : REQUEST_TOPICS.concern
-  return [buyerFirstName(enquiry.name), enquiry.id, topic].map(text => sanitize(text, 60))
+  return ['there', enquiry.id, topic]
+}
+
+// Every WhatsApp send goes through here: the order, admin, enquiry and code messages. On staging, a number off the list
+// gets nothing (fail closed) and a code in the log.
+export async function sendTemplate(config: WhatsAppConfig, request: typeof fetch, contact: string, template: string,
+  components: unknown[]): Promise<Outcome> {
+  if (config.allowedTo && !config.allowedTo.includes(contact)) {
+    console.warn(JSON.stringify({ event: 'whatsapp_not_allowlisted',
+      code: config.allowedTo.length ? 'WHATSAPP_NOT_ALLOWLISTED' : 'WHATSAPP_ALLOWLIST_EMPTY' }))
+    return { kind: 'fail', code: 'NOT_ELIGIBLE' }
+  }
+  try {
+    const response = await request(`${GRAPH_API}/${config.phoneNumberId}/messages`, {
+      method: 'POST', headers: { Authorization: 'Bearer ' + config.token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ messaging_product: 'whatsapp', to: contact.slice(1), type: 'template',
+        template: { name: template, language: { code: config.language }, components } }),
+      signal: AbortSignal.timeout(10_000),
+    })
+    return classify(response.status, await response.json().catch(() => undefined))
+  } catch (error) {
+    return { kind: 'retry', code: (error as Error)?.name === 'TimeoutError' ? 'TIMEOUT' : 'PROVIDER_ERROR' }
+  }
 }
 
 export type FailureCode = WhatsAppError
@@ -233,7 +260,6 @@ type QuoteRecheck = { id: string, subtotalPaise: number, discountPaise: number, 
 // `messages` adds the quote-order rows (§7); without it the sender claims R8's confirmations only, as before.
 export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request: typeof fetch = fetch, messages?: QuoteMessageConfig,
   now = Date.now) {
-  const endpoint = `${GRAPH_API}/${config.phoneNumberId}/messages`
 
   // Paid, opted-in orders paid within 24 h get one QUEUED row. Orders made while the feature was off have no opt-in.
   function enqueue() {
@@ -261,23 +287,11 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
 
   // The confirmed, cancelled and delivery charge templates carry the header picture; delivery charge also a Pay now button.
   async function post(contact: string, template: string, parameters: string[], extra: { header?: string, button?: string } = {}): Promise<Outcome> {
-    const body = {
-      messaging_product: 'whatsapp', to: contact.slice(1), type: 'template',
-      template: { name: template, language: { code: config.language }, components: [
-        ...extra.header ? [{ type: 'header', parameters: [{ type: 'image', image: { link: config.headerImageBase + extra.header } }] }] : [],
-        { type: 'body', parameters: parameters.map(text => ({ type: 'text', text })) },
-        ...extra.button ? [{ type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: extra.button }] }] : [],
-      ] },
-    }
-    try {
-      const response = await request(endpoint, {
-        method: 'POST', headers: { Authorization: 'Bearer ' + config.token, 'Content-Type': 'application/json' },
-        body: JSON.stringify(body), signal: AbortSignal.timeout(10_000),
-      })
-      return classify(response.status, await response.json().catch(() => undefined))
-    } catch (error) {
-      return { kind: 'retry', code: (error as Error)?.name === 'TimeoutError' ? 'TIMEOUT' : 'PROVIDER_ERROR' }
-    }
+    return sendTemplate(config, request, contact, template, [
+      ...extra.header ? [{ type: 'header', parameters: [{ type: 'image', image: { link: config.headerImageBase + extra.header } }] }] : [],
+      { type: 'body', parameters: parameters.map(text => ({ type: 'text', text })) },
+      ...extra.button ? [{ type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: extra.button }] }] : [],
+    ])
   }
 
   // An erased order's contact is gone (docs/customer-data-deletion-spec.md §5 step 6): end the row and send nothing.
@@ -427,7 +441,7 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
 
   async function enquiryAttempt(enquiryId: string): Promise<Outcome> {
     const enquiry = await db.customerEnquiry.findUnique({ where: { id: enquiryId },
-      select: { id: true, name: true, subject: true, phone: true, whatsappOptIn: true } })
+      select: { id: true, subject: true, phone: true, whatsappOptIn: true } })
     if (!enquiry || !enquiry.whatsappOptIn) return { kind: 'fail', code: 'NOT_ELIGIBLE' }
     if (!enquiry.phone || !mobile.test(enquiry.phone)) return { kind: 'fail', code: 'INVALID_NUMBER' }
     return post(enquiry.phone, messages!.request, requestParameters(enquiry))

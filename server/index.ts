@@ -24,6 +24,7 @@ import { commercePaymentRoutes } from './infrastructure/commercePayments.js'
 import { startReferenceNotifications } from './referenceNotifications.js'
 import { originLock } from './security/originLock.js'
 import { readQuoteMessages, readWhatsAppConfig, startWhatsAppLoop, whatsAppSender } from './infrastructure/whatsapp.js'
+import { readVerifyLimits, verifiedWhatsApp, whatsappVerifyRoutes } from './infrastructure/whatsappVerify.js'
 
 // ======================================================
 // ENVIRONMENT CONFIGURATION
@@ -184,6 +185,7 @@ const orders =
         Boolean(quoteMessages?.shopAlert),
         rateLimitStore('sks:rate:coupons:'),
         closing,
+        whatsapp ? verifiedWhatsApp(foundation.redis) : undefined,
       )
     : undefined
 
@@ -307,6 +309,9 @@ const app = createApp(
   foundation ? deliveryZoneStore(foundation.prisma).find : undefined,
   startup?.starting,
   { open: enableTestOrders || env.CHECKOUT_MODE === 'staging' || env.CHECKOUT_MODE === 'live', closing },
+  foundation && identity && whatsapp ? whatsappVerifyRoutes(foundation.redis, identity.customerOnly, whatsapp,
+    /^[a-z0-9_]{1,512}$/.test(process.env.WHATSAPP_OTP_TEMPLATE ?? '') ? process.env.WHATSAPP_OTP_TEMPLATE! : 'sks_whatsapp_code', rateLimitStore,
+    readVerifyLimits()) : undefined,
 )
 
 // ======================================================
