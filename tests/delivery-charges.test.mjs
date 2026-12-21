@@ -939,3 +939,61 @@ test('the admin menu has no Delivery charges (areas) or Delivery quotes entry, a
   assert.doesNotMatch(admin, /name: 'Delivery charges'|name: 'Delivery quotes'|<DeliveryZonesAdmin|<DeliveryQuotesAdmin/)
   assert.match(admin, /<AdminCourierCharge /)
 })
+
+// ---- The admin "WhatsApp messages" panel (owner, 21 Dec) ----
+const waOrder = (whatsapp) => ({ reference: '3f2b8c1e-aaaa', whatsapp })
+const waOn = (extra = {}) => ({ enabled: true, optedIn: true, allowed: { order_confirmed: true, order_cancelled: false, delivery_charge: true }, status: {}, ...extra })
+
+test('the WhatsApp messages panel: three rows, each button on only when allowed and not already queued or sent, with the status word', async () => {
+  const { AdminWhatsAppPanel } = await vite.ssrLoadModule('/src/pages/AdminWhatsAppPanel.tsx')
+  const view = whatsapp => plain(renderToString(createElement(AdminWhatsAppPanel, { order: waOrder(whatsapp), csrfToken: 't', refresh() {} })))
+  const button = (html, label) => html.match(new RegExp('<button[^>]*>' + label + '</button>'))[0]
+  const html = view(waOn({ status: { delivery_charge: 'sent', order_confirmed: undefined } }))
+  assert.match(html, /<h3[^>]*>WhatsApp messages<\/h3>/)
+  assert.doesNotMatch(button(html, 'Send order confirmed'), /disabled/)
+  assert.match(button(html, 'Send order cancelled'), /disabled/, 'not allowed now')
+  assert.match(button(html, 'Send delivery charge'), /disabled/, 'already sent')
+  for (const word of ['Not sent', 'Sent ✓']) assert.ok(html.includes(word), word)
+  const mixed = view(waOn({ allowed: { order_confirmed: true, order_cancelled: true, delivery_charge: true }, status: { order_confirmed: 'queued', order_cancelled: 'failed' } }))
+  assert.match(button(mixed, 'Send order confirmed'), /disabled/, 'queued')
+  assert.ok(mixed.includes('Sending…') && mixed.includes('Failed'))
+  assert.doesNotMatch(button(mixed, 'Send order cancelled'), /disabled/, 'a failed one can be sent again')
+  assert.match(html, /aria-live="polite"/)
+})
+
+test('switched off or not opted in: one line says why and all three buttons are disabled', async () => {
+  const { AdminWhatsAppPanel } = await vite.ssrLoadModule('/src/pages/AdminWhatsAppPanel.tsx')
+  const view = whatsapp => plain(renderToString(createElement(AdminWhatsAppPanel, { order: waOrder(whatsapp), csrfToken: 't', refresh() {} })))
+  const off = view(waOn({ enabled: false }))
+  assert.ok(off.includes('WhatsApp messages are switched off.'))
+  const noOptIn = view(waOn({ optedIn: false }))
+  assert.ok(noOptIn.includes('The customer did not tick the WhatsApp box at checkout. Use the WhatsApp button above.'))
+  for (const html of [off, noOptIn]) assert.equal(html.match(/<button[^>]*disabled/g).length, 3)
+})
+
+test('sending asks once, posts the message name, and shows the server refusals in plain words; 202 refreshes the order', async () => {
+  const { sendWhatsApp, refusalText } = await vite.ssrLoadModule('/src/pages/AdminWhatsAppPanel.tsx')
+  assert.equal(refusalText('WHATSAPP_OFF'), 'WhatsApp messages are switched off.')
+  assert.equal(refusalText('NO_WHATSAPP_OPT_IN'), 'The customer did not tick the WhatsApp box at checkout. Use the WhatsApp button above.')
+  assert.equal(refusalText('NOT_ALLOWED_NOW'), 'This message can\'t be sent for this order now.')
+  assert.equal(refusalText('ALREADY_SENT'), 'Already sent.')
+  const realFetch = globalThis.fetch
+  const seen = []
+  let reply = { status: 202, body: { data: {} } }
+  globalThis.fetch = async (url, init) => { seen.push({ url, init }); return new Response(JSON.stringify(reply.body), { status: reply.status, headers: { 'content-type': 'application/json' } }) }
+  try {
+    await sendWhatsApp('3f2b8c1e-aaaa', 'order_confirmed', 'csrf-1')
+    assert.equal(seen[0].url, '/api/v1/admin/orders/3f2b8c1e-aaaa/whatsapp')
+    assert.equal(seen[0].init.method, 'POST')
+    assert.equal(seen[0].init.body, '{"message":"order_confirmed"}')
+    assert.equal(seen[0].init.headers['X-CSRF-Token'], 'csrf-1')
+    assert.equal(seen[0].init.headers['X-SKS-Auth'], '1')
+    reply = { status: 409, body: { error: { code: 'ALREADY_SENT', message: 'raw' } } }
+    await assert.rejects(sendWhatsApp('3f2b8c1e-aaaa', 'order_confirmed', 'csrf-1'), { message: 'Already sent.' })
+    reply = { status: 403, body: { error: { code: 'CSRF_DENIED', message: 'Request unavailable.' } } }
+    await assert.rejects(sendWhatsApp('3f2b8c1e-aaaa', 'order_confirmed', 'csrf-1'), { message: 'Request unavailable.' })
+  } finally { globalThis.fetch = realFetch }
+  const source = readFileSync(new URL('../src/pages/AdminWhatsAppPanel.tsx', import.meta.url), 'utf8')
+  assert.match(source, /window\.confirm\('Send this message to the customer on WhatsApp\?'\)/)
+  assert.match(readFileSync(new URL('../src/pages/AdminPage.tsx', import.meta.url), 'utf8'), /<AdminWhatsAppPanel /)
+})
