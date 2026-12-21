@@ -897,6 +897,13 @@ test('the courier panel shows only on paid orders that carry the charge fields',
   assert.match(admin, /courierPanelShows\(order\) && <AdminCourierCharge /)
 })
 
+test('a fully refunded order with a paid courier charge shows the reminder to refund it in Razorpay', async () => {
+  const { courierRefundNote } = await vite.ssrLoadModule('/src/pages/AdminCourierCharge.tsx')
+  assert.equal(courierRefundNote({ courierRefundDue: true, deliveryChargePaise: 10300 }), 'Refund the courier charge too (₹103) in Razorpay')
+  for (const order of [{ courierRefundDue: false, deliveryChargePaise: 10300 }, { deliveryChargePaise: 10300 }, { courierRefundDue: true }]) assert.equal(courierRefundNote(order), null)
+  assert.match(readFileSync(new URL('../src/pages/AdminPage.tsx', import.meta.url), 'utf8'), /courierRefundNote\(order\) && </)
+})
+
 test('the WhatsApp link goes to the buyer’s digits with the message encoded, using the server’s amount and link', async () => {
   const { whatsappLink } = await vite.ssrLoadModule('/src/pages/AdminCourierCharge.tsx')
   const sent = { recipient: 'Asha Devi', contact: '+91 98765-43210', id: '3f2b8c1e-aaaa-bbbb-cccc-1234567890ab', amountPaise: 10300, shortUrl: 'https://rzp.io/l/x?a=1&b=2' }

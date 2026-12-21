@@ -22,7 +22,7 @@ import { SuperAdminManagement } from './SuperAdminManagement'
 import { CustomerErasureAdmin } from './AdminCustomerErasure'
 import { ProductStock } from '../components/ProductStock'
 import { AnnouncementsAdmin } from './AdminAnnouncements'
-import { AdminCourierCharge, courierPanelShows } from './AdminCourierCharge'
+import { AdminCourierCharge, courierPanelShows, courierRefundNote } from './AdminCourierCharge'
 import { CouponsAdmin } from './AdminCoupons'
 import { orderCoupon } from './CouponCheckout'
 import { AdminOrderMeta, adminStageOptions, stageFilterParam } from './AdminOrderStage'
@@ -66,7 +66,7 @@ type StoreOrder = Partial<AdminOrderStageFields> & {
   providerOrderId?: string | null; providerPaymentId?: string | null; adminNote?: string | null
   whatsapp?: OrderWhatsApp
   // The courier charge sent to the buyer on WhatsApp with a payment link.
-  deliveryChargePaise?: number | null; deliveryChargeStatus?: 'NONE' | 'SENT' | 'PAID'; deliveryLinkUrl?: string | null
+  courierRefundDue?: boolean; deliveryChargePaise?: number | null; deliveryChargeStatus?: 'NONE' | 'SENT' | 'PAID'; deliveryLinkUrl?: string | null
   // R17: the coupon snapshot (docs/coupon-codes-spec.md, asOrder).
   discountPaise?: number; coupon?: { code: string; percentOff: number } | null
   quote: {
@@ -1072,6 +1072,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
         {orderRoutes && persistent && section === ordersSection && !orderArchived && courierPanelShows(order) && <AdminCourierCharge csrfToken={csrfToken}
           order={{ reference: order.reference, recipient: order.quote?.customer?.recipient, contact: order.quote?.customer?.contact, deliveryChargeStatus: order.deliveryChargeStatus, deliveryChargePaise: order.deliveryChargePaise, deliveryLinkUrl: order.deliveryLinkUrl }}
           changed={update => setOrders(items => items.map(item => item.reference === order.reference ? { ...item, ...update } : item))} />}
+        {courierRefundNote(order) && <p role="status"><strong>{courierRefundNote(order)}</strong></p>}
         {order.adminNote && <p><strong>Internal note</strong> {order.adminNote}</p>}
       </div><div className="ks-admin-record-actions">
         {persistent && section === ordersSection && !orderArchived && <button className="ks-admin-edit" type="button"
