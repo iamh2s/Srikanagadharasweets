@@ -58,7 +58,8 @@ test('PostgreSQL serializes stock holds and applies verified Razorpay captures o
     category: { create: { name: 'Fixture', slug: 'fixture' } },
     variants: { create: [
       { sku: 'KS-1-250g', weightGrams: 250, pricePaise: 18000, inventory: { create: { dispatchDate: day, stock: 1 } } },
-      { sku: 'KS-1-500g', weightGrams: 500, pricePaise: 35000 },
+      // No stock row means unlimited (sweets are made fresh); this weight is refused because the admin ticked it.
+      { sku: 'KS-1-500g', weightGrams: 500, pricePaise: 35000, outOfStock: true },
     ] },
   } })
   let now = Date.parse('2026-11-25T05:00:00Z')
