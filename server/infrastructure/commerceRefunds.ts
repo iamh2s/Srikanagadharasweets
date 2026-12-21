@@ -26,6 +26,8 @@ const refundData = ({ id, orderId, amountPaise, reason, state, providerRefundId,
 
 export function commerceRefundRoutes(db: PrismaClient, adminOnly: RequestHandler,
   keyId: string, keySecret: string, request = fetch, now = Date.now, mode: 'test' | 'live' = 'test',
+  // Runs after a refund of the order's own payment is saved; it never throws (the courier link clean-up).
+  afterRefund: (orderId: string, res: Response) => Promise<void> = async () => {},
 ) {
   const routes = Router()
   if (!new RegExp('^rzp_' + mode + '_[A-Za-z0-9]+$').test(keyId) || !keySecret.trim() || /^\*+$/.test(keySecret.trim())) {
@@ -157,6 +159,7 @@ export function commerceRefundRoutes(db: PrismaClient, adminOnly: RequestHandler
         REFUND_LIMIT: 'Refund exceeds the remaining refundable amount.' }
       return fail(res, 409, result.error, messages[result.error])
     }
+    if (result.created && !capturePaymentId) await afterRefund(orderId, res)
     // A same-key retry of a request Razorpay never confirmed sends it again (lookup first, so never twice).
     if (!result.created && result.refund.providerRefundId) return res.json({ data: refundData(result.refund) })
     try {

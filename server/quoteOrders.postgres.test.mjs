@@ -1332,3 +1332,49 @@ test('courier charge: the shop sends the courier fee plus 3 % on its own link, a
   assert.deepEqual((await db.adminAuditEvent.findMany({ where: { action: 'Delivery charge sent', reference: placed.id } }))
     .map(event => event.detail).sort(), ['courier ₹100, buyer pays 10300 paise', 'courier ₹85, buyer pays 8800 paise'])
 })
+
+test('courier charge on a refunded order: a full refund cancels the open link, and a paid charge asks the shop to refund it too', async () => {
+  const send = (id, rupees) => admin('/orders/' + id + '/delivery-charge', { method: 'POST', body: { courierRupees: rupees } })
+  const adminOrder = async id => (await (await fetch('http://127.0.0.1:' + adminServer.address().port + '/api/v1/admin/orders/' + id,
+    { headers: { 'X-Order-Test-Admin': 'fixture-admin' } })).json()).data
+  const row = id => db.commerceOrder.findUniqueOrThrow({ where: { id } })
+  // A paid order with its own captured payment, as the refund flow needs.
+  async function paidOrder() {
+    const placed = await placeOrder(await newBuyer())
+    const suffix = randomUUID().replaceAll('-', '')
+    await db.commerceOrder.update({ where: { id: placed.id }, data: { paymentState: 'PAID', paidAt: new Date(now) } })
+    await db.commercePayment.create({ data: { orderId: placed.id, providerOrderId: 'order_' + suffix, providerPaymentId: 'pay_' + suffix,
+      state: 'CAPTURED', verifiedAt: new Date(now) } })
+    return { id: placed.id, totalPaise: (await row(placed.id)).totalPaise }
+  }
+  const refundOf = (order, amountPaise) => refund({ orderId: order.id, amountPaise, reason: 'CUSTOMER_REQUEST' })
+
+  // An open link: a part refund leaves it; the refund of the rest cancels it at Razorpay and takes it off the order.
+  const open = await paidOrder()
+  const sent = await send(open.id, 100)
+  assert.equal(sent.status, 200, JSON.stringify(sent.body))
+  const link = (await row(open.id)).deliveryLinkId
+  assert.equal((await refundOf(open, 100)).status, 201)
+  assert.deepEqual([(await row(open.id)).deliveryChargeStatus, razorpay.links.get(link).status], ['SENT', 'created'])
+  assert.equal((await refundOf(open, open.totalPaise - 100)).status, 201)
+  const closed = await row(open.id)
+  assert.deepEqual([closed.deliveryChargeStatus, closed.deliveryLinkUrl, closed.deliveryLinkId, razorpay.links.get(link).status],
+    ['NONE', null, link, 'cancelled'])
+  assert.equal(await db.adminAuditEvent.count({ where: { action: 'Courier link cancelled', reference: open.id } }), 1)
+  // A refunded order gets no new link, and Razorpay is not asked.
+  const calls = razorpay.calls.length
+  const again = await send(open.id, 100)
+  assert.deepEqual([again.status, again.body.error?.code, razorpay.calls.length], [409, 'ORDER_REFUNDED', calls])
+  assert.equal((await adminOrder(open.id)).courierRefundDue, false)
+
+  // A paid charge stays paid on a full refund, and the admin is told to refund it too.
+  const paid = await paidOrder()
+  assert.equal((await send(paid.id, 85)).status, 200)
+  const paidLink = (await row(paid.id)).deliveryLinkId
+  const payment = razorpay.pay(paidLink, 'pay_DC' + randomUUID().replaceAll('-', '').slice(0, 12))
+  assert.equal((await webhook('payment_link.paid', { payment_link: razorpay.links.get(paidLink), payment })).status, 204)
+  assert.equal((await adminOrder(paid.id)).courierRefundDue, false)
+  assert.equal((await refundOf(paid, paid.totalPaise)).status, 201)
+  const shown = await adminOrder(paid.id)
+  assert.deepEqual([shown.deliveryChargeStatus, shown.deliveryChargePaise, shown.courierRefundDue], ['PAID', 8800, true])
+})

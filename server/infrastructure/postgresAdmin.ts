@@ -30,6 +30,7 @@ const orderData = {
   quotes: { where: { state: 'ACTIVE' }, take: 1 },
   notifications: { where: { channel: 'WHATSAPP' }, select: { state: true, lastError: true } },
   captures: chargeSelect,
+  refunds: { where: { providerPaymentId: null, state: { not: 'FAILED' } }, select: { amountPaise: true } },
 } satisfies Prisma.CommerceOrderInclude
 const addressInput = z.object({
   recipient: z.string().optional(), contact: z.string().optional(), email: z.string().optional(),
@@ -51,6 +52,8 @@ function asOrder(row: Prisma.CommerceOrderGetPayload<{ include: typeof orderData
     // The courier charge after payment: what the buyer pays (fee included), its link for WhatsApp, and whether it is paid.
     deliveryChargePaise: row.deliveryChargePaise, deliveryChargeStatus: row.deliveryChargeStatus, deliveryLinkUrl: row.deliveryLinkUrl,
     deliveryPaidAt: row.deliveryPaidAt,
+    // A paid courier charge on an order refunded in full: the shop refunds that charge too, in Razorpay.
+    courierRefundDue: row.deliveryChargeStatus === 'PAID' && row.refunds.reduce((sum, refund) => sum + refund.amountPaise, 0) >= row.totalPaise,
     // R16: null on FIXED orders; dispatch is set once by "Mark as sent" (docs/delivery-quotes-spec.md §6, §10).
     quoteState: row.quoteState, endedCharge: endedCharge(row.paymentState, row.captures), dispatch: row.dispatchedAt ? { at: row.dispatchedAt, courier: row.courierName, tracking: row.trackingNumber } : null,
     // null means only "not opted in". Opted in with no row reads QUEUED (Waiting) only while a message can still come.

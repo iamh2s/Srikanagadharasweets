@@ -23,6 +23,7 @@ export const quoteMessages: Record<string, string> = {
   NOT_PAID: "This order isn't paid yet, so it can't be marked as sent.",
   ALREADY_SENT: 'This order is already marked as sent.',
   DELIVERY_ALREADY_PAID: 'The customer has already paid the delivery charge. Nothing was sent.',
+  ORDER_REFUNDED: 'This order has been refunded in full, so no delivery charge can be sent.',
   QUOTE_CAP: 'This order has had 20 delivery charges. Cancel it and ask the customer to order again.',
   NOTIFY_LIMIT: 'The link has been sent 3 times. Copy it and send it to the customer yourself.',
   ORDER_NOT_FOUND: 'Order unavailable.',

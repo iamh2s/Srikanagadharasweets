@@ -647,6 +647,7 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
           FROM "CommerceOrder" WHERE "id" = ${orderId}::uuid FOR UPDATE`
         if (!order) return refusal('ORDER_NOT_FOUND', 404)
         if (order.paymentState !== 'PAID') return refusal('NOT_PAID')
+        if (await refundedInFull(tx, orderId)) return refusal('ORDER_REFUNDED')
         if (order.deliveryChargeStatus === 'PAID') return refusal('DELIVERY_ALREADY_PAID')
         const deadline = Date.now() + 10_000
         if (order.deliveryLinkId) {
@@ -690,7 +691,43 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
     return 'done' as const
   }
 
+  // After a refund of the order's own payment: once it is refunded in full, an open courier link is cancelled, so nobody
+  // pays for a delivery that won't happen. Best effort: a failure is logged, and the link still expires after 7 days.
+  // The link id and charge stay on the order, so a payment that raced the cancel still reads as paid.
+  async function closeCourierLink(orderId: string, actor: Actor) {
+    try {
+      await db.$transaction(async tx => {
+        const [order] = await tx.$queryRaw<{ deliveryChargeStatus: string, deliveryLinkId: string | null }[]>`
+          SELECT "deliveryChargeStatus"::text AS "deliveryChargeStatus", "deliveryLinkId"
+          FROM "CommerceOrder" WHERE "id" = ${orderId}::uuid FOR UPDATE`
+        if (order?.deliveryChargeStatus !== 'SENT' || !order.deliveryLinkId || !await refundedInFull(tx, orderId)) return
+        const linkId = order.deliveryLinkId
+        const deadline = Date.now() + 10_000
+        const link = await links.cancel(linkId, deadline).catch(() => links.fetch(linkId, deadline))
+        if (link.status === 'paid') {
+          // Paid just before the refund: recorded as paid, so the admin is told to refund it too.
+          await tx.commerceOrder.update({ where: { id: orderId }, data: { deliveryChargeStatus: 'PAID', deliveryPaidAt: new Date(now()) } })
+          return
+        }
+        if (link.status !== 'cancelled' && link.status !== 'expired') throw new Error('The courier link is still open.')
+        await tx.commerceOrder.update({ where: { id: orderId }, data: { deliveryChargeStatus: 'NONE', deliveryLinkUrl: null } })
+        await audit(tx, actor, 'Courier link cancelled', orderId, 'order refunded in full')
+      }, { maxWait: 5_000, timeout: 20_000 })
+    } catch (error) {
+      console.warn(JSON.stringify({ event: 'courier_link_not_cancelled', orderId, status: providerStatus(error) ?? null }))
+    }
+  }
+
   return { requestQuote, resend, resolveUnfinished, applyLinkPayment, linkEvent, verifyCapture, cancelOrder, check, sweep, deliveryCharge,
-    deliveryLinkEvent }
+    deliveryLinkEvent, closeCourierLink }
 }
 export type DeliveryQuoteService = ReturnType<typeof deliveryQuoteService>
+
+// The order's own payment refunded in full: requested refunds that have not failed cover the order total.
+export async function refundedInFull(tx: Prisma.TransactionClient, orderId: string) {
+  const [row] = await tx.$queryRaw<{ full: boolean }[]>`
+    SELECT COALESCE(SUM(r."amountPaise"), 0) >= o."totalPaise" AS "full" FROM "CommerceOrder" o
+    LEFT JOIN "CommerceRefund" r ON r."orderId" = o."id" AND r."providerPaymentId" IS NULL AND r."state" <> 'FAILED'
+    WHERE o."id" = ${orderId}::uuid GROUP BY o."totalPaise"`
+  return row?.full === true
+}
