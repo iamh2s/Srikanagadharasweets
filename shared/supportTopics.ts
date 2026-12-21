@@ -24,7 +24,8 @@ export const topics: Record<string, Topic> = {
     intro: 'Where we deliver, what it costs and how long it takes.',
     entries: [
       ['Delivery area', 'We deliver all over India.'],
-      ['Delivery charge', 'The delivery charge depends on the distance to your address. You see the charge before you pay.'],
+      ['Delivery by courier only', 'We deliver by courier only. The delivery charge is not in the price of the sweets and you do not pay it on this site. You pay it to the courier when your order arrives. It is about ₹50 to ₹90, depending on where you live.'],
+      ['Order confirmation', 'We confirm every order on WhatsApp.'],
       ['Delivery time', 'How long delivery takes depends on the distance to your address. Ask us for the expected time for your PIN code before you order. We dispatch an order only after its payment is confirmed.'],
       ['Gifts and events', 'If you need the order by a set date, tell us the date before you order. We will confirm whether we can deliver in time.'],
     ],
@@ -35,6 +36,7 @@ export const topics: Record<string, Topic> = {
     entries: [
       ['Cancel an order', `To cancel, call us on ${storePhone}. Cancelling is free within 1 hour of placing your order, if we have not dispatched it yet. After 1 hour, we keep a cancellation fee of 10% of the amount you paid and refund the rest to your original payment method. Once we dispatch your order, it can no longer be cancelled.`],
       ['Returns', 'Sweets are perishable, so we do not accept returns or exchanges.'],
+      ['Delivery charge', 'We deliver by courier only. The delivery charge is not in the price you pay on this site: you pay it to the courier, about ₹50 to ₹90 depending on where you live. A refund from us covers what you paid on this site.'],
       ['Damaged, wrong or missing items', `Tell us within 24 hours of delivery. Email your order reference and photos of the items and packaging to ${storeEmail}, or call us on ${storePhone}. We will replace the affected items or refund them in full.`],
       ['When refunds arrive', 'After we approve a refund, it reaches your original payment method in 5 to 10 working days.'],
       ['Failed payments', `If money was debited but your order was not placed, we refund it in full to your original payment method within 5 to 10 working days. If it has not arrived by then, call us on ${storePhone}.`],
@@ -45,6 +47,7 @@ export const topics: Record<string, Topic> = {
     intro: 'This page explains the information and browser storage used by the current storefront. You can change optional analytics consent from Cookie settings in the footer. The Cookie policy lists every cookie and storage item, with how long each one lasts.',
     entries: [
       ['Account and payment', 'Firebase (Google) handles sign-in, with your Google account or with your email and a password. Firebase keeps your password in protected (hashed) form; the shop never sees it. An essential session cookie identifies your account to the shop. Checkout uses your contact and delivery details to process your order with Razorpay. Select the save option at checkout to reuse these details on your account.'],
+      ['Delivery by courier', 'We share your name, phone number and delivery address with the courier only to deliver your order.'],
       ['WhatsApp order messages', 'If you tick the WhatsApp box at checkout, the shop sends that order’s confirmation through WhatsApp (Meta Platforms), which receives your phone number, your first name and the order details. The shop sends nothing else there.'],
       ['Essential storage', 'Essential session storage supports account sign-in and checkout. The storefront also uses local storage for your basket, wishlist and saved preference. These functions are needed to provide the shopping service.'],
       ['Optional analytics', 'With your permission, the shop uses Google Analytics and Microsoft Clarity to understand how visitors use the site and improve it. Google Analytics measures visits and the pages viewed. It keeps data linked to your browser for 2 months; aggregated reports that do not identify your browser may be kept longer. Advertising storage, Google signals and ad personalization stay off. Microsoft Clarity records session replays and heatmaps of clicks, scrolling and mouse movement. Typed details are hidden, and areas with account, order, payment or enquiry details are masked. Clarity keeps recordings for 30 days, or 9 months if the shop saves one, and heatmap data for 9 months. Google and Microsoft process this data under their own privacy policies: policies.google.com/privacy and privacy.microsoft.com. Neither service starts unless it is enabled for the site and you choose to allow it, and neither runs on the store’s admin pages. Choosing Essential only keeps optional analytics off. You can withdraw your consent at any time using Cookie settings in the footer; both services then stop and the cookies they set on this site are deleted.'],
@@ -73,7 +76,8 @@ export const topics: Record<string, Topic> = {
     intro: 'These terms apply when you buy from this shop online.',
     entries: [
       ['Who we are', `Sri Kanagadhara Sweets, ${storeAddress}. Phone ${storePhone}. Email ${storeEmail}.`],
-      ['Prices', 'Prices are in Indian rupees and include GST. You see the full amount, including delivery, before you pay.'],
+      ['Prices', 'Prices are in Indian rupees and include GST. The price is for the sweets only. You see the amount you pay on this site before you pay.'],
+      ['Delivery', 'We deliver by courier only. The delivery charge is not in the price. You pay it to the courier when your order arrives, about ₹50 to ₹90 depending on where you live. At checkout you confirm that you understand this. We confirm your order on WhatsApp.'],
       ['Payment', 'Payment is online only, through Razorpay. You can pay by UPI, card, net banking or wallet. Your order is confirmed only after your payment is confirmed.'],
       ['Cancellation and refunds', 'Our Cancellation and refunds page explains cancellations, damaged items and refund times.'],
       ['Bulk and festival enquiries', 'An enquiry becomes a booking only after the shop confirms the price and availability.'],

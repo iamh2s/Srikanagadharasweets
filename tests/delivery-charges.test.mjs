@@ -126,7 +126,7 @@ test('checkout shows the server’s charge, and for a courier zone the dispatch 
   assert.match(html, /Dispatched on 12 December 2026\. Arrives between 15 December 2026 and 18 December 2026\./)
   assert.doesNotMatch(html, /<select/, 'a courier zone has no time slot to choose')
   const sameDay = choice({ date: '2026-12-12', chargePaise: 0, slots: [{ id: 'dispatch', expectedFrom: '2026-12-14', expectedTo: '2026-12-14' }] })
-  assert.match(sameDay, /<p>₹0<\/p>/, 'a free zone still says so')
+  assert.doesNotMatch(sameDay, /₹0|Free/i, 'a ₹0 charge is never shown as a price: the courier is paid on arrival')
   assert.match(sameDay, /Arrives on 14 December 2026\./)
 })
 
@@ -799,4 +799,61 @@ test('a 429 shows the server\'s own text: the customer profile save and sign-out
   const quote = await withFetch(tooMany, () => adminPost('/admin/delivery-quotes/x', {}, 'c'))
   assert.equal(quote.error?.message, 'Please try again later.')
   assert.equal(quote.error?.status, 429)
+})
+
+// ---- Delivery is paid to the courier, not on the site (owner, 21 Dec) ----
+const COURIER_NOTE = 'Delivery: paid to the courier when it arrives (about ₹50–₹90, depends on where you live)'
+const COURIER_TICK = 'I understand the delivery charge is not included and I pay it to the courier.'
+
+test('a ₹0 delivery charge shows the courier line, never ₹0 or Free; a real charge shows its price', () => {
+  const slots = [{ id: 'dispatch', expectedFrom: '2026-12-14', expectedTo: '2026-12-14' }]
+  const zero = choice({ date: '2026-12-12', chargePaise: 0, slots })
+  assert.ok(zero.includes(COURIER_NOTE), zero)
+  assert.doesNotMatch(zero, /₹0|Free/i)
+  const priced = choice({ date: '2026-12-12', chargePaise: 6000, slots })
+  assert.match(priced, /<p>₹60<\/p>/)
+  assert.ok(!priced.includes('paid to the courier'), 'a charged zone keeps its price')
+})
+
+test('the courier tick: Reserve (and so Pay) stays disabled with a message until it is ticked; without courier delivery there is no tick', () => {
+  const render = courier => plain(renderToString(createElement(MemoryRouter, null, createElement(payment.PostgresCheckoutPayment,
+    { csrfToken: 't', reserve() {}, courier, input: { address: {}, date: '2026-12-12', slotId: 'dispatch', items: [{ sku: 'KS-7-250g', quantity: 1 }], whatsappOptIn: false } }))))
+  const html = render(true)
+  const box = html.match(/<input[^>]*name="courier-delivery"[^>]*>/)?.[0]
+  assert.ok(box, 'the tick is there')
+  assert.match(box, /type="checkbox"/)
+  assert.match(box, /required/)
+  assert.doesNotMatch(box, /checked/, 'never ticked for the customer')
+  assert.ok(html.includes(COURIER_TICK))
+  assert.match(html.match(/<button[^>]*>Reserve stock and calculate total<\/button>/)[0], /disabled/)
+  assert.match(html, /Tick the box above to continue\./)
+  const none = render(false)
+  assert.doesNotMatch(none, /courier-delivery/)
+  assert.doesNotMatch(none.match(/<button[^>]*>Reserve stock and calculate total<\/button>/)[0], /disabled/)
+})
+
+test('the reserved order and the confirmed page say the delivery is paid to the courier when its charge is 0, and that WhatsApp confirms it', async () => {
+  const { paidToCourier } = await vite.ssrLoadModule('/src/data/courier.ts')
+  assert.equal(paidToCourier(0), true)
+  assert.deepEqual([6000, null, undefined].map(paidToCourier), [false, false, false])
+  const confirmed = await landing({ stage: 'confirmed', status: 'PAID', deliveryPaise: 0 })
+  assert.ok(confirmed.includes(COURIER_NOTE))
+  assert.match(confirmed, /We confirm your order on WhatsApp\./)
+  const charged = await landing({ stage: 'confirmed', status: 'PAID', deliveryPaise: 6000 })
+  assert.ok(!charged.includes('paid to the courier'))
+})
+
+test('the policy pages say delivery is by courier only, not in the price, paid to the courier (about ₹50 to ₹90), and orders are confirmed on WhatsApp; privacy names the courier', async () => {
+  const { topics } = await vite.ssrLoadModule('/shared/supportTopics.ts')
+  const copy = topic => JSON.stringify(topics[topic].entries)
+  for (const topic of ['terms', 'shipping', 'returns']) {
+    const text = copy(topic)
+    assert.match(text, /by courier only/, topic)
+    assert.match(text, /not (?:included )?in the price/, topic)
+    assert.match(text, /pay (?:it to )?the courier|paid to the courier/, topic)
+    assert.match(text, /₹50 to ₹90/, topic)
+  }
+  for (const topic of ['terms', 'shipping']) assert.match(copy(topic), /confirm (?:your|every) order[^"]*on WhatsApp/, topic)
+  assert.doesNotMatch(copy('terms'), /including delivery/)
+  assert.match(copy('privacy'), /share your name, phone number and delivery address with the courier only to deliver your order/)
 })

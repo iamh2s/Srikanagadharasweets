@@ -4,6 +4,7 @@ import { ArrowRight, Gift, Heart, MapPin, Package, Search } from 'lucide-react'
 import type { CartLine } from '../components/ShoppingOverlays'
 import { formatPrice } from '../data/storefront'
 import { isSoldOut } from '../data/catalogClient'
+import { COURIER_NOTE, paidToCourier } from '../data/courier'
 import { formatOfferPrice } from '../data/specialOfferClient'
 import TestPayment, { readCheckout } from './TestPayment'
 import { firebaseSignInEnabled } from '../data/firebaseConfig'
@@ -313,7 +314,7 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
         whatsAppBox={<WhatsAppOptIn offered={offerWhatsApp} gift={gift} checked={whatsApp} change={setWhatsApp} label={QUOTE_WHATSAPP_LABEL} />}
         place={placeQuote} /> : <>
       <DeliveryChoice delivery={delivery} slotId={slotId} reserved={reserved} choose={setSlotId} />
-      {postgresCheckoutEnabled ? <PostgresCheckoutPayment key={slotId} csrfToken={profile.csrfToken} reserve={setReserved}
+      {postgresCheckoutEnabled ? <PostgresCheckoutPayment key={slotId} csrfToken={profile.csrfToken} reserve={setReserved} courier={paidToCourier(delivery.chargePaise)}
         couponProblem={couponIssue} couponRefused={setCouponError}
         input={orderInput(customer, address.pin, { date: delivery.date, slotId }, cart, offerWhatsApp && whatsApp, coupon)} /> : <TestPayment key={slotId} csrfToken={profile.csrfToken} pincode={address.pin} cart={cart} date={delivery.date} slotId={slotId} customer={customer} />}
       </>}
@@ -355,7 +356,8 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
 export function DeliveryChoice({ delivery, slotId, reserved, choose }: { delivery: DeliveryOptions; slotId: string; reserved: boolean; choose: (id: string) => void }) {
   const dispatch = delivery.slots.find(slot => slot.id === 'dispatch')
   return <>
-    {delivery.chargePaise !== null && <><h3>Delivery charge</h3><p>{formatOfferPrice(delivery.chargePaise)}</p></>}
+    {paidToCourier(delivery.chargePaise) ? <p>{COURIER_NOTE}</p>
+      : delivery.chargePaise !== null && <><h3>Delivery charge</h3><p>{formatOfferPrice(delivery.chargePaise)}</p></>}
     {dispatch?.expectedFrom && dispatch.expectedTo ? <>
       <h3>Delivery</h3>
       <p>Dispatched on {deliveryDate(delivery.date)}. Arrives {arrivalWindow(dispatch.expectedFrom, dispatch.expectedTo)}.</p>
@@ -443,7 +445,7 @@ export function AccountOrderDetails({ order, changed }: { order: AccountOrder; c
     {order.coupon && <p>Coupon {order.coupon.code} ({order.coupon.percentOff}% off sweets) −{formatPrice((order.discountPaise ?? 0) / 100)}</p>}
     {order.quoteState && <QuoteOrderStatus order={order} cancel={async () => { await cancelQuoteOrder(order.id); changed?.() }} />}
     {!order.quoteState && order.dispatch && <QuoteOrderStatus order={order} cancel={async () => {}} />}
-    {order.deliveryPaise !== undefined && chargeKnown && <p>Delivery charge {formatPrice(order.deliveryPaise / 100)}</p>}
+    {order.deliveryPaise !== undefined && chargeKnown && (paidToCourier(order.deliveryPaise) ? <p>{COURIER_NOTE}</p> : <p>Delivery charge {formatPrice(order.deliveryPaise / 100)}</p>)}
     {/* A courier order has no time slot: its dispatch date only, never the slot id "dispatch". */}
     {order.dispatchDate && <p>Dispatch date {order.deliverySlot === 'dispatch' ? deliveryDate(order.dispatchDate.slice(0, 10)) : orderDate.format(new Date(order.dispatchDate))}</p>}
     {order.deliverySlot && order.deliverySlot !== 'dispatch' && <p>Delivery slot {order.deliverySlot}</p>}

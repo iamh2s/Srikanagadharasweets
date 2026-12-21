@@ -80,7 +80,7 @@ function ProductDetails({ product, weight, onWeightChange, onAdd }: Props) {
         <p className="pd-eyebrow">✦ THE FINER DETAILS ✦</p>
         <h2>Good to <em>know.</em></h2>
         <details><summary><Info size={20} /><span>Ingredients, allergens and shelf life</span></summary><div className="details-body"><p>Verified label information is pending for this product. Please confirm dietary requirements with the shop before ordering.</p><Link className="text-link" to="/contact">Contact the shop <ArrowRight size={14} /></Link></div></details>
-        <details><summary><Truck size={20} /><span>Delivery and returns</span></summary><div className="details-body"><p>Availability and delivery charges depend on the destination.</p><Link className="text-link" to="/shipping">Delivery information <ArrowRight size={14} /></Link></div></details>
+        <details><summary><Truck size={20} /><span>Delivery and returns</span></summary><div className="details-body"><p>Delivery is by courier only. The delivery charge is not in the price: you pay it to the courier when your order arrives (about ₹50–₹90, depends on where you live).</p><Link className="text-link" to="/shipping">Delivery information <ArrowRight size={14} /></Link></div></details>
         <details><summary><MessageCircle size={20} /><span>Customer reviews</span></summary><div className="details-body"><p>No approved reviews for this product yet.</p></div></details>
       </section>
       <dialog ref={zoomDialog} className="pd-lightbox" aria-label={`${product.name} enlarged image`} onClick={event => { if (event.target === event.currentTarget) zoomDialog.current?.close() }}>
