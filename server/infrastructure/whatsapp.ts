@@ -14,7 +14,7 @@ export const GRAPH_API = 'https://graph.facebook.com/v23.0'
 // wa-v1 (until 21 Dec): "Send my order confirmation here." wa-v3: "Send my order confirmation, delivery charge link and order updates here."
 export const WHATSAPP_OPT_IN_LABEL = 'wa-v3'
 export type WhatsAppConfig = { phoneNumberId: string, templateName: string, language: string, token: string, headerImageBase: string,
-  // Staging only (CHECKOUT_MODE=staging): the numbers any message may go to; empty sends nothing. Production has none.
+  // Staging only (CHECKOUT_MODE=staging): the numbers (digits with country code) any message may go to; empty sends nothing.
   allowedTo?: string[] }
 // The owner's picture in the header of each of the confirmed, cancelled and delivery charge templates (21 Dec). Meta fetches
 // them, so the folder must be public: the real shop sets its own by env.
@@ -32,8 +32,7 @@ export function readWhatsAppConfig(env: Record<string, string | undefined> = pro
     language: env.WHATSAPP_TEMPLATE_LANGUAGE || 'en',
     token: env.WHATSAPP_ACCESS_TOKEN ?? '',
     headerImageBase: headerImageBase(env.WHATSAPP_HEADER_IMAGE_BASE_URL),
-    ...(env.CHECKOUT_MODE === 'staging' && { allowedTo: (env.WHATSAPP_ALLOWED_TO ?? '').split(',').map(number => number.trim())
-      .filter(number => /^\+[1-9]\d{7,14}$/.test(number)) }),
+    ...(env.CHECKOUT_MODE === 'staging' && { allowedTo: allowList(env.WHATSAPP_ALLOWED_TO) }),
   }
   if (/^\d{5,20}$/.test(config.phoneNumberId) && /^[a-z0-9_]{1,512}$/.test(config.templateName)
     && /^[a-z]{2}(?:_[A-Z]{2})?$/.test(config.language) && /^[A-Za-z0-9._~+/=-]{20,1024}$/.test(config.token)) return config
@@ -184,9 +183,15 @@ export function requestParameters(enquiry: { id: string, subject: string }) {
 
 // Every WhatsApp send goes through here: the order, admin, enquiry and code messages. On staging, a number off the list
 // gets nothing (fail closed) and a code in the log.
+// Up to 20 comma-separated numbers, digits with country code, "+" optional. One bad entry empties the list (fail closed).
+function allowList(value = '') {
+  const numbers = value.split(',').map(number => number.trim().replace(/^\+/, '')).filter(Boolean)
+  return numbers.length <= 20 && numbers.every(number => /^[1-9]\d{7,14}$/.test(number)) ? numbers : []
+}
+
 export async function sendTemplate(config: WhatsAppConfig, request: typeof fetch, contact: string, template: string,
   components: unknown[]): Promise<Outcome> {
-  if (config.allowedTo && !config.allowedTo.includes(contact)) {
+  if (config.allowedTo && !config.allowedTo.includes(contact.replace(/^\+/, ''))) {
     console.warn(JSON.stringify({ event: 'whatsapp_not_allowlisted',
       code: config.allowedTo.length ? 'WHATSAPP_NOT_ALLOWLISTED' : 'WHATSAPP_ALLOWLIST_EMPTY' }))
     return { kind: 'fail', code: 'NOT_ELIGIBLE' }

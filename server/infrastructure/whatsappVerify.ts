@@ -38,7 +38,7 @@ export function readVerifyLimits(env: Record<string, string | undefined> = proce
     return value && Number.isInteger(number) && number > 0 && number <= 100_000 ? number : fallback
   }
   return { perSession: read(env.WHATSAPP_OTP_PER_SESSION_HOUR, 5), perPhone: read(env.WHATSAPP_OTP_PER_PHONE_HOUR, 3),
-    perDay: read(env.WHATSAPP_OTP_PER_DAY, 300), perAddress: read(env.WHATSAPP_OTP_PER_IP_HOUR, 10) }
+    perDay: read(env.WHATSAPP_OTP_PER_DAY, 100), perAddress: read(env.WHATSAPP_OTP_PER_IP_HOUR, 10) }
 }
 
 // The phone this session proved, if within 30 minutes; the order route calls it inside its transaction.
@@ -52,8 +52,8 @@ export const verifiedWhatsApp = (redis: Redis) => async (res: Response) => {
 export function whatsappVerifyRoutes(redis: Redis, customerOnly: RequestHandler, config: WhatsAppConfig | undefined, template: string,
   stores?: LimitStores, limits = readVerifyLimits({}), request: typeof fetch = fetch) {
   const router = Router()
-  const fail = (res: Response, status: number, code: string, message: string, extra = {}) =>
-    res.status(status).json({ error: { code, message, ...extra }, requestId: res.locals.requestId })
+  const fail = (res: Response, status: number, code: string, message: string, details?: object) =>
+    res.status(status).json({ error: { code, message, ...(details && { details }) }, requestId: res.locals.requestId })
   const input = z.strictObject({ phone: z.string().max(20), code: z.string().regex(/^\d{6}$/).optional() })
   // Off, the body, the phone: the cheap checks come before any limit counts.
   const checked: RequestHandler = (req, res, next) => {
@@ -91,7 +91,7 @@ export function whatsappVerifyRoutes(redis: Redis, customerOnly: RequestHandler,
     ])
     // One answer whether or not the number is on WhatsApp; any other provider error is generic.
     if (outcome.kind === 'sent' || outcome.code === 'NOT_WHATSAPP_USER') {
-      return res.status(202).json({ status: 'sent', resendInSeconds: RESEND_SECONDS })
+      return res.status(202).json({ data: { status: 'sent', resendInSeconds: RESEND_SECONDS } })
     }
     await redis.del(codeKey(session))
     console.warn(JSON.stringify({ event: 'whatsapp_code_failed', requestId: res.locals.requestId, code: outcome.code }))
@@ -109,13 +109,13 @@ export function whatsappVerifyRoutes(redis: Redis, customerOnly: RequestHandler,
     if (expected.length === given.length && timingSafeEqual(expected, given)
       && await redis.eval(claim, { keys: [codeKey(session)], arguments: [stored!] }) === 1) {
       await redis.multi().set(verifiedKey(session), JSON.stringify({ phone, at: Date.now() }), { EX: VERIFIED_TTL_SECONDS }).exec()
-      return res.json({ verified: true })
+      return res.json({ data: { verified: true } })
     }
     if (tries! >= MAX_ATTEMPTS) {
       await redis.del(codeKey(session))
       return fail(res, 429, 'TOO_MANY_ATTEMPTS', 'Too many wrong codes. Ask for a new one.')
     }
-    return fail(res, 422, 'WRONG_CODE', 'That code is not right.', { attemptsLeft: MAX_ATTEMPTS - tries! })
+    return fail(res, 422, 'WRONG_CODE', 'That code is not right.', { triesLeft: MAX_ATTEMPTS - tries! })
   })
   return router
 }

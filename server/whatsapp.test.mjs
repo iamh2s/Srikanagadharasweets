@@ -139,9 +139,11 @@ test('the sender loop never overlaps itself, waits after each run, and stops cle
 
 test('staging sends WhatsApp only to the allowlist, and an empty list sends nothing', async t => {
   const warn = t.mock.method(console, 'warn', () => {})
-  const staging = { ...full, CHECKOUT_MODE: 'staging', WHATSAPP_ALLOWED_TO: ' +919000000001, not-a-number,+919000000002' }
-  assert.deepEqual(readWhatsAppConfig(staging).allowedTo, ['+919000000001', '+919000000002'])
-  assert.deepEqual(readWhatsAppConfig({ ...staging, WHATSAPP_ALLOWED_TO: undefined }).allowedTo, [])
+  const staging = { ...full, CHECKOUT_MODE: 'staging', WHATSAPP_ALLOWED_TO: ' 919000000001,+919000000002' }
+  assert.deepEqual(readWhatsAppConfig(staging).allowedTo, ['919000000001', '919000000002'])
+  for (const bad of [undefined, '', '919000000001,not-a-number', '0123456789', Array(21).fill('919000000001').join(',')]) {
+    assert.deepEqual(readWhatsAppConfig({ ...staging, WHATSAPP_ALLOWED_TO: bad }).allowedTo, [], 'fail closed: ' + bad)
+  }
   assert.equal('allowedTo' in readWhatsAppConfig({ ...full, CHECKOUT_MODE: 'live', WHATSAPP_ALLOWED_TO: '+919000000001' }), false)
   const calls = []
   const request = async () => { calls.push(1); return Response.json({ messages: [{ id: 'wamid.allow' }] }) }
@@ -189,7 +191,7 @@ test('WhatsApp number check: codes, tries, sessions, phones and caps', { skip: !
   assert.equal((await call(capped, '/start', randomUUID(), { phone: phone() }))[0], 202)
   const [dayStatus, dayCode, dayError] = await call(capped, '/start', randomUUID(), { phone: phone() })
   assert.deepEqual([dayStatus, dayCode], [429, 'TOO_MANY_CODES'])
-  assert.ok(dayError.retryAfterSeconds > 0)
+  assert.ok(dayError.details.retryAfterSeconds > 0)
   await redis.del('sks:wa-cap:day')
 
   const base = await serve(config, {})
@@ -201,7 +203,7 @@ test('WhatsApp number check: codes, tries, sessions, phones and caps', { skip: !
 
   // Start: a 6-digit code in the body and the copy-code button; only its HMAC is stored, for 5 minutes.
   const session = randomUUID(), mine = phone(), other = phone()
-  assert.deepEqual((await call(base, '/start', session, { phone: mine })).slice(0, 2), [202, { status: 'sent', resendInSeconds: 60 }])
+  assert.deepEqual((await call(base, '/start', session, { phone: mine })).slice(0, 2), [202, { data: { status: 'sent', resendInSeconds: 60 } }])
   const code = lastCode()
   assert.match(code, /^\d{6}$/)
   assert.deepEqual(sent.at(-1).template, { name: 'sks_whatsapp_code', language: { code: 'en' }, components: [
@@ -212,10 +214,10 @@ test('WhatsApp number check: codes, tries, sessions, phones and caps', { skip: !
   assert.ok((await redis.ttl('sks:wa-code:' + session)) > 290)
   // A wrong code, the right code for another phone, the right code in another session: all fail.
   const wrong = code === '000000' ? '000001' : '000000'
-  assert.deepEqual(await call(base, '/check', session, { phone: mine, code: wrong }), [422, 'WRONG_CODE', { code: 'WRONG_CODE', message: 'That code is not right.', attemptsLeft: 4 }])
-  assert.equal((await call(base, '/check', session, { phone: other, code }))[2].attemptsLeft, 3)
+  assert.deepEqual(await call(base, '/check', session, { phone: mine, code: wrong }), [422, 'WRONG_CODE', { code: 'WRONG_CODE', message: 'That code is not right.', details: { triesLeft: 4 } }])
+  assert.equal((await call(base, '/check', session, { phone: other, code }))[2].details.triesLeft, 3)
   assert.deepEqual((await call(base, '/check', randomUUID(), { phone: mine, code })).slice(0, 2), [410, 'CODE_EXPIRED'])
-  assert.deepEqual((await call(base, '/check', session, { phone: mine, code }))[0], 200)
+  assert.deepEqual((await call(base, '/check', session, { phone: mine, code })).slice(0, 2), [200, { data: { verified: true } }])
   assert.deepEqual((await call(base, '/check', session, { phone: mine, code })).slice(0, 2), [410, 'CODE_EXPIRED'], 'no replay')
   assert.equal(await verifiedWhatsApp(redis)({ locals: { customerSession: session } }), mine)
   assert.equal(await verifiedWhatsApp(redis)({ locals: { customerSession: randomUUID() } }), undefined)
