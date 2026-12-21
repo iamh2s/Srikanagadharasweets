@@ -1498,8 +1498,8 @@ test('every code-check refusal has its plain sentence, with the minutes or tries
   assert.equal(verifyErrorText('TOO_MANY_CODES', { retryAfterSeconds: 600 }), 'Too many codes. Try again in 10 minutes.')
   assert.equal(verifyErrorText('TOO_MANY_CODES', { retryAfterSeconds: 61 }), 'Too many codes. Try again in 2 minutes.', 'rounds up')
   assert.equal(verifyErrorText('TOO_MANY_CODES', { retryAfterSeconds: 30 }), 'Too many codes. Try again in 1 minute.')
-  assert.equal(verifyErrorText('WRONG_CODE', { attemptsLeft: 2 }), 'Wrong code. 2 tries left.')
-  assert.equal(verifyErrorText('WRONG_CODE', { attemptsLeft: 1 }), 'Wrong code. 1 try left.')
+  assert.equal(verifyErrorText('WRONG_CODE', { triesLeft: 2 }), 'Wrong code. 2 tries left.')
+  assert.equal(verifyErrorText('WRONG_CODE', { triesLeft: 1 }), 'Wrong code. 1 try left.')
   assert.equal(verifyErrorText('SOMETHING_NEW', {}), undefined, 'an unknown code falls back to the server message')
 })
 
@@ -1520,9 +1520,9 @@ test('sending and checking a code post the phone with the admin-style headers an
     await checkCode('+919000000000', '123456', 'csrf-1')
     assert.equal(seen[1].url, '/api/v1/whatsapp/verify/check')
     assert.equal(seen[1].init.body, '{"phone":"+919000000000","code":"123456"}')
-    reply = { status: 422, body: { error: { code: 'WRONG_CODE', message: 'raw', attemptsLeft: 3 } } }
+    reply = { status: 422, body: { error: { code: 'WRONG_CODE', message: 'raw', details: { triesLeft: 3 } } } }
     await assert.rejects(checkCode('+919000000000', '000000', 'csrf-1'), { message: 'Wrong code. 3 tries left.' })
-    reply = { status: 429, body: { error: { code: 'TOO_MANY_CODES', message: 'raw', retryAfterSeconds: 120 } } }
+    reply = { status: 429, body: { error: { code: 'TOO_MANY_CODES', message: 'raw', details: { retryAfterSeconds: 120 } } } }
     await assert.rejects(startCode('+919000000000', 'csrf-1'), { message: 'Too many codes. Try again in 2 minutes.' })
     reply = { status: 500, body: { error: { code: 'ODD', message: 'The server said this.' } } }
     await assert.rejects(startCode('+919000000000', 'csrf-1'), { message: 'The server said this.' })
