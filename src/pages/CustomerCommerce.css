@@ -539,3 +539,15 @@
   content: '🇮🇳' / '';
   margin-right: 6px;
 }
+
+/* "Save as" chips: radios styled as 44px pills; the chosen one is filled, and the focus ring shows on the pill. */
+.customer-commerce .cc-save-as { min-width: 0; margin: 0; padding: 0; border: 0; }
+.customer-commerce .cc-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.customer-commerce .cc-chip { position: relative; display: inline-flex; }
+.customer-commerce .cc-chip input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.customer-commerce .cc-chip span {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 72px; min-height: 44px; padding: 0 16px;
+  border: 1px solid var(--line, #d9cdb9); border-radius: 999px; background: transparent; font-weight: 600;
+}
+.customer-commerce .cc-chip input:checked + span { border-color: currentColor; background: var(--field-muted-bg, rgb(0 0 0 / .08)); }
+.customer-commerce .cc-chip input:focus-visible + span { outline: 3px solid var(--field-focus, currentColor); outline-offset: 2px; }

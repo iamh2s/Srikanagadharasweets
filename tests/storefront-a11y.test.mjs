@@ -1296,3 +1296,38 @@ test('checkout is one compact column: order summary, then Offers & Rewards with 
   assert.match(css, /\.cc-grid\.cc-compact \{[^}]*grid-template-columns: minmax\(0, 1fr\)/)
   assert.match(css, /\.cc-compact \.cc-panel \.button-primary[^{]*\{[^}]*width: 100%/)
 })
+
+// ---- The checkout address form in the order of the owner's picture (21 Dec) ----
+test('the street the server takes is the house or building, then the area, joined and kept within 180 characters', async () => {
+  const { composeStreet, streetTooLong } = await vite.ssrLoadModule('/src/components/CheckoutAddress.tsx')
+  assert.equal(composeStreet(' 12 Main Road ', ' Krishnapuram '), '12 Main Road, Krishnapuram')
+  assert.equal(composeStreet('12 Main Road', ''), '12 Main Road')
+  assert.equal(composeStreet('', ''), '')
+  assert.equal(streetTooLong('a'.repeat(90), 'b'.repeat(88)), false)
+  assert.equal(streetTooLong('a'.repeat(90), 'b'.repeat(89)), true)
+})
+
+test('checkout asks for the address in order: PIN, house, area, city, state, phone, name, email, then Save as', () => postgresCheckout(({ CustomerCheckout }) => {
+  const checkout = profile => renderToString(createElement(MemoryRouter, null, createElement(CustomerCheckout, {
+    cart: [bagLine], cartTotal: 360, profile: { details: {}, csrfToken: 'token', ...profile },
+  })))
+  const html = checkout({})
+  const at = name => html.indexOf(`name="${name}"`)
+  const order = ['pincode', 'street', 'area', 'city', 'state', 'contact', 'name', 'email', 'address-label'].map(at)
+  assert.ok(order.every(position => position > 0), 'every field is on the page: ' + order)
+  assert.deepEqual(order, [...order].sort((a, b) => a - b), 'in the owner\'s order')
+  const input = name => html.match(new RegExp(`<input[^>]*name="${name}"[^>]*>`))[0]
+  for (const name of ['pincode', 'street', 'city', 'state', 'name', 'email', 'contact']) assert.match(input(name), /required/, name + ' is required')
+  assert.doesNotMatch(input('area'), /required/, 'the area is optional')
+  assert.match(input('pincode'), /inputMode="numeric"/)
+  assert.match(input('pincode'), /pattern="\[1-9\]\[0-9\]\{5\}"/)
+  assert.match(input('pincode'), /maxLength="6"/)
+  assert.match(input('contact'), /inputMode="numeric"/)
+  for (const name of ['pincode', 'street', 'city', 'state', 'name']) assert.match(input(name), /data-error="[^"]+"/, name + ' has its own message')
+  assert.match(html, /<legend>Save as<\/legend>/)
+  const chips = html.match(/<input[^>]*name="address-label"[^>]*>/g)
+  assert.deepEqual(chips.map(chip => chip.match(/value="([^"]+)"/)[1]), ['Home', 'Friends', 'Work', 'Other'])
+  assert.ok(chips.every(chip => /type="radio"/.test(chip) && !/checked/.test(chip)), 'radios, none chosen to start')
+  assert.match(checkout({ details: { label: 'Work' } }).match(/<input[^>]*name="address-label"[^>]*value="Work"[^>]*>/)[0], /checked/, 'a saved label comes back chosen')
+  assert.doesNotMatch(html, /Recipient name|Street address|Delivery country/, 'the old address fields are gone')
+}))
