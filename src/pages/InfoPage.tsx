@@ -83,7 +83,7 @@ function EnquiryForm({ topic }: { topic: Topic }) {
       setCopyStatus('')
       try {
         requestKey.current ??= crypto.randomUUID()
-        const sent = await sendInquiry({ type: topic.request, name, email, phone: phone || undefined,
+        const sent = await sendInquiry({ name, email, phone: phone || undefined,
           subject: topic.title, message: body, location, whatsappOptIn }, requestKey.current, captcha.token)
         setCopyStatus(enquirySentText(sent.reference, sent.whatsappQueued))
         requestKey.current = null
@@ -179,7 +179,7 @@ function ContactForm() {
       try {
         requestKey.current ??= crypto.randomUUID()
         const sent = await sendInquiry({ type: 'contact', name: value('name'), phone: phone || undefined,
-          subject: 'Contact us', message: value('message'), whatsappOptIn }, requestKey.current, captcha.token)
+          message: value('message'), whatsappOptIn }, requestKey.current, captcha.token)
         setStatus(enquirySentText(sent.reference, sent.whatsappQueued))
         requestKey.current = null
         form.reset()

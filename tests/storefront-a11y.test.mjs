@@ -1466,16 +1466,16 @@ test('an enquiry posts its type and WhatsApp choice, and the thank-you line carr
   let answer = { data: { reference: 'SKS-12', whatsappQueued: true } }
   globalThis.fetch = async (url, init) => { sent = { url, body: JSON.parse(init.body) }; return new Response(JSON.stringify(answer), { status: 201, headers: { 'content-type': 'application/json' } }) }
   try {
-    const result = await client.sendInquiry({ type: 'contact', name: 'Asha', phone: '+919876543210', subject: 'Contact', message: 'Hello', whatsappOptIn: true }, 'key-1', 't')
+    const result = await client.sendInquiry({ type: 'contact', name: 'Asha', phone: '+919876543210', message: 'Hello', whatsappOptIn: true }, 'key-1', 't')
     assert.deepEqual(result, { reference: 'SKS-12', whatsappQueued: true })
     assert.equal(sent.url, '/api/v1/inquiries')
-    assert.deepEqual([sent.body.type, sent.body.whatsappOptIn, sent.body.phone], ['contact', true, '+919876543210'])
+    assert.deepEqual([sent.body.type, sent.body.whatsappOptIn, sent.body.phone, 'subject' in sent.body], ['contact', true, '+919876543210', false], 'the contact form sends no subject')
     answer = { data: { reference: 'SKS-13' } }
-    assert.deepEqual(await client.sendInquiry({ type: 'bulk', name: 'A', email: 'a@b.co', subject: 'Bulk', message: 'm', whatsappOptIn: false }, 'key-2'), { reference: 'SKS-13', whatsappQueued: false })
+    assert.deepEqual(await client.sendInquiry({ name: 'A', email: 'a@b.co', subject: 'Bulk', message: 'm', whatsappOptIn: false }, 'key-2'), { reference: 'SKS-13', whatsappQueued: false })
   } finally { globalThis.fetch = realFetch }
   const page = readFileSync(new URL('../src/pages/InfoPage.tsx', import.meta.url), 'utf8')
   assert.match(page, /type: 'contact'/)
-  assert.match(page, /type: topic\.request/)
+  assert.doesNotMatch(page, /type: topic\.request/, 'the other forms send no type: the server rejects unknown fields')
   assert.equal(page.match(/whatsappOptIn/g).length >= 2, true)
   assert.equal(page.match(/enquirySentText\(/g).length, 2, 'both forms use the same thank-you line')
 })
