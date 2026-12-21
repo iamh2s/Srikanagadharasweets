@@ -151,7 +151,7 @@ export default function TestPayment({ pincode, cart, date, slotId, customer, csr
   return <div className="cc-stack">
     {preview
       ? <><div className="cc-total"><span>Items</span><strong>{formatOfferPrice(preview.subtotalPaise)}</strong></div>
-        <div className="cc-total"><span>Delivery</span><strong>{paidToCourier(preview.deliveryPaise) ? 'Paid to the courier' : formatOfferPrice(preview.deliveryPaise)}</strong></div>
+        <div className="cc-total"><span>Delivery</span><strong>{paidToCourier(preview.deliveryPaise) ? 'Not included (WhatsApp link)' : formatOfferPrice(preview.deliveryPaise)}</strong></div>
         <div className="cc-total"><span>Test total</span><strong>{formatOfferPrice(preview.totalPaise)}</strong></div>
         <button className="button button-primary" type="button" disabled={busy || submitted} onClick={pay}>{busy ? 'Processing…' : 'Pay with Razorpay'}</button>
         <p>If UPI is unavailable in this test window, choose a Razorpay test card or netbanking.</p></>

@@ -30,7 +30,7 @@ const informationPages = [
   page('/contact', 'Contact the Ambur Shop', 'Contact Sri Kanagadhara Sweets in Ambur for questions about products, gift boxes, bulk quantities, pre-booking and orders.'),
   page('/stores', 'Visit Our Shop in Ambur', 'Find Sri Kanagadhara Sweets on Gandhi Road in Krishnapuram, Ambur, Tamil Nadu. Get the address and call the shop to confirm visiting hours.'),
   page('/faq', 'Frequently Asked Questions', 'Find answers about choosing sweets, selecting pack sizes, saving favourites and getting help from Sri Kanagadhara Sweets.'),
-  page('/shipping', 'Shipping and Delivery', 'Sri Kanagadhara Sweets delivers all over India. Delivery is by courier only, and you pay the courier when your order arrives.'),
+  page('/shipping', 'Shipping and Delivery', 'Sri Kanagadhara Sweets delivers all over India. Delivery is by courier only. After you order, we WhatsApp you the courier charge and a payment link.'),
   page('/returns', 'Cancellation and Refunds', 'Cancel free within 1 hour of ordering. See the cancellation fee, how to report damaged or wrong items, and how long refunds take.'),
   page('/privacy', 'Privacy Information', 'Learn how the storefront handles your saved shopping selections and how to contact the shop with a privacy question.'),
   page('/cookies', 'Cookie Policy', 'See each cookie and browser storage item this storefront uses, what it is for and how long it lasts, and change your cookie settings.'),
