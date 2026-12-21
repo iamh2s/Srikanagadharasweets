@@ -878,6 +878,15 @@ test('the amount preview: courier ₹100 gives ₹103; a charge must be a whole 
   assert.equal(previewText(null), 'Enter a whole rupee amount from ₹1 to ₹5,000.')
 })
 
+test('after a send the list keeps the buyer\'s amount, not the courier\'s, and shows it as what the customer pays', async () => {
+  const { chargeUpdate, AdminCourierCharge } = await vite.ssrLoadModule('/src/pages/AdminCourierCharge.tsx')
+  const update = chargeUpdate({ courierPaise: 10000, amountPaise: 10300, status: 'SENT', shortUrl: 'https://rzp.io/l/x' })
+  assert.deepEqual(update, { deliveryChargePaise: 10300, deliveryChargeStatus: 'SENT', deliveryLinkUrl: 'https://rzp.io/l/x' })
+  const html = plain(renderToString(createElement(AdminCourierCharge, { csrfToken: 't', changed() {}, order: { reference: 'abc', ...update } })))
+  assert.match(html, /customer pays ₹103/)
+  assert.doesNotMatch(html, /courier ₹100/)
+})
+
 test('the WhatsApp link goes to the buyer’s digits with the message encoded, using the server’s amount and link', async () => {
   const { whatsappLink } = await vite.ssrLoadModule('/src/pages/AdminCourierCharge.tsx')
   const sent = { recipient: 'Asha Devi', contact: '+91 98765-43210', id: '3f2b8c1e-aaaa-bbbb-cccc-1234567890ab', amountPaise: 10300, shortUrl: 'https://rzp.io/l/x?a=1&b=2' }

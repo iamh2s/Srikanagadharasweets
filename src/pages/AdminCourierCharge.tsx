@@ -17,6 +17,10 @@ export const previewText = (preview: ReturnType<typeof chargePreview>) => previe
   ? `Customer pays ${formatOfferPrice(preview.amountPaise)} (courier ${formatOfferPrice(preview.courierPaise)} + 3% payment fee)`
   : 'Enter a whole rupee amount from ₹1 to ₹5,000.'
 
+/** What the order list keeps after a send: the buyer's amount (as the server's list shows it after a reload), the status and the link. */
+export const chargeUpdate = (data: { amountPaise: number; status: ChargeStatus; shortUrl: string }) =>
+  ({ deliveryChargePaise: data.amountPaise, deliveryChargeStatus: data.status, deliveryLinkUrl: data.shortUrl })
+
 /** The WhatsApp chat with the buyer, the message filled in with the server's amount and payment link. Null without a phone number. */
 export function whatsappLink({ recipient = '', contact = '', id, amountPaise, shortUrl }: { recipient?: string; contact?: string; id: string; amountPaise: number; shortUrl: string }) {
   const digits = contact.replace(/\D/g, '')
@@ -49,7 +53,7 @@ export function AdminCourierCharge({ order, csrfToken, changed }: {
       const body = await response.json().catch(() => null)
       const data = body?.data
       if (!response.ok || !data || typeof data.shortUrl !== 'string' || !Number.isSafeInteger(data.amountPaise)) throw new Error(body?.error?.message ?? 'The delivery charge could not be sent.')
-      changed({ deliveryChargePaise: data.courierPaise, deliveryChargeStatus: data.status, deliveryLinkUrl: data.shortUrl })
+      changed(chargeUpdate(data))
       const url = whatsappLink({ recipient: order.recipient, contact: order.contact, id: order.reference, amountPaise: data.amountPaise, shortUrl: data.shortUrl })
       if (!url) throw new Error('The link is ready, but this order has no phone number to WhatsApp.')
       setChat(url)
@@ -60,7 +64,7 @@ export function AdminCourierCharge({ order, csrfToken, changed }: {
 
   return <section className="ks-admin-courier" aria-label="Courier charge">
     <p><strong>Delivery charge</strong>: {status === 'PAID' ? 'Paid ✓' : status === 'SENT' ? 'Sent' : 'Not sent'}
-      {order.deliveryChargePaise ? ` (courier ${formatOfferPrice(order.deliveryChargePaise)})` : ''}
+      {order.deliveryChargePaise ? ` (customer pays ${formatOfferPrice(order.deliveryChargePaise)})` : ''}
       {status === 'SENT' && order.deliveryLinkUrl && <> · <a href={order.deliveryLinkUrl} target="_blank" rel="noopener noreferrer">Payment link</a></>}</p>
     {status !== 'PAID' && <>
       <label>Courier charge (₹)<input className="ks-control" name="courier-rupees" inputMode="numeric" maxLength={6} value={typed} disabled={pending}
