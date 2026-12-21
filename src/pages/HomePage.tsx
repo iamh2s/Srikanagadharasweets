@@ -1,4 +1,5 @@
-import { categoryShopPath, isSoldOut, productSlug, type CatalogCategory } from '../data/catalogClient'
+import { StockLeft } from '../components/StockLeft'
+import { categoryShopPath, isSoldOut, productSlug, soldOutLabel, type CatalogCategory } from '../data/catalogClient'
 import { formatOfferPrice, type StorefrontOffers } from '../data/specialOfferClient'
 import { usePrefersReducedMotion } from '../components/usePrefersReducedMotion'
 import './HomePage.css'
@@ -416,6 +417,7 @@ export function HomePage({
                     </strong>
                   </div>
 
+                  <StockLeft product={product} />
                   <button
                     className="premium-add-button"
                     disabled={isSoldOut(product, weight)}
@@ -424,7 +426,7 @@ export function HomePage({
                     <span className="premium-bag-icon">
                       <ShoppingBag size={17} />
                     </span>
-                    {isSoldOut(product, weight) ? 'Out of stock' : 'Add to bag'}
+                    {isSoldOut(product, weight) ? soldOutLabel(product, weight) : 'Add to bag'}
                     <Plus size={17} />
                   </button>
 
@@ -597,7 +599,7 @@ export function HomePage({
                       const back = quickViewOpener.current
                       requestAnimationFrame(() => { if (back?.isConnected) back.focus() })
                     }}>
-                    <ShoppingBag size={18} /> {isSoldOut(videoQuickView, modalWeight) ? 'Out of stock' : 'Add to bag'}
+                    <ShoppingBag size={18} /> {isSoldOut(videoQuickView, modalWeight) ? soldOutLabel(videoQuickView, modalWeight) : 'Add to bag'}
                   </button>
                 </div>
               </section>

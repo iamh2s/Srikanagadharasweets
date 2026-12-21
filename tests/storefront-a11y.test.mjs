@@ -1220,7 +1220,7 @@ test('the contact email is the shop address unless a build sets VITE_STORE_CONTA
   assert.equal(contact.storeEmailLink('Hello').startsWith('mailto:' + storeEmail + '?'), true)
 })
 
-// ---- Simple stock: a tick for each weight, no inventory panel (owner, 21 Dec) ----
+// ---- Stock: Only X kg left per sweet, no inventory panel (owner, 21 Dec) ----
 const apiProduct = variants => ({ id: 7, slug: 'mysore-pak', name: 'Mysore Pak', category: 'sweets', image: '/products/x.webp', description: 'Ghee.', variants })
 
 test('a weight the shop ticked out of stock is sold out; the others and an untouched product are not', async () => {
@@ -1231,7 +1231,6 @@ test('a weight the shop ticked out of stock is sold out; the others and an untou
     { id: 13, sku: 'MP-1K', weight: '1kg', pricePaise: 70000, outOfStock: false },
   ]))
   assert.deepEqual(product.soldOut, ['500g'])
-  assert.deepEqual(product.variantIds, { '250g': 11, '500g': 12, '1kg': 13 })
   assert.equal(isSoldOut(product, '500g'), true)
   assert.equal(isSoldOut(product, '250g'), false)
   const plain = catalogProduct(apiProduct([{ weight: '250g', pricePaise: 20000 }, { weight: '500g', pricePaise: 38000 }, { weight: '1kg', pricePaise: 70000 }]))
@@ -1240,37 +1239,92 @@ test('a weight the shop ticked out of stock is sold out; the others and an untou
   assert.equal(isSoldOut({ ...plain, inStock: false }, '250g'), true, 'a product marked out of stock stays out for every weight')
 })
 
-test('the admin gets one Out of stock tick for each weight, ticked for a sold-out weight', () => phoneModules(async () => {
-  const { WeightStock } = await vite.ssrLoadModule('/src/components/WeightStock.tsx')
-  const product = { id: 7, soldOut: ['500g'], variantIds: { '250g': 11, '500g': 12, '1kg': 13 } }
-  const html = renderToString(createElement(WeightStock, { product, csrfToken: 'token' }))
-  assert.match(html, /<legend>Out of stock<\/legend>/)
-  const boxes = html.match(/<input[^>]*type="checkbox"[^>]*>/g)
-  assert.equal(boxes.length, 3)
-  assert.match(boxes[1], /checked/)
-  assert.doesNotMatch(boxes[0] + boxes[2], /checked/)
-  assert.equal(renderToString(createElement(WeightStock, { product: { id: 7 }, csrfToken: 'token' })), '', 'nothing to tick without variant ids')
+test('"Only 1 kg left": under 1000 g in grams, otherwise kg with at most one decimal, and nothing when stock is not limited', async () => {
+  const { stockLeftLabel, manualGrams } = await vite.ssrLoadModule('/src/data/stockLeft.ts')
+  assert.equal(stockLeftLabel(1000), 'Only 1 kg left')
+  assert.equal(stockLeftLabel(5000), 'Only 5 kg left')
+  assert.equal(stockLeftLabel(3500), 'Only 3.5 kg left')
+  assert.equal(stockLeftLabel(750), 'Only 750 g left')
+  assert.equal(stockLeftLabel(999), 'Only 999 g left')
+  for (const none of [0, -5, null, undefined, 'x']) assert.equal(stockLeftLabel(none), null, String(none))
+  assert.equal(manualGrams('3.5', 'kg'), 3500)
+  assert.equal(manualGrams(' 750 ', 'g'), 750)
+  assert.equal(manualGrams('0', 'kg'), null)
+  assert.equal(manualGrams('', 'g'), null)
+  assert.equal(manualGrams('abc', 'kg'), null)
+  assert.equal(manualGrams('0.0004', 'kg'), null, 'less than a gram')
+})
+
+test('a weight bigger than what is left is sold out; the rest still sell; 0 is out of stock; a ticked weight stays out', async () => {
+  const { isSoldOut, soldOutLabel } = await vite.ssrLoadModule('/src/data/catalogClient.ts')
+  const stock = grams => ({ stockLeftGrams: grams })
+  assert.deepEqual(['250g', '500g', '1kg'].map(w => isSoldOut(stock(1000), w)), [false, false, false], '1 kg left still sells a 1 kg pack')
+  assert.deepEqual(['250g', '500g', '1kg'].map(w => isSoldOut(stock(750), w)), [false, false, true])
+  assert.deepEqual(['250g', '500g', '1kg'].map(w => isSoldOut(stock(300), w)), [false, true, true])
+  assert.deepEqual(['250g', '500g', '1kg'].map(w => isSoldOut(stock(0), w)), [true, true, true])
+  assert.deepEqual(['250g', '500g', '1kg'].map(w => isSoldOut(stock(null), w)), [false, false, false], 'null is always available')
+  assert.equal(isSoldOut({ stockLeftGrams: 5000, soldOut: ['500g'] }, '500g'), true, 'a weight the shop ticked out stays out')
+  assert.equal(soldOutLabel(stock(750), '1kg'), 'Sold out')
+  assert.equal(soldOutLabel(stock(0), '250g'), 'Out of stock')
+  assert.equal(soldOutLabel({ soldOut: ['500g'] }, '500g'), 'Out of stock')
+  assert.equal(soldOutLabel({ inStock: false }, '250g'), 'Out of stock')
+})
+
+test('the public catalog keeps stockLeftGrams, and the storefront shows "Only 750 g left" under the card and the detail page', () => phoneModules(async () => {
+  const { catalogProduct } = await vite.ssrLoadModule('/src/data/catalogClient.ts')
+  const { StockLeft } = await vite.ssrLoadModule('/src/components/StockLeft.tsx')
+  const variants = [{ weight: '250g', pricePaise: 20000 }, { weight: '500g', pricePaise: 38000 }, { weight: '1kg', pricePaise: 70000 }]
+  assert.equal(catalogProduct({ ...apiProduct(variants), stockLeftGrams: 750 }).stockLeftGrams, 750)
+  assert.match(renderToString(createElement(StockLeft, { product: { stockLeftGrams: 750 } })), />Only 750 g left</)
+  assert.equal(renderToString(createElement(StockLeft, { product: { stockLeftGrams: null } })), '')
+  assert.equal(renderToString(createElement(StockLeft, { product: { stockLeftGrams: 0 } })), '', '0 is shown as Out of stock on the button instead')
 }))
 
-test('a tick is saved at once with one strict PATCH, and the server message is shown when it is refused', async () => {
-  const { saveOutOfStock } = await vite.ssrLoadModule('/src/components/WeightStock.tsx')
+test('the admin Stock control: five labelled choices, the live value, a manual amount and unit, and the save is one strict PATCH', () => phoneModules(async () => {
+  const { ProductStock, saveStockLeft } = await vite.ssrLoadModule('/src/components/ProductStock.tsx')
+  const html = product => renderToString(createElement(ProductStock, { product, csrfToken: 'token' }))
+  const first = html({ id: 7, stockLeftGrams: null })
+  assert.match(first, /<legend>Stock<\/legend>/)
+  const chips = first.match(/<input[^>]*type="radio"[^>]*>/g)
+  assert.equal(chips.length, 5)
+  const labels = first.match(/<label[^>]*class="ks-admin-chip"[^>]*>.*?<\/label>/g).map(label => label.replace(/<[^>]+>/g, ''))
+  assert.deepEqual(labels, ['Always available', 'Only 1 kg left', 'Only 5 kg left', 'Manual', 'Out of stock'])
+  assert.equal(chips.filter(chip => /checked/.test(chip)).length, 1)
+  assert.match(chips[0], /checked/)
+  assert.match(first, /Now: always available/)
+  assert.doesNotMatch(first, /name="stock-amount"/, 'the amount box shows only for Manual')
+  assert.match(html({ id: 7, stockLeftGrams: 1000 }).match(/<input[^>]*value="one"[^>]*>/)[0], /checked/)
+  assert.match(html({ id: 7, stockLeftGrams: 0 }).match(/<input[^>]*value="out"[^>]*>/)[0], /checked/)
+  assert.match(html({ id: 7, stockLeftGrams: 0 }), /Now: out of stock/)
+  const manual = html({ id: 7, stockLeftGrams: 3500 })
+  assert.match(manual.match(/<input[^>]*value="manual"[^>]*>/)[0], /checked/)
+  assert.match(manual, /Now: 3\.5 kg left/)
+  const amount = manual.match(/<input[^>]*name="stock-amount"[^>]*>/)[0]
+  assert.match(amount, /value="3\.5"/)
+  assert.match(amount, /inputMode="decimal"/)
+  assert.match(manual, /<select[^>]*name="stock-unit"[^>]*aria-label="Unit"/)
+  assert.match(manual, /<option value="kg" selected="">kg<\/option>/)
+  assert.match(manual, /<button[^>]*type="button"[^>]*>Save amount<\/button>/)
   const realFetch = globalThis.fetch
   const seen = []
-  let reply = { status: 200, body: { data: { id: 12, outOfStock: true } } }
+  let reply = { status: 200, body: { data: { stockLeftGrams: 1000 } } }
   globalThis.fetch = async (url, init) => { seen.push({ url, init }); return new Response(JSON.stringify(reply.body), { status: reply.status, headers: { 'content-type': 'application/json' } }) }
   try {
-    await saveOutOfStock(12, true, 'csrf-1')
-    assert.equal(seen[0].url, '/api/v1/admin/variants/12/out-of-stock')
+    assert.equal(await saveStockLeft(7, 1000, 'csrf-1'), 1000)
+    assert.equal(seen[0].url, '/api/v1/admin/products/7/stock-left')
     assert.equal(seen[0].init.method, 'PATCH')
-    assert.equal(seen[0].init.body, '{"outOfStock":true}')
+    assert.equal(seen[0].init.body, '{"grams":1000}')
     assert.equal(seen[0].init.headers['X-CSRF-Token'], 'csrf-1')
     assert.equal(seen[0].init.headers['X-SKS-Auth'], '1')
+    reply = { status: 200, body: { data: { stockLeftGrams: null } } }
+    assert.equal(await saveStockLeft(7, null, 'csrf-1'), null)
+    assert.equal(seen[1].init.body, '{"grams":null}')
     reply = { status: 403, body: { error: { code: 'CSRF_DENIED', message: 'Request unavailable.' } } }
-    await assert.rejects(saveOutOfStock(12, false, 'csrf-1'), { message: 'Request unavailable.' })
-    reply = { status: 200, body: { data: { id: 12, outOfStock: false } } }
-    await assert.rejects(saveOutOfStock(12, true, 'csrf-1'), /could not be saved/, 'an answer that does not match the tick is not a success')
+    await assert.rejects(saveStockLeft(7, 0, 'csrf-1'), { message: 'Request unavailable.' })
+    reply = { status: 200, body: { data: { stockLeftGrams: 5000 } } }
+    await assert.rejects(saveStockLeft(7, 1000, 'csrf-1'), /could not be saved/, 'an answer that does not match is not a success')
   } finally { globalThis.fetch = realFetch }
-})
+}))
 
 test('every add-to-bag place asks isSoldOut for the chosen weight, and the Inventory panel is gone from the admin', () => {
   const read = path => readFileSync(new URL('../src/' + path, import.meta.url), 'utf8')
@@ -1281,7 +1335,10 @@ test('every add-to-bag place asks isSoldOut for the chosen weight, and the Inven
   }
   const admin = read('pages/AdminPage.tsx')
   assert.doesNotMatch(admin, /name: 'Inventory'|AdminInventory/)
-  assert.match(admin, /<WeightStock product=\{p\} csrfToken=\{csrfToken\} \/>/)
+  assert.match(admin, /<ProductStock product=\{p\} csrfToken=\{csrfToken\} \/>/)
+  assert.doesNotMatch(admin, /WeightStock/)
+  for (const path of ['components/ShoppingOverlays.tsx', 'pages/HomePage.tsx', 'pages/ProductDetailPage.tsx', 'pages/ProductPage.tsx']) assert.doesNotMatch(read(path), /\? 'Out of stock'|<span>Out of stock<\/span>/, path + ' uses soldOutLabel')
+  for (const path of ['pages/HomePage.tsx', 'pages/ProductDetailPage.tsx', 'pages/ProductPage.tsx']) assert.match(read(path), /<StockLeft product=/, path)
 })
 
 test('checkout is one compact column: order summary, then Offers & Rewards with the coupon, then the steps, and the coupon box appears once', () => {

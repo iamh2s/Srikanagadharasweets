@@ -20,7 +20,7 @@ import PaymentReview from './PaymentReview'
 import { postgresCheckoutEnabled } from './PostgresCheckoutPayment'
 import { SuperAdminManagement } from './SuperAdminManagement'
 import { CustomerErasureAdmin } from './AdminCustomerErasure'
-import { WeightStock } from '../components/WeightStock'
+import { ProductStock } from '../components/ProductStock'
 import { AnnouncementsAdmin } from './AdminAnnouncements'
 import { DeliveryZonesAdmin } from './AdminDeliveryZones'
 import { DeliveryQuotesAdmin } from './AdminDeliveryQuotes'
@@ -1147,7 +1147,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
           <label className="ks-admin-checkbox"><input name="bestsellers-only" type="checkbox" checked={bestsellersOnly} onChange={event => setBestsellersOnly(event.target.checked)} /> Bestsellers only</label>
           {persistent && <label className="ks-admin-checkbox"><input type="checkbox" checked={archived} onChange={event => setArchived(event.target.checked)} /> Archived products</label>}
         </div>
-        {visibleProducts.map((p) => <article className="ks-admin-row" key={p.id}><div><small>{categoryNames[p.category]}{p.bestSeller && ' · Bestseller'}</small><h3>{p.name}</h3><p>250g · {Number.isFinite(p.prices['250g']) ? formatPrice(p.prices['250g']) : 'Price missing'} · {p.inStock === false ? 'Out of stock' : 'In stock'}</p>{persistent && !archived && <WeightStock product={p} csrfToken={csrfToken} />}</div>{persistent && archived ? <button className="ks-admin-edit" onClick={() => void restoreProduct(p.id)}>Restore</button> : <button className="ks-admin-edit" onClick={() => setProductEdit(p)} aria-label={`Edit ${p.name}`}><Pencil size={14} /> Edit</button>}</article>)}
+        {visibleProducts.map((p) => <article className="ks-admin-row" key={p.id}><div><small>{categoryNames[p.category]}{p.bestSeller && ' · Bestseller'}</small><h3>{p.name}</h3><p>250g · {Number.isFinite(p.prices['250g']) ? formatPrice(p.prices['250g']) : 'Price missing'} · {p.inStock === false ? 'Out of stock' : 'In stock'}</p>{persistent && !archived && <ProductStock product={p} csrfToken={csrfToken} />}</div>{persistent && archived ? <button className="ks-admin-edit" onClick={() => void restoreProduct(p.id)}>Restore</button> : <button className="ks-admin-edit" onClick={() => setProductEdit(p)} aria-label={`Edit ${p.name}`}><Pencil size={14} /> Edit</button>}</article>)}
         {catalogStatus === 'failed' && <button type="button" className="ks-admin-edit" onClick={() => setCatalogReload(value => value + 1)}>Retry catalog</button>}
         {catalogStatus === 'loading' && <p role="status">Loading catalog…</p>}
         {catalogStatus === 'ready' && !visibleProducts.length && <p className="ks-admin-empty">{catalogEmpty}</p>}

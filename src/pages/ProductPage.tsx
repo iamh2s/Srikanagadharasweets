@@ -6,7 +6,8 @@ import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { matchesProduct, ProductSearch } from '../components/ProductSearch'
 import { catalogSlug } from '../../shared/catalogSlug'
 import { optimizedCloudinaryImage } from '../../shared/cloudinaryMedia'
-import { categoryShopPath, isSoldOut, productSlug } from '../data/catalogClient'
+import { categoryShopPath, isSoldOut, productSlug, soldOutLabel } from '../data/catalogClient'
+import { StockLeft } from '../components/StockLeft'
 import {
   enquirySweets,
   formatPrice,
@@ -195,6 +196,7 @@ const ProductTile = memo(function ProductTile({
           </strong>
         </div>
 
+        <StockLeft product={product} />
         {/* Add to bag */}
         <button
           type="button"
@@ -202,7 +204,7 @@ const ProductTile = memo(function ProductTile({
           disabled={isSoldOut(product, weight)}
           onClick={() => onAddToCart(product, weight)}
         >
-          <span>{isSoldOut(product, weight) ? 'Out of stock' : 'ADD TO BAG'}</span>
+          <span>{isSoldOut(product, weight) ? soldOutLabel(product, weight) : 'ADD TO BAG'}</span>
           {!isSoldOut(product, weight) && <Plus size={14} />}
         </button>
       </div>
