@@ -577,6 +577,23 @@ test('Firebase session boundary checks origins, account status, verified Google 
   idleCustomer.idleExpiresAt = Date.now() - 1
   assert.deepEqual(await (await fetch(base + '/me', { headers: { Cookie: customerCookie } })).json(), { data: null })
   assert.equal((await fetch(base + '/checkout-profile', { headers: { Cookie: customerCookie } })).status, 401)
+  // A customer cookie lasts 30 days (no idle limit) with the same flags; signing out or erasure makes the old cookie a 401 at once.
+  const signedIn = async () => {
+    const again = await login('fixture-customer-token-ok', 'customer')
+    assert.equal(again.status, 200)
+    const set = again.headers.get('set-cookie')
+    assert.match(set, /Max-Age=259(1999|2000)/)
+    for (const flag of [/HttpOnly/i, /Secure/i, /SameSite=/i]) assert.match(set, flag)
+    return { cookie: cookie(again), csrf: (await again.json()).data.csrfToken }
+  }
+  const out = await signedIn()
+  assert.equal((await fetch(base + '/checkout-profile', { headers: { Cookie: out.cookie } })).status, 200)
+  assert.equal((await fetch(base + '/logout?intent=customer', { method: 'POST', headers: { ...headers, Cookie: out.cookie, 'X-CSRF-Token': out.csrf } })).status, 204)
+  assert.equal((await fetch(base + '/checkout-profile', { headers: { Cookie: out.cookie } })).status, 401)
+  const erased = await signedIn()
+  // Erasure revokes every session of the UID, as the fixture store's revokeAll does.
+  for (const [digest, session] of byDigest) if (session.uid === 'customer') byDigest.delete(digest)
+  assert.equal((await fetch(base + '/checkout-profile', { headers: { Cookie: erased.cookie } })).status, 401)
   assert.deepEqual([...new Set(adminEvents.map(({ event }) => event))], [
     'admin_sign_in_denied', 'admin_sign_in_succeeded', 'admin_sessions_revoked',
   ])
