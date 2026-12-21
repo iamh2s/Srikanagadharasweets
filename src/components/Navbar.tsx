@@ -10,6 +10,7 @@ import {
 } from 'lucide-react'
 import { useLocation } from 'react-router-dom'
 import { contactLinks } from '../data/storeContact'
+import { sessionTimerDelay } from '../data/sessionTimer'
 import { enquirySweets, getShopLinks } from '../data/storefront'
 import type { CatalogCategory } from '../data/catalogClient'
 import type { Product } from '../pages/ModulePages'
@@ -342,7 +343,7 @@ export function Navbar({
           setAccountPhoto(session?.photoUrl)
           const deadline = Date.parse(session?.idleExpiresAt ?? session?.expiresAt)
           if (session?.photoUrl && Number.isFinite(deadline)) {
-            expiryTimer = window.setTimeout(refresh, Math.max(500, deadline - Date.now() + 100))
+            expiryTimer = window.setTimeout(refresh, sessionTimerDelay(deadline))
           }
         }).catch(() => { if (!controller.signal.aborted) setAccountPhoto(undefined) })
     }
