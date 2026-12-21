@@ -1466,16 +1466,104 @@ test('an enquiry posts its type and WhatsApp choice, and the thank-you line carr
   let answer = { data: { reference: 'SKS-12', whatsappQueued: true } }
   globalThis.fetch = async (url, init) => { sent = { url, body: JSON.parse(init.body) }; return new Response(JSON.stringify(answer), { status: 201, headers: { 'content-type': 'application/json' } }) }
   try {
-    const result = await client.sendInquiry({ type: 'contact', name: 'Asha', phone: '+919876543210', subject: 'Contact', message: 'Hello', whatsappOptIn: true }, 'key-1', 't')
+    const result = await client.sendInquiry({ type: 'contact', name: 'Asha', phone: '+919876543210', message: 'Hello', whatsappOptIn: true }, 'key-1', 't')
     assert.deepEqual(result, { reference: 'SKS-12', whatsappQueued: true })
     assert.equal(sent.url, '/api/v1/inquiries')
-    assert.deepEqual([sent.body.type, sent.body.whatsappOptIn, sent.body.phone], ['contact', true, '+919876543210'])
+    assert.deepEqual([sent.body.type, sent.body.whatsappOptIn, sent.body.phone, 'subject' in sent.body], ['contact', true, '+919876543210', false], 'the contact form sends no subject')
     answer = { data: { reference: 'SKS-13' } }
-    assert.deepEqual(await client.sendInquiry({ type: 'bulk', name: 'A', email: 'a@b.co', subject: 'Bulk', message: 'm', whatsappOptIn: false }, 'key-2'), { reference: 'SKS-13', whatsappQueued: false })
+    assert.deepEqual(await client.sendInquiry({ name: 'A', email: 'a@b.co', subject: 'Bulk', message: 'm', whatsappOptIn: false }, 'key-2'), { reference: 'SKS-13', whatsappQueued: false })
   } finally { globalThis.fetch = realFetch }
   const page = readFileSync(new URL('../src/pages/InfoPage.tsx', import.meta.url), 'utf8')
   assert.match(page, /type: 'contact'/)
-  assert.match(page, /type: topic\.request/)
+  assert.doesNotMatch(page, /type: topic\.request/, 'the other forms send no type: the server rejects unknown fields')
   assert.equal(page.match(/whatsappOptIn/g).length >= 2, true)
   assert.equal(page.match(/enquirySentText\(/g).length, 2, 'both forms use the same thank-you line')
+})
+
+// ---- The WhatsApp code check at checkout (owner, 21 Dec) ----
+test('every code-check refusal has its plain sentence, with the minutes or tries the server gives', async () => {
+  const { verifyErrorText, VERIFY_LINE, INDIA_ONLY_TEXT } = await vite.ssrLoadModule('/src/data/whatsappVerify.ts')
+  assert.equal(VERIFY_LINE, 'Verify your WhatsApp number, or untick the box.')
+  assert.equal(INDIA_ONLY_TEXT, 'WhatsApp updates work only for Indian (+91) numbers.')
+  const words = {
+    INVALID_PHONE: 'Check the phone number.',
+    WHATSAPP_OFF: 'WhatsApp messages are not available right now. Untick the box to continue.',
+    WHATSAPP_SEND_FAILED: 'We could not send the code. Check that this number uses WhatsApp.',
+    CODE_EXPIRED: 'The code expired. Send a new one.',
+    TOO_MANY_ATTEMPTS: 'Too many wrong tries. Send a new code.',
+    WHATSAPP_NOT_VERIFIED: VERIFY_LINE,
+    WHATSAPP_INDIA_ONLY: INDIA_ONLY_TEXT,
+  }
+  for (const [code, text] of Object.entries(words)) assert.equal(verifyErrorText(code, {}), text, code)
+  assert.equal(verifyErrorText('TOO_MANY_CODES', { retryAfterSeconds: 600 }), 'Too many codes. Try again in 10 minutes.')
+  assert.equal(verifyErrorText('TOO_MANY_CODES', { retryAfterSeconds: 61 }), 'Too many codes. Try again in 2 minutes.', 'rounds up')
+  assert.equal(verifyErrorText('TOO_MANY_CODES', { retryAfterSeconds: 30 }), 'Too many codes. Try again in 1 minute.')
+  assert.equal(verifyErrorText('WRONG_CODE', { triesLeft: 2 }), 'Wrong code. 2 tries left.')
+  assert.equal(verifyErrorText('WRONG_CODE', { triesLeft: 1 }), 'Wrong code. 1 try left.')
+  assert.equal(verifyErrorText('SOMETHING_NEW', {}), undefined, 'an unknown code falls back to the server message')
+})
+
+test('sending and checking a code post the phone with the admin-style headers and CSRF, and return what the server says', async () => {
+  const { startCode, checkCode } = await vite.ssrLoadModule('/src/data/whatsappVerify.ts')
+  const realFetch = globalThis.fetch
+  const seen = []
+  let reply = { status: 202, body: { data: { resendInSeconds: 45 } } }
+  globalThis.fetch = async (url, init) => { seen.push({ url, init }); return new Response(JSON.stringify(reply.body), { status: reply.status, headers: { 'content-type': 'application/json' } }) }
+  try {
+    assert.deepEqual(await startCode('+919000000000', 'csrf-1'), { resendInSeconds: 45 })
+    assert.equal(seen[0].url, '/api/v1/whatsapp/verify/start')
+    assert.equal(seen[0].init.method, 'POST')
+    assert.equal(seen[0].init.body, '{"phone":"+919000000000"}')
+    assert.equal(seen[0].init.headers['X-CSRF-Token'], 'csrf-1')
+    assert.equal(seen[0].init.headers['X-SKS-Auth'], '1')
+    reply = { status: 200, body: { data: { verified: true } } }
+    await checkCode('+919000000000', '123456', 'csrf-1')
+    assert.equal(seen[1].url, '/api/v1/whatsapp/verify/check')
+    assert.equal(seen[1].init.body, '{"phone":"+919000000000","code":"123456"}')
+    reply = { status: 422, body: { error: { code: 'WRONG_CODE', message: 'raw', details: { triesLeft: 3 } } } }
+    await assert.rejects(checkCode('+919000000000', '000000', 'csrf-1'), { message: 'Wrong code. 3 tries left.' })
+    reply = { status: 429, body: { error: { code: 'TOO_MANY_CODES', message: 'raw', details: { retryAfterSeconds: 120 } } } }
+    await assert.rejects(startCode('+919000000000', 'csrf-1'), { message: 'Too many codes. Try again in 2 minutes.' })
+    reply = { status: 500, body: { error: { code: 'ODD', message: 'The server said this.' } } }
+    await assert.rejects(startCode('+919000000000', 'csrf-1'), { message: 'The server said this.' })
+  } finally { globalThis.fetch = realFetch }
+})
+
+test('the code box: Send code stays off until the phone is valid, the code field is a 6-digit one-time-code box, a verified number shows the tick line', async () => {
+  const { WhatsAppVerify } = await vite.ssrLoadModule('/src/components/WhatsAppVerify.tsx')
+  const view = props => renderToString(createElement(WhatsAppVerify, { phone: '9000000000', csrfToken: 't', verified: false, onVerified() {}, ...props }))
+  const send = html => html.match(/<button[^>]*>Send code on WhatsApp<\/button>/)?.[0] ?? ''
+  assert.ok(send(view({})) && !/disabled/.test(send(view({}))), 'a valid number can send')
+  for (const phone of ['', '12345', '5000000000', '90000000001']) assert.match(send(view({ phone })), /disabled/, 'not valid: ' + phone)
+  assert.doesNotMatch(view({}), /one-time-code/, 'no code box before a code is sent')
+  const done = view({ verified: true })
+  assert.ok(done.replace(/<[^>]+>/g, '').includes('✓ WhatsApp number verified'))
+  assert.doesNotMatch(done, /Send code on WhatsApp/)
+  const source = readFileSync(new URL('../src/components/WhatsAppVerify.tsx', import.meta.url), 'utf8')
+  for (const piece of ['inputMode="numeric"', 'autoComplete="one-time-code"', 'maxLength={6}', '>Verify<', 'Resend code', 'aria-live="polite"'])
+    assert.ok(source.includes(piece), piece)
+})
+
+test('while the WhatsApp box is ticked and the number is not verified, Pay stays off with the line that says why', async () => {
+  const { PostgresCheckoutPayment } = await vite.ssrLoadModule('/src/pages/PostgresCheckoutPayment.tsx')
+  const { VERIFY_LINE } = await vite.ssrLoadModule('/src/data/whatsappVerify.ts')
+  const page = props => renderToString(createElement(MemoryRouter, null, createElement(PostgresCheckoutPayment, { csrfToken: 't', input: { items: [] }, reserve() {}, ...props })))
+  const off = page({ whatsAppBlock: VERIFY_LINE })
+  assert.match(off, /<button[^>]*disabled=""[^>]*>Reserve/, 'the first button is off')
+  assert.ok(off.includes(VERIFY_LINE))
+  const on = page({})
+  assert.doesNotMatch(on, /<button[^>]*disabled=""[^>]*>Reserve/)
+  assert.ok(!on.includes(VERIFY_LINE))
+  const commerce = readFileSync(new URL('../src/pages/CustomerCommerce.tsx', import.meta.url), 'utf8')
+  assert.match(commerce, /whatsAppBlock=\{/)
+  assert.match(commerce, /<WhatsAppVerify /)
+  assert.match(commerce, /verifiedPhone/)
+  const pay = readFileSync(new URL('../src/pages/PostgresCheckoutPayment.tsx', import.meta.url), 'utf8')
+  assert.match(pay, /WHATSAPP_NOT_VERIFIED/, 'the order refusal shows the same line')
+})
+
+test('an enquiry with the WhatsApp box ticked and a non-+91 country says why and does not send', () => {
+  const page = readFileSync(new URL('../src/pages/InfoPage.tsx', import.meta.url), 'utf8')
+  assert.equal(page.match(/INDIA_ONLY_TEXT/g).length >= 3, true, 'both forms refuse on submit')
+  assert.equal(page.match(/!isIndia\(place\.country\)/g).length >= 4, true)
 })

@@ -12,6 +12,8 @@ import { DeliveryClosed, PostgresCheckoutPayment, postgresCheckoutEnabled, authW
 import { arrivalWindow, deliveryDate } from '../data/deliveryText'
 import { LocationFields } from '../components/LocationFields'
 import { PhoneField } from '../components/PhoneField'
+import { WhatsAppVerify } from '../components/WhatsAppVerify'
+import { VERIFY_LINE } from '../data/whatsappVerify'
 import { Field, RequiredNote } from '../components/Field'
 import { AddressBlock, SaveAs, composeStreet, isAddressLabel, streetTooLong, type AddressLabel } from '../components/CheckoutAddress'
 import StoreLoading from '../components/StoreLoading'
@@ -111,14 +113,15 @@ export const orderInput = (customer: Omit<OrderInput['address'], 'pincode'>, pin
   ...(couponCode.trim() ? { couponCode: couponCode.trim().toUpperCase() } : {}),
 })
 // Shown only while the server offers WhatsApp confirmations and the order is not a gift.
-export function WhatsAppOptIn({ offered, gift, checked, change, label = 'This is my WhatsApp number. Send my order confirmation, delivery charge link and order updates here.' }: {
-  offered: boolean; gift: boolean; checked: boolean; change: (checked: boolean) => void; label?: string
+export function WhatsAppOptIn({ offered, gift, checked, change, label = 'This is my WhatsApp number. Send my order confirmation, delivery charge link and order updates here.', verify }: {
+  offered: boolean; gift: boolean; checked: boolean; change: (checked: boolean) => void; label?: string; verify?: ReactNode
 }) {
   if (!offered || gift) return null
   return <div className="cc-whatsapp">
     <label className="cc-check"><input name="whatsapp-opt-in" type="checkbox" checked={checked} aria-describedby="whatsapp-opt-in-hint"
       onChange={e => change(e.target.checked)} />{label}</label>
     <p id="whatsapp-opt-in-hint" className="ks-field-hint">Only messages about this order, from Sri Kanagadhara Sweets.</p>
+    {checked && verify}
   </div>
 }
 type Bag = Pick<Props, 'cart' | 'cartTotal'>
@@ -211,6 +214,12 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
   const offerWhatsApp = postgresCheckoutEnabled && profile.whatsappOrderMessages === true
   const [whatsApp, setWhatsApp] = useState(false)
   const [gift, setGift] = useState(false)
+  // The WhatsApp number a code was checked for; it stops counting when the phone changes or the box is unticked.
+  const [verifiedPhone, setVerifiedPhone] = useState('')
+  useEffect(() => { if (!whatsApp) setVerifiedPhone('') }, [whatsApp])
+  const needsCode = offerWhatsApp && whatsApp && !gift
+  const waVerified = verifiedPhone !== '' && verifiedPhone === contact
+  const verifyBox = <WhatsAppVerify phone={contact} csrfToken={profile.csrfToken} verified={waVerified} onVerified={() => setVerifiedPhone(contact)} />
   const [message, setMessage] = useState('')
   const [delivery, setDelivery] = useState<DeliveryOptions | null>(null)
   const [closed, setClosed] = useState(false)
@@ -314,7 +323,8 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
         whatsAppBox={<WhatsAppOptIn offered={offerWhatsApp} gift={gift} checked={whatsApp} change={setWhatsApp} label={QUOTE_WHATSAPP_LABEL} />}
         place={placeQuote} /> : <>
       <DeliveryChoice delivery={delivery} slotId={slotId} reserved={reserved} choose={setSlotId} />
-      {postgresCheckoutEnabled ? <PostgresCheckoutPayment key={slotId} csrfToken={profile.csrfToken} reserve={setReserved} courier={paidToCourier(delivery.chargePaise)}
+      {needsCode && !waVerified && !reserved && verifyBox}
+      {postgresCheckoutEnabled ? <PostgresCheckoutPayment key={slotId} csrfToken={profile.csrfToken} reserve={setReserved} courier={paidToCourier(delivery.chargePaise)} whatsAppBlock={needsCode && !waVerified ? VERIFY_LINE : ''}
         couponProblem={couponIssue} couponRefused={setCouponError}
         input={orderInput(customer, address.pin, { date: delivery.date, slotId }, cart, offerWhatsApp && whatsApp, coupon)} /> : <TestPayment key={slotId} csrfToken={profile.csrfToken} pincode={address.pin} cart={cart} date={delivery.date} slotId={slotId} customer={customer} />}
       </>}
@@ -329,7 +339,7 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
       <fieldset>
         <legend>Contact</legend>
         <PhoneField label="Phone number" name="contact" required value={contact} onChange={setContact} pickCountry={false} />
-        <WhatsAppOptIn offered={offerWhatsApp} gift={gift} checked={whatsApp} change={setWhatsApp} />
+        <WhatsAppOptIn offered={offerWhatsApp} gift={gift} checked={whatsApp} change={setWhatsApp} verify={verifyBox} />
         <Field label="Full Name">
           <input name="name" autoComplete="name" required maxLength={120} pattern=".*\S.*" data-error="Enter your full name"
             value={address.name} onChange={e => setAddress({ ...address, name: e.target.value })} />
