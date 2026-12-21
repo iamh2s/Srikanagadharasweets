@@ -788,7 +788,7 @@ test('the cookie policy opens uncovered, offers the cookie settings, and is link
   await send('Emulation.setDeviceMetricsOverride', { width: 390, height: 844, deviceScaleFactor: 1, mobile: true })
   // The old policies/ address opens the same section; the canonical link names /cookies.
   await send('Page.navigate', { url: 'http://127.0.0.1:' + server.address().port + '/policies/cookies' })
-  await wait("document.querySelector('#info-cookies[open] > summary h2')?.textContent === 'Cookie policy'")
+  await wait("document.querySelector('#info-cookies > h2')?.textContent === 'Cookie policy'")
   assert.equal(await run("new URL(document.querySelector('link[rel=canonical]').href).pathname"), '/cookies')
   // A first visit: once the account check has answered, the welcome panel still leaves the policy uncovered.
   await wait("performance.getEntriesByType('resource').some(entry => entry.name.endsWith('/api/v1/auth/me'))")
@@ -843,7 +843,7 @@ test('Cookie settings asked for during the account check leave focus where the s
   const change = "[...document.querySelectorAll('#info-cookies button')].find(button => button.textContent === 'Change cookie settings')"
   await wait(`Boolean(${change})`)
   // The page first moves focus to its section's heading, two frames after it draws: let it, before the shopper acts.
-  await wait("document.activeElement?.matches('#info-cookies > summary')")
+  await wait("document.activeElement?.matches('#info-cookies-title')")
   for (let i = 0; !paused.length && i < 50; i++) await pause()
   assert.ok(paused.length, 'the account check is waiting')
   await run(`(button => { button.focus(); button.click() })(${change})`)
