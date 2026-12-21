@@ -187,19 +187,18 @@ test('About opens its own page, and the contact and help page no longer carries 
   assert.match(info, /<h1>Contact and help<\/h1>/)
   assert.doesNotMatch(info, /A note from our family|href="\/our-story"/)
   // The forms start with India, so the phone field opens with India's +91 in its country-code button.
-  assert.match(info, /name="country"[^>]*value="India"/)
   assert.match(info, /<button[^>]*aria-label="Country code, India \+91"/)
   // The shared form design: a required note, grouped fields, short labels with no "(optional)".
   assert.match(info, /<p class="ks-form-note">Fields marked \* are required<\/p>/)
-  assert.deepEqual(info.match(/<legend>[^<]+<\/legend>/g), ['<legend>Your details</legend>', '<legend>Location</legend>', '<legend>Your message</legend>'])
+  assert.deepEqual(info.match(/<legend>[^<]+<\/legend>/g), ['<legend>Your details</legend>', '<legend>Your message</legend>'])
   assert.doesNotMatch(info, /\(optional\)/)
   assert.match(info, /<textarea[^>]* name="message"[^>]* maxLength="1500"[^>]* required=""/)
   assert.match(info, /class="ks-field-hint">0 \/ 1500 characters</)
-  assert.equal(info.match(/class="ks-field-error"/g).length, info.match(/<(input|select|textarea) /g).length, 'every control has its error line')
+  assert.equal(info.match(/class="ks-field-error"/g).length, info.match(/<(input|select|textarea) (?![^>]*type="checkbox")/g).length, 'every control but the tick has its error line')
   const grievance = renderToString(createElement(MemoryRouter, null, createElement(InfoPage, { page: 'grievance' })))
   assert.match(grievance, /<textarea[^>]* name="details"[^>]* data-missing="Describe what happened"/, 'not "Enter your what happened"')
   // The privacy intro names the Cookie policy, so its section links there.
-  const privacy = info.match(/<details id="info-privacy">[\s\S]*?<\/details>/)[0]
+  const privacy = renderToString(createElement(MemoryRouter, null, createElement(InfoPage, { page: 'privacy' }))).match(/<section[^>]* id="info-privacy"[\s\S]*?<\/section>/)[0]
   assert.match(privacy, /<a href="\/cookies"[^>]*>Read the cookie policy<\/a>/)
 })
 
@@ -616,9 +615,9 @@ test('the WhatsApp box is hidden for a gift, and its choice is dropped', () => p
 test('the privacy page names WhatsApp (Meta Platforms) for customers who tick the box', async () => {
   const { topics } = await vite.ssrLoadModule('/shared/supportTopics.ts')
   const [, text] = topics.privacy.entries.find(([title]) => /WhatsApp/.test(title)) ?? []
-  assert.match(text ?? '', /tick the WhatsApp box/)
+  assert.match(text ?? '', /tick a WhatsApp box/)
   assert.match(text, /WhatsApp \(Meta Platforms\)/)
-  assert.match(text, /receives your phone number, your first name and the order details/, 'everything the message carries')
+  assert.match(text, /receives your phone number, your first name and the order or request details/, 'everything the message carries')
   assert.match(text, /nothing else/)
 })
 
@@ -1413,4 +1412,70 @@ test('the session timer waits at most a day: a 30-day deadline does not overflow
     assert.match(read(path), /sessionTimerDelay\(deadline\)/, path)
     assert.doesNotMatch(read(path), /Math\.max\(500, deadline/, path + ' still uses the raw delay')
   }
+})
+
+// ---- The contact and help page: no on-page topic list, a short contact form, a WhatsApp tick on every enquiry form (owner, 21 Dec) ----
+const TICK = 'This is my WhatsApp number. Send me updates about this request here.'
+
+test('the contact page has no list of topic links, and each topic opens alone on its own route', async () => {
+  globalThis.window = { location: { hostname: 'shop.test' } }
+  const { InfoPage } = await vite.ssrLoadModule('/src/pages/InfoPage.tsx').finally(() => { delete globalThis.window })
+  const { topics } = await vite.ssrLoadModule('/shared/supportTopics.ts')
+  const page = route => renderToString(createElement(MemoryRouter, null, createElement(InfoPage, { page: route })))
+  const contact = page('contact')
+  assert.doesNotMatch(contact, /<details|ks-info-help/)
+  assert.equal(contact.match(/<nav aria-label="On this page"[\s\S]*?<\/nav>/)[0].match(/<a /g).length, 1 + Object.keys(topics).length, 'the buttons above stay')
+  assert.match(contact, /Have a question about an order, a gift box or a bulk order\? Send us a message below or call the shop\./)
+  for (const [route, topic] of Object.entries(topics)) {
+    const html = page(route)
+    assert.match(html, new RegExp('<section[^>]* id="info-' + route + '"[^>]*>\\s*<h2[^>]*>' + topic.title.replace(/[()?]/g, '\\$&') + '</h2>'), route)
+    for (const other of Object.values(topics).filter(t => t !== topic)) assert.doesNotMatch(html, new RegExp('<h2[^>]*>' + other.title + '</h2>'), route + ' shows only its own topic')
+    for (const [, , id] of topic.entries.filter(entry => entry[2])) assert.match(html, new RegExp('<h3 id="' + id + '"'), route + ' keeps its #' + id + ' link target')
+  }
+})
+
+test('the contact section has a Send us a message form: name, phone, message, an unticked WhatsApp box; the other enquiry forms have the box too', async () => {
+  // The inbox switch is read when the enquiry client loads: load a local copy with it on, then drop it.
+  vite.moduleGraph.invalidateAll()
+  globalThis.window = { location: { hostname: 'localhost' } }
+  const { InfoPage } = await vite.ssrLoadModule('/src/pages/InfoPage.tsx').finally(() => { delete globalThis.window; vite.moduleGraph.invalidateAll() })
+  const page = route => renderToString(createElement(MemoryRouter, null, createElement(InfoPage, { page: route })))
+  const contact = page('contact')
+  assert.match(contact, /<h3[^>]*>Send us a message<\/h3>/)
+  for (const name of ['name', 'phone', 'message']) assert.match(contact, new RegExp('<(input|textarea)[^>]* name="' + name + '"'), name)
+  assert.doesNotMatch(contact, /name="email"|name="topic"|<legend>Location/, 'no email, topic or location on the short form')
+  const tick = html => html.match(/<input[^>]*name="whatsapp-opt-in"[^>]*>/)?.[0] ?? ''
+  assert.ok(tick(contact) && !/checked/.test(tick(contact)), 'unticked by default')
+  assert.ok(contact.replace(/<[^>]+>/g, '').includes(TICK))
+  assert.equal(contact.match(/name="whatsapp-opt-in"/g).length, 1, 'one form on the contact page')
+  for (const route of ['grievance', 'bulk-enquiry', 'festival-preorders']) {
+    const html = page(route)
+    assert.ok(tick(html) && !/checked/.test(tick(html)), route + ' has the unticked box')
+    assert.ok(html.replace(/<[^>]+>/g, '').includes(TICK), route)
+    assert.equal(html.match(/name="whatsapp-opt-in"/g).length, 1, route + ' shows only its own form')
+  }
+})
+
+test('an enquiry posts its type and WhatsApp choice, and the thank-you line carries the request number and the WhatsApp note', async () => {
+  globalThis.window = { location: { hostname: 'shop.test' } }
+  const client = await vite.ssrLoadModule('/src/data/inquiryClient.ts').finally(() => { delete globalThis.window })
+  assert.equal(client.enquirySentText('SKS-12', false), 'Thank you! We have received your request. Your request number is SKS-12.')
+  assert.equal(client.enquirySentText('SKS-12', true), 'Thank you! We have received your request. Your request number is SKS-12. We have also sent this to you on WhatsApp.')
+  const realFetch = globalThis.fetch
+  let sent
+  let answer = { data: { reference: 'SKS-12', whatsappQueued: true } }
+  globalThis.fetch = async (url, init) => { sent = { url, body: JSON.parse(init.body) }; return new Response(JSON.stringify(answer), { status: 201, headers: { 'content-type': 'application/json' } }) }
+  try {
+    const result = await client.sendInquiry({ type: 'contact', name: 'Asha', phone: '+919876543210', subject: 'Contact', message: 'Hello', whatsappOptIn: true }, 'key-1', 't')
+    assert.deepEqual(result, { reference: 'SKS-12', whatsappQueued: true })
+    assert.equal(sent.url, '/api/v1/inquiries')
+    assert.deepEqual([sent.body.type, sent.body.whatsappOptIn, sent.body.phone], ['contact', true, '+919876543210'])
+    answer = { data: { reference: 'SKS-13' } }
+    assert.deepEqual(await client.sendInquiry({ type: 'bulk', name: 'A', email: 'a@b.co', subject: 'Bulk', message: 'm', whatsappOptIn: false }, 'key-2'), { reference: 'SKS-13', whatsappQueued: false })
+  } finally { globalThis.fetch = realFetch }
+  const page = readFileSync(new URL('../src/pages/InfoPage.tsx', import.meta.url), 'utf8')
+  assert.match(page, /type: 'contact'/)
+  assert.match(page, /type: topic\.request/)
+  assert.equal(page.match(/whatsappOptIn/g).length >= 2, true)
+  assert.equal(page.match(/enquirySentText\(/g).length, 2, 'both forms use the same thank-you line')
 })

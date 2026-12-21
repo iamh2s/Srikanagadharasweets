@@ -16,7 +16,13 @@ export function checkEnquiryContact(form: HTMLFormElement, name: string, email: 
   return true
 }
 
-export async function sendInquiry(fields: { name: string; email: string; phone?: string; subject: string; message: string; location?: Partial<LocationValues> }, key: string, captchaToken?: string) {
+export type InquiryType = 'contact' | 'grievance' | 'bulk' | 'festival'
+
+// The line shown after a request is sent; the second sentence only when the server queued the WhatsApp message.
+export const enquirySentText = (reference: string, whatsappQueued: boolean) =>
+  `Thank you! We have received your request. Your request number is ${reference}.${whatsappQueued ? ' We have also sent this to you on WhatsApp.' : ''}`
+
+export async function sendInquiry(fields: { type?: InquiryType; name: string; email?: string; phone?: string; subject: string; message: string; location?: Partial<LocationValues>; whatsappOptIn?: boolean }, key: string, captchaToken?: string) {
   const response = await fetch('/api/v1/inquiries', {
     method: 'POST', headers: {
       'Content-Type': 'application/json', 'X-Inquiry-Request': '1', 'Idempotency-Key': key,
@@ -28,6 +34,6 @@ export async function sendInquiry(fields: { name: string; email: string; phone?:
   if (!response.ok || typeof payload?.data?.reference !== 'string') {
     throw new Error(payload?.error?.message ?? 'The enquiry could not be sent. Please try again.')
   }
-  return payload.data.reference as string
+  return { reference: payload.data.reference as string, whatsappQueued: payload.data.whatsappQueued === true }
 }
 

@@ -5,13 +5,14 @@ import { ArrowRight, Clock3, Copy, Mail, MapPin, Phone } from 'lucide-react'
 import { storeAddress, storeContactEmail, storeEmail, storeEmailLink, storePhone, storePhoneHref } from '../data/storeContact'
 import './InfoPage.css'
 import { topics, type Topic } from '../../shared/supportTopics'
-import { checkEnquiryContact, inquiryInboxEnabled, sendInquiry } from '../data/inquiryClient'
+import { checkEnquiryContact, enquirySentText, inquiryInboxEnabled, sendInquiry } from '../data/inquiryClient'
 import { reportFieldError } from '../data/formValidation'
 import { digitsOnly, keepClean } from '../data/numberInput'
 import { useInquiryCaptcha } from '../components/InquiryCaptcha'
 import { LocationFields, placeAfterPick, submittedLocation, type LocationValues } from '../components/LocationFields'
 import { PhoneField, submittedPhone } from '../components/PhoneField'
 import { Field, RequiredNote } from '../components/Field'
+import { WhatsAppTick } from '../components/WhatsAppTick'
 
 // Both forms start in India, so the phone field opens with the fixed +91.
 const startLocation: LocationValues = { country: 'India', state: '', city: '', pincode: '' }
@@ -65,6 +66,8 @@ function EnquiryForm({ topic }: { topic: Topic }) {
     if (inquiryInboxEnabled && !checkEnquiryContact(form, name, email)) return
     const location = submittedLocation(values)
     const phone = submittedPhone(form)
+    const whatsappOptIn = values.get('whatsapp-opt-in') === 'on'
+    if (whatsappOptIn && !phone) return reportFieldError(form, 'phone', 'Enter your phone number to get WhatsApp updates')
     const body = [
       isGift && `Approximate quantity: ${values.get('quantity')}`,
       isGift && values.get('date') && `Preferred date: ${values.get('date')}`,
@@ -77,9 +80,9 @@ function EnquiryForm({ topic }: { topic: Topic }) {
       setCopyStatus('')
       try {
         requestKey.current ??= crypto.randomUUID()
-        const reference = await sendInquiry({ name, email, phone: phone || undefined,
-          subject: topic.title, message: body, location }, requestKey.current, captcha.token)
-        setCopyStatus('Enquiry sent. Reference ' + reference)
+        const sent = await sendInquiry({ type: topic.request, name, email, phone: phone || undefined,
+          subject: topic.title, message: body, location, whatsappOptIn }, requestKey.current, captcha.token)
+        setCopyStatus(enquirySentText(sent.reference, sent.whatsappQueued))
         requestKey.current = null
         form.reset()
         setPlace(startLocation)
@@ -110,6 +113,7 @@ function EnquiryForm({ topic }: { topic: Topic }) {
             <Field label="Email"><input name="email" type="email" maxLength={254} autoComplete="email" required placeholder="name@example.com" /></Field>
           </div>}
           <PhoneField country={place.country} onCountry={country => setPlace(placeAfterPick(place, country))} required={inquiryInboxEnabled} />
+          {inquiryInboxEnabled && <WhatsAppTick />}
         </fieldset>
         <fieldset>
           <legend>Location</legend>
@@ -128,7 +132,7 @@ function EnquiryForm({ topic }: { topic: Topic }) {
         {inquiryInboxEnabled && <div className="ks-info-captcha">{captcha.widget}</div>}
         <button className="button button-primary" type="submit" disabled={sending || !captcha.ready} aria-busy={sending}>{inquiryInboxEnabled ? (sending ? 'Sending…' : 'Send enquiry') : storeContactEmail ? 'Open email draft' : 'Prepare draft'}</button>
       </fieldset>
-      {inquiryInboxEnabled && <p role="status" ref={statusLine} tabIndex={-1} className={copyStatus.startsWith('Enquiry sent') ? 'ks-form-status' : undefined}>{copyStatus}</p>}
+      {inquiryInboxEnabled && <p role="status" ref={statusLine} tabIndex={-1} className={copyStatus.startsWith('Thank you!') ? 'ks-form-status' : undefined}>{copyStatus}</p>}
     </form>
     {draft && <section className="ks-support-draft" aria-label="Prepared enquiry">
       <p role="status">Draft ready. Your enquiry has not been sent.</p>
@@ -139,8 +143,8 @@ function EnquiryForm({ topic }: { topic: Topic }) {
   )
 }
 
-// The general enquiry form that was on the Contact page; same fields and payload.
-function GeneralForm() {
+// The short "Send us a message" form in the Contact us section: name, phone and message.
+function ContactForm() {
   const [draft, setDraft] = useState<{ subject: string; body: string } | null>(null)
   const [status, setStatus] = useState('')
   const [sending, setSending] = useState(false)
@@ -154,12 +158,13 @@ function GeneralForm() {
     event.preventDefault()
     const form = event.currentTarget
     const fields = new FormData(form)
-    const location = submittedLocation(fields)
     const value = (name: string) => String(fields.get(name) ?? '').trim()
     const phone = submittedPhone(form)
+    const whatsappOptIn = fields.get('whatsapp-opt-in') === 'on'
 
+    if (!value('name')) return reportFieldError(form, 'name', 'Enter your name')
     if (!value('message')) return reportFieldError(form, 'message', 'Enter your message')
-    if ((inquiryInboxEnabled || storeContactEmail) && !checkEnquiryContact(form, value('name'), value('email'))) return
+    if (whatsappOptIn && !phone) return reportFieldError(form, 'phone', 'Enter your phone number to get WhatsApp updates')
 
     if (inquiryInboxEnabled) {
       if (sending || !captcha.ready) return
@@ -167,26 +172,19 @@ function GeneralForm() {
       setStatus('')
       try {
         requestKey.current ??= crypto.randomUUID()
-        const reference = await sendInquiry({ name: value('name'), email: value('email'),
-          phone: phone || undefined,
-          subject: value('topic'), message: value('message'), location }, requestKey.current, captcha.token)
-        setStatus('Enquiry sent. Reference ' + reference)
+        const sent = await sendInquiry({ type: 'contact', name: value('name'), phone: phone || undefined,
+          subject: 'Contact us', message: value('message'), whatsappOptIn }, requestKey.current, captcha.token)
+        setStatus(enquirySentText(sent.reference, sent.whatsappQueued))
         requestKey.current = null
         form.reset()
         setPlace(startLocation)
       } catch (error) {
-        setStatus(error instanceof Error ? error.message : 'The enquiry could not be sent.')
+        setStatus(error instanceof Error ? error.message : 'The message could not be sent.')
       } finally { captcha.reset(); setSending(false); requestAnimationFrame(() => statusLine.current?.focus()) }
       return
     }
 
-    const contact = [value('name'), value('email'), phone].filter(Boolean).join(' · ')
-    setDraft({
-      subject: value('topic'),
-      body: [value('message'), contact,
-        [location.city, location.state, location.pincode, location.country].filter(Boolean).join(', ')]
-        .filter(Boolean).join('\n\n'),
-    })
+    setDraft({ subject: 'Contact us', body: [value('message'), [value('name'), phone].filter(Boolean).join(' · ')].join('\n\n') })
     setStatus('Your draft is ready. It has not been sent.')
   }
 
@@ -202,47 +200,31 @@ function GeneralForm() {
     }
   }
 
-  return <>
-    <p>{inquiryInboxEnabled ? 'Send an enquiry and keep its reference for follow-up.' : storeContactEmail
-      ? 'Prepare your enquiry, then review and send it in your email app.'
-      : 'Our online inbox is currently unavailable. You can prepare and copy an enquiry here.'}</p>
+  return <div className="ks-info-message" data-clarity-mask="True">
+    <h3>Send us a message</h3>
     <form className="ks-support-form ks-form" onSubmit={prepare} onChange={() => { setDraft(null); setStatus(''); requestKey.current = null }}>
       <RequiredNote />
       <fieldset disabled={sending}>
         <fieldset>
           <legend>Your details</legend>
-          <div className="ks-form-pair">
-            <Field label="Name"><input name="name" autoComplete="name" maxLength={100} required={inquiryInboxEnabled || Boolean(storeContactEmail)} /></Field>
-            <Field label="Email">
-              <input name="email" type="email" autoComplete="email" maxLength={254} required={inquiryInboxEnabled || Boolean(storeContactEmail)} placeholder="name@example.com" />
-            </Field>
-          </div>
+          <Field label="Name"><input name="name" autoComplete="name" maxLength={100} required /></Field>
           <PhoneField country={place.country} onCountry={country => setPlace(placeAfterPick(place, country))} required={inquiryInboxEnabled} />
-        </fieldset>
-        <fieldset>
-          <legend>Location</legend>
-          <LocationFields value={place} change={setPlace} className="ks-form-pair" />
+          {inquiryInboxEnabled && <WhatsAppTick />}
         </fieldset>
         <fieldset>
           <legend>Your message</legend>
-          <Field label="Topic">
-            <select name="topic" defaultValue="General enquiry">
-              {['General enquiry', 'Product information', 'Gifting and bulk orders', 'Order support'].map(topic =>
-                <option key={topic}>{topic}</option>)}
-            </select>
-          </Field>
           <MessageField label="Message" name="message" max={1500} />
         </fieldset>
         {inquiryInboxEnabled && <div className="ks-info-captcha">{captcha.widget}</div>}
         <button type="submit" className="button button-primary" disabled={sending || !captcha.ready} aria-busy={sending}>
-          {inquiryInboxEnabled ? (sending ? 'Sending…' : 'Send enquiry') : 'Prepare enquiry'}
+          {inquiryInboxEnabled ? (sending ? 'Sending…' : 'Send message') : 'Prepare message'}
           <ArrowRight size={16} aria-hidden="true" />
         </button>
       </fieldset>
     </form>
-    <p className={status.startsWith('Enquiry sent') ? 'ks-info-status ks-form-status' : 'ks-info-status'} role="status" ref={statusLine} tabIndex={-1}>{status}</p>
-    {draft && <section className="ks-support-draft" aria-label="Enquiry draft">
-      <Field label="Enquiry draft"><textarea readOnly ref={preview} value={draft.subject + '\n\n' + draft.body} rows={4} /></Field>
+    <p className={status.startsWith('Thank you!') ? 'ks-info-status ks-form-status' : 'ks-info-status'} role="status" ref={statusLine} tabIndex={-1}>{status}</p>
+    {draft && <section className="ks-support-draft" aria-label="Message draft">
+      <Field label="Message draft"><textarea readOnly ref={preview} value={draft.subject + '\n\n' + draft.body} rows={4} /></Field>
       <div className="ks-info-actions">
         {storeContactEmail && <a className="button button-primary" href={storeEmailLink(draft.subject, draft.body)}>
           Open email app <Mail size={16} aria-hidden="true" />
@@ -250,7 +232,7 @@ function GeneralForm() {
         <button type="button" className="text-link" onClick={copy}><Copy size={16} aria-hidden="true" /> Copy draft</button>
       </div>
     </section>}
-  </>
+  </div>
 }
 
 // Every info route opens this page; its form follows the route.
@@ -271,16 +253,17 @@ export function InfoPage({ page }: { page: string }) {
         anchor.focus({ preventScroll: true })
         return anchor.scrollIntoView({ block: 'start', behavior: 'instant' })
       }
-      const target = root.current?.querySelector<HTMLElement>(page === 'contact' ? '#info-contact-title' : `#info-${page} > summary`)
+      const target = root.current?.querySelector<HTMLElement>(page === 'contact' ? '#info-contact-title' : `#info-${page}-title`)
       if (!target) return
       target.focus({ preventScroll: true })
       // Contact is the first section: open at the top, with the page heading and section links, when its heading fits there.
       if (page === 'contact' && target.getBoundingClientRect().bottom + window.scrollY <= window.innerHeight) window.scrollTo({ top: 0, behavior: 'instant' })
-      else (target.closest('section, details') ?? target).scrollIntoView({ block: 'start', behavior: 'instant' })
+      else (target.closest('section') ?? target).scrollIntoView({ block: 'start', behavior: 'instant' })
     }) })
     return () => window.cancelAnimationFrame(frame)
   }, [page])
 
+  const topic = topics[page]
   const chips = [['contact', 'Contact'], ...Object.entries(topics).map(([route, topic]) => [route, topic.title])]
 
   return (
@@ -291,10 +274,10 @@ export function InfoPage({ page }: { page: string }) {
           {chips.map(([route, label]) => <Link key={route} to={'/' + route} aria-current={route === page ? 'page' : undefined}>{label}</Link>)}
         </nav>
       </header>
-      <div className="ks-info-grid">
+      <div className={formTopic ? 'ks-info-grid' : 'ks-info-grid ks-info-grid--solo'}>
         <section className="ks-info-contact" aria-labelledby="info-contact-title">
           <h2 id="info-contact-title" tabIndex={-1}>Contact us</h2>
-          <p>Planning a gift, choosing sweets for a celebration, or checking on an order? Tell us how we can help.</p>
+          <p>Have a question about an order, a gift box or a bulk order? Send us a message below or call the shop.</p>
           <ul className="ks-info-details">
             <li><MapPin size={20} strokeWidth={1.5} aria-hidden="true" /><span><b>Visit our store</b><address>{storeAddress}</address></span></li>
             <li><Phone size={20} strokeWidth={1.5} aria-hidden="true" /><span><b>Call the shop</b><a href={storePhoneHref}>{storePhone}</a></span></li>
@@ -302,28 +285,23 @@ export function InfoPage({ page }: { page: string }) {
             <li><ArrowRight size={20} strokeWidth={1.5} aria-hidden="true" /><span><b>Placed an order?</b><Link to="/track-order">Track an order</Link></span></li>
             <li><Clock3 size={20} strokeWidth={1.5} aria-hidden="true" /><span><b>Opening hours</b>Please call the shop to confirm visiting hours.</span></li>
           </ul>
+          {!formTopic && <ContactForm />}
         </section>
 
-        <section className="ks-info-form" aria-labelledby="info-form-title" data-clarity-mask="True">
+        {formTopic && <section className="ks-info-form" aria-labelledby="info-form-title" data-clarity-mask="True">
           <h2 id="info-form-title">Write to us</h2>
-          {formTopic ? <>
-            <p className="ks-info-form-topic">About: <b>{topics[formTopic].title}</b></p>
-            <EnquiryForm key={formTopic} topic={topics[formTopic]} />
-          </> : <GeneralForm />}
-        </section>
+          <p className="ks-info-form-topic">About: <b>{topics[formTopic].title}</b></p>
+          <EnquiryForm key={formTopic} topic={topics[formTopic]} />
+        </section>}
 
-        <div className="ks-info-help">
-          {Object.entries(topics).map(([route, topic]) => (
-            <details key={route} id={'info-' + route} open={route === page || undefined}>
-              <summary><h2>{topic.title}</h2></summary>
-              <p>{topic.intro}</p>
-              {route === 'privacy' && <p><Link to="/cookies">Read the cookie policy</Link></p>}
-              {topic.entries.map(([heading, copy, id]) => <div key={heading}><h3 id={id} tabIndex={id ? -1 : undefined}>{heading}</h3><p>{copy}</p></div>)}
-              {route === 'cookies' && <p><button type="button" className="button button-primary"
-                onClick={() => window.dispatchEvent(new Event('sks-cookie-settings'))}>Change cookie settings</button></p>}
-            </details>
-          ))}
-        </div>
+        {topic && <section className="ks-info-help" id={'info-' + page} aria-labelledby={'info-' + page + '-title'}>
+          <h2 id={'info-' + page + '-title'} tabIndex={-1}>{topic.title}</h2>
+          <p>{topic.intro}</p>
+          {page === 'privacy' && <p><Link to="/cookies">Read the cookie policy</Link></p>}
+          {topic.entries.map(([heading, copy, id]) => <div key={heading}><h3 id={id} tabIndex={id ? -1 : undefined}>{heading}</h3><p>{copy}</p></div>)}
+          {page === 'cookies' && <p><button type="button" className="button button-primary"
+            onClick={() => window.dispatchEvent(new Event('sks-cookie-settings'))}>Change cookie settings</button></p>}
+        </section>}
       </div>
     </article>
   )
