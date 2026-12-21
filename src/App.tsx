@@ -34,7 +34,7 @@ import { SiteFooter } from './components/SiteFooter'
 import { catalogSlug } from '../shared/catalogSlug'
 import { fetchSpecialOffers, offerCartProduct, type StorefrontOffers } from './data/specialOfferClient'
 import {
-  categoryShopPath, defaultCatalogCategories, fetchCatalog, fetchCatalogCategories, notifyCatalogChanged, productSlug, watchStorefront,
+  categoryShopPath, defaultCatalogCategories, fetchCatalog, fetchCatalogCategories, isSoldOut, notifyCatalogChanged, productSlug, watchStorefront,
 } from './data/catalogClient'
 import { ServicePage } from './pages/ServicePage'
 import { HomePage } from './pages/HomePage'
@@ -409,7 +409,7 @@ function App() {
     const currentProduct = product.id < 0
       ? offerFeed.items.flatMap(offer => offerCartProduct(offer) ?? []).find(item => item.id === product.id)
       : products.find(item => item.id === product.id)
-    if (!currentProduct || currentProduct.inStock === false) return
+    if (!currentProduct || isSoldOut(currentProduct, weight)) return
     setCart(current => {
       const existing = current.find(
         line =>
@@ -457,7 +457,7 @@ function App() {
         .map(line =>
           line.product.id === productId &&
           line.weight === weight &&
-          (change < 0 || line.product.inStock !== false)
+          (change < 0 || !isSoldOut(line.product, weight))
             ? {
                 ...line,
                 quantity: line.quantity + change,

@@ -1219,3 +1219,80 @@ test('the contact email is the shop address unless a build sets VITE_STORE_CONTA
   assert.equal(contact.storeContactEmail, storeEmail)
   assert.equal(contact.storeEmailLink('Hello').startsWith('mailto:' + storeEmail + '?'), true)
 })
+
+// ---- Simple stock: a tick for each weight, no inventory panel (owner, 21 Dec) ----
+const apiProduct = variants => ({ id: 7, slug: 'mysore-pak', name: 'Mysore Pak', category: 'sweets', image: '/products/x.webp', description: 'Ghee.', variants })
+
+test('a weight the shop ticked out of stock is sold out; the others and an untouched product are not', async () => {
+  const { catalogProduct, isSoldOut } = await vite.ssrLoadModule('/src/data/catalogClient.ts')
+  const product = catalogProduct(apiProduct([
+    { id: 11, sku: 'MP-250', weight: '250g', pricePaise: 20000, outOfStock: false },
+    { id: 12, sku: 'MP-500', weight: '500g', pricePaise: 38000, outOfStock: true },
+    { id: 13, sku: 'MP-1K', weight: '1kg', pricePaise: 70000, outOfStock: false },
+  ]))
+  assert.deepEqual(product.soldOut, ['500g'])
+  assert.deepEqual(product.variantIds, { '250g': 11, '500g': 12, '1kg': 13 })
+  assert.equal(isSoldOut(product, '500g'), true)
+  assert.equal(isSoldOut(product, '250g'), false)
+  const plain = catalogProduct(apiProduct([{ weight: '250g', pricePaise: 20000 }, { weight: '500g', pricePaise: 38000 }, { weight: '1kg', pricePaise: 70000 }]))
+  assert.equal(plain.soldOut, undefined)
+  assert.equal(isSoldOut(plain, '1kg'), false)
+  assert.equal(isSoldOut({ ...plain, inStock: false }, '250g'), true, 'a product marked out of stock stays out for every weight')
+})
+
+test('the admin gets one Out of stock tick for each weight, ticked for a sold-out weight', () => phoneModules(async () => {
+  const { WeightStock } = await vite.ssrLoadModule('/src/components/WeightStock.tsx')
+  const product = { id: 7, soldOut: ['500g'], variantIds: { '250g': 11, '500g': 12, '1kg': 13 } }
+  const html = renderToString(createElement(WeightStock, { product, csrfToken: 'token' }))
+  assert.match(html, /<legend>Out of stock<\/legend>/)
+  const boxes = html.match(/<input[^>]*type="checkbox"[^>]*>/g)
+  assert.equal(boxes.length, 3)
+  assert.match(boxes[1], /checked/)
+  assert.doesNotMatch(boxes[0] + boxes[2], /checked/)
+  assert.equal(renderToString(createElement(WeightStock, { product: { id: 7 }, csrfToken: 'token' })), '', 'nothing to tick without variant ids')
+}))
+
+test('a tick is saved at once with one strict PATCH, and the server message is shown when it is refused', async () => {
+  const { saveOutOfStock } = await vite.ssrLoadModule('/src/components/WeightStock.tsx')
+  const realFetch = globalThis.fetch
+  const seen = []
+  let reply = { status: 200, body: { data: { id: 12, outOfStock: true } } }
+  globalThis.fetch = async (url, init) => { seen.push({ url, init }); return new Response(JSON.stringify(reply.body), { status: reply.status, headers: { 'content-type': 'application/json' } }) }
+  try {
+    await saveOutOfStock(12, true, 'csrf-1')
+    assert.equal(seen[0].url, '/api/v1/admin/variants/12/out-of-stock')
+    assert.equal(seen[0].init.method, 'PATCH')
+    assert.equal(seen[0].init.body, '{"outOfStock":true}')
+    assert.equal(seen[0].init.headers['X-CSRF-Token'], 'csrf-1')
+    assert.equal(seen[0].init.headers['X-SKS-Auth'], '1')
+    reply = { status: 403, body: { error: { code: 'CSRF_DENIED', message: 'Request unavailable.' } } }
+    await assert.rejects(saveOutOfStock(12, false, 'csrf-1'), { message: 'Request unavailable.' })
+    reply = { status: 200, body: { data: { id: 12, outOfStock: false } } }
+    await assert.rejects(saveOutOfStock(12, true, 'csrf-1'), /could not be saved/, 'an answer that does not match the tick is not a success')
+  } finally { globalThis.fetch = realFetch }
+})
+
+test('every add-to-bag place asks isSoldOut for the chosen weight, and the Inventory panel is gone from the admin', () => {
+  const read = path => readFileSync(new URL('../src/' + path, import.meta.url), 'utf8')
+  for (const path of ['App.tsx', 'components/ShoppingOverlays.tsx', 'pages/HomePage.tsx', 'pages/ProductDetailPage.tsx', 'pages/ProductPage.tsx', 'pages/CustomerCommerce.tsx']) {
+    const source = read(path)
+    assert.match(source, /isSoldOut\(/, path)
+    assert.doesNotMatch(source, /inStock (===|!==) false/, path + ' still checks the whole product only')
+  }
+  const admin = read('pages/AdminPage.tsx')
+  assert.doesNotMatch(admin, /name: 'Inventory'|AdminInventory/)
+  assert.match(admin, /<WeightStock product=\{p\} csrfToken=\{csrfToken\} \/>/)
+})
+
+test('checkout is one compact column: order summary, then Offers & Rewards with the coupon, then the steps, and the coupon box appears once', () => {
+  const page = readFileSync(new URL('../src/pages/CustomerCommerce.tsx', import.meta.url), 'utf8').replaceAll('\r\n', '\n')
+  const summary = page.indexOf('<details className="cc-panel cc-summary"')
+  const offers = page.indexOf('<Panel title="Offers &amp; Rewards">{couponBox}</Panel>')
+  const steps = page.indexOf('<div className="cc-stack">\n    {delivery ?')
+  assert.ok(summary > 0 && offers > summary && steps > offers, 'summary, then offers, then the steps')
+  assert.equal(page.match(/\{couponBox\}|couponBox=\{couponBox\}/g)?.length, 1, 'the coupon box is rendered in one place only')
+  assert.match(page, /<summary><span>Order summary<\/span><span>\{count\} \{count === 1 \? 'item' : 'items'\}/)
+  const css = readFileSync(new URL('../src/pages/CustomerCommerce.css', import.meta.url), 'utf8')
+  assert.match(css, /\.cc-grid\.cc-compact \{[^}]*grid-template-columns: minmax\(0, 1fr\)/)
+  assert.match(css, /\.cc-compact \.cc-panel \.button-primary[^{]*\{[^}]*width: 100%/)
+})

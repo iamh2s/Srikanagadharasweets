@@ -159,3 +159,9 @@
 .ks-admin-quote-sent { display: grid; gap: 8px; min-width: 0; }
 .ks-admin-quote-refund a { font-weight: 700; }
 .ks-admin-status:focus { outline: 2px solid #174a39; outline-offset: 2px; }
+
+/* The Out of stock tick for each weight, on a product row. */
+.ks-admin-stock { display: flex; flex-wrap: wrap; align-items: center; gap: 0 16px; margin: 8px 0 0; padding: 0; border: 0; }
+.ks-admin-stock legend { padding: 0; font-weight: 600; }
+.ks-admin-stock .ks-admin-checkbox { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; }
+.ks-admin-stock p { flex-basis: 100%; margin: 0; }

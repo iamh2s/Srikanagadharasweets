@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowRight, Minus, Plus, ShoppingBag, X } from 'lucide-react'
 import { storeContactEmail, storeEmailLink } from '../data/storeContact'
 import { Link } from 'react-router-dom'
-import { productSlug } from '../data/catalogClient'
+import { isSoldOut, productSlug } from '../data/catalogClient'
 import { formatOfferPrice } from '../data/specialOfferClient'
 import { formatPrice } from '../data/storefront'
 import type { Product, Weight } from '../pages/ModulePages'
@@ -122,7 +122,7 @@ export function CartDrawer({
                   <img src={line.product.image} alt="" />
                   <div className="cart-line-copy">
                     <strong>{line.product.name}</strong>
-                    {line.product.inStock === false && <span>Out of stock</span>}
+                    {isSoldOut(line.product, line.weight) && <span>Out of stock</span>}
                     <span>{line.weight} · {formatPrice(line.product.prices[line.weight])}</span>
                     <div className="quantity-control">
                       <button
@@ -134,7 +134,7 @@ export function CartDrawer({
                       <span>{line.quantity}</span>
                       <button
                         aria-label={`Add one ${line.product.name}`}
-                        disabled={line.product.inStock === false}
+                        disabled={isSoldOut(line.product, line.weight)}
                         onClick={() => change(line, 1)}
                       >
                         <Plus size={13} />
@@ -214,8 +214,8 @@ function ProductQuickView({
               </button>
             ))}
           </div>
-          <button className="button button-primary modal-add" onClick={onAddToCart} disabled={product.inStock === false}>
-            {product.inStock === false ? 'Out of stock' : `Add to bag · ${formatPrice(product.prices[weight])}`}
+          <button className="button button-primary modal-add" onClick={onAddToCart} disabled={isSoldOut(product, weight)}>
+            {isSoldOut(product, weight) ? 'Out of stock' : `Add to bag · ${formatPrice(product.prices[weight])}`}
             <ShoppingBag size={16} />
           </button>
         </div>

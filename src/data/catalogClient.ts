@@ -63,7 +63,11 @@ export function watchStorefront(load: (signal: AbortSignal, cache?: RequestCache
   }
 }
 const weights: Weight[] = ['250g', '500g', '1kg']
-type ApiProduct = Omit<Product, 'prices'> & { variants: { weight: Weight; pricePaise: number }[] }
+type ApiProduct = Omit<Product, 'prices' | 'soldOut' | 'variantIds'> & { variants: { id?: number; weight: Weight; pricePaise: number; outOfStock?: boolean }[] }
+
+/** A weight can't be bought when the shop ticked it out of stock, or the whole product is marked out of stock. */
+export const isSoldOut = (product: Pick<Product, 'inStock' | 'soldOut'>, weight: Weight) =>
+  product.inStock === false || Boolean(product.soldOut?.includes(weight))
 
 export function productSlug(product: Product) {
   return product.slug ?? catalogSlug(product.name)
@@ -87,7 +91,13 @@ export function catalogProduct({ variants, ...product }: ApiProduct, acceptIncom
   const image = origin && /^\/products\/[-\w]+\.(?:webp|png|jpe?g)$/i.test(product.image)
     ? origin.replace(/\/+$/, '') + product.image
     : product.image
-  return { ...product, image: cloudinaryMedia(product.image) === product.image ? image : cloudinaryMedia(product.image), prices }
+  const soldOut = variants.filter(variant => variant.outOfStock).map(variant => variant.weight)
+  const ids = variants.filter(variant => Number.isSafeInteger(variant.id))
+  return {
+    ...product, image: cloudinaryMedia(product.image) === product.image ? image : cloudinaryMedia(product.image), prices,
+    ...(soldOut.length && { soldOut }),
+    ...(ids.length && { variantIds: Object.fromEntries(ids.map(variant => [variant.weight, variant.id])) }),
+  }
 }
 
 export async function fetchCatalog(signal: AbortSignal, path = '/api/v1/products', archived = false, publicCache?: RequestCache): Promise<Product[]> {

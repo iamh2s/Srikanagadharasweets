@@ -3,6 +3,7 @@ import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react
 import { ArrowRight, Gift, Heart, MapPin, Package, Search } from 'lucide-react'
 import type { CartLine } from '../components/ShoppingOverlays'
 import { formatPrice } from '../data/storefront'
+import { isSoldOut } from '../data/catalogClient'
 import { formatOfferPrice } from '../data/specialOfferClient'
 import TestPayment, { readCheckout } from './TestPayment'
 import { firebaseSignInEnabled } from '../data/firebaseConfig'
@@ -182,7 +183,7 @@ function Checkout(bag: Bag) {
   // A quote order empties the bag: its confirmation stays on screen.
   if (placed) return <QuotePlaced order={placed} />
   if (!bag.cart.length) return <Panel title="Your bag is empty"><Link className="cc-link" to="/shop-all#catalog">Browse the shop</Link></Panel>
-  if (bag.cart.some(line => line.product.inStock === false)) return <Panel title="Some items are out of stock">
+  if (bag.cart.some(line => isSoldOut(line.product, line.weight))) return <Panel title="Some items are out of stock">
     <p>Remove out-of-stock items from your bag to continue.</p>
     <Link className="cc-link" to="/cart">Return to your bag</Link>
   </Panel>
@@ -287,7 +288,16 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
     change={value => { setCoupon(value); setCouponError('') }} />
   const quote = postgresCheckoutEnabled && delivery?.mode === 'QUOTE'
 
-  return <div className="cc-grid"><div className="cc-stack">
+  const count = items.reduce((sum, item) => sum + item.quantity, 0)
+
+  // One compact column: the bag as a collapsible summary (count and total on the right), Offers & Rewards with the coupon box, then the steps.
+  return <div className="cc-grid cc-compact">
+    <details className="cc-panel cc-summary" open>
+      <summary><span>Order summary</span><span>{count} {count === 1 ? 'item' : 'items'}{!reserved && <> · <b>{formatOfferPrice(Math.round(cartTotal * 100))}</b></>}</span></summary>
+      <Items items={items} subtotal={cartTotal} estimate={!reserved} />
+    </details>
+    {couponBox && <Panel title="Offers &amp; Rewards">{couponBox}</Panel>}
+    <div className="cc-stack">
     {delivery ? <Panel title={quote ? 'Review and place your order' : 'Review and pay'} focus>
       {detailsSaved && <p role="status">Contact and delivery details saved to your account.</p>}
       <h3>Delivery address</h3><p>{addressText(address)}</p><h3>Contact number</h3><p>+91 {contact}</p>
@@ -296,9 +306,8 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
       {!reserved && <button type="button" className="cc-link" onClick={() => setDelivery(null)}>Edit details</button>}
       {quote ? <QuoteCheckout offerBox={hasOffer(cart)} subtotalPaise={Math.round(cartTotal * 100)} email={Boolean(customer.email)} whatsApp={offerWhatsApp && whatsApp && !gift}
         whatsAppBox={<WhatsAppOptIn offered={offerWhatsApp} gift={gift} checked={whatsApp} change={setWhatsApp} label={QUOTE_WHATSAPP_LABEL} />}
-        couponBox={couponBox} place={placeQuote} /> : <>
+        place={placeQuote} /> : <>
       <DeliveryChoice delivery={delivery} slotId={slotId} reserved={reserved} choose={setSlotId} />
-      {couponBox}
       {postgresCheckoutEnabled ? <PostgresCheckoutPayment key={slotId} csrfToken={profile.csrfToken} reserve={setReserved}
         couponProblem={couponIssue} couponRefused={setCouponError}
         input={orderInput(customer, address.pin, { date: delivery.date, slotId }, cart, offerWhatsApp && whatsApp, coupon)} /> : <TestPayment key={slotId} csrfToken={profile.csrfToken} pincode={address.pin} cart={cart} date={delivery.date} slotId={slotId} customer={customer} />}
@@ -330,7 +339,7 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
       </fieldset>
       {error && <p role="alert" ref={errorLine} tabIndex={-1}>{closed ? <DeliveryClosed /> : error}</p>}
     </Panel></form>}
-  </div><Panel title="Your bag"><Items items={items} subtotal={cartTotal} estimate={!reserved} /></Panel></div>
+  </div></div>
 }
 /** The server's delivery charge, then local's date and time slot, or the dispatch date and when the order should arrive. */
 export function DeliveryChoice({ delivery, slotId, reserved, choose }: { delivery: DeliveryOptions; slotId: string; reserved: boolean; choose: (id: string) => void }) {
