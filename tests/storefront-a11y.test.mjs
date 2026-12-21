@@ -586,7 +586,7 @@ test('the WhatsApp box shows only while the server offers it, unticked, with its
   assert.match(box, /type="checkbox"/)
   assert.doesNotMatch(box, /checked/, 'never ticked for the customer')
   const label = html.match(/<label[^>]*>((?:(?!<\/label>).)*name="whatsapp-opt-in"(?:(?!<\/label>).)*)<\/label>/)?.[1]
-  assert.match(label?.replace(/<[^>]+>/g, '') ?? '', /^This is my WhatsApp number\. Send my order confirmation here\.$/, 'its accessible name')
+  assert.match(label?.replace(/<[^>]+>/g, '') ?? '', /^This is my WhatsApp number\. Send my order confirmation, delivery charge link and order updates here\.$/, 'its accessible name')
   const hint = box.match(/aria-describedby="([^"]+)"/)?.[1]
   assert.match(html, new RegExp(`id="${hint}"[^>]*>Only messages about this order, from Sri Kanagadhara Sweets.<`), 'the hint is read with it')
   assert.ok(html.indexOf('name="contact"') < html.indexOf('name="whatsapp-opt-in"'), 'it follows the contact number')

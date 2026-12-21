@@ -997,3 +997,8 @@ test('sending asks once, posts the message name, and shows the server refusals i
   assert.match(source, /window\.confirm\('Send this message to the customer on WhatsApp\?'\)/)
   assert.match(readFileSync(new URL('../src/pages/AdminPage.tsx', import.meta.url), 'utf8'), /<AdminWhatsAppPanel /)
 })
+
+test('the privacy page names every WhatsApp message the opt-in covers', () => {
+  const topics = readFileSync(new URL('../shared/supportTopics.ts', import.meta.url), 'utf8')
+  assert.ok(topics.includes('the shop sends that order’s confirmation, delivery charge link and order updates through WhatsApp'))
+})

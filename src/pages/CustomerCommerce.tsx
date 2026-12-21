@@ -111,7 +111,7 @@ export const orderInput = (customer: Omit<OrderInput['address'], 'pincode'>, pin
   ...(couponCode.trim() ? { couponCode: couponCode.trim().toUpperCase() } : {}),
 })
 // Shown only while the server offers WhatsApp confirmations and the order is not a gift.
-export function WhatsAppOptIn({ offered, gift, checked, change, label = 'This is my WhatsApp number. Send my order confirmation here.' }: {
+export function WhatsAppOptIn({ offered, gift, checked, change, label = 'This is my WhatsApp number. Send my order confirmation, delivery charge link and order updates here.' }: {
   offered: boolean; gift: boolean; checked: boolean; change: (checked: boolean) => void; label?: string
 }) {
   if (!offered || gift) return null
