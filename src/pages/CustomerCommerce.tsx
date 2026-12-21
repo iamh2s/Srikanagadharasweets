@@ -3,6 +3,7 @@ import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react
 import { ArrowRight, Gift, Heart, MapPin, Package, Search } from 'lucide-react'
 import type { CartLine } from '../components/ShoppingOverlays'
 import { formatPrice } from '../data/storefront'
+import { isSoldOut } from '../data/catalogClient'
 import { formatOfferPrice } from '../data/specialOfferClient'
 import TestPayment, { readCheckout } from './TestPayment'
 import { firebaseSignInEnabled } from '../data/firebaseConfig'
@@ -11,6 +12,7 @@ import { arrivalWindow, deliveryDate } from '../data/deliveryText'
 import { LocationFields } from '../components/LocationFields'
 import { PhoneField } from '../components/PhoneField'
 import { Field, RequiredNote } from '../components/Field'
+import { AddressBlock, SaveAs, composeStreet, isAddressLabel, streetTooLong, type AddressLabel } from '../components/CheckoutAddress'
 import StoreLoading from '../components/StoreLoading'
 import { reportFieldError, validFormEmail } from '../data/formValidation'
 import { checkoutIsOpen, oldOrderPageTarget, orderLabel } from '../data/orderStage'
@@ -96,7 +98,7 @@ export function Items({ items, subtotal, estimate = true }: { items: OrderItem[]
     {estimate && <><div className="cc-total"><span>Estimated item subtotal</span><strong>{formatOfferPrice(Math.round(subtotal * 100))}</strong></div>
       <p className="ks-field-hint">These prices are estimates. The shop’s server confirms every amount when you reserve your order.</p></>}</>
 }
-type CheckoutProfile = { details: Partial<Address & { contact: string; email: string }>; csrfToken: string; whatsappOrderMessages?: boolean }
+type CheckoutProfile = { details: Partial<Address & { contact: string; email: string; label: string }>; csrfToken: string; whatsappOrderMessages?: boolean }
 // The order the PostgreSQL checkout reserves. The WhatsApp choice is always sent, false unless the customer ticked the box,
 // and false for a gift (a gift message, even an empty one), which goes to someone else's number.
 export const orderInput = (customer: Omit<OrderInput['address'], 'pincode'>, pincode: string, delivery: { date: string; slotId: string },
@@ -182,7 +184,7 @@ function Checkout(bag: Bag) {
   // A quote order empties the bag: its confirmation stays on screen.
   if (placed) return <QuotePlaced order={placed} />
   if (!bag.cart.length) return <Panel title="Your bag is empty"><Link className="cc-link" to="/shop-all#catalog">Browse the shop</Link></Panel>
-  if (bag.cart.some(line => line.product.inStock === false)) return <Panel title="Some items are out of stock">
+  if (bag.cart.some(line => isSoldOut(line.product, line.weight))) return <Panel title="Some items are out of stock">
     <p>Remove out-of-stock items from your bag to continue.</p>
     <Link className="cc-link" to="/cart">Return to your bag</Link>
   </Panel>
@@ -199,6 +201,8 @@ function Checkout(bag: Bag) {
 
 export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { profile: CheckoutProfile; placed?: (order: PlacedQuote) => void }) {
   const [address, setAddress] = useState<Address>({ ...blankAddress, ...profile.details })
+  const [area, setArea] = useState('')
+  const [label, setLabel] = useState<AddressLabel | ''>(isAddressLabel(profile.details.label) ? profile.details.label : '')
   const [contact, setContact] = useState(profile.details.contact || '')
   const [email, setEmail] = useState(profile.details.email || '')
   const [remember, setRemember] = useState(false)
@@ -226,13 +230,14 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
   const items = cart.map(({ product, weight, quantity }) => ({ name: product.name, weight: product.id < 0 ? 'Offer' : weight, quantity, total: product.prices[weight] * quantity }))
   const customer = {
     recipient: address.name, contact: '+91' + contact, email: email.trim() || undefined,
-    street: address.street, country: 'India' as const, city: address.city, state: address.state,
+    street: composeStreet(address.street, area), country: 'India' as const, city: address.city, state: address.state,
     giftMessage: gift ? message.trim() : undefined,
   }
 
   async function review(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (busy) return
+    if (streetTooLong(address.street, area)) return reportFieldError(event.currentTarget, 'street', 'The house number, building and area are too long. Please shorten them.')
     if (!validFormEmail(email.trim())) return reportFieldError(event.currentTarget, 'email', 'Enter an email address like name@example.com')
     const tooMany = offerQuantityProblem(cart)
     if (tooMany) { setClosed(false); return setError(tooMany) }
@@ -250,9 +255,10 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
       const options = await readCheckout<Omit<DeliveryOptions, 'chargePaise'>>('/delivery/slots?' + params)
       if (!options.slots.length) throw new Error('No delivery slots are available. Please try again later.')
       if (remember) {
-        const { name, street, city, state, pin } = address
+        const { name, city, state, pin } = address
+        const street = customer.street
         const response = await fetch('/api/v1/auth/checkout-profile', { method: 'PUT', headers: authWrite(profile.csrfToken),
-          body: JSON.stringify({ name, street, city, state, pin, contact, email: email.trim() }) })
+          body: JSON.stringify({ name, street, city, state, pin, contact, email: email.trim(), ...(label && { label }) }) })
         if ([401, 403].includes(response.status)) window.dispatchEvent(new Event('sks-refresh-checkout'))
         if (!response.ok) throw new Error(profileSaveMessage(response.status, await response.json().catch(() => null)))
         setDetailsSaved(true)
@@ -287,18 +293,26 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
     change={value => { setCoupon(value); setCouponError('') }} />
   const quote = postgresCheckoutEnabled && delivery?.mode === 'QUOTE'
 
-  return <div className="cc-grid"><div className="cc-stack">
+  const count = items.reduce((sum, item) => sum + item.quantity, 0)
+
+  // One compact column: the bag as a collapsible summary (count and total on the right), Offers & Rewards with the coupon box, then the steps.
+  return <div className="cc-grid cc-compact">
+    <details className="cc-panel cc-summary" open>
+      <summary><span>Order summary</span><span>{count} {count === 1 ? 'item' : 'items'}{!reserved && <> · <b>{formatOfferPrice(Math.round(cartTotal * 100))}</b></>}</span></summary>
+      <Items items={items} subtotal={cartTotal} estimate={!reserved} />
+    </details>
+    {couponBox && <Panel title="Offers &amp; Rewards">{couponBox}</Panel>}
+    <div className="cc-stack">
     {delivery ? <Panel title={quote ? 'Review and place your order' : 'Review and pay'} focus>
       {detailsSaved && <p role="status">Contact and delivery details saved to your account.</p>}
-      <h3>Delivery address</h3><p>{addressText(address)}</p><h3>Contact number</h3><p>+91 {contact}</p>
+      <h3>Delivery address</h3><p>{addressText({ ...address, street: customer.street })}</p><h3>Contact number</h3><p>+91 {contact}</p>
       {customer.email && <><h3>Email</h3><p>{customer.email}</p></>}
       {gift && <><h3>Gift message</h3><p>{message.trim() || 'Gift packaging requested'}</p></>}
       {!reserved && <button type="button" className="cc-link" onClick={() => setDelivery(null)}>Edit details</button>}
       {quote ? <QuoteCheckout offerBox={hasOffer(cart)} subtotalPaise={Math.round(cartTotal * 100)} email={Boolean(customer.email)} whatsApp={offerWhatsApp && whatsApp && !gift}
         whatsAppBox={<WhatsAppOptIn offered={offerWhatsApp} gift={gift} checked={whatsApp} change={setWhatsApp} label={QUOTE_WHATSAPP_LABEL} />}
-        couponBox={couponBox} place={placeQuote} /> : <>
+        place={placeQuote} /> : <>
       <DeliveryChoice delivery={delivery} slotId={slotId} reserved={reserved} choose={setSlotId} />
-      {couponBox}
       {postgresCheckoutEnabled ? <PostgresCheckoutPayment key={slotId} csrfToken={profile.csrfToken} reserve={setReserved}
         couponProblem={couponIssue} couponRefused={setCouponError}
         input={orderInput(customer, address.pin, { date: delivery.date, slotId }, cart, offerWhatsApp && whatsApp, coupon)} /> : <TestPayment key={slotId} csrfToken={profile.csrfToken} pincode={address.pin} cart={cart} date={delivery.date} slotId={slotId} customer={customer} />}
@@ -306,19 +320,24 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
     </Panel> : <form className="ks-form" onSubmit={review}><Panel title="Contact and delivery">
       <fieldset className="cc-checkout-fields" disabled={busy}>
       <RequiredNote />
-      <button type="button" className="cc-link" onClick={() => { setAddress(sampleAddress); setContact(value => value || '9000000000') }}>Fill sample details</button>
+      <button type="button" className="cc-link" onClick={() => { setAddress(sampleAddress); setArea(''); setContact(value => value || '9000000000') }}>Fill sample details</button>
+      <fieldset>
+        <legend>Delivery address</legend>
+        <AddressBlock value={address} area={area} change={place => setAddress({ ...address, ...place })} changeArea={setArea} />
+      </fieldset>
       <fieldset>
         <legend>Contact</legend>
-        <PhoneField label="Contact number" name="contact" required value={contact} onChange={setContact} pickCountry={false} />
+        <PhoneField label="Phone number" name="contact" required value={contact} onChange={setContact} pickCountry={false} />
         <WhatsAppOptIn offered={offerWhatsApp} gift={gift} checked={whatsApp} change={setWhatsApp} />
+        <Field label="Full Name">
+          <input name="name" autoComplete="name" required maxLength={120} pattern=".*\S.*" data-error="Enter your full name"
+            value={address.name} onChange={e => setAddress({ ...address, name: e.target.value })} />
+        </Field>
         <Field label="Email">
           <input name="email" type="email" autoComplete="email" maxLength={254} required value={email} placeholder="name@example.com" onChange={e => setEmail(e.target.value)} />
         </Field>
       </fieldset>
-      <fieldset>
-        <legend>Delivery address</legend>
-        <AddressFields value={address} change={setAddress} />
-      </fieldset>
+      <SaveAs value={label} change={setLabel} />
       <label className="cc-check"><input name="remember-checkout-details" type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} />Save these details to my account for next time</label>
       <label className="cc-check"><input name="gift-order" type="checkbox" checked={gift} onChange={e => {
         setGift(e.target.checked)
@@ -330,7 +349,7 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
       </fieldset>
       {error && <p role="alert" ref={errorLine} tabIndex={-1}>{closed ? <DeliveryClosed /> : error}</p>}
     </Panel></form>}
-  </div><Panel title="Your bag"><Items items={items} subtotal={cartTotal} estimate={!reserved} /></Panel></div>
+  </div></div>
 }
 /** The server's delivery charge, then local's date and time slot, or the dispatch date and when the order should arrive. */
 export function DeliveryChoice({ delivery, slotId, reserved, choose }: { delivery: DeliveryOptions; slotId: string; reserved: boolean; choose: (id: string) => void }) {

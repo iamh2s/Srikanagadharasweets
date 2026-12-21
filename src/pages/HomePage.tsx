@@ -1,4 +1,4 @@
-import { categoryShopPath, productSlug, type CatalogCategory } from '../data/catalogClient'
+import { categoryShopPath, isSoldOut, productSlug, type CatalogCategory } from '../data/catalogClient'
 import { formatOfferPrice, type StorefrontOffers } from '../data/specialOfferClient'
 import { usePrefersReducedMotion } from '../components/usePrefersReducedMotion'
 import './HomePage.css'
@@ -418,13 +418,13 @@ export function HomePage({
 
                   <button
                     className="premium-add-button"
-                    disabled={product.inStock === false}
+                    disabled={isSoldOut(product, weight)}
                     onClick={(event) => { event.stopPropagation(); addToCart(product, weight) }}
                   >
                     <span className="premium-bag-icon">
                       <ShoppingBag size={17} />
                     </span>
-                    {product.inStock === false ? 'Out of stock' : 'Add to bag'}
+                    {isSoldOut(product, weight) ? 'Out of stock' : 'Add to bag'}
                     <Plus size={17} />
                   </button>
 
@@ -590,14 +590,14 @@ export function HomePage({
                     ))}
                   </div>
                   <strong className="ks-video-modal-price">{formatPrice(videoQuickView.prices[modalWeight])}</strong>
-                  <button className="ks-video-modal-add" disabled={videoQuickView.inStock === false}
+                  <button className="ks-video-modal-add" disabled={isSoldOut(videoQuickView, modalWeight)}
                     onClick={() => {
                       addToCart(videoQuickView, modalWeight)
                       setVideoQuickViewId(null)
                       const back = quickViewOpener.current
                       requestAnimationFrame(() => { if (back?.isConnected) back.focus() })
                     }}>
-                    <ShoppingBag size={18} /> {videoQuickView.inStock === false ? 'Out of stock' : 'Add to bag'}
+                    <ShoppingBag size={18} /> {isSoldOut(videoQuickView, modalWeight) ? 'Out of stock' : 'Add to bag'}
                   </button>
                 </div>
               </section>

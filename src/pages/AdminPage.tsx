@@ -20,7 +20,7 @@ import PaymentReview from './PaymentReview'
 import { postgresCheckoutEnabled } from './PostgresCheckoutPayment'
 import { SuperAdminManagement } from './SuperAdminManagement'
 import { CustomerErasureAdmin } from './AdminCustomerErasure'
-import { AdminInventory } from './AdminInventory'
+import { WeightStock } from '../components/WeightStock'
 import { AnnouncementsAdmin } from './AdminAnnouncements'
 import { DeliveryZonesAdmin } from './AdminDeliveryZones'
 import { DeliveryQuotesAdmin } from './AdminDeliveryQuotes'
@@ -43,7 +43,6 @@ const navigation = [
   { name: 'Order history', path: adminPath + '/orders', icon: ClipboardList },
   { name: 'Super Admin Management', path: adminPath + '/administrators', icon: UserRoundCog },
   { name: 'Delete customer data', path: adminPath + '/customer-data', icon: UserRoundX },
-  { name: 'Inventory', path: adminPath + '/inventory', icon: Boxes },
   { name: 'Delivery charges', path: adminPath + '/delivery', icon: Truck },
   { name: 'Delivery quotes', path: adminPath + '/delivery-quotes', icon: PackageCheck },
   { name: 'Payment review', path: adminPath + '/payments', icon: IndianRupee },
@@ -820,7 +819,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
     return () => request.abort()
   }, [orderRoutes, path])
   // Delete customer data uses the PostgreSQL records and is for Super Admins only; the server also needs a recent sign-in.
-  const routes = navigation.filter(item => (persistent || !['Inventory', 'Delivery charges', 'Delete customer data'].includes(item.name)) &&
+  const routes = navigation.filter(item => (persistent || !['Delivery charges', 'Delete customer data'].includes(item.name)) &&
     (orderRoutes || !['Delivery quotes', 'Payment review', 'Coupons'].includes(item.name)) &&
     (administratorManagement || !['Super Admin Management', 'Delete customer data'].includes(item.name)))
     .map(item => item.name === 'Delivery quotes' ? { ...item, badge: { count: quoteCounts?.waiting ?? 0, label: 'waiting for a delivery charge' } }
@@ -1133,7 +1132,6 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
       {section === 'Analytics' && <AdminAnalytics persistent={persistent} />}
       {section === 'Super Admin Management' && <SuperAdminManagement csrfToken={csrfToken} signOut={signOut} />}
       {section === 'Delete customer data' && persistent && <CustomerErasureAdmin csrfToken={csrfToken} signOut={signOut} />}
-      {section === 'Inventory' && persistent && <AdminInventory csrfToken={csrfToken} />}
       {section === 'Delivery charges' && persistent && <DeliveryZonesAdmin csrfToken={csrfToken} />}
       {section === 'Coupons' && orderRoutes && <CouponsAdmin csrfToken={csrfToken} />}
       {section === 'Delivery quotes' && orderRoutes && <DeliveryQuotesAdmin csrfToken={csrfToken} counted={setQuoteCounts} />}
@@ -1149,7 +1147,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
           <label className="ks-admin-checkbox"><input name="bestsellers-only" type="checkbox" checked={bestsellersOnly} onChange={event => setBestsellersOnly(event.target.checked)} /> Bestsellers only</label>
           {persistent && <label className="ks-admin-checkbox"><input type="checkbox" checked={archived} onChange={event => setArchived(event.target.checked)} /> Archived products</label>}
         </div>
-        {visibleProducts.map((p) => <article className="ks-admin-row" key={p.id}><div><small>{categoryNames[p.category]}{p.bestSeller && ' · Bestseller'}</small><h3>{p.name}</h3><p>250g · {Number.isFinite(p.prices['250g']) ? formatPrice(p.prices['250g']) : 'Price missing'} · {p.inStock === false ? 'Out of stock' : 'In stock'}</p></div>{persistent && archived ? <button className="ks-admin-edit" onClick={() => void restoreProduct(p.id)}>Restore</button> : <button className="ks-admin-edit" onClick={() => setProductEdit(p)} aria-label={`Edit ${p.name}`}><Pencil size={14} /> Edit</button>}</article>)}
+        {visibleProducts.map((p) => <article className="ks-admin-row" key={p.id}><div><small>{categoryNames[p.category]}{p.bestSeller && ' · Bestseller'}</small><h3>{p.name}</h3><p>250g · {Number.isFinite(p.prices['250g']) ? formatPrice(p.prices['250g']) : 'Price missing'} · {p.inStock === false ? 'Out of stock' : 'In stock'}</p>{persistent && !archived && <WeightStock product={p} csrfToken={csrfToken} />}</div>{persistent && archived ? <button className="ks-admin-edit" onClick={() => void restoreProduct(p.id)}>Restore</button> : <button className="ks-admin-edit" onClick={() => setProductEdit(p)} aria-label={`Edit ${p.name}`}><Pencil size={14} /> Edit</button>}</article>)}
         {catalogStatus === 'failed' && <button type="button" className="ks-admin-edit" onClick={() => setCatalogReload(value => value + 1)}>Retry catalog</button>}
         {catalogStatus === 'loading' && <p role="status">Loading catalog…</p>}
         {catalogStatus === 'ready' && !visibleProducts.length && <p className="ks-admin-empty">{catalogEmpty}</p>}

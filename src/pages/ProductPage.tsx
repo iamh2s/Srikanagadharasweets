@@ -6,7 +6,7 @@ import { Link, useLocation, useSearchParams } from 'react-router-dom'
 import { matchesProduct, ProductSearch } from '../components/ProductSearch'
 import { catalogSlug } from '../../shared/catalogSlug'
 import { optimizedCloudinaryImage } from '../../shared/cloudinaryMedia'
-import { categoryShopPath, productSlug } from '../data/catalogClient'
+import { categoryShopPath, isSoldOut, productSlug } from '../data/catalogClient'
 import {
   enquirySweets,
   formatPrice,
@@ -199,11 +199,11 @@ const ProductTile = memo(function ProductTile({
         <button
           type="button"
           className="module-add-button cinematic-add"
-          disabled={product.inStock === false}
+          disabled={isSoldOut(product, weight)}
           onClick={() => onAddToCart(product, weight)}
         >
-          <span>{product.inStock === false ? 'Out of stock' : 'ADD TO BAG'}</span>
-          {product.inStock !== false && <Plus size={14} />}
+          <span>{isSoldOut(product, weight) ? 'Out of stock' : 'ADD TO BAG'}</span>
+          {!isSoldOut(product, weight) && <Plus size={14} />}
         </button>
       </div>
     </article>

@@ -13,6 +13,8 @@ export type Product = {
   categorySlug?: string
   bestSeller?: boolean
   inStock?: boolean
+  soldOut?: Weight[] // weights the shop ticked out of stock
+  variantIds?: Partial<Record<Weight, number>> // admin lists only: the id each weight's tick is saved under
   name: string
   description: string
   category: string

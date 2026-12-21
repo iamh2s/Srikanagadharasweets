@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowLeft, ArrowRight, Check, ChevronRight, PackageCheck, ShoppingBag, Truck, Info, MessageCircle, ZoomIn, X } from 'lucide-react'
 import { formatPrice } from '../data/storefront'
+import { isSoldOut } from '../data/catalogClient'
 import { optimizedCloudinaryImage } from '../../shared/cloudinaryMedia'
 import type { Product, Weight } from './ModulePages'
 
@@ -53,7 +54,7 @@ function ProductDetails({ product, weight, onWeightChange, onAdd }: Props) {
           <p className="product-category"><span aria-hidden="true">✦</span> {product.category}</p>
           <h1 aria-label={product.name}>{product.name.split(/\s+/).map((word, index) => <span key={`${word}-${index}`} className="word" style={{ '--w': Math.min(index, 5) } as CSSProperties} aria-hidden="true">{word}{' '}</span>)}</h1>
           <p className="product-description">{product.description}</p>
-          <p>{product.inStock === false ? 'Out of stock' : 'In stock'}</p>
+          <p>{isSoldOut(product, weight) ? 'Out of stock' : 'In stock'}</p>
           <div className="pd-price-panel">
             <span className="pd-price-label">Selected pack price</span>
             <div className="pd-price-row"><strong key={weight} className="price-pop">{formatPrice(product.prices[weight])}</strong><span>/ {weight}</span></div>
@@ -64,8 +65,8 @@ function ProductDetails({ product, weight, onWeightChange, onAdd }: Props) {
               {SIZES.map(size => <button key={size} type="button" aria-pressed={weight === size} className={weight === size ? 'selected' : ''} onClick={() => { onWeightChange(size); setJustAdded(false) }}><span className="pd-size-check" aria-hidden="true">{weight === size && <Check size={12} />}</span><strong>{size}</strong><span>{formatPrice(product.prices[size])}</span></button>)}
             </div>
           </fieldset>
-          <button type="button" className={`button button-primary modal-add${justAdded ? ' is-added' : ''}`} onClick={handleAdd} disabled={product.inStock === false}>
-            {product.inStock === false ? 'Out of stock' : justAdded ? <><Check size={21} /> Added to bag</> : <><ShoppingBag size={20} /><span>Add to bag</span><span className="pd-button-price">{formatPrice(product.prices[weight])}</span><ArrowRight size={19} /></>}
+          <button type="button" className={`button button-primary modal-add${justAdded ? ' is-added' : ''}`} onClick={handleAdd} disabled={isSoldOut(product, weight)}>
+            {isSoldOut(product, weight) ? 'Out of stock' : justAdded ? <><Check size={21} /> Added to bag</> : <><ShoppingBag size={20} /><span>Add to bag</span><span className="pd-button-price">{formatPrice(product.prices[weight])}</span><ArrowRight size={19} /></>}
           </button>
           <div className="pd-service-row">
             <Link to="/contact"><PackageCheck size={22} /><span>Product enquiries<small>Contact our shop</small></span></Link>

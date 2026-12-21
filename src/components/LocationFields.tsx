@@ -19,7 +19,7 @@ export function listSpelling(place: LocationValues, list: Country[]) {
 }
 type Region = { name: string; code: string }
 
-function useOptions<T>(path: string, enabled = true) {
+export function useOptions<T>(path: string, enabled = true) {
   const [result, setResult] = useState<{ path: string; items: T[] }>()
   useEffect(() => {
     if (!enabled) return
