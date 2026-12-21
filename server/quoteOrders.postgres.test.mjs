@@ -835,7 +835,7 @@ test('quote-order WhatsApp messages: one row with each change, each checked agai
     calls.push(JSON.parse(init.body))
     return Response.json({ messages: [{ id: 'wamid.R16W' + calls.length }] })
   }
-  const sender = whatsAppSender(db, { phoneNumberId: '1234567890', templateName: 'order_confirmed', language: 'en', token: 'EAAfixture' + 'x'.repeat(40) },
+  const sender = whatsAppSender(db, { phoneNumberId: '1234567890', templateName: 'order_confirmed', language: 'en', token: 'EAAfixture' + 'x'.repeat(40), headerImage: 'https://images.example.test/h.jpg' },
     graph, readQuoteMessages({ SHOP_ALERT_WHATSAPP_TO: '+919000070001', WHATSAPP_SHOP_ALERT_TEMPLATE: 'shop_new_quote_order' }), () => now)
   const run = async () => {
     calls.length = 0
@@ -843,7 +843,7 @@ test('quote-order WhatsApp messages: one row with each change, each checked agai
     return [...calls]
   }
   const by = (sent, template) => sent.filter(call => call.template.name === template)
-    .map(call => [call.to, ...call.template.components[0].parameters.map(parameter => parameter.text)])
+    .map(call => [call.to, ...call.template.components.find(part => part.type === 'body').parameters.map(parameter => parameter.text)])
   const rows = async id => (await db.commerceNotification.findMany({ where: { orderId: id }, orderBy: { channel: 'asc' } }))
     .map(row => [row.channel, row.state, row.lastError])
   try {
@@ -1019,7 +1019,7 @@ test('a quote order with a coupon: sweets after the discount, then the charge, o
       calls.push(JSON.parse(init.body))
       return Response.json({ messages: [{ id: 'wamid.R17C' + calls.length }] })
     }
-    const sender = whatsAppSender(db, { phoneNumberId: '1234567890', templateName: 'order_confirmed', language: 'en', token: 'EAAfixture' + 'x'.repeat(40) },
+    const sender = whatsAppSender(db, { phoneNumberId: '1234567890', templateName: 'order_confirmed', language: 'en', token: 'EAAfixture' + 'x'.repeat(40), headerImage: 'https://images.example.test/h.jpg' },
       graph, readQuoteMessages({ SHOP_ALERT_WHATSAPP_TO: '+919000070001', WHATSAPP_SHOP_ALERT_TEMPLATE: 'shop_new_quote_order' }), () => now)
     await sender.run()
     const alert = calls.find(call => call.template.name === 'shop_new_quote_order')
@@ -1400,13 +1400,13 @@ test('admin WhatsApp messages: the shop sends the confirmed, cancelled and deliv
   await db.$executeRaw`UPDATE "CommerceNotification" SET "state" = 'FAILED', "lastError" = 'GAVE_UP', "leaseUntil" = NULL
     WHERE "state" IN ('QUEUED', 'SENDING')`
   const calls = []
-  const sender = whatsAppSender(db, { phoneNumberId: '1234567890', templateName: 'order_confirmed', language: 'en', token: 'EAAfixture' + 'x'.repeat(40) },
+  const sender = whatsAppSender(db, { phoneNumberId: '1234567890', templateName: 'order_confirmed', language: 'en', token: 'EAAfixture' + 'x'.repeat(40), headerImage: 'https://images.example.test/h.jpg' },
     async (_target, init) => { calls.push(JSON.parse(init.body)); return Response.json({ messages: [{ id: 'wamid.ADM' + calls.length }] }) },
     readQuoteMessages({}), () => now)
   const sent = async () => {
     calls.length = 0
     await sender.run()
-    return calls.map(call => [call.template.name, ...call.template.components[0].parameters.map(parameter => parameter.text)])
+    return calls.map(call => [call.template.name, ...call.template.components.find(part => part.type === 'body').parameters.map(parameter => parameter.text)])
   }
   async function paidOrder(label = 'wa-v2') {
     const placed = await placeOrder(await newBuyer())
@@ -1450,12 +1450,19 @@ test('admin WhatsApp messages: the shop sends the confirmed, cancelled and deliv
     assert.equal((await shown(order.id)).allowed.delivery_charge, true)
     assert.deepEqual(await say(order.id, { message: 'delivery_charge' }), [202, 'queued'])
     assert.deepEqual(await say(order.id, { message: 'delivery_charge' }), [409, 'ALREADY_SENT'])
-    assert.deepEqual(await sent(), [['delivery_charge', 'Quote', order.id, '100', '3', '103', link.deliveryLinkUrl]])
+    assert.deepEqual(await sent(), [['sks_delivery_charge', 'Quote', order.id, '100', '3', '103']])
+    assert.deepEqual(calls[0].template.components.map(part => part.type), ['header', 'body', 'button'])
+    assert.deepEqual(calls[0].template.components[2], { type: 'button', sub_type: 'url', index: '0',
+      parameters: [{ type: 'text', text: link.deliveryLinkUrl.slice('https://rzp.io/'.length) }] })
     assert.equal((await admin('/orders/' + order.id + '/delivery-charge', { method: 'POST', body: { courierRupees: 85 } })).status, 200)
     const relinked = await db.commerceOrder.findUniqueOrThrow({ where: { id: order.id } })
     assert.deepEqual([(await shown(order.id)).status.delivery_charge, (await shown(order.id)).allowed.delivery_charge], [undefined, true])
     assert.deepEqual(await say(order.id, { message: 'delivery_charge' }), [202, 'queued'])
-    assert.deepEqual(await sent(), [['delivery_charge', 'Quote', order.id, '85', '3', '88', relinked.deliveryLinkUrl]])
+    assert.deepEqual(await sent(), [['sks_delivery_charge', 'Quote', order.id, '85', '3', '88']])
+    // A link off the button's base cannot go.
+    await db.commerceOrder.update({ where: { id: order.id }, data: { deliveryLinkUrl: 'https://pay.example.test/x' } })
+    assert.equal((await shown(order.id)).allowed.delivery_charge, false)
+    await db.commerceOrder.update({ where: { id: order.id }, data: { deliveryLinkUrl: relinked.deliveryLinkUrl } })
 
     // Cancelled: only once the payment is refunded in full; the amount is what was refunded.
     assert.deepEqual(await say(order.id, { message: 'order_cancelled' }), [409, 'NOT_ALLOWED_NOW'])
@@ -1464,7 +1471,7 @@ test('admin WhatsApp messages: the shop sends the confirmed, cancelled and deliv
       allowed: { order_confirmed: false, order_cancelled: true, delivery_charge: false },
       status: { order_confirmed: 'sent', delivery_charge: 'sent' } })
     assert.deepEqual(await say(order.id, { message: 'order_cancelled' }), [202, 'queued'])
-    assert.deepEqual(await sent(), [['order_cancelled', 'Quote', order.id, (order.totalPaise / 100).toLocaleString('en-IN')]])
+    assert.deepEqual(await sent(), [['sks_order_cancelled', 'Quote', order.id, (order.totalPaise / 100).toLocaleString('en-IN')]])
 
     // The confirmation consent (wa-v1) covers only the confirmation; no opt-in covers nothing.
     const confirmationOnly = await paidOrder('wa-v1')

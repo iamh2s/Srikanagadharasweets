@@ -91,11 +91,11 @@ test('order amounts: a coupon comes off the sweets only, rounded as special offe
 test('quote-order messages: default names, a bad name turns only them off, the shop alert needs both settings (§7)', t => {
   const warn = t.mock.method(console, 'warn', () => {})
   assert.deepEqual(readQuoteMessages({}), { quote: 'delivery_quote', dispatch: 'order_on_the_way', closed: 'order_not_completed',
-    cancelled: 'order_cancelled', deliveryCharge: 'delivery_charge' })
+    cancelled: 'sks_order_cancelled', deliveryCharge: 'sks_delivery_charge' })
   assert.equal(warn.mock.callCount(), 0, 'no shop alert is not a warning')
   const shop = { SHOP_ALERT_WHATSAPP_TO: '+919000070001', WHATSAPP_SHOP_ALERT_TEMPLATE: 'shop_new_quote_order' }
   assert.deepEqual(readQuoteMessages({ ...shop, WHATSAPP_QUOTE_TEMPLATE: 'delivery_quote_v2' }), { quote: 'delivery_quote_v2',
-    dispatch: 'order_on_the_way', closed: 'order_not_completed', cancelled: 'order_cancelled', deliveryCharge: 'delivery_charge',
+    dispatch: 'order_on_the_way', closed: 'order_not_completed', cancelled: 'sks_order_cancelled', deliveryCharge: 'sks_delivery_charge',
     shopAlert: { to: '+919000070001', template: 'shop_new_quote_order' } })
   assert.equal(readQuoteMessages({ ...shop, WHATSAPP_CLOSED_TEMPLATE: 'Order Not Completed' }), undefined)
   const halves = [{ SHOP_ALERT_WHATSAPP_TO: shop.SHOP_ALERT_WHATSAPP_TO }, { WHATSAPP_SHOP_ALERT_TEMPLATE: shop.WHATSAPP_SHOP_ALERT_TEMPLATE },

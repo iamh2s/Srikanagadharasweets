@@ -14,7 +14,7 @@ import { couponAdminRoutes, orderCoupon } from './couponStore.js'
 import { deliveryZoneAdminRoutes, deliveryZoneStore } from './deliveryZoneStore.js'
 import { deliveryZoneNames, type DeliveryZoneId } from '../deliveryZones.js'
 import { chargeSelect, endedCharge } from '../deliveryQuotes.js'
-import { ADMIN_MESSAGES, courierChannel, SEND_WINDOW_HOURS, UPDATE_OPT_IN_LABELS, unqueuedWhatsApp, type AdminMessage } from './whatsapp.js'
+import { ADMIN_MESSAGES, courierChannel, payButtonSuffix, SEND_WINDOW_HOURS, UPDATE_OPT_IN_LABELS, unqueuedWhatsApp, type AdminMessage } from './whatsapp.js'
 import { adminStageFields, stageWhere } from './orderStage.js'
 import { orderStages } from '../../shared/orderStages.js'
 
@@ -61,7 +61,7 @@ function whatsAppMessages(row: OrderRow, enabled: boolean) {
     // The confirmation keeps the sender's rule: only within 24 h of payment (SEND_WINDOW_HOURS).
     order_confirmed: row.paymentState === 'PAID' && Boolean(row.paidAt) && row.paidAt!.getTime() > Date.now() - SEND_WINDOW_HOURS * 3_600_000,
     order_cancelled: row.paymentState === 'PAID' && refundedInFull,
-    delivery_charge: row.deliveryChargeStatus === 'SENT' && Boolean(row.deliveryLinkId && row.deliveryLinkUrl) && !refundedInFull,
+    delivery_charge: row.deliveryChargeStatus === 'SENT' && Boolean(row.deliveryLinkId && payButtonSuffix(row.deliveryLinkUrl)) && !refundedInFull,
   }
   const done = (message: AdminMessage) => status[message] === 'queued' || status[message] === 'sent'
   const allowed = Object.fromEntries(ADMIN_MESSAGES.map(message =>

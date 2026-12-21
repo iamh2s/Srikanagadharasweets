@@ -11,15 +11,21 @@ import type { WhatsAppError } from '../../shared/whatsapp.js'
 export const GRAPH_API = 'https://graph.facebook.com/v23.0'
 // The checkout label version the buyer saw when opting in; change it whenever the label text changes.
 export const WHATSAPP_OPT_IN_LABEL = 'wa-v1'
-export type WhatsAppConfig = { phoneNumberId: string, templateName: string, language: string, token: string }
+export type WhatsAppConfig = { phoneNumberId: string, templateName: string, language: string, token: string, headerImage: string }
+// The picture in the header of the confirmed, cancelled and delivery charge templates (owner, 21 Dec). Meta fetches it,
+// so it must be public: the real shop sets its own by env.
+export const DEFAULT_HEADER_IMAGE = 'https://raw.githubusercontent.com/iamh2s/Srikanagadharasweets/main/public/brand/whatsapp-header.jpg'
+const headerImage = (value?: string) => value && value.length <= 2048 && URL.canParse(value) && new URL(value).protocol === 'https:'
+  ? value : DEFAULT_HEADER_IMAGE
 
 export function readWhatsAppConfig(env: Record<string, string | undefined> = process.env): WhatsAppConfig | undefined {
   if (env.WHATSAPP_ORDER_MESSAGES !== '1') return undefined
   const config = {
     phoneNumberId: env.WHATSAPP_PHONE_NUMBER_ID ?? '',
-    templateName: env.WHATSAPP_TEMPLATE_NAME || 'order_confirmed',
+    templateName: env.WHATSAPP_CONFIRMED_TEMPLATE || 'sks_order_confirmed',
     language: env.WHATSAPP_TEMPLATE_LANGUAGE || 'en',
     token: env.WHATSAPP_ACCESS_TOKEN ?? '',
+    headerImage: headerImage(env.WHATSAPP_HEADER_IMAGE_URL),
   }
   if (/^\d{5,20}$/.test(config.phoneNumberId) && /^[a-z0-9_]{1,512}$/.test(config.templateName)
     && /^[a-z]{2}(?:_[A-Z]{2})?$/.test(config.language) && /^[A-Za-z0-9._~+/=-]{20,1024}$/.test(config.token)) return config
@@ -40,8 +46,8 @@ export function readQuoteMessages(env: Record<string, string | undefined> = proc
     quote: env.WHATSAPP_QUOTE_TEMPLATE || 'delivery_quote',
     dispatch: env.WHATSAPP_DISPATCH_TEMPLATE || 'order_on_the_way',
     closed: env.WHATSAPP_CLOSED_TEMPLATE || 'order_not_completed',
-    cancelled: env.WHATSAPP_CANCELLED_TEMPLATE || 'order_cancelled',
-    deliveryCharge: env.WHATSAPP_DELIVERY_CHARGE_TEMPLATE || 'delivery_charge',
+    cancelled: env.WHATSAPP_CANCELLED_TEMPLATE || 'sks_order_cancelled',
+    deliveryCharge: env.WHATSAPP_DELIVERY_CHARGE_TEMPLATE || 'sks_delivery_charge',
   }
   if (!Object.values(config).every(name => templateName.test(name))) {
     console.warn(JSON.stringify({ event: 'whatsapp_config_invalid', code: 'WHATSAPP_CONFIG_INVALID' }))
@@ -144,12 +150,16 @@ export const courierRupees = (chargePaise: number) => Math.floor(chargePaise / 1
 // order_cancelled's {{1}}..{{3}}: name, order id, the amount refunded.
 export const cancelledParameters = (order: { id: string, buyerName: string | null, refundedPaise: number }) =>
   [buyerFirstName(order.buyerName), order.id, rupees(order.refundedPaise)].map(text => sanitize(text, 60))
-// delivery_charge's {{1}}..{{6}}: name, order id, courier, online payment fee, total, and the link whole (it was checked when stored).
-export function deliveryChargeParameters(order: { id: string, buyerName: string | null, deliveryChargePaise: number, deliveryLinkUrl: string }) {
+// delivery_charge's {{1}}..{{5}}: name, order id, courier, online payment fee, total. The link goes in the Pay now button.
+export function deliveryChargeParameters(order: { id: string, buyerName: string | null, deliveryChargePaise: number }) {
   const courier = courierRupees(order.deliveryChargePaise) * 100
   return [buyerFirstName(order.buyerName), order.id, rupees(courier), rupees(order.deliveryChargePaise - courier),
-    rupees(order.deliveryChargePaise), order.deliveryLinkUrl].map((text, index) => index === 5 ? text : sanitize(text, 60))
+    rupees(order.deliveryChargePaise)].map(text => sanitize(text, 60))
 }
+// The template's URL button has the base https://rzp.io/; only a link on it can go, and the button gets the rest.
+export const PAY_BUTTON_BASE = 'https://rzp.io/'
+export const payButtonSuffix = (link: string | null) => link && /^https:\/\/rzp\.io\/[^\s]{1,200}$/.test(link)
+  ? link.slice(PAY_BUTTON_BASE.length) : undefined
 
 export type FailureCode = WhatsAppError
 export type Outcome = { kind: 'sent', id: string } | { kind: 'retry' | 'auth' | 'fail', code: FailureCode }
@@ -233,11 +243,15 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
     return row
   }
 
-  async function post(contact: string, template: string, parameters: string[]): Promise<Outcome> {
+  // The confirmed, cancelled and delivery charge templates carry the header picture; delivery charge also a Pay now button.
+  async function post(contact: string, template: string, parameters: string[], extra: { header?: true, button?: string } = {}): Promise<Outcome> {
     const body = {
       messaging_product: 'whatsapp', to: contact.slice(1), type: 'template',
-      template: { name: template, language: { code: config.language }, components: [{ type: 'body',
-        parameters: parameters.map(text => ({ type: 'text', text })) }] },
+      template: { name: template, language: { code: config.language }, components: [
+        ...extra.header ? [{ type: 'header', parameters: [{ type: 'image', image: { link: config.headerImage } }] }] : [],
+        { type: 'body', parameters: parameters.map(text => ({ type: 'text', text })) },
+        ...extra.button ? [{ type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: extra.button }] }] : [],
+      ] },
     }
     try {
       const response = await request(endpoint, {
@@ -266,7 +280,7 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
     if (!order.inWindow) return { kind: 'fail', code: 'GAVE_UP' }
     const contact = (order.deliveryAddress as { contact?: unknown } | null)?.contact
     if (typeof contact !== 'string' || !mobile.test(contact)) return { kind: 'fail', code: 'INVALID_NUMBER' }
-    return post(contact, config.templateName, orderParameters(order))
+    return post(contact, config.templateName, orderParameters(order), { header: true })
   }
 
   // §7: re-read the order, then send unless the message no longer fits. Times on the injected clock, as holds are.
@@ -296,13 +310,14 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
     // An admin's message (owner, 21 Dec): sent only while the order still fits it.
     if (row.channel === 'WA_CANCELLED') {
       if (order.paymentState !== 'PAID' || order.refundedPaise < order.totalPaise) return fail('NOT_ELIGIBLE')
-      return post(contact, messages.cancelled, cancelledParameters(order))
+      return post(contact, messages.cancelled, cancelledParameters(order), { header: true })
     }
     if (row.channel.startsWith('WA_DC_')) {
-      if (order.deliveryChargeStatus !== 'SENT' || !order.deliveryLinkId || !order.deliveryLinkUrl || order.deliveryChargePaise === null
+      const button = payButtonSuffix(order.deliveryLinkUrl)
+      if (order.deliveryChargeStatus !== 'SENT' || !order.deliveryLinkId || !button || order.deliveryChargePaise === null
         || courierChannel(order.deliveryLinkId) !== row.channel || order.refundedPaise >= order.totalPaise) return fail('NOT_ELIGIBLE')
-      return post(contact, messages.deliveryCharge, deliveryChargeParameters({ ...order, deliveryChargePaise: order.deliveryChargePaise,
-        deliveryLinkUrl: order.deliveryLinkUrl }))
+      return post(contact, messages.deliveryCharge, deliveryChargeParameters({ ...order, deliveryChargePaise: order.deliveryChargePaise }),
+        { header: true, button })
     }
     const version = /^WA_QUOTE_(\d+)$/.exec(row.channel)?.[1]
     if (version) {

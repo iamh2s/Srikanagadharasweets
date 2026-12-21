@@ -11,13 +11,18 @@ test('WhatsApp config is off unless switched on and fully valid, and never logs 
   assert.equal(readWhatsAppConfig({}), undefined)
   assert.equal(readWhatsAppConfig({ ...full, WHATSAPP_ORDER_MESSAGES: 'true' }), undefined)
   assert.equal(warn.mock.callCount(), 0, 'switched off is not a warning')
-  assert.deepEqual(readWhatsAppConfig(full),
-    { phoneNumberId: '1234567890', templateName: 'order_confirmed', language: 'en', token })
-  assert.deepEqual(readWhatsAppConfig({ ...full, WHATSAPP_TEMPLATE_NAME: 'order_confirmed_v2', WHATSAPP_TEMPLATE_LANGUAGE: 'en_US' }),
-    { phoneNumberId: '1234567890', templateName: 'order_confirmed_v2', language: 'en_US', token })
+  const headerImage = 'https://raw.githubusercontent.com/iamh2s/Srikanagadharasweets/main/public/brand/whatsapp-header.jpg'
+  assert.deepEqual(readWhatsAppConfig({ ...full, WHATSAPP_TEMPLATE_NAME: 'order_confirmed' }),
+    { phoneNumberId: '1234567890', templateName: 'sks_order_confirmed', language: 'en', token, headerImage }, 'the old plain name is ignored')
+  assert.deepEqual(readWhatsAppConfig({ ...full, WHATSAPP_CONFIRMED_TEMPLATE: 'sks_order_confirmed_v2', WHATSAPP_TEMPLATE_LANGUAGE: 'en_US',
+    WHATSAPP_HEADER_IMAGE_URL: 'https://images.example.test/header.jpg' }), { phoneNumberId: '1234567890', templateName: 'sks_order_confirmed_v2',
+    language: 'en_US', token, headerImage: 'https://images.example.test/header.jpg' })
+  for (const bad of ['http://images.example.test/header.jpg', 'not a url', 'javascript:alert(1)']) {
+    assert.equal(readWhatsAppConfig({ ...full, WHATSAPP_HEADER_IMAGE_URL: bad }).headerImage, headerImage, bad)
+  }
   const broken = [
     { WHATSAPP_PHONE_NUMBER_ID: undefined }, { WHATSAPP_PHONE_NUMBER_ID: '12345abc' }, { WHATSAPP_ACCESS_TOKEN: undefined },
-    { WHATSAPP_ACCESS_TOKEN: token + ' x' }, { WHATSAPP_ACCESS_TOKEN: '********' }, { WHATSAPP_TEMPLATE_NAME: 'Order Confirmed' },
+    { WHATSAPP_ACCESS_TOKEN: token + ' x' }, { WHATSAPP_ACCESS_TOKEN: '********' }, { WHATSAPP_CONFIRMED_TEMPLATE: 'Order Confirmed' },
     { WHATSAPP_TEMPLATE_LANGUAGE: 'english' }, { WHATSAPP_TEMPLATE_LANGUAGE: 'fil' },
   ]
   for (const values of broken) assert.equal(readWhatsAppConfig({ ...full, ...values }), undefined, JSON.stringify(Object.keys(values)))

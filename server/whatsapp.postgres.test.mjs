@@ -19,7 +19,8 @@ assert.match(url.pathname, /^\/sks_order_test_[a-z0-9]+$/)
 const db = new PrismaClient({ adapter: new PrismaPg({ connectionString }) })
 test.after(() => db.$disconnect())
 
-const config = { phoneNumberId: '1234567890', templateName: 'order_confirmed', language: 'en', token: 'EAAfixture' + 'y'.repeat(40) }
+const config = { phoneNumberId: '1234567890', templateName: 'order_confirmed', language: 'en', token: 'EAAfixture' + 'y'.repeat(40),
+  headerImage: 'https://images.example.test/header.jpg' }
 const credentials = { keyId: 'rzp_test_whatsapp', keySecret: randomUUID() }
 const day = new Date('2026-12-12T00:00:00Z')
 const hour = 60 * 60_000
@@ -123,7 +124,8 @@ test('the payment path stays untouched: a capture queues nothing, and the next s
   assert.equal(calls[0].init.headers.Authorization, 'Bearer ' + config.token)
   assert.deepEqual(calls[0].body, {
     messaging_product: 'whatsapp', to: contact.slice(1), type: 'template',
-    template: { name: 'order_confirmed', language: { code: 'en' }, components: [{ type: 'body', parameters:
+    template: { name: 'order_confirmed', language: { code: 'en' }, components: [
+      { type: 'header', parameters: [{ type: 'image', image: { link: 'https://images.example.test/header.jpg' } }] }, { type: 'body', parameters:
       ['Priya', order.id, '1,249.50', '12 December 2026', '09:00–12:00 IST'].map(text => ({ type: 'text', text })) }] },
   }, 'the buyer name, never the gift receiver on the address')
   const [row] = await rows(order.id)
