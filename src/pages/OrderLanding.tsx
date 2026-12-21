@@ -6,10 +6,12 @@ import {
 } from '../data/orderStage'
 import { ServerMessage } from '../data/serverMessage'
 import { openPayment } from './openPayment'
+import { COURIER_NOTE, COURIER_WHATSAPP, paidToCourier } from '../data/courier'
 import { authWrite } from './PostgresCheckoutPayment'
 import { readCheckout } from './TestPayment'
 
 export type LandingOrder = {
+  deliveryPaise?: number
   id: string; stage?: string; status?: string; lastPayment?: 'failed' | null; afterClose?: boolean; totalPaise: number; heldUntil?: string
   deliveryAddress?: { recipient?: string; contact?: string; email?: string }
 }
@@ -37,6 +39,7 @@ export function OrderLandingView({ order, now, stalled, busy, error, pay, cancel
     case 'confirmed': return <Panel title="Order confirmed">
       {reference}
       <p>Amount {formatPrice(order.totalPaise / 100)}</p>
+      {paidToCourier(order.deliveryPaise) && <><p>{COURIER_NOTE}</p><p>{COURIER_WHATSAPP}</p></>}
       {details}
       <p><Link className="cc-link" to={'/account/orders/' + order.id}>View this order in your account</Link></p>
       <Link className="button button-primary" to="/shop-all#catalog">Continue shopping</Link>

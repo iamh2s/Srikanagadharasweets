@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { formatPrice } from '../data/storefront'
 import { storePhone, storePhoneHref } from '../data/storeContact'
+import { COURIER_TICK, COURIER_TICK_HINT, paidToCourier } from '../data/courier'
 import { readCheckout } from './TestPayment'
 import { COUPON_REFUSALS, CouponLine, intentKey, type OrderCoupon } from './CouponCheckout'
 import { OFFER_UNAVAILABLE, OfferUnavailable, isOfferSku } from './OfferCheckout'
@@ -22,8 +23,10 @@ export const authWrite = (csrfToken: string, extra?: Record<string, string>) => 
   'Content-Type': 'application/json', 'X-SKS-Auth': '1', 'X-CSRF-Token': csrfToken, ...extra,
 })
 
-export function PostgresCheckoutPayment({ input, reserve, csrfToken, couponProblem = '', couponRefused }: {
+export function PostgresCheckoutPayment({ input, reserve, csrfToken, couponProblem = '', couponRefused, courier = false }: {
   csrfToken: string; input: OrderInput; reserve: (locked: boolean) => void
+  /** The delivery charge is 0: the courier is paid on arrival, so the customer must tick that they understand before reserving or paying. */
+  courier?: boolean
   /** A typed code that can't be sent, and where a coupon refusal is shown (by the coupon box). */
   couponProblem?: string; couponRefused?: (message: string) => void
 }) {
@@ -33,6 +36,8 @@ export function PostgresCheckoutPayment({ input, reserve, csrfToken, couponProbl
   const [error, setError] = useState('')
   const [closed, setClosed] = useState(false)
   const [offerGone, setOfferGone] = useState(false)
+  const [understood, setUnderstood] = useState(false)
+  const blocked = courier && !understood
   const errorLine = useRef<HTMLParagraphElement>(null)
   // The error appears after a button press, so it takes focus and is read. reserveOrder() and pay() clear it first, so the same text again still moves focus.
   useEffect(() => { if (error) errorLine.current?.focus() }, [error])
@@ -86,16 +91,21 @@ export function PostgresCheckoutPayment({ input, reserve, csrfToken, couponProbl
   }
 
   return <div className="cc-stack">
-    {!order ? <button className="button button-primary" type="button" disabled={busy} onClick={() => void reserveOrder()}>
+    {courier && <div className="cc-courier">
+      <label className="cc-check"><input name="courier-delivery" type="checkbox" required checked={understood} aria-describedby="courier-hint"
+        onChange={event => setUnderstood(event.target.checked)} />{COURIER_TICK}</label>
+      {blocked && <p id="courier-hint" className="ks-field-hint">{COURIER_TICK_HINT}</p>}
+    </div>}
+    {!order ? <button className="button button-primary" type="button" disabled={busy || blocked} onClick={() => void reserveOrder()}>
           {busy ? (offerOnly ? 'Reserving your order…' : 'Reserving stock…') : (offerOnly ? 'Reserve your order and calculate total' : 'Reserve stock and calculate total')}
         </button>
       : <>
         <div className="cc-total"><span>Items</span><strong>{formatPrice(order.subtotalPaise / 100)}</strong></div>
         <CouponLine coupon={order.coupon} discountPaise={order.discountPaise} />
-        <div className="cc-total"><span>Delivery</span><strong>{formatPrice(order.deliveryPaise / 100)}</strong></div>
+        <div className="cc-total"><span>Delivery</span><strong>{paidToCourier(order.deliveryPaise) ? 'Paid to the courier' : formatPrice(order.deliveryPaise / 100)}</strong></div>
         <div className="cc-total"><span>Total</span><strong>{formatPrice(order.totalPaise / 100)}</strong></div>
         <p>{offerOnly ? 'Order' : 'Stock'} held until {new Date(order.heldUntil).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' })} IST.</p>
-        <button className="button button-primary" type="button" disabled={busy || order.status !== 'AWAITING_PAYMENT'} onClick={() => void pay()}>
+        <button className="button button-primary" type="button" disabled={busy || blocked || order.status !== 'AWAITING_PAYMENT'} onClick={() => void pay()}>
           {busy ? 'Processing…' : 'Pay with Razorpay'}
         </button>
         <Link className="cc-link" to={orderStatus}>Check order status</Link>
