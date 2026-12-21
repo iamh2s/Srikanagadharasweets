@@ -13,6 +13,8 @@ export const checkoutDetails = z.strictObject({
   contact: z.string().regex(/^[6-9]\d{9}$/), street: z.string().trim().min(1).max(180),
   city: z.string().trim().min(1).max(80), state: z.string().trim().min(1).max(80),
   pin: z.string().regex(/^[1-9]\d{5}$/),
+  // The customer's own name for the saved address (a chip); none when unset. Erased with the rest of the details.
+  label: z.enum(['Home', 'Friends', 'Work', 'Other']).nullable().optional(),
 })
 export type CheckoutDetails = z.infer<typeof checkoutDetails>
 type AccountStatus = { disabled: boolean; validAfter: number; photoUrl?: string; hasVerifiedGoogle?: boolean }

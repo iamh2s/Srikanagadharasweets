@@ -188,6 +188,7 @@ export const inventory = {
   'PATCH /api/v1/admin/offers/:id': admin(upload),
   'PATCH /api/v1/admin/orders/:id': admin(4),
   'PATCH /api/v1/admin/products/:id': admin(upload),
+  'PATCH /api/v1/admin/variants/:id/out-of-stock': admin(1),
   'POST /api/v1/admin/administrators': admin(1),
   'POST /api/v1/admin/categories': admin(1),
   'POST /api/v1/admin/coupons': admin(1),
@@ -485,6 +486,14 @@ test('prices, totals, status and the order owner come from the server: a client 
   assert.deepEqual(h.saved, [])
   assert.equal((await h.call('PUT', '/api/v1/auth/checkout-profile', { headers: customer, body: profile })).status, 204)
   assert.deepEqual(h.saved, ['fixture-customer-prices'])
+  // The address label: one of four chips, or none; any other value is refused before anything is saved.
+  for (const label of ['Home', 'Friends', 'Work', 'Other', null]) {
+    assert.equal((await h.call('PUT', '/api/v1/auth/checkout-profile', { headers: customer, body: { ...profile, label } })).status, 204, String(label))
+  }
+  for (const label of ['home', 'Office', '', 1]) {
+    assert.equal((await h.call('PUT', '/api/v1/auth/checkout-profile', { headers: customer, body: { ...profile, label } })).status, 400, String(label))
+  }
+  assert.equal(h.saved.length, 6)
   const attempt = body => h.call('POST', '/api/v1/payments/attempts', { headers: customer, body })
   assert.notEqual((await attempt({ orderId: randomUUID() })).status, 400)
   for (const body of [{ orderId: randomUUID(), amount: 1 }, { orderId: randomUUID(), currency: 'USD' }]) assert.equal((await attempt(body)).status, 400)

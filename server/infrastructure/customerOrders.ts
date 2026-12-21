@@ -114,7 +114,7 @@ export function customerOrderRoutes(
       // An id past int4 names no offer (audit O-1).
       if (boxes.some(box => box.id > 2_147_483_647)) return { error: 'OFFER_UNAVAILABLE' } as const
       const available = sweets.length === 0 ? [] : await tx.productVariant.findMany({
-        where: { sku: { in: sweets.map(item => item.sku) }, active: true, product: { active: true, inStock: true, category: { active: true } } },
+        where: { sku: { in: sweets.map(item => item.sku) }, active: true, outOfStock: false, product: { active: true, inStock: true, category: { active: true } } },
         include: { product: { select: { name: true } } }, orderBy: { id: 'asc' },
       })
       if (available.length !== sweets.length) return { error: 'STOCK_UNAVAILABLE' } as const
@@ -148,7 +148,6 @@ export function customerOrderRoutes(
         quoteState: { in: ['AWAITING_QUOTE', 'QUOTED'] }, paymentState: 'UNPAID', heldUntil: { gt: new Date(instant) } } }) >= QUOTE_LIMIT) {
         return { error: 'QUOTE_LIMIT' } as const
       }
-      if (stock.length !== sweets.length) return { error: 'STOCK_UNAVAILABLE' } as const
       const held = variantIds.length === 0 ? [] : await tx.commerceOrderLine.groupBy({
         by: ['variantId'], where: { variantId: { in: variantIds }, order: {
           dispatchDate, heldUntil: { gt: new Date(instant) }, paymentState: { not: 'PAID' },
@@ -162,8 +161,9 @@ export function customerOrderRoutes(
           weightGrams: variant.weightGrams, quantity, unitPricePaise: variant.pricePaise,
           lineTotalPaise: variant.pricePaise * quantity }
       })
+      // Sweets are made fresh: a weight with no stock row for the day is unlimited; an older row still counts.
       if (lines.some(line => line.quantity + (held.find(item => item.variantId === line.variantId)?._sum.quantity ?? 0)
-          > stock.find(item => item.variantId === line.variantId)!.stock)) {
+          > (stock.find(item => item.variantId === line.variantId)?.stock ?? Infinity))) {
         return { error: 'STOCK_UNAVAILABLE' } as const
       }
       const offerLines = offers.map(offer => {

@@ -43,7 +43,7 @@ function product(row: Prisma.ProductGetPayload<{ include: typeof shape }>) {
     active: row.active, image: row.media[0]?.objectKey ?? '', videoUrl: row.videoObjectKey,
     variants: stages.flatMap(([weight, grams]) => {
       const variant = row.variants.find(item => item.weightGrams === grams)
-      return variant ? [{ sku: variant.sku, weight, pricePaise: variant.pricePaise }] : []
+      return variant ? [{ id: variant.id, sku: variant.sku, weight, pricePaise: variant.pricePaise, outOfStock: variant.outOfStock }] : []
     }),
   }
 }
@@ -59,6 +59,21 @@ export async function recheckAdmin(authorize: RequestHandler, req: Request, res:
 
 export function adminCatalog(db: PrismaClient, media: ReturnType<typeof adminMedia>, authorize: RequestHandler) {
   const router = Router()
+
+  // The admin's tick for one weight: out of stock until it is unticked. No counts (sweets are made fresh).
+  router.patch('/variants/:id/out-of-stock', json({ limit: '1kb', inflate: false }), async (req, res) => {
+    const id = strongId.safeParse(req.params.id)
+    const body = z.strictObject({ outOfStock: z.boolean() }).safeParse(req.body)
+    if (!id.success || !body.success) return adminFailure(res, 400, 'INVALID_INPUT', 'Choose a weight and whether it is out of stock.')
+    const outOfStock = body.data.outOfStock
+    const variant = await db.$transaction(async tx => {
+      const found = await tx.productVariant.updateManyAndReturn({ where: { id: id.data }, data: { outOfStock }, select: { sku: true } })
+      if (found.length) await recordAction(tx, res, outOfStock ? 'Weight out of stock' : 'Weight back in stock', found[0].sku)
+      return found[0]
+    })
+    if (!variant) return adminFailure(res, 404, 'NOT_FOUND', 'Weight unavailable.')
+    res.json({ data: { id: id.data, outOfStock } })
+  })
 
   router.get('/products', async (req, res) => {
     const query = z.strictObject({

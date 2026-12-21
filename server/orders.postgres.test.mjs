@@ -1381,6 +1381,51 @@ test('delivery zones price orders on the server, refuse closed zones and snapsho
 })
 
 // docs/delivery-quotes-spec.md §1, §2: a QUOTE zone takes orders at delivery 0 that wait for the shop's charge.
+test('sweets are made fresh: no stock rows are needed, and a weight is refused only while the admin marks it out of stock', async t => {
+  const connectionString = process.env.SKS_ORDER_TEST_DATABASE_URL ?? ''
+  assert.match(new URL(connectionString).pathname, /^\/sks_order_test_[a-z0-9]+$/)
+  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString }) })
+  t.after(async () => {
+    await db.deliveryZone.updateMany({ data: { mode: 'CLOSED', chargePaise: null, minDays: null, maxDays: null } })
+    await db.$disconnect()
+  })
+  await db.customer.create({ data: { firebaseUid: 'fixture-fresh' } })
+  await db.product.create({ data: { name: 'Fresh fixture sweet', slug: 'fresh-fixture-sweet', description: 'Made fresh',
+    category: { create: { name: 'Fresh fixture', slug: 'fresh-fixture' } },
+    variants: { create: [{ sku: 'KS-93-250g', weightGrams: 250, pricePaise: 10000 }, { sku: 'KS-93-500g', weightGrams: 500, pricePaise: 19000 }] } } })
+  await db.deliveryZone.update({ where: { id: 'south' }, data: { mode: 'FIXED', chargePaise: 12000, minDays: 2, maxDays: 4 } })
+  const actor = (req, res, next) => { res.locals.customerUid = 'fixture-fresh'; next() }
+  const catalog = catalogDatabase(':memory:')
+  const server = createApp(undefined, catalog, false, undefined, async () => true, undefined, undefined,
+    customerOrderRoutes(db, actor), undefined, undefined, false, undefined, undefined, true, undefined, undefined, undefined,
+    deliveryZoneStore(db).find).listen(0, '127.0.0.1')
+  t.after(() => { catalog.close(); return new Promise(resolve => server.close(resolve)) })
+  await once(server, 'listening')
+  const api = 'http://127.0.0.1:' + server.address().port + '/api/v1'
+  const date = (await (await fetch(api + '/pincodes/560001')).json()).data.earliestDate
+  const order = (sku, quantity) => fetch(api + '/orders', { method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Idempotency-Key': randomUUID() },
+    body: JSON.stringify({ address: { recipient: 'Fresh Guest', contact: '+919000000078', street: 'Example Street', city: 'Example',
+      state: 'Example', pincode: '560001' }, date, slotId: 'dispatch', items: [{ sku, quantity }] }) })
+  const variants = await db.productVariant.findMany({ where: { sku: { startsWith: 'KS-93-' } }, orderBy: { weightGrams: 'asc' } })
+  assert.deepEqual(variants.map(variant => variant.outOfStock), [false, false])
+  assert.equal(await db.inventoryDay.count({ where: { variantId: { in: variants.map(variant => variant.id) } } }), 0)
+  // No stock row and a large quantity: always available.
+  const placed = await order('KS-93-250g', 40)
+  assert.equal(placed.status, 201)
+  assert.equal((await placed.json()).data.subtotalPaise, 400_000)
+  // Ticked out of stock: refused with the usual answer, and no order is made.
+  await db.productVariant.update({ where: { sku: 'KS-93-500g' }, data: { outOfStock: true } })
+  const before = await db.commerceOrder.count()
+  const refused = await order('KS-93-500g', 1)
+  assert.deepEqual([refused.status, (await refused.json()).error.code], [409, 'STOCK_UNAVAILABLE'])
+  assert.equal(await db.commerceOrder.count(), before)
+  // The other weight is untouched, and un-ticking makes it orderable again.
+  assert.equal((await order('KS-93-250g', 1)).status, 201)
+  await db.productVariant.update({ where: { sku: 'KS-93-500g' }, data: { outOfStock: false } })
+  assert.equal((await order('KS-93-500g', 1)).status, 201)
+})
+
 test('a QUOTE zone places orders that wait for the shop\'s charge, at most two open per customer', async t => {
   const connectionString = process.env.SKS_ORDER_TEST_DATABASE_URL ?? ''
   assert.match(new URL(connectionString).pathname, /^\/sks_order_test_[a-z0-9]+$/)

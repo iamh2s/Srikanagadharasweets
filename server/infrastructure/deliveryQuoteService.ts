@@ -63,7 +63,8 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
           WHERE "dispatchDate" = ${day}::date AND "variantId" IN (${Prisma.join(ids)}) ORDER BY "variantId" FOR UPDATE`
       : await tx.inventoryDay.findMany({ where: { dispatchDate: day, variantId: { in: ids } }, select: { variantId: true, stock: true } })
     const held = await heldByOthers(tx, orderId, day, ids, new Date(now()))
-    return lines.every(line => (stock.find(row => row.variantId === line.variantId)?.stock ?? 0)
+    // No stock row for the day means unlimited (sweets are made fresh).
+    return lines.every(line => (stock.find(row => row.variantId === line.variantId)?.stock ?? Infinity)
       - (held.get(line.variantId) ?? 0) >= line.quantity)
   }
 

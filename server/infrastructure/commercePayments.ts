@@ -135,11 +135,12 @@ export function createCommercePaymentService(db: PrismaClient, { keyId, keySecre
       ORDER BY "variantId" FOR UPDATE`
     // A released hold (heldUntil past, or ended early) reserves nothing: other open holds come first (rule 6).
     const held = verifiedAt >= order.heldUntil ? await heldByOthers(tx, order.id, order.dispatchDate, ids, verifiedAt) : new Map<number, number>()
-    if (order.lines.some(line => (stock.find(row => row.variantId === line.variantId)?.stock ?? 0) - (held.get(line.variantId) ?? 0)
+    // No stock row for the day means unlimited (sweets are made fresh); only an existing row is checked and taken from.
+    if (order.lines.some(line => (stock.find(row => row.variantId === line.variantId)?.stock ?? Infinity) - (held.get(line.variantId) ?? 0)
       < line.quantity)) {
       return settle('REVIEW', 'STOCK_UNAVAILABLE')
     }
-    for (const line of order.lines) {
+    for (const line of order.lines.filter(item => stock.some(row => row.variantId === item.variantId))) {
       await tx.inventoryDay.update({
         where: { variantId_dispatchDate: { variantId: line.variantId, dispatchDate: order.dispatchDate } },
         data: { stock: { decrement: line.quantity } },
