@@ -10,9 +10,10 @@ import { reportFieldError } from '../data/formValidation'
 import { digitsOnly, keepClean } from '../data/numberInput'
 import { useInquiryCaptcha } from '../components/InquiryCaptcha'
 import { LocationFields, placeAfterPick, submittedLocation, type LocationValues } from '../components/LocationFields'
-import { PhoneField, submittedPhone } from '../components/PhoneField'
+import { PhoneField, isIndia, submittedPhone } from '../components/PhoneField'
 import { Field, RequiredNote } from '../components/Field'
 import { WhatsAppTick } from '../components/WhatsAppTick'
+import { INDIA_ONLY_TEXT } from '../data/whatsappVerify'
 
 // Both forms start in India, so the phone field opens with the fixed +91.
 const startLocation: LocationValues = { country: 'India', state: '', city: '', pincode: '' }
@@ -39,6 +40,7 @@ function EnquiryForm({ topic }: { topic: Topic }) {
   const [copyStatus, setCopyStatus] = useState('')
   const [sending, setSending] = useState(false)
   const [place, setPlace] = useState(startLocation)
+  const [wa, setWa] = useState(false)
   const requestKey = useRef<string | null>(null)
   const draftField = useRef<HTMLTextAreaElement>(null)
   const statusLine = useRef<HTMLParagraphElement>(null)
@@ -68,6 +70,7 @@ function EnquiryForm({ topic }: { topic: Topic }) {
     const phone = submittedPhone(form)
     const whatsappOptIn = values.get('whatsapp-opt-in') === 'on'
     if (whatsappOptIn && !phone) return reportFieldError(form, 'phone', 'Enter your phone number to get WhatsApp updates')
+    if (whatsappOptIn && !isIndia(place.country)) return reportFieldError(form, 'phone', INDIA_ONLY_TEXT)
     const body = [
       isGift && `Approximate quantity: ${values.get('quantity')}`,
       isGift && values.get('date') && `Preferred date: ${values.get('date')}`,
@@ -86,6 +89,7 @@ function EnquiryForm({ topic }: { topic: Topic }) {
         requestKey.current = null
         form.reset()
         setPlace(startLocation)
+        setWa(false)
       } catch (error) { setCopyStatus(error instanceof Error ? error.message : 'The enquiry could not be sent.') }
       // The button was disabled while sending; focus moves to the result, so it is read and the place is kept.
       finally { captcha.reset(); setSending(false); requestAnimationFrame(() => statusLine.current?.focus()) }
@@ -113,7 +117,7 @@ function EnquiryForm({ topic }: { topic: Topic }) {
             <Field label="Email"><input name="email" type="email" maxLength={254} autoComplete="email" required placeholder="name@example.com" /></Field>
           </div>}
           <PhoneField country={place.country} onCountry={country => setPlace(placeAfterPick(place, country))} required={inquiryInboxEnabled} />
-          {inquiryInboxEnabled && <WhatsAppTick />}
+          {inquiryInboxEnabled && <WhatsAppTick checked={wa} onChange={setWa} notIndia={!isIndia(place.country)} />}
         </fieldset>
         <fieldset>
           <legend>Location</legend>
@@ -149,6 +153,7 @@ function ContactForm() {
   const [status, setStatus] = useState('')
   const [sending, setSending] = useState(false)
   const [place, setPlace] = useState(startLocation)
+  const [wa, setWa] = useState(false)
   const requestKey = useRef<string | null>(null)
   const preview = useRef<HTMLTextAreaElement>(null)
   const statusLine = useRef<HTMLParagraphElement>(null)
@@ -165,6 +170,7 @@ function ContactForm() {
     if (!value('name')) return reportFieldError(form, 'name', 'Enter your name')
     if (!value('message')) return reportFieldError(form, 'message', 'Enter your message')
     if (whatsappOptIn && !phone) return reportFieldError(form, 'phone', 'Enter your phone number to get WhatsApp updates')
+    if (whatsappOptIn && !isIndia(place.country)) return reportFieldError(form, 'phone', INDIA_ONLY_TEXT)
 
     if (inquiryInboxEnabled) {
       if (sending || !captcha.ready) return
@@ -178,6 +184,7 @@ function ContactForm() {
         requestKey.current = null
         form.reset()
         setPlace(startLocation)
+        setWa(false)
       } catch (error) {
         setStatus(error instanceof Error ? error.message : 'The message could not be sent.')
       } finally { captcha.reset(); setSending(false); requestAnimationFrame(() => statusLine.current?.focus()) }
@@ -209,7 +216,7 @@ function ContactForm() {
           <legend>Your details</legend>
           <Field label="Name"><input name="name" autoComplete="name" maxLength={100} required /></Field>
           <PhoneField country={place.country} onCountry={country => setPlace(placeAfterPick(place, country))} required={inquiryInboxEnabled} />
-          {inquiryInboxEnabled && <WhatsAppTick />}
+          {inquiryInboxEnabled && <WhatsAppTick checked={wa} onChange={setWa} notIndia={!isIndia(place.country)} />}
         </fieldset>
         <fieldset>
           <legend>Your message</legend>

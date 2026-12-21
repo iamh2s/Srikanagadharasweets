@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { VERIFY_LINE } from '../data/whatsappVerify'
 import { Link, useNavigate } from 'react-router-dom'
 import { formatPrice } from '../data/storefront'
 import { storePhone, storePhoneHref } from '../data/storeContact'
@@ -23,10 +24,12 @@ export const authWrite = (csrfToken: string, extra?: Record<string, string>) => 
   'Content-Type': 'application/json', 'X-SKS-Auth': '1', 'X-CSRF-Token': csrfToken, ...extra,
 })
 
-export function PostgresCheckoutPayment({ input, reserve, csrfToken, couponProblem = '', couponRefused, courier = false }: {
+export function PostgresCheckoutPayment({ input, reserve, csrfToken, couponProblem = '', couponRefused, courier = false, whatsAppBlock = '' }: {
   csrfToken: string; input: OrderInput; reserve: (locked: boolean) => void
   /** The delivery charge is 0: the courier is paid on arrival, so the customer must tick that they understand before reserving or paying. */
   courier?: boolean
+  /** The WhatsApp box is ticked but the number is not verified: the line that says why Pay is off, or '' when nothing blocks it. */
+  whatsAppBlock?: string
   /** A typed code that can't be sent, and where a coupon refusal is shown (by the coupon box). */
   couponProblem?: string; couponRefused?: (message: string) => void
 }) {
@@ -37,7 +40,7 @@ export function PostgresCheckoutPayment({ input, reserve, csrfToken, couponProbl
   const [closed, setClosed] = useState(false)
   const [offerGone, setOfferGone] = useState(false)
   const [understood, setUnderstood] = useState(false)
-  const blocked = courier && !understood
+  const blocked = (courier && !understood) || Boolean(whatsAppBlock)
   const errorLine = useRef<HTMLParagraphElement>(null)
   // The error appears after a button press, so it takes focus and is read. reserveOrder() and pay() clear it first, so the same text again still moves focus.
   useEffect(() => { if (error) errorLine.current?.focus() }, [error])
@@ -68,7 +71,7 @@ export function PostgresCheckoutPayment({ input, reserve, csrfToken, couponProbl
       }
       setClosed((err as { code?: string }).code === 'DELIVERY_UNAVAILABLE')
       setOfferGone(code === OFFER_UNAVAILABLE)
-      setError(err instanceof Error ? err.message : 'Could not reserve this order.')
+      setError(code === 'WHATSAPP_NOT_VERIFIED' ? VERIFY_LINE : err instanceof Error ? err.message : 'Could not reserve this order.')
     }
     finally { setBusy(false) }
   }
@@ -96,6 +99,7 @@ export function PostgresCheckoutPayment({ input, reserve, csrfToken, couponProbl
         onChange={event => setUnderstood(event.target.checked)} />{COURIER_TICK}</label>
       {blocked && <p id="courier-hint" className="ks-field-hint">{COURIER_TICK_HINT}</p>}
     </div>}
+    {whatsAppBlock && <p role="status" className="ks-field-hint">{whatsAppBlock}</p>}
     {!order ? <button className="button button-primary" type="button" disabled={busy || blocked} onClick={() => void reserveOrder()}>
           {busy ? (offerOnly ? 'Reserving your order…' : 'Reserving stock…') : (offerOnly ? 'Reserve your order and calculate total' : 'Reserve stock and calculate total')}
         </button>
