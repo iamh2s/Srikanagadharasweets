@@ -7,11 +7,11 @@ export type CourierOrder = {
   deliveryChargeStatus?: ChargeStatus; deliveryChargePaise?: number | null; deliveryLinkUrl?: string | null
 }
 
-// The customer pays the courier's charge plus the 3% online payment fee; the server decides the exact amount it sends back.
+// The customer pays the courier's charge plus the 3% online payment fee, rounded up to the whole rupee (the server's rule; its answer is the one sent).
 export function chargePreview(typed: string) {
   const text = typed.trim()
   const rupees = /^\d{1,4}$/.test(text) ? Number(text) : 0
-  return rupees >= 1 && rupees <= 5000 ? { courierPaise: rupees * 100, amountPaise: rupees * 103 } : null
+  return rupees >= 1 && rupees <= 5000 ? { courierPaise: rupees * 100, amountPaise: Math.floor((rupees * 103 + 99) / 100) * 100 } : null
 }
 export const previewText = (preview: ReturnType<typeof chargePreview>) => preview
   ? `Customer pays ${formatOfferPrice(preview.amountPaise)} (courier ${formatOfferPrice(preview.courierPaise)} + 3% payment fee)`
