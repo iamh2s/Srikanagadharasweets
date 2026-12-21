@@ -56,9 +56,8 @@ export function deliverySlotText(slot: { startsAt: string; endsAt: string }) {
   return slot.startsAt.length > 10 ? `${date} · ${slot.startsAt.slice(11, 16)}–${slot.endsAt.slice(11, 16)} IST` : date
 }
 // The order's WhatsApp confirmation; null means the customer did not opt in.
-export function whatsAppLabel(whatsapp: OrderWhatsApp | WhatsAppMessages) {
+export function whatsAppLabel(whatsapp: OrderWhatsApp) {
   if (!whatsapp) return 'Not chosen'
-  if ('optedIn' in whatsapp) return whatsapp.optedIn ? 'Chosen' : 'Not chosen'
   if (whatsapp.state === 'SENT') return 'Sent'
   if (whatsapp.state === 'FAILED') return whatsapp.lastError ? `Failed (${whatsapp.lastError})` : 'Failed'
   return 'Waiting'
@@ -66,7 +65,8 @@ export function whatsAppLabel(whatsapp: OrderWhatsApp | WhatsAppMessages) {
 type StoreOrder = Partial<AdminOrderStageFields> & {
   reference: string; amountPaise: number; createdAt: string; orderStatus?: string
   providerOrderId?: string | null; providerPaymentId?: string | null; adminNote?: string | null
-  whatsapp?: OrderWhatsApp | WhatsAppMessages
+  whatsapp?: OrderWhatsApp
+  whatsappMessages?: WhatsAppMessages
   // The courier charge sent to the buyer on WhatsApp with a payment link.
   courierRefundDue?: boolean; deliveryChargePaise?: number | null; deliveryChargeStatus?: 'NONE' | 'SENT' | 'PAID'; deliveryLinkUrl?: string | null
   // R17: the coupon snapshot (docs/coupon-codes-spec.md, asOrder).

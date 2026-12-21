@@ -941,7 +941,7 @@ test('the admin menu has no Delivery charges (areas) or Delivery quotes entry, a
 })
 
 // ---- The admin "WhatsApp messages" panel (owner, 21 Dec) ----
-const waOrder = (whatsapp) => ({ reference: '3f2b8c1e-aaaa', whatsapp })
+const waOrder = (whatsappMessages) => ({ reference: '3f2b8c1e-aaaa', whatsappMessages })
 const waOn = (extra = {}) => ({ enabled: true, optedIn: true, allowed: { order_confirmed: true, order_cancelled: false, delivery_charge: true }, status: {}, ...extra })
 
 test('the WhatsApp messages panel: three rows, each button on only when allowed and not already queued or sent, with the status word', async () => {

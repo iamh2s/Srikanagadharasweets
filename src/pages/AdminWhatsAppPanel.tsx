@@ -34,11 +34,11 @@ export async function sendWhatsApp(orderId: string, message: Key, csrfToken: str
 const isPanel = (value: unknown): value is WhatsAppMessages => typeof value === 'object' && value !== null && 'allowed' in value && 'status' in value
 
 /** On an order: send the order confirmed, order cancelled or delivery charge message to the customer on WhatsApp. */
-export function AdminWhatsAppPanel({ order, csrfToken, refresh }: { order: { reference: string; whatsapp?: unknown }; csrfToken: string; refresh: () => void }) {
+export function AdminWhatsAppPanel({ order, csrfToken, refresh }: { order: { reference: string; whatsappMessages?: unknown }; csrfToken: string; refresh: () => void }) {
   const [sending, setSending] = useState<Key | null>(null)
   const [done, setDone] = useState<Partial<Record<Key, Status>>>({})
   const [result, setResult] = useState('')
-  const wa = order.whatsapp
+  const wa = order.whatsappMessages
   if (!isPanel(wa)) return null
   const off = whyOff(wa)
   const statusOf = (key: Key) => done[key] ?? wa.status[key]
