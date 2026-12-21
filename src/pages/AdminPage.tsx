@@ -1,7 +1,7 @@
 import { adminPath } from '../data/adminRoute'
 import { lazy, Suspense, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { ArrowRight, Boxes, ChartNoAxesColumnIncreasing, ClipboardList, History, IndianRupee, LayoutDashboard, Mail, Package, PackageCheck, Percent, TicketPercent, Pencil, Search, Trash2, Truck, UserRoundCog, UserRoundX, X } from 'lucide-react'
+import { ArrowRight, Boxes, ChartNoAxesColumnIncreasing, ClipboardList, History, IndianRupee, LayoutDashboard, Mail, Package, Percent, TicketPercent, Pencil, Search, Trash2, UserRoundCog, UserRoundX, X } from 'lucide-react'
 import { categories, formatPrice } from '../data/storefront'
 import { reportFieldError } from '../data/formValidation'
 import { decimalOnly, digitsOnly, keepClean } from '../data/numberInput'
@@ -22,8 +22,7 @@ import { SuperAdminManagement } from './SuperAdminManagement'
 import { CustomerErasureAdmin } from './AdminCustomerErasure'
 import { ProductStock } from '../components/ProductStock'
 import { AnnouncementsAdmin } from './AdminAnnouncements'
-import { DeliveryZonesAdmin } from './AdminDeliveryZones'
-import { DeliveryQuotesAdmin } from './AdminDeliveryQuotes'
+import { AdminCourierCharge } from './AdminCourierCharge'
 import { CouponsAdmin } from './AdminCoupons'
 import { orderCoupon } from './CouponCheckout'
 import { AdminOrderMeta, adminStageOptions, stageFilterParam } from './AdminOrderStage'
@@ -43,8 +42,6 @@ const navigation = [
   { name: 'Order history', path: adminPath + '/orders', icon: ClipboardList },
   { name: 'Super Admin Management', path: adminPath + '/administrators', icon: UserRoundCog },
   { name: 'Delete customer data', path: adminPath + '/customer-data', icon: UserRoundX },
-  { name: 'Delivery charges', path: adminPath + '/delivery', icon: Truck },
-  { name: 'Delivery quotes', path: adminPath + '/delivery-quotes', icon: PackageCheck },
   { name: 'Payment review', path: adminPath + '/payments', icon: IndianRupee },
   { name: 'Enquiries', path: adminPath + '/inquiries', icon: Mail },
 ]
@@ -68,6 +65,8 @@ type StoreOrder = Partial<AdminOrderStageFields> & {
   reference: string; amountPaise: number; createdAt: string; orderStatus?: string
   providerOrderId?: string | null; providerPaymentId?: string | null; adminNote?: string | null
   whatsapp?: OrderWhatsApp
+  // The courier charge sent to the buyer on WhatsApp with a payment link.
+  deliveryChargePaise?: number | null; deliveryChargeStatus?: 'NONE' | 'SENT' | 'PAID'; deliveryLinkUrl?: string | null
   // R17: the coupon snapshot (docs/coupon-codes-spec.md, asOrder).
   discountPaise?: number; coupon?: { code: string; percentOff: number } | null
   quote: {
@@ -819,11 +818,10 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
     return () => request.abort()
   }, [orderRoutes, path])
   // Delete customer data uses the PostgreSQL records and is for Super Admins only; the server also needs a recent sign-in.
-  const routes = navigation.filter(item => (persistent || !['Delivery charges', 'Delete customer data'].includes(item.name)) &&
-    (orderRoutes || !['Delivery quotes', 'Payment review', 'Coupons'].includes(item.name)) &&
+  const routes = navigation.filter(item => (persistent || !['Delete customer data'].includes(item.name)) &&
+    (orderRoutes || !['Payment review', 'Coupons'].includes(item.name)) &&
     (administratorManagement || !['Super Admin Management', 'Delete customer data'].includes(item.name)))
-    .map(item => item.name === 'Delivery quotes' ? { ...item, badge: { count: quoteCounts?.waiting ?? 0, label: 'waiting for a delivery charge' } }
-      : item.name === 'Payment review' ? { ...item, badge: { count: quoteCounts?.toRefund ?? 0, label: 'to refund' } } : item)
+    .map(item => item.name === 'Payment review' ? { ...item, badge: { count: quoteCounts?.toRefund ?? 0, label: 'to refund' } } : item)
   const section = routes.find((item) => item.path === path)?.name
   const bundledCatalog = operating.catalogSource === 'bundled'
   const storefront = useStorefrontCatalog(bundledCatalog && (section === 'Overview' || section === 'Products'))
@@ -1071,6 +1069,9 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
           {order.providerOrderId && <><dt>Razorpay order</dt><dd>{order.providerOrderId}</dd></>}
           {order.providerPaymentId && <><dt>Razorpay payment</dt><dd>{order.providerPaymentId}</dd></>}
         </dl><ul>{order.quote.lines.map(line => <li key={line.sku}>{line.quantity} × {line.name} ({line.weight}) · {formatPrice(line.totalPaise / 100)}</li>)}</ul></>}
+        {orderRoutes && persistent && section === ordersSection && !orderArchived && order.deliveryChargeStatus !== undefined && <AdminCourierCharge csrfToken={csrfToken}
+          order={{ reference: order.reference, recipient: order.quote?.customer?.recipient, contact: order.quote?.customer?.contact, deliveryChargeStatus: order.deliveryChargeStatus, deliveryChargePaise: order.deliveryChargePaise, deliveryLinkUrl: order.deliveryLinkUrl }}
+          changed={update => setOrders(items => items.map(item => item.reference === order.reference ? { ...item, ...update } : item))} />}
         {order.adminNote && <p><strong>Internal note</strong> {order.adminNote}</p>}
       </div><div className="ks-admin-record-actions">
         {persistent && section === ordersSection && !orderArchived && <button className="ks-admin-edit" type="button"
@@ -1132,9 +1133,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
       {section === 'Analytics' && <AdminAnalytics persistent={persistent} />}
       {section === 'Super Admin Management' && <SuperAdminManagement csrfToken={csrfToken} signOut={signOut} />}
       {section === 'Delete customer data' && persistent && <CustomerErasureAdmin csrfToken={csrfToken} signOut={signOut} />}
-      {section === 'Delivery charges' && persistent && <DeliveryZonesAdmin csrfToken={csrfToken} />}
       {section === 'Coupons' && orderRoutes && <CouponsAdmin csrfToken={csrfToken} />}
-      {section === 'Delivery quotes' && orderRoutes && <DeliveryQuotesAdmin csrfToken={csrfToken} counted={setQuoteCounts} />}
       {section === 'Payment review' && orderRoutes && <section className="ks-admin-panel"><PaymentReview csrfToken={csrfToken} /></section>}
       {section === 'Audit log' && <AdminAudit />}
       {section === 'Offers' && <><SpecialOffersAdmin csrfToken={csrfToken} /><AnnouncementsAdmin csrfToken={csrfToken} /></>}

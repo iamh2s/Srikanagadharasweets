@@ -1,0 +1,74 @@
+import { useState } from 'react'
+import { formatOfferPrice } from '../data/specialOfferClient'
+
+export type ChargeStatus = 'NONE' | 'SENT' | 'PAID'
+export type CourierOrder = {
+  reference: string; recipient?: string; contact?: string
+  deliveryChargeStatus?: ChargeStatus; deliveryChargePaise?: number | null; deliveryLinkUrl?: string | null
+}
+
+// The customer pays the courier's charge plus the 3% online payment fee; the server decides the exact amount it sends back.
+export function chargePreview(typed: string) {
+  const text = typed.trim()
+  const rupees = /^\d{1,4}$/.test(text) ? Number(text) : 0
+  return rupees >= 1 && rupees <= 5000 ? { courierPaise: rupees * 100, amountPaise: rupees * 103 } : null
+}
+export const previewText = (preview: ReturnType<typeof chargePreview>) => preview
+  ? `Customer pays ${formatOfferPrice(preview.amountPaise)} (courier ${formatOfferPrice(preview.courierPaise)} + 3% payment fee)`
+  : 'Enter a whole rupee amount from ₹1 to ₹5,000.'
+
+/** The WhatsApp chat with the buyer, the message filled in with the server's amount and payment link. Null without a phone number. */
+export function whatsappLink({ recipient = '', contact = '', id, amountPaise, shortUrl }: { recipient?: string; contact?: string; id: string; amountPaise: number; shortUrl: string }) {
+  const digits = contact.replace(/\D/g, '')
+  if (!digits) return null
+  const first = recipient.trim().split(/\s+/)[0] || 'there'
+  const text = `Hello ${first}, the courier charge for your Sri Kanagadhara Sweets order ${id.slice(0, 8).toUpperCase()} is ${formatOfferPrice(amountPaise)} (includes the online payment fee). Please pay here: ${shortUrl}. We will send your sweets once it is paid. Thank you!`
+  return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`
+}
+
+/** On an order: the admin types the courier's charge, and the customer gets it with a Razorpay link on WhatsApp. */
+export function AdminCourierCharge({ order, csrfToken, changed }: {
+  order: CourierOrder; csrfToken: string
+  changed: (update: { deliveryChargePaise: number; deliveryChargeStatus: ChargeStatus; deliveryLinkUrl: string }) => void
+}) {
+  const [typed, setTyped] = useState('')
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState('')
+  const [chat, setChat] = useState<string | null>(null)
+  const status = order.deliveryChargeStatus ?? 'NONE'
+  const preview = chargePreview(typed)
+
+  async function send() {
+    if (!preview || pending) return
+    setPending(true); setError(''); setChat(null)
+    try {
+      const response = await fetch(`/api/v1/admin/orders/${order.reference}/delivery-charge`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-SKS-Auth': '1', 'X-CSRF-Token': csrfToken },
+        body: JSON.stringify({ courierRupees: preview.courierPaise / 100 }),
+      })
+      const body = await response.json().catch(() => null)
+      const data = body?.data
+      if (!response.ok || !data || typeof data.shortUrl !== 'string' || !Number.isSafeInteger(data.amountPaise)) throw new Error(body?.error?.message ?? 'The delivery charge could not be sent.')
+      changed({ deliveryChargePaise: data.courierPaise, deliveryChargeStatus: data.status, deliveryLinkUrl: data.shortUrl })
+      const url = whatsappLink({ recipient: order.recipient, contact: order.contact, id: order.reference, amountPaise: data.amountPaise, shortUrl: data.shortUrl })
+      if (!url) throw new Error('The link is ready, but this order has no phone number to WhatsApp.')
+      setChat(url)
+      window.open(url, '_blank', 'noopener')
+    } catch (err) { setError(err instanceof Error ? err.message : 'The delivery charge could not be sent.') }
+    finally { setPending(false) }
+  }
+
+  return <section className="ks-admin-courier" aria-label="Courier charge">
+    <p><strong>Delivery charge</strong>: {status === 'PAID' ? 'Paid ✓' : status === 'SENT' ? 'Sent' : 'Not sent'}
+      {order.deliveryChargePaise ? ` (courier ${formatOfferPrice(order.deliveryChargePaise)})` : ''}
+      {status === 'SENT' && order.deliveryLinkUrl && <> · <a href={order.deliveryLinkUrl} target="_blank" rel="noopener noreferrer">Payment link</a></>}</p>
+    {status !== 'PAID' && <>
+      <label>Courier charge (₹)<input className="ks-control" name="courier-rupees" inputMode="numeric" maxLength={6} value={typed} disabled={pending}
+        onChange={event => setTyped(event.target.value.replace(/\D/g, ''))} /></label>
+      <p className="ks-field-hint" aria-live="polite">{previewText(preview)}</p>
+      <button type="button" className="ks-admin-primary" disabled={!preview || pending} onClick={() => void send()}>Delivery charge on WhatsApp</button>
+      {chat && <p><a href={chat} target="_blank" rel="noopener noreferrer">Open WhatsApp</a></p>}
+      {error && <p role="alert">{error}</p>}
+    </>}
+  </section>
+}

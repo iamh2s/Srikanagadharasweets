@@ -24,7 +24,7 @@ export const topics: Record<string, Topic> = {
     intro: 'Where we deliver, what it costs and how long it takes.',
     entries: [
       ['Delivery area', 'We deliver all over India.'],
-      ['Delivery by courier only', 'We deliver by courier only. The delivery charge is not in the price of the sweets and you do not pay it on this site. You pay it to the courier when your order arrives. It is about ₹50 to ₹90, depending on where you live.'],
+      ['Delivery by courier only', 'We deliver by courier only. The delivery charge is not in the price of the sweets. After you order, we call the courier and send you the courier charge and a payment link on WhatsApp. The charge is usually ₹50 to ₹90, depending on where you live, and the link adds about 3% for the online payment fee. We send your sweets after you pay it.'],
       ['Order confirmation', 'We confirm every order on WhatsApp.'],
       ['Delivery time', 'How long delivery takes depends on the distance to your address. Ask us for the expected time for your PIN code before you order. We dispatch an order only after its payment is confirmed.'],
       ['Gifts and events', 'If you need the order by a set date, tell us the date before you order. We will confirm whether we can deliver in time.'],
@@ -36,7 +36,7 @@ export const topics: Record<string, Topic> = {
     entries: [
       ['Cancel an order', `To cancel, call us on ${storePhone}. Cancelling is free within 1 hour of placing your order, if we have not dispatched it yet. After 1 hour, we keep a cancellation fee of 10% of the amount you paid and refund the rest to your original payment method. Once we dispatch your order, it can no longer be cancelled.`],
       ['Returns', 'Sweets are perishable, so we do not accept returns or exchanges.'],
-      ['Delivery charge', 'We deliver by courier only. The delivery charge is not in the price you pay on this site: you pay it to the courier, about ₹50 to ₹90 depending on where you live. A refund from us covers what you paid on this site.'],
+      ['Delivery charge', 'We deliver by courier only, and the courier charge is not in the price of the sweets: we send it to you on WhatsApp as a separate payment link. If we cancel your order, we refund everything you paid, including the delivery charge.'],
       ['Damaged, wrong or missing items', `Tell us within 24 hours of delivery. Email your order reference and photos of the items and packaging to ${storeEmail}, or call us on ${storePhone}. We will replace the affected items or refund them in full.`],
       ['When refunds arrive', 'After we approve a refund, it reaches your original payment method in 5 to 10 working days.'],
       ['Failed payments', `If money was debited but your order was not placed, we refund it in full to your original payment method within 5 to 10 working days. If it has not arrived by then, call us on ${storePhone}.`],
@@ -77,7 +77,7 @@ export const topics: Record<string, Topic> = {
     entries: [
       ['Who we are', `Sri Kanagadhara Sweets, ${storeAddress}. Phone ${storePhone}. Email ${storeEmail}.`],
       ['Prices', 'Prices are in Indian rupees and include GST. The price is for the sweets only. You see the amount you pay on this site before you pay.'],
-      ['Delivery', 'We deliver by courier only. The delivery charge is not in the price. You pay it to the courier when your order arrives, about ₹50 to ₹90 depending on where you live. At checkout you confirm that you understand this. We confirm your order on WhatsApp.'],
+      ['Delivery', 'We deliver by courier only. The delivery charge is not in the price. After you order, we send you the courier charge on WhatsApp with a payment link. The charge is usually ₹50 to ₹90, depending on where you live, and the link adds about 3% for the online payment fee. We send your sweets after you pay it. At checkout you confirm that you understand this. We confirm your order on WhatsApp.'],
       ['Payment', 'Payment is online only, through Razorpay. You can pay by UPI, card, net banking or wallet. Your order is confirmed only after your payment is confirmed.'],
       ['Cancellation and refunds', 'Our Cancellation and refunds page explains cancellations, damaged items and refund times.'],
       ['Bulk and festival enquiries', 'An enquiry becomes a booking only after the shop confirms the price and availability.'],

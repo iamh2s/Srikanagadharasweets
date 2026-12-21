@@ -102,7 +102,7 @@ export function PostgresCheckoutPayment({ input, reserve, csrfToken, couponProbl
       : <>
         <div className="cc-total"><span>Items</span><strong>{formatPrice(order.subtotalPaise / 100)}</strong></div>
         <CouponLine coupon={order.coupon} discountPaise={order.discountPaise} />
-        <div className="cc-total"><span>Delivery</span><strong>{paidToCourier(order.deliveryPaise) ? 'Paid to the courier' : formatPrice(order.deliveryPaise / 100)}</strong></div>
+        <div className="cc-total"><span>Delivery</span><strong>{paidToCourier(order.deliveryPaise) ? 'Not included (WhatsApp link)' : formatPrice(order.deliveryPaise / 100)}</strong></div>
         <div className="cc-total"><span>Total</span><strong>{formatPrice(order.totalPaise / 100)}</strong></div>
         <p>{offerOnly ? 'Order' : 'Stock'} held until {new Date(order.heldUntil).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' })} IST.</p>
         <button className="button button-primary" type="button" disabled={busy || blocked || order.status !== 'AWAITING_PAYMENT'} onClick={() => void pay()}>

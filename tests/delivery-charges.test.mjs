@@ -802,8 +802,8 @@ test('a 429 shows the server\'s own text: the customer profile save and sign-out
 })
 
 // ---- Delivery is paid to the courier, not on the site (owner, 21 Dec) ----
-const COURIER_NOTE = 'Delivery: paid to the courier when it arrives (about ₹50–₹90, depends on where you live)'
-const COURIER_TICK = 'I understand the delivery charge is not included and I pay it to the courier.'
+const COURIER_NOTE = 'Delivery charge is not included. After you order, we’ll WhatsApp you the courier charge with a payment link (usually ₹50–₹90 plus a small payment fee).'
+const COURIER_TICK = 'I understand the delivery charge is paid separately by a link on WhatsApp.'
 
 test('a ₹0 delivery charge shows the courier line, never ₹0 or Free; a real charge shows its price', () => {
   const slots = [{ id: 'dispatch', expectedFrom: '2026-12-14', expectedTo: '2026-12-14' }]
@@ -812,7 +812,7 @@ test('a ₹0 delivery charge shows the courier line, never ₹0 or Free; a real 
   assert.doesNotMatch(zero, /₹0|Free/i)
   const priced = choice({ date: '2026-12-12', chargePaise: 6000, slots })
   assert.match(priced, /<p>₹60<\/p>/)
-  assert.ok(!priced.includes('paid to the courier'), 'a charged zone keeps its price')
+  assert.ok(!priced.includes('WhatsApp you the courier charge'), 'a charged zone keeps its price')
 })
 
 test('the courier tick: Reserve (and so Pay) stays disabled with a message until it is ticked; without courier delivery there is no tick', () => {
@@ -838,22 +838,76 @@ test('the reserved order and the confirmed page say the delivery is paid to the 
   assert.deepEqual([6000, null, undefined].map(paidToCourier), [false, false, false])
   const confirmed = await landing({ stage: 'confirmed', status: 'PAID', deliveryPaise: 0 })
   assert.ok(confirmed.includes(COURIER_NOTE))
-  assert.match(confirmed, /We confirm your order on WhatsApp\./)
+  assert.match(confirmed, /We’ll WhatsApp you the courier charge and a payment link\./)
   const charged = await landing({ stage: 'confirmed', status: 'PAID', deliveryPaise: 6000 })
-  assert.ok(!charged.includes('paid to the courier'))
+  assert.ok(!charged.includes('WhatsApp you the courier charge'))
 })
 
-test('the policy pages say delivery is by courier only, not in the price, paid to the courier (about ₹50 to ₹90), and orders are confirmed on WhatsApp; privacy names the courier', async () => {
+test('the policy pages say delivery is by courier only, not in the price, sent as a WhatsApp link (about ₹50 to ₹90, about 3% payment fee), and a cancelled order is refunded in full; privacy names the courier', async () => {
   const { topics } = await vite.ssrLoadModule('/shared/supportTopics.ts')
   const copy = topic => JSON.stringify(topics[topic].entries)
   for (const topic of ['terms', 'shipping', 'returns']) {
     const text = copy(topic)
     assert.match(text, /by courier only/, topic)
-    assert.match(text, /not (?:included )?in the price/, topic)
-    assert.match(text, /pay (?:it to )?the courier|paid to the courier/, topic)
-    assert.match(text, /₹50 to ₹90/, topic)
+    assert.match(text, /not in the price/, topic)
+    assert.match(text, /courier charge/, topic)
   }
-  for (const topic of ['terms', 'shipping']) assert.match(copy(topic), /confirm (?:your|every) order[^"]*on WhatsApp/, topic)
+  for (const topic of ['terms', 'shipping']) {
+    const text = copy(topic)
+    assert.match(text, /₹50 to ₹90/, topic)
+    assert.match(text, /about 3%/, topic)
+    assert.match(text, /on WhatsApp/, topic)
+    assert.match(text, /after you pay it/, topic)
+  }
+  assert.match(copy('returns'), /If we cancel your order, we refund everything you paid, including the delivery charge/)
+  assert.doesNotMatch(copy('returns'), /A refund from us covers what you paid on this site/)
   assert.doesNotMatch(copy('terms'), /including delivery/)
   assert.match(copy('privacy'), /share your name, phone number and delivery address with the courier only to deliver your order/)
+})
+
+// ---- The admin sends the courier charge on WhatsApp (owner, 21 Dec) ----
+test('the amount preview: courier ₹100 gives ₹103; a charge must be a whole rupee amount from 1 to 5000', async () => {
+  const { chargePreview, previewText } = await vite.ssrLoadModule('/src/pages/AdminCourierCharge.tsx')
+  assert.deepEqual(chargePreview('100'), { courierPaise: 10000, amountPaise: 10300 })
+  assert.deepEqual(chargePreview(' 5000 '), { courierPaise: 500000, amountPaise: 515000 })
+  assert.equal(previewText(chargePreview('100')), 'Customer pays ₹103 (courier ₹100 + 3% payment fee)')
+  assert.equal(previewText(chargePreview('50')), 'Customer pays ₹51.50 (courier ₹50 + 3% payment fee)')
+  for (const bad of ['', '0', '5001', '1.5', '-5', 'abc', '10 0']) assert.equal(chargePreview(bad), null, JSON.stringify(bad))
+  assert.equal(previewText(null), 'Enter a whole rupee amount from ₹1 to ₹5,000.')
+})
+
+test('the WhatsApp link goes to the buyer’s digits with the message encoded, using the server’s amount and link', async () => {
+  const { whatsappLink } = await vite.ssrLoadModule('/src/pages/AdminCourierCharge.tsx')
+  const sent = { recipient: 'Asha Devi', contact: '+91 98765-43210', id: '3f2b8c1e-aaaa-bbbb-cccc-1234567890ab', amountPaise: 10300, shortUrl: 'https://rzp.io/l/x?a=1&b=2' }
+  const url = whatsappLink(sent)
+  assert.ok(url.startsWith('https://wa.me/919876543210?text='), url)
+  const text = new URL(url).searchParams.get('text')
+  assert.equal(text, 'Hello Asha, the courier charge for your Sri Kanagadhara Sweets order 3F2B8C1E is ₹103 (includes the online payment fee). Please pay here: https://rzp.io/l/x?a=1&b=2. We will send your sweets once it is paid. Thank you!')
+  assert.ok(!url.slice(url.indexOf('?text=')).includes(' '), 'spaces are encoded')
+  assert.ok(url.includes('%26b%3D2'), 'the payment link’s own & and = are encoded')
+  assert.equal(whatsappLink({ ...sent, contact: 'n/a' }), null, 'no phone number, no link')
+})
+
+test('the admin courier panel shows its input, the live line, the button, and the status; Paid hides the form', async () => {
+  const { AdminCourierCharge } = await vite.ssrLoadModule('/src/pages/AdminCourierCharge.tsx')
+  const view = order => plain(renderToString(createElement(AdminCourierCharge, { csrfToken: 't', changed() {},
+    order: { reference: '3f2b8c1e-aaaa', recipient: 'Asha', contact: '+919876543210', ...order } })))
+  const none = view({ deliveryChargeStatus: 'NONE' })
+  assert.match(none, /Courier charge \(₹\)/)
+  assert.match(none.match(/<input[^>]*name="courier-rupees"[^>]*>/)[0], /inputMode="numeric"/)
+  assert.match(none, /Enter a whole rupee amount from ₹1 to ₹5,000\./)
+  assert.match(none.match(/<button[^>]*>Delivery charge on WhatsApp<\/button>/)[0], /disabled/, 'nothing typed yet')
+  assert.match(none, /Not sent/)
+  const sent = view({ deliveryChargeStatus: 'SENT', deliveryChargePaise: 10000, deliveryLinkUrl: 'https://rzp.io/l/x' })
+  assert.match(sent, /Sent/)
+  assert.match(sent, /<a href="https:\/\/rzp\.io\/l\/x"[^>]*>Payment link<\/a>/)
+  const paid = view({ deliveryChargeStatus: 'PAID', deliveryChargePaise: 10000 })
+  assert.match(paid, /Paid ✓/)
+  assert.doesNotMatch(paid, /<input|<button/)
+})
+
+test('the admin menu has no Delivery charges (areas) or Delivery quotes entry, and the order rows carry the courier panel', () => {
+  const admin = readFileSync(new URL('../src/pages/AdminPage.tsx', import.meta.url), 'utf8')
+  assert.doesNotMatch(admin, /name: 'Delivery charges'|name: 'Delivery quotes'|<DeliveryZonesAdmin|<DeliveryQuotesAdmin/)
+  assert.match(admin, /<AdminCourierCharge /)
 })
