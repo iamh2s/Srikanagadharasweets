@@ -187,7 +187,8 @@ test('configured checkout and the admin review queue work in Chrome using dispos
     undefined, { open: true, closing: false })
   assert.equal(await db.commerceOrder.count(), 0)
   await db.customer.create({ data: { firebaseUid: 'fixture-buyer', checkoutDetails: savedDetails } })
-  // Every delivery zone starts closed; the buyer is local, at a fixture charge.
+  // The courier-charge migration opens every zone at no charge: close all but local, so a PIN outside it is refused below. The buyer is local, at a fixture charge.
+  await db.deliveryZone.updateMany({ where: { id: { not: 'local' } }, data: { mode: 'CLOSED', chargePaise: null, minDays: null, maxDays: null } })
   await db.deliveryZone.update({ where: { id: 'local' }, data: { mode: 'FIXED', chargePaise: 5000 } })
   const { data: delivery } = await (await fetch(origin + '/api/v1/pincodes/635802')).json()
   const fixtureProduct = await db.product.create({ data: {
@@ -281,6 +282,19 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   // The message takes focus a frame after it shows, so it is read.
   await wait("document.activeElement === document.querySelector('.customer-commerce [role=alert]')")
   assert.equal(await db.commerceOrder.count(), 0)
+  // A zone at ₹0 means the courier charge comes later on WhatsApp: Reserve waits for the buyer's tick, which is never pre-ticked.
+  await db.deliveryZone.update({ where: { id: 'tamil-nadu' }, data: { mode: 'FIXED', chargePaise: 0, minDays: 2, maxDays: 4 } })
+  await run("document.querySelector('.customer-commerce form').requestSubmit()")
+  await wait("document.body?.innerText.includes('Reserve stock and calculate total')")
+  const reserveDisabled = "[...document.querySelectorAll('button')].find(button => button.textContent === 'Reserve stock and calculate total')?.disabled"
+  assert.equal(await run("document.querySelector('input[name=courier-delivery]')?.checked"), false)
+  assert.equal(await run(reserveDisabled), true)
+  assert.equal(await run("document.body.innerText.includes('Tick the box above to continue.')"), true)
+  await run("document.querySelector('input[name=courier-delivery]').click()")
+  await wait(reserveDisabled + ' === false')
+  assert.equal(await db.commerceOrder.count(), 0)
+  await click('Edit details')
+  await wait("document.body?.innerText.includes('Fill sample details')")
   // Once an admin opens Tamil Nadu, the same PIN shows its charge, the dispatch date and when the order should arrive.
   await db.deliveryZone.update({ where: { id: 'tamil-nadu' }, data: { mode: 'FIXED', chargePaise: 9000, minDays: 2, maxDays: 4 } })
   await reserve()
@@ -462,7 +476,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   await wait("document.body?.textContent.toLowerCase().includes('updated fixture category') && document.querySelector('.module-product-name')?.textContent.includes('Fixture Mysore Pak')")
   for (const [route, content] of [
     ['products', 'Add product'], ['offers', 'Create offer'], ['orders', 'Search orders'],
-    ['administrators', 'Add Super Admin'], ['delivery', 'Delivery charges'], ['inquiries', 'Customer enquiries'], ['analytics', 'Store activity'], ['audit', 'Audit log'],
+    ['administrators', 'Add Super Admin'], ['inquiries', 'Customer enquiries'], ['analytics', 'Store activity'], ['audit', 'Audit log'],
   ]) {
     await send('Page.navigate', { url: origin + '/adminofkanagadhara/' + route })
     await wait(`document.body?.innerText.includes(${JSON.stringify(content)})`)
@@ -621,51 +635,9 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   assert.equal(await run(orderDetail('Dispatch date')), delivery.earliestDate)
   assert.equal(await run(orderDetail('Expected delivery')), `between ${words(plusDays(2))} and ${words(plusDays(4))}`)
 
-  // Delivery charges: five zones in band order; nothing scrolls sideways and every control is 44 px or more, at 320 and 1280 px.
-  const zoneNames = ['Ambur and nearby', 'Tamil Nadu and Puducherry', 'South India', 'Rest of India', 'North-East, J&K, Ladakh, Sikkim and islands']
-  for (const [width, height, mobile] of [[320, 640, true], [1280, 800, false]]) {
-    await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile })
-    await send('Page.navigate', { url: origin + '/adminofkanagadhara/delivery' })
-    await wait("document.querySelectorAll('form.ks-admin-zone').length === 5")
-    assert.deepEqual(await run("[...document.querySelectorAll('form.ks-admin-zone h3')].map(heading => heading.textContent)"), zoneNames)
-    assert.deepEqual(await run(`[...document.querySelectorAll('form.ks-admin-zone input, form.ks-admin-zone button')]
-      .filter(control => { const box = control.getBoundingClientRect(); return box.height < 44 || box.width < 44 || box.right > innerWidth })
-      .map(control => control.name || control.textContent)`), [], width + ' px')
-    assert.equal(await run('document.documentElement.scrollWidth <= innerWidth'), true, width + ' px')
-  }
-  // Open South by keyboard alone: the charge in rupees, Tab to the days, Enter saves; the server stores paise.
-  await run("document.querySelector('input[name=zone-south-mode][value=FIXED]').click()")
-  await run("document.querySelector('input[name=zone-south-charge]').focus()")
-  await send('Input.insertText', { text: '120' })
-  await press('Tab')
-  await send('Input.insertText', { text: '3' })
-  await press('Tab')
-  await send('Input.insertText', { text: '5' })
-  await press('Enter')
-  const southStatus = "document.querySelector('form[aria-labelledby=zone-south-title] [role=status]').textContent"
-  await wait(`${southStatus} === 'Saved. Open at ₹120.'`)
-  const south = await db.deliveryZone.findUniqueOrThrow({ where: { id: 'south' } })
-  assert.deepEqual([south.chargePaise, south.minDays, south.maxDays], [12000, 3, 5])
-  assert.equal(await run("document.querySelector('form[aria-labelledby=zone-south-title] .ks-admin-pill').textContent"), 'Open')
-  // Opening a zone without its days is stopped in the browser, with the reason on the field.
-  await run("document.querySelector('input[name=zone-far-mode][value=FIXED]').click()")
-  await run("document.querySelector('input[name=zone-far-charge]').focus()")
-  await send('Input.insertText', { text: '300' })
-  await press('Enter')
-  await wait("document.querySelector('input[name=zone-far-minDays]').validationMessage === 'Set the delivery days before opening this zone.'")
-  assert.equal((await db.deliveryZone.findUniqueOrThrow({ where: { id: 'far' } })).chargePaise, null)
-  // Another admin saves South meanwhile: this save is refused, South shows their values and why, and other rows keep their edits.
-  await db.deliveryZone.update({ where: { id: 'south' }, data: { chargePaise: 15000, version: { increment: 1 } } })
-  await run("document.querySelector('input[name=zone-india-mode][value=FIXED]').click()")
-  await run("document.querySelector('input[name=zone-india-charge]').focus()")
-  await send('Input.insertText', { text: '200' })
-  await run("(field => { field.focus(); field.select() })(document.querySelector('input[name=zone-south-charge]'))")
-  await send('Input.insertText', { text: '130' })
-  await press('Enter')
-  await wait("document.activeElement?.matches('form[aria-labelledby=zone-south-title] [role=alert]') && document.querySelector('input[name=zone-south-charge]').value === '150'")
-  assert.equal(await run('document.activeElement.textContent'), 'Someone else changed this zone after you opened it, so nothing was saved. These are the newest values.')
-  assert.equal((await db.deliveryZone.findUniqueOrThrow({ where: { id: 'south' } })).chargePaise, 15000, 'nothing was saved')
-  assert.equal(await run("document.querySelector('input[name=zone-india-charge]').value"), '200', 'an unsaved edit in another row stays')
+  // The zones and quotes screens are gone (the courier charge is sent per order): the admin menu has no entry for either.
+  assert.deepEqual(await run("[...document.querySelectorAll('a[href^=\"/adminofkanagadhara/\"]')].map(link => link.getAttribute('href').split('/').pop()).filter(route => ['delivery', 'delivery-quotes'].includes(route))"), [])
+  assert.equal(await run("document.querySelectorAll('a[href=\"/adminofkanagadhara/orders\"]').length > 0"), true, 'the menu itself is there')
   await send('Emulation.clearDeviceMetricsOverride')
   await run(`(() => {
     const realFetch = window.fetch.bind(window)
