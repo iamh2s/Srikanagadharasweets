@@ -17,6 +17,10 @@ export const previewText = (preview: ReturnType<typeof chargePreview>) => previe
   ? `Customer pays ${formatOfferPrice(preview.amountPaise)} (courier ${formatOfferPrice(preview.courierPaise)} + 3% payment fee)`
   : 'Enter a whole rupee amount from ₹1 to ₹5,000.'
 
+/** The server refuses a courier charge (409) until the sweets are paid, so the panel shows only on paid orders that carry the charge fields. */
+export const courierPanelShows = (order: { orderStatus?: string; deliveryChargeStatus?: string }) =>
+  order.orderStatus === 'Paid' && order.deliveryChargeStatus !== undefined
+
 /** What the order list keeps after a send: the buyer's amount (as the server's list shows it after a reload), the status and the link. */
 export const chargeUpdate = (data: { amountPaise: number; status: ChargeStatus; shortUrl: string }) =>
   ({ deliveryChargePaise: data.amountPaise, deliveryChargeStatus: data.status, deliveryLinkUrl: data.shortUrl })

@@ -22,7 +22,7 @@ import { SuperAdminManagement } from './SuperAdminManagement'
 import { CustomerErasureAdmin } from './AdminCustomerErasure'
 import { ProductStock } from '../components/ProductStock'
 import { AnnouncementsAdmin } from './AdminAnnouncements'
-import { AdminCourierCharge } from './AdminCourierCharge'
+import { AdminCourierCharge, courierPanelShows } from './AdminCourierCharge'
 import { CouponsAdmin } from './AdminCoupons'
 import { orderCoupon } from './CouponCheckout'
 import { AdminOrderMeta, adminStageOptions, stageFilterParam } from './AdminOrderStage'
@@ -1069,7 +1069,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
           {order.providerOrderId && <><dt>Razorpay order</dt><dd>{order.providerOrderId}</dd></>}
           {order.providerPaymentId && <><dt>Razorpay payment</dt><dd>{order.providerPaymentId}</dd></>}
         </dl><ul>{order.quote.lines.map(line => <li key={line.sku}>{line.quantity} × {line.name} ({line.weight}) · {formatPrice(line.totalPaise / 100)}</li>)}</ul></>}
-        {orderRoutes && persistent && section === ordersSection && !orderArchived && order.deliveryChargeStatus !== undefined && <AdminCourierCharge csrfToken={csrfToken}
+        {orderRoutes && persistent && section === ordersSection && !orderArchived && courierPanelShows(order) && <AdminCourierCharge csrfToken={csrfToken}
           order={{ reference: order.reference, recipient: order.quote?.customer?.recipient, contact: order.quote?.customer?.contact, deliveryChargeStatus: order.deliveryChargeStatus, deliveryChargePaise: order.deliveryChargePaise, deliveryLinkUrl: order.deliveryLinkUrl }}
           changed={update => setOrders(items => items.map(item => item.reference === order.reference ? { ...item, ...update } : item))} />}
         {order.adminNote && <p><strong>Internal note</strong> {order.adminNote}</p>}
