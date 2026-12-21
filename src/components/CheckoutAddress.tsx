@@ -21,7 +21,8 @@ export function AddressBlock({ value, area, change, changeArea }: {
   const states = useOptions<{ name: string }>('states?country=IN')
   return <>
     <Field label="Pincode">
-      <input name="pincode" autoComplete="postal-code" inputMode="numeric" placeholder="600001" required maxLength={6} pattern="[1-9][0-9]{5}"
+      {/* maxLength leaves room for a pasted "600 001": the browser cuts a paste before onChange, and onChange keeps six digits. */}
+      <input name="pincode" autoComplete="postal-code" inputMode="numeric" placeholder="600001" required maxLength={12} pattern="[1-9][0-9]{5}"
         data-error="Enter a 6-digit PIN code" value={value.pin} onChange={e => change({ ...value, pin: cleanPincode(e.target.value, true) })} />
     </Field>
     <Field label="House No / Building">

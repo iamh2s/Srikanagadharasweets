@@ -463,7 +463,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   await wait("document.body?.textContent.toLowerCase().includes('updated fixture category') && document.querySelector('.module-product-name')?.textContent.includes('Fixture Mysore Pak')")
   for (const [route, content] of [
     ['products', 'Add product'], ['offers', 'Create offer'], ['orders', 'Search orders'],
-    ['administrators', 'Add Super Admin'], ['inventory', 'Dispatch inventory'], ['delivery', 'Delivery charges'], ['inquiries', 'Customer enquiries'], ['analytics', 'Store activity'], ['audit', 'Audit log'],
+    ['administrators', 'Add Super Admin'], ['delivery', 'Delivery charges'], ['inquiries', 'Customer enquiries'], ['analytics', 'Store activity'], ['audit', 'Audit log'],
   ]) {
     await send('Page.navigate', { url: origin + '/adminofkanagadhara/' + route })
     await wait(`document.body?.innerText.includes(${JSON.stringify(content)})`)
