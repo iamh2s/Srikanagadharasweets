@@ -14,7 +14,7 @@ export type Product = {
   bestSeller?: boolean
   inStock?: boolean
   soldOut?: Weight[] // weights the shop ticked out of stock
-  variantIds?: Partial<Record<Weight, number>> // admin lists only: the id each weight's tick is saved under
+  stockLeftGrams?: number | null // how much of this sweet is left (null: always available, 0: out)
   name: string
   description: string
   category: string

@@ -3,6 +3,7 @@ import { cloudinaryMedia } from '../../shared/cloudinaryMedia'
 import { categories as bundledCategories } from '../../shared/catalog'
 import seasonalFruitsImage from '../assets/seasonal-fruits.webp'
 import type { Product, Weight } from '../pages/ModulePages'
+import { weightGrams } from './stockLeft'
 
 const catalogChangeKey = 'kanagadhara.catalog.changed'
 export type CatalogCategory = { name: string; slug: string; route: string; image: string }
@@ -63,11 +64,16 @@ export function watchStorefront(load: (signal: AbortSignal, cache?: RequestCache
   }
 }
 const weights: Weight[] = ['250g', '500g', '1kg']
-type ApiProduct = Omit<Product, 'prices' | 'soldOut' | 'variantIds'> & { variants: { id?: number; weight: Weight; pricePaise: number; outOfStock?: boolean }[] }
+type ApiProduct = Omit<Product, 'prices' | 'soldOut'> & { variants: { id?: number; weight: Weight; pricePaise: number; outOfStock?: boolean }[] }
 
-/** A weight can't be bought when the shop ticked it out of stock, or the whole product is marked out of stock. */
-export const isSoldOut = (product: Pick<Product, 'inStock' | 'soldOut'>, weight: Weight) =>
+/** A weight can't be bought when the shop ticked it out, the product is marked out, or the pack is bigger than the stock left. */
+export const isSoldOut = (product: Pick<Product, 'inStock' | 'soldOut' | 'stockLeftGrams'>, weight: Weight) =>
   product.inStock === false || Boolean(product.soldOut?.includes(weight))
+  || (typeof product.stockLeftGrams === 'number' && weightGrams[weight] > product.stockLeftGrams)
+
+/** "Sold out" for a pack bigger than what is left; "Out of stock" when the sweet or that weight is out. */
+export const soldOutLabel = (product: Pick<Product, 'inStock' | 'soldOut' | 'stockLeftGrams'>, weight: Weight) =>
+  product.inStock === false || product.soldOut?.includes(weight) || product.stockLeftGrams === 0 ? 'Out of stock' : 'Sold out'
 
 export function productSlug(product: Product) {
   return product.slug ?? catalogSlug(product.name)
@@ -92,11 +98,9 @@ export function catalogProduct({ variants, ...product }: ApiProduct, acceptIncom
     ? origin.replace(/\/+$/, '') + product.image
     : product.image
   const soldOut = variants.filter(variant => variant.outOfStock).map(variant => variant.weight)
-  const ids = variants.filter(variant => Number.isSafeInteger(variant.id))
   return {
     ...product, image: cloudinaryMedia(product.image) === product.image ? image : cloudinaryMedia(product.image), prices,
     ...(soldOut.length && { soldOut }),
-    ...(ids.length && { variantIds: Object.fromEntries(ids.map(variant => [variant.weight, variant.id])) }),
   }
 }
 
