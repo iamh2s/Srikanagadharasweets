@@ -176,3 +176,7 @@
 .ks-admin-chip input:focus-visible + span { outline: 3px solid Highlight; outline-offset: 2px; }
 .ks-admin-stock-manual { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; width: 100%; }
 .ks-admin-stock-manual input, .ks-admin-stock-manual select, .ks-admin-stock-manual button { min-height: 44px; }
+.ks-admin-whatsapp ul { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; }
+.ks-admin-whatsapp li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.ks-admin-whatsapp .ks-admin-edit { min-height: 44px; min-width: 44px; }
+.ks-admin-whatsapp [aria-live] { min-height: 1.2em; margin: 8px 0 0; font-size: 13px; }
