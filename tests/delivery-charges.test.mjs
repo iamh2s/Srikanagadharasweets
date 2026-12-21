@@ -887,6 +887,16 @@ test('after a send the list keeps the buyer\'s amount, not the courier\'s, and s
   assert.doesNotMatch(html, /courier ₹100/)
 })
 
+test('the courier panel shows only on paid orders that carry the charge fields', async () => {
+  const { courierPanelShows } = await vite.ssrLoadModule('/src/pages/AdminCourierCharge.tsx')
+  assert.equal(courierPanelShows({ orderStatus: 'Paid', deliveryChargeStatus: 'NONE' }), true)
+  for (const order of [{ orderStatus: 'Unpaid', deliveryChargeStatus: 'NONE' }, { orderStatus: 'Payment review', deliveryChargeStatus: 'NONE' }, { deliveryChargeStatus: 'NONE' }, { orderStatus: 'Paid' }]) {
+    assert.equal(courierPanelShows(order), false, JSON.stringify(order))
+  }
+  const admin = readFileSync(new URL('../src/pages/AdminPage.tsx', import.meta.url), 'utf8')
+  assert.match(admin, /courierPanelShows\(order\) && <AdminCourierCharge /)
+})
+
 test('the WhatsApp link goes to the buyer’s digits with the message encoded, using the server’s amount and link', async () => {
   const { whatsappLink } = await vite.ssrLoadModule('/src/pages/AdminCourierCharge.tsx')
   const sent = { recipient: 'Asha Devi', contact: '+91 98765-43210', id: '3f2b8c1e-aaaa-bbbb-cccc-1234567890ab', amountPaise: 10300, shortUrl: 'https://rzp.io/l/x?a=1&b=2' }
