@@ -34,12 +34,13 @@
 .ks-info-actions .text-link, .ks-info-form .button { display: inline-flex; align-items: center; gap: 8px; }
 
 .ks-info-help { display: grid; gap: 10px; }
-.ks-info-help details { border-bottom: 1px solid var(--line, #dacbb9); scroll-margin-top: 12px; }
 .ks-info-help h3[id] { scroll-margin-top: 12px; }
-.ks-info-help summary { display: flex; align-items: center; min-height: 44px; padding: 8px 0; cursor: pointer; }
-.ks-info-help summary h2 { display: inline; margin: 0; font-size: clamp(1.15rem, 2.6vw, 1.4rem); }
-.ks-info-help details > div { margin-bottom: 12px; }
-.ks-info-help details > div p { margin-top: 0; }
+.ks-info-help > h2 { margin: 0 0 8px; font-size: clamp(1.15rem, 2.6vw, 1.4rem); }
+.ks-info-help > div { margin-bottom: 12px; }
+.ks-info-help > div p { margin-top: 0; }
+.ks-info-message { margin-top: 24px; }
+.ks-whatsapp-tick { display: flex; align-items: flex-start; gap: 10px; min-height: 44px; padding: 8px 0; cursor: pointer; }
+.ks-whatsapp-tick input { flex: none; width: 24px; height: 24px; margin: 0; accent-color: #174a39; }
 
 /* The enquiry forms */
 /* Hold the security check's room before it loads, so the help topics below it do not move after the page opens at one. */
@@ -53,16 +54,15 @@
 @media (min-width: 1024px) {
   .ks-info-grid { grid-template-columns: minmax(0, 1fr) minmax(360px, 440px); align-items: start; column-gap: clamp(36px, 4vw, 64px); }
   .ks-info-grid > :not(.ks-info-form) { grid-column: 1; }
+  .ks-info-grid--solo { grid-template-columns: minmax(0, 760px); }
   /* The form stays in view beside the information; a tall form scrolls inside its own box. */
   .ks-info-form {
     grid-column: 2; grid-row: 1 / span 3; position: sticky; top: calc(var(--ks-header-space, 100px) + 8px);
     max-height: calc(100vh - var(--ks-header-space, 100px) - 24px - var(--store-welcome-space, 0px)); overflow: auto; overscroll-behavior: contain;
   }
-  /* Room below the last topics, so the sticky form is not pushed up when one of them opens at the top of the screen. */
-  .ks-info-help::after { content: ""; height: max(0px, calc(100vh - var(--ks-header-space, 100px) - 180px)); }
 }
 
 /* The site sets every h3 large; the topic entries here need a smaller one. */
 .site-shell .ks-info h3 { font-size: clamp(17px, 1.6vw, 19px) !important; }
 /* The site's h2 size is too large for the topic titles on phones; the summary keeps its 44 px tap height. */
-@media (max-width: 599px) { .site-shell .ks-info-help summary h2 { font-size: 1.2rem !important; } }
+@media (max-width: 599px) { .site-shell .ks-info-help > h2 { font-size: 1.2rem !important; } }
