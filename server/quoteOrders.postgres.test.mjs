@@ -1408,7 +1408,8 @@ test('admin WhatsApp messages: the shop sends the confirmed, cancelled and deliv
     await sender.run()
     return calls.map(call => [call.template.name, ...call.template.components.find(part => part.type === 'body').parameters.map(parameter => parameter.text)])
   }
-  async function paidOrder(label = 'wa-v2') {
+  // wa-v3 is the checkout consent for all non-quote orders since 21 Dec; it covers all three messages.
+  async function paidOrder(label = 'wa-v3') {
     const placed = await placeOrder(await newBuyer())
     const suffix = randomUUID().replaceAll('-', '')
     await db.commerceOrder.update({ where: { id: placed.id }, data: { paymentState: 'PAID', paidAt: new Date(),

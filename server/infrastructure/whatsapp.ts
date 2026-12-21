@@ -10,7 +10,8 @@ import type { WhatsAppError } from '../../shared/whatsapp.js'
 // never the phone number, the token or provider text.
 export const GRAPH_API = 'https://graph.facebook.com/v23.0'
 // The checkout label version the buyer saw when opting in; change it whenever the label text changes.
-export const WHATSAPP_OPT_IN_LABEL = 'wa-v1'
+// wa-v1 (until 21 Dec): "Send my order confirmation here." wa-v3: "Send my order confirmation, delivery charge link and order updates here."
+export const WHATSAPP_OPT_IN_LABEL = 'wa-v3'
 export type WhatsAppConfig = { phoneNumberId: string, templateName: string, language: string, token: string, headerImage: string }
 // The picture in the header of the confirmed, cancelled and delivery charge templates (owner, 21 Dec). Meta fetches it,
 // so it must be public: the real shop sets its own by env.
@@ -137,11 +138,11 @@ export const shopAlertParameters = (order: { id: string, subtotalPaise: number, 
   [order.id, rupees(order.subtotalPaise - order.discountPaise), String((order.deliveryAddress as { pincode?: unknown } | null)?.pincode ?? ''),
     istTime(order.heldUntil)].map(text => sanitize(text, 60))
 
-// The messages an admin sends by hand (owner, 21 Dec). The confirmation consent (wa-v1) covers only the confirmation;
-// the cancelled and delivery charge messages need the order-updates consent (wa-v2).
+// The messages an admin sends by hand (owner, 21 Dec). The old confirmation consent (wa-v1) covers only the confirmation;
+// the cancelled and delivery charge messages need an order-updates consent (wa-v2 quote orders, wa-v3 other orders).
 export const ADMIN_MESSAGES = ['order_confirmed', 'order_cancelled', 'delivery_charge'] as const
 export type AdminMessage = typeof ADMIN_MESSAGES[number]
-export const UPDATE_OPT_IN_LABELS = new Set([QUOTE_OPT_IN_LABEL])
+export const UPDATE_OPT_IN_LABELS = new Set([QUOTE_OPT_IN_LABEL, WHATSAPP_OPT_IN_LABEL])
 // One row per courier link (the column holds 16 characters, a link id more), so a new link can be sent again.
 export const courierChannel = (linkId: string) => 'WA_DC_' + createHash('sha256').update(linkId).digest('hex').slice(0, 10)
 // The courier fee behind a stored charge: the charge is ceil(courier × 1.03) whole rupees, which grows by more than a
@@ -304,7 +305,11 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
       if (order.heldUntil.getTime() <= instant) return fail('GAVE_UP')
       return post(messages.shopAlert.to, messages.shopAlert.template, shopAlertParameters(order))
     }
-    if (order.whatsappOptInLabel !== QUOTE_OPT_IN_LABEL) return fail('NOT_ELIGIBLE')
+    // The admin's cancelled and delivery charge messages go on any order-updates consent; the quote messages on the quote one.
+    const admin = row.channel === 'WA_CANCELLED' || row.channel.startsWith('WA_DC_')
+    if (admin ? !UPDATE_OPT_IN_LABELS.has(order.whatsappOptInLabel ?? '') : order.whatsappOptInLabel !== QUOTE_OPT_IN_LABEL) {
+      return fail('NOT_ELIGIBLE')
+    }
     const contact = (order.deliveryAddress as { contact?: unknown } | null)?.contact
     if (typeof contact !== 'string' || !mobile.test(contact)) return fail('INVALID_NUMBER')
     // An admin's message (owner, 21 Dec): sent only while the order still fits it.

@@ -340,7 +340,7 @@ test('order create stores the opt-in only while the feature is on and never for 
   const chosen = randomUUID()
   const created = await post(on, chosen, { ...input, whatsappOptIn: true })
   assert.equal(created.status, 201)
-  assert.deepEqual(await stored(created), ['2026-11-25T05:00:00.000Z', 'wa-v1'])
+  assert.deepEqual(await stored(created), ['2026-11-25T05:00:00.000Z', 'wa-v3'])
   assert.equal((await post(on, chosen, { ...input, whatsappOptIn: true })).status, 200)
   assert.equal((await post(on, chosen, input)).status, 409, 'a different choice is a different intent')
   assert.deepEqual(await stored(await post(off, randomUUID(), { ...input, whatsappOptIn: true })), [null, null], 'nothing stored while off')
