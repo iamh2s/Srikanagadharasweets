@@ -21,6 +21,10 @@ export const previewText = (preview: ReturnType<typeof chargePreview>) => previe
 export const courierPanelShows = (order: { orderStatus?: string; deliveryChargeStatus?: string }) =>
   order.orderStatus === 'Paid' && order.deliveryChargeStatus !== undefined
 
+/** A paid courier charge on a fully refunded order is refunded by hand in Razorpay: this is the reminder, or null. */
+export const courierRefundNote = (order: { courierRefundDue?: boolean; deliveryChargePaise?: number | null }) =>
+  order.courierRefundDue && order.deliveryChargePaise ? `Refund the courier charge too (${formatOfferPrice(order.deliveryChargePaise)}) in Razorpay` : null
+
 /** What the order list keeps after a send: the buyer's amount (as the server's list shows it after a reload), the status and the link. */
 export const chargeUpdate = (data: { amountPaise: number; status: ChargeStatus; shortUrl: string }) =>
   ({ deliveryChargePaise: data.amountPaise, deliveryChargeStatus: data.status, deliveryLinkUrl: data.shortUrl })
