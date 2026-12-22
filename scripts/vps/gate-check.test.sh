@@ -65,5 +65,23 @@ run "deploy: automatic, a newer commit arrived while waiting" 0 "go=false" EVENT
 run "deploy: automatic, tip unreadable (git fails)" 1 "" EVENT_NAME=workflow_run FAKE_TIP=fail
 run "deploy: automatic, answer is not a commit" 1 "" EVENT_NAME=workflow_run FAKE_TIP=oops
 run "deploy: manual runs never look at the tip" 0 "go=true" EVENT_NAME=workflow_dispatch FAKE_TIP="${B}"
+# Third block (PD-1): what a finished ssh means for the deploy tries. Canned ssh results, no server.
+tr -d '\r' <"${wf}" | sed -n '/# result-check begin/,/# result-check end/p' | sed 's/^ \{10\}//' >"${tmp}/verdict.block"
+[[ "$(grep -c 'result-check' "${tmp}/verdict.block")" -eq 2 ]] || { echo "FAIL: the result-check markers are not both in the workflow"; exit 1; }
+{ echo 'set -euo pipefail'; cat "${tmp}/verdict.block"; echo 'verdict "$1" "$2"'; } >"${tmp}/verdict.sh"
+verdict_is() {
+  local name="$1" want="$2" rc="$3" text="$4" got
+  printf '%s\n' "${text}" >"${tmp}/ssh.out"
+  got="$(SHA="${A}" bash "${tmp}/verdict.sh" "${rc}" "${tmp}/ssh.out")" || got="(script failed)"
+  if [[ "${got}" != "${want}" ]]; then echo "FAIL ${name}: got '${got}', wanted '${want}'"; fails=$((fails + 1)); return; fi
+  echo "ok   ${name}"
+}
+verdict_is "result: deployed" done 0 "deployed sksstaging ${A:0:12}"
+verdict_is "result: this commit is already live (another try got there first)" done 1 "2026-12-22T10:00:00Z ERROR: ${A:0:12} is already the live release"
+verdict_is "result: a DIFFERENT commit is live is not 'done'" fail 1 "2026-12-22T10:00:00Z ERROR: ${B:0:12} is already the live release"
+verdict_is "result: another deploy is running" busy 1 "ERROR: another deploy of sksstaging is running"
+verdict_is "result: health gate failed" fail 1 "the health gate failed"
+verdict_is "result: ssh could not connect" fail 255 "ssh: connect to host port 22: Connection timed out"
+verdict_is "result: unknown shop" fail 1 "refused: unknown shop"
 [[ "${fails}" -eq 0 ]] || { echo "gate-check: ${fails} failed"; exit 1; }
 echo "gate-check: all checks passed"

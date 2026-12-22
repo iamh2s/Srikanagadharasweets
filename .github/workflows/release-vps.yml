@@ -1,6 +1,7 @@
 name: Release to VPS
 
 # Ships one commit of main to one shop on the VPS (docs/HOSTINGER_VPS_PLAN.md section 9).
+# PD-1: the staging deploy runs as three tries on three runners (see the deploy job); production runs one.
 # Two ways in. (1) workflow_dispatch: the owner starts it for staging or production (production is NEVER started any other way).
 # (2) workflow_run: after a green "Security checks" push run on main, the TEST shop (sksstaging, environment staging) deploys that commit by itself.
 # The deploy job waits for the approval rules of the "production" (or "staging") environment, which allows main only.
@@ -171,15 +172,22 @@ jobs:
           retention-days: 7
 
   deploy:
-    name: Deploy to the VPS
+    name: Deploy to the VPS (try ${{ matrix.try }})
     needs: [gate, build]
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     environment: ${{ needs.gate.outputs.environment }}
+    # PD-1: port 22 of the server sometimes answers nothing to one GitHub runner (all 6 tries time out; a re-run on another runner works). So the TEST shop gets
+    # three identical tries on three runners: one approval click starts all three, try 2 and 3 start 2 and 4 minutes later, and only the first that gets through
+    # does the work. A later try finds the commit already live (or a deploy running) and ends green. Production keeps ONE try until this has proven itself on staging.
+    strategy:
+      fail-fast: false
+      matrix:
+        try: ${{ fromJSON(needs.gate.outputs.environment == 'staging' && '[1,2,3]' || '[1]') }}
     # One deploy per environment at a time. A newer deploy that is waiting replaces an older one that is still waiting; a deploy that is already
     # running is never cancelled. The group sits on this job (not the workflow) so runs that skip (red checks, older commits) never take a place in the queue.
     concurrency:
-      group: release-vps-${{ needs.gate.outputs.environment }}
+      group: release-vps-${{ needs.gate.outputs.environment }}-${{ matrix.try }}
       cancel-in-progress: false
     permissions: {}
     steps:
@@ -187,6 +195,11 @@ jobs:
         with:
           name: release-${{ needs.build.outputs.sha }}
           path: ${{ runner.temp }}/in
+
+      - name: Wait for my turn (try 2 starts 2 minutes after try 1, try 3 after 4)
+        env:
+          TRY: ${{ matrix.try }}
+        run: sleep "$(( (TRY - 1) * 120 ))"
 
       - name: Is this still the newest commit of main? (automatic runs only)
         id: tip
@@ -218,6 +231,7 @@ jobs:
           DEPLOY_KEY: ${{ secrets.VPS_DEPLOY_KEY }}
           KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
           VPS_HOST: ${{ secrets.VPS_HOST }}
+          TRY: ${{ matrix.try }}
         run: |
           set -euo pipefail
           # Values pasted into GitHub through a browser can carry CR line endings: a CR breaks the key blob, the known_hosts line and the host name.
@@ -267,9 +281,30 @@ jobs:
             [[ "${try}" -eq 6 ]] || sleep 15
           done
           [[ "${up}" == yes ]] || { echo "The server did not answer on port 22 after 6 tries. Nothing was sent."; exit 1; }
-          echo "uploading $(stat -c %s "${RUNNER_TEMP}/in/release.tar.gz") bytes"
-          ssh -i "${RUNNER_TEMP}/ssh/key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
-              -o UserKnownHostsFile="${RUNNER_TEMP}/ssh/known_hosts" -o ConnectTimeout=20 -o AddressFamily=inet \
-              -o ServerAliveInterval=15 -o ServerAliveCountMax=4 \
-              "deploy@${VPS_HOST}" "deploy ${SHOP} ${SHA}" <"${RUNNER_TEMP}/in/release.tar.gz"
+          # result-check begin (scripts/vps/gate-check.test.sh runs exactly this block with canned ssh results)
+          # PD-1: what a finished ssh means. done = deployed, or THIS commit is already the live release (another try got there first).
+          # busy = the server is deploying right now (another try): wait and ask again. fail = anything else, including a failed health gate.
+          verdict() {
+            local rc="$1" out="$2"
+            if [[ "${rc}" -eq 0 ]]; then echo done
+            elif grep -qF "${SHA:0:12} is already the live release" "${out}"; then echo done
+            elif grep -qE "another deploy of [a-z0-9]+ is running" "${out}"; then echo busy
+            else echo fail; fi
+          }
+          # result-check end
+          echo "uploading $(stat -c %s "${RUNNER_TEMP}/in/release.tar.gz") bytes (try ${TRY})"
+          out="${RUNNER_TEMP}/ssh/out"; : >"${out}"
+          for attempt in 1 2 3 4 5 6; do
+            rc=0
+            ssh -i "${RUNNER_TEMP}/ssh/key" -o IdentitiesOnly=yes -o BatchMode=yes -o StrictHostKeyChecking=yes \
+                -o UserKnownHostsFile="${RUNNER_TEMP}/ssh/known_hosts" -o ConnectTimeout=20 -o AddressFamily=inet \
+                -o ServerAliveInterval=15 -o ServerAliveCountMax=4 \
+                "deploy@${VPS_HOST}" "deploy ${SHOP} ${SHA}" <"${RUNNER_TEMP}/in/release.tar.gz" 2>&1 | tee "${out}" || rc=$?
+            case "$(verdict "${rc}" "${out}")" in
+              done) rm -rf "${RUNNER_TEMP}/ssh"; echo "Done (try ${TRY}): ${SHA:0:12} is live."; exit 0 ;;
+              busy) echo "Another deploy is running on the server (attempt ${attempt} of 6); asking again in 40 s."; sleep 40 ;;
+              *) rm -rf "${RUNNER_TEMP}/ssh"; exit "${rc}" ;;
+            esac
+          done
           rm -rf "${RUNNER_TEMP}/ssh"
+          echo "The server stayed busy for 6 attempts. Look at the journal on the server."; exit 1
