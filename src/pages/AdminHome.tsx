@@ -85,7 +85,7 @@ export default function AdminHome({ orders, orderStatus, inquiries, inquiryStatu
   const missing = report === undefined ? 'Loading…' : 'Not available'
 
   return <div className="ah">
-    {report?.salesAreTest && <TestSalesNote><Link to={adminPath + '/orders'}>View orders <ArrowRight size={14} aria-hidden="true" /></Link></TestSalesNote>}
+    {report?.salesAreTest && checkoutTest && <TestSalesNote><Link to={adminPath + '/orders'}>View orders <ArrowRight size={14} aria-hidden="true" /></Link></TestSalesNote>}
     <ul className="ah-figures" aria-label="The last 30 days">
       <Figure shade="black" label="Paid orders, last 30 days" to="/orders" more="See orders" graphic={days30 && <Bars days={days30} />}
         tag={sales && <Change now={sales.revenuePaise} before={report?.previous?.revenuePaise} orders={report?.previous?.orderCount} />}>
