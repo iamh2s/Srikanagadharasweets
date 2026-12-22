@@ -13,6 +13,7 @@ import { arrivalWindow, deliveryDate } from '../data/deliveryText'
 import { LocationFields } from '../components/LocationFields'
 import { PhoneField } from '../components/PhoneField'
 import { WhatsAppVerify } from '../components/WhatsAppVerify'
+import { WhatsAppOptIn } from '../components/WhatsAppOptIn'
 import { VERIFY_LINE } from '../data/whatsappVerify'
 import { Field, RequiredNote } from '../components/Field'
 import { AddressBlock, SaveAs, composeStreet, isAddressLabel, streetTooLong, type AddressLabel } from '../components/CheckoutAddress'
@@ -112,18 +113,8 @@ export const orderInput = (customer: Omit<OrderInput['address'], 'pincode'>, pin
   // Only the code, in capitals; the server reads its percent and computes every amount (R17).
   ...(couponCode.trim() ? { couponCode: couponCode.trim().toUpperCase() } : {}),
 })
-// Shown only while the server offers WhatsApp confirmations and the order is not a gift.
-export function WhatsAppOptIn({ offered, gift, checked, change, label = 'This is my WhatsApp number. Send my order confirmation, delivery charge link and order updates here.', verify }: {
-  offered: boolean; gift: boolean; checked: boolean; change: (checked: boolean) => void; label?: string; verify?: ReactNode
-}) {
-  if (!offered || gift) return null
-  return <div className="cc-whatsapp">
-    <label className="cc-check"><input name="whatsapp-opt-in" type="checkbox" checked={checked} aria-describedby="whatsapp-opt-in-hint"
-      onChange={e => change(e.target.checked)} />{label}</label>
-    <p id="whatsapp-opt-in-hint" className="ks-field-hint">Only messages about this order, from Sri Kanagadhara Sweets.</p>
-    {checked && verify}
-  </div>
-}
+// The WhatsApp box is shared with the Contact and help forms: src/components/WhatsAppOptIn.tsx.
+export { WhatsAppOptIn }
 type Bag = Pick<Props, 'cart' | 'cartTotal'>
 
 // Checkout shows only when this build has the Postgres checkout flag AND the server says it is open; otherwise the unavailable page.

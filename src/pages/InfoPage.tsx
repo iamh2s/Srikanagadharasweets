@@ -208,7 +208,6 @@ function ContactForm() {
   }
 
   return <div className="ks-info-message" data-clarity-mask="True">
-    <h3>Send us a message</h3>
     <form className="ks-support-form ks-form" onSubmit={prepare} onChange={() => { setDraft(null); setStatus(''); requestKey.current = null }}>
       <RequiredNote />
       <fieldset disabled={sending}>
@@ -245,7 +244,7 @@ function ContactForm() {
 // Every info route opens this page; its form follows the route.
 const formTopics: Record<string, string> = { 'bulk-enquiry': 'bulk-enquiry', 'festival-preorders': 'festival-preorders', grievance: 'grievance' }
 
-// Contact details and every help topic on one page: information on the left, the enquiry form on the right.
+// Contact and help on one page: the links, the topic's text and the shop details on the left, the form on the right.
 export function InfoPage({ page }: { page: string }) {
   const formTopic = formTopics[page]
   const root = useRef<HTMLElement>(null)
@@ -277,30 +276,12 @@ export function InfoPage({ page }: { page: string }) {
     <article className="ks-info" id="module-content" ref={root}>
       <header className="ks-info-head">
         <h1>Contact and help</h1>
+      </header>
+      <div className="ks-info-grid">
+        <div className="ks-info-main">
         <nav aria-label="On this page" className="ks-info-chips">
           {chips.map(([route, label]) => <Link key={route} to={'/' + route} aria-current={route === page ? 'page' : undefined}>{label}</Link>)}
         </nav>
-      </header>
-      <div className={formTopic ? 'ks-info-grid' : 'ks-info-grid ks-info-grid--solo'}>
-        <section className="ks-info-contact" aria-labelledby="info-contact-title">
-          <h2 id="info-contact-title" tabIndex={-1}>Contact us</h2>
-          <p>Have a question about an order, a gift box or a bulk order? Send us a message below or call the shop.</p>
-          <ul className="ks-info-details">
-            <li><MapPin size={20} strokeWidth={1.5} aria-hidden="true" /><span><b>Visit our store</b><address>{storeAddress}</address><span className="ks-info-legal">{legalLine}</span></span></li>
-            <li><Phone size={20} strokeWidth={1.5} aria-hidden="true" /><span><b>Call the shop</b><a href={storePhoneHref}>{storePhone}</a></span></li>
-            <li><Mail size={20} strokeWidth={1.5} aria-hidden="true" /><span><b>Email us</b><a href={`mailto:${storeEmail}`}>{storeEmail}</a>{storeContactEmail !== storeEmail && <a href={storeEmailLink('Shop enquiry')}>{storeContactEmail}</a>}</span></li>
-            <li><ArrowRight size={20} strokeWidth={1.5} aria-hidden="true" /><span><b>Placed an order?</b><Link to="/track-order">Track an order</Link></span></li>
-            <li><Clock3 size={20} strokeWidth={1.5} aria-hidden="true" /><span><b>Opening hours</b>Please call the shop to confirm visiting hours.</span></li>
-          </ul>
-          {!formTopic && <ContactForm />}
-        </section>
-
-        {formTopic && <section className="ks-info-form" aria-labelledby="info-form-title" data-clarity-mask="True">
-          <h2 id="info-form-title">Write to us</h2>
-          <p className="ks-info-form-topic">About: <b>{topics[formTopic].title}</b></p>
-          <EnquiryForm key={formTopic} topic={topics[formTopic]} />
-        </section>}
-
         {topic && <section className="ks-info-help" id={'info-' + page} aria-labelledby={'info-' + page + '-title'}>
           <h2 id={'info-' + page + '-title'} tabIndex={-1}>{topic.title}</h2>
           <p>{topic.intro}</p>
@@ -309,6 +290,26 @@ export function InfoPage({ page }: { page: string }) {
           {page === 'cookies' && <p><button type="button" className="button button-primary"
             onClick={() => window.dispatchEvent(new Event('sks-cookie-settings'))}>Change cookie settings</button></p>}
         </section>}
+        <section className="ks-info-contact" aria-labelledby="info-contact-title">
+          <h2 id="info-contact-title" tabIndex={-1}>Contact us</h2>
+          <p>Have a question about an order, a gift box or a bulk order? Send us a message or call the shop.</p>
+          <ul className="ks-info-details">
+            <li><MapPin size={20} strokeWidth={1.5} aria-hidden="true" /><span><b>Visit our store</b><address>{storeAddress}</address><span className="ks-info-legal">{legalLine}</span></span></li>
+            <li><Phone size={20} strokeWidth={1.5} aria-hidden="true" /><span><b>Call the shop</b><a href={storePhoneHref}>{storePhone}</a></span></li>
+            <li><Mail size={20} strokeWidth={1.5} aria-hidden="true" /><span><b>Email us</b><a href={`mailto:${storeEmail}`}>{storeEmail}</a>{storeContactEmail !== storeEmail && <a href={storeEmailLink('Shop enquiry')}>{storeContactEmail}</a>}</span></li>
+            <li><ArrowRight size={20} strokeWidth={1.5} aria-hidden="true" /><span><b>Placed an order?</b><Link to="/track-order">Track an order</Link></span></li>
+            <li><Clock3 size={20} strokeWidth={1.5} aria-hidden="true" /><span><b>Opening hours</b>Please call the shop to confirm visiting hours.</span></li>
+          </ul>
+        </section>
+        </div>
+
+        <section className="ks-info-form" aria-labelledby="info-form-title" data-clarity-mask="True">
+          <h2 id="info-form-title">{formTopic ? 'Write to us' : 'Send us a message'}</h2>
+          {formTopic ? <>
+            <p className="ks-info-form-topic">About: <b>{topics[formTopic].title}</b></p>
+            <EnquiryForm key={formTopic} topic={topics[formTopic]} />
+          </> : <ContactForm />}
+        </section>
       </div>
     </article>
   )

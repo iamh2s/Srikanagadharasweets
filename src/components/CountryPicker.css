@@ -2,7 +2,7 @@
 .ks-phone-field .ks-field-prefix { position: static; padding: 0; background: var(--field-bg); }
 .ks-country { display: inline-flex; }
 .ks-country-button {
-  display: inline-flex; align-items: center; gap: 6px; min-width: 44px; min-height: var(--field-height); padding: 0 10px; border: 0;
+  display: inline-flex; align-items: center; gap: 6px; min-width: 44px; min-height: calc(var(--field-height) - 2px); padding: 0 10px; border: 0;
   border-radius: var(--field-radius) 0 0 var(--field-radius); background: transparent; color: var(--field-text); font: inherit; cursor: pointer;
 }
 .ks-country-button:hover { background: var(--field-muted-bg); }

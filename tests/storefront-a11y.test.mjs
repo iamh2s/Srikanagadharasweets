@@ -1425,7 +1425,7 @@ test('the contact page has no list of topic links, and each topic opens alone on
   const contact = page('contact')
   assert.doesNotMatch(contact, /<details|ks-info-help/)
   assert.equal(contact.match(/<nav aria-label="On this page"[\s\S]*?<\/nav>/)[0].match(/<a /g).length, 1 + Object.keys(topics).length, 'the buttons above stay')
-  assert.match(contact, /Have a question about an order, a gift box or a bulk order\? Send us a message below or call the shop\./)
+  assert.match(contact, /Have a question about an order, a gift box or a bulk order\? Send us a message or call the shop\./)
   for (const [route, topic] of Object.entries(topics)) {
     const html = page(route)
     assert.match(html, new RegExp('<section[^>]* id="info-' + route + '"[^>]*>\\s*<h2[^>]*>' + topic.title.replace(/[()?]/g, '\\$&') + '</h2>'), route)
@@ -1441,7 +1441,7 @@ test('the contact section has a Send us a message form: name, phone, message, an
   const { InfoPage } = await vite.ssrLoadModule('/src/pages/InfoPage.tsx').finally(() => { delete globalThis.window; vite.moduleGraph.invalidateAll() })
   const page = route => renderToString(createElement(MemoryRouter, null, createElement(InfoPage, { page: route })))
   const contact = page('contact')
-  assert.match(contact, /<h3[^>]*>Send us a message<\/h3>/)
+  assert.match(contact, /<h2[^>]*>Send us a message<\/h2>/)
   for (const name of ['name', 'phone', 'message']) assert.match(contact, new RegExp('<(input|textarea)[^>]* name="' + name + '"'), name)
   assert.doesNotMatch(contact, /name="email"|name="topic"|<legend>Location/, 'no email, topic or location on the short form')
   const tick = html => html.match(/<input[^>]*name="whatsapp-opt-in"[^>]*>/)?.[0] ?? ''
@@ -1581,4 +1581,54 @@ test('the footer on every page and the contact page both say the shop is a unit 
   assert.match(near, /Sri Kanagadhara Sweets is a unit of SHAKSHA GROUP LLP\./, 'the contact page shows the line next to the address')
   // The owner gave only the name: no registration, GST or registered-address text is added.
   assert.doesNotMatch(footer + contact, /GSTIN|LLPIN|registered (office|address)/i)
+})
+
+// ---- Contact and help in two columns (owner, 22 Dec): links, text and shop details on the left, the form on the right ----
+test('on all ten routes the links, the topic text and the shop details come first, then the form, in one left column and one right', async () => {
+  vite.moduleGraph.invalidateAll()
+  globalThis.window = { location: { hostname: 'localhost' } }
+  const { InfoPage } = await vite.ssrLoadModule('/src/pages/InfoPage.tsx').finally(() => { delete globalThis.window; vite.moduleGraph.invalidateAll() })
+  const { topics } = await vite.ssrLoadModule('/shared/supportTopics.ts')
+  const own = ['grievance', 'bulk-enquiry', 'festival-preorders']
+  const routes = ['contact', ...Object.keys(topics)]
+  assert.equal(routes.length, 10)
+  for (const route of routes) {
+    const html = renderToString(createElement(MemoryRouter, null, createElement(InfoPage, { page: route })))
+    const at = text => html.indexOf(text)
+    const nav = at('<nav aria-label="On this page"'), details = at('id="info-contact-title"'), form = at('class="ks-info-form"')
+    assert.ok(nav > 0 && details > 0 && form > 0, route + ' has links, shop details and a form')
+    assert.ok(nav < details && details < form, route + ': links, then shop details, then the form')
+    if (route !== 'contact') assert.ok(nav < at('id="info-' + route + '"') && at('id="info-' + route + '"') < details, route + ': links, then the topic text, then shop details')
+    else assert.ok(!/ks-info-help/.test(html) && html.slice(nav, details).replace(/<[^>]+>/g, '').length < 300, 'on /contact the shop details follow the links directly')
+    // The links and the text share the left column; the form is its own column.
+    assert.match(html, /<div class="ks-info-main">\s*<nav aria-label="On this page"/, route + ': the links open the left column')
+    assert.equal(html.match(/<form /g).length, 1, route + ' has one form')
+    const heading = html.slice(form).match(/<h2[^>]*>([^<]+)<\/h2>/)[1]
+    assert.equal(heading, own.includes(route) ? 'Write to us' : 'Send us a message', route + ' form heading')
+    assert.doesNotMatch(html, /ks-info-grid--solo/, route)
+  }
+  const css = readFileSync(new URL('../src/pages/InfoPage.css', import.meta.url), 'utf8')
+  assert.match(css, /\.ks-info-form \{[^}]*grid-row: 1;/, 'the form column is level with the top of the left one')
+  assert.match(css, /\.ks-info-main \{[^}]*min-width: 0/, 'the left column cannot push the page sideways')
+})
+
+test('the help forms use the checkout\'s own WhatsApp box, field classes and sizes, not a copy', async () => {
+  vite.moduleGraph.invalidateAll()
+  globalThis.window = { location: { hostname: 'localhost' } }
+  const { InfoPage } = await vite.ssrLoadModule('/src/pages/InfoPage.tsx').finally(() => { delete globalThis.window; vite.moduleGraph.invalidateAll() })
+  const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8')
+  for (const route of ['contact', 'grievance']) {
+    const html = renderToString(createElement(MemoryRouter, null, createElement(InfoPage, { page: route })))
+    assert.match(html, /<div class="cc-whatsapp"><label class="cc-check"><input name="whatsapp-opt-in" type="checkbox"/, route + ': the checkout box')
+    assert.match(html, /<p id="whatsapp-opt-in-hint" class="ks-field-hint">Only messages about this request, from Sri Kanagadhara Sweets\.<\/p>/, route)
+    assert.doesNotMatch(html, /ks-whatsapp-tick/, route + ': no second copy of the box')
+  }
+  // One component, one set of rules: the checkout re-exports the shared box, and the checkout's rules also reach the help page.
+  assert.match(read('src/pages/CustomerCommerce.tsx'), /import \{ WhatsAppOptIn \} from '\.\.\/components\/WhatsAppOptIn'/)
+  assert.doesNotMatch(read('src/pages/CustomerCommerce.tsx'), /export function WhatsAppOptIn/)
+  const css = read('src/pages/CustomerCommerce.css')
+  for (const rule of ['\\.cc-check \\{', 'input\\[type="checkbox"\\] \\{', '\\.cc-whatsapp \\.ks-field-hint \\{']) assert.match(css, new RegExp(':is\\(\\.customer-commerce, \\.ks-info\\) [^{]*' + rule), rule)
+  assert.doesNotMatch(read('src/pages/InfoPage.css'), /ks-whatsapp-tick|position: sticky|overflow: auto/, 'no copied box rules, and no form scrolling inside its own box')
+  // The country-code button no longer makes the phone row 1 px taller than the other boxes.
+  assert.match(read('src/components/CountryPicker.css'), /\.ks-country-button \{[^}]*min-height: calc\(var\(--field-height\) - 2px\)/)
 })
