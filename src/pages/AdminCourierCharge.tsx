@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { formatOfferPrice } from '../data/specialOfferClient'
+import './AdminCourierCharge.css'
 
 export type ChargeStatus = 'NONE' | 'SENT' | 'PAID'
 export type CourierOrder = {
@@ -43,6 +44,7 @@ export function AdminCourierCharge({ order, csrfToken, changed }: {
   order: CourierOrder; csrfToken: string
   changed: (update: { deliveryChargePaise: number; deliveryChargeStatus: ChargeStatus; deliveryLinkUrl: string }) => void
 }) {
+  const fieldId = useId()
   const [typed, setTyped] = useState('')
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
@@ -71,16 +73,23 @@ export function AdminCourierCharge({ order, csrfToken, changed }: {
   }
 
   return <section className="ks-admin-courier" aria-label="Courier charge">
-    <p><strong>Delivery charge</strong>: {status === 'PAID' ? 'Paid ✓' : status === 'SENT' ? 'Sent' : 'Not sent'}
-      {order.deliveryChargePaise ? ` (customer pays ${formatOfferPrice(order.deliveryChargePaise)})` : ''}
-      {status === 'SENT' && order.deliveryLinkUrl && <> · <a href={order.deliveryLinkUrl} target="_blank" rel="noopener noreferrer">Payment link</a></>}</p>
+    <div className="ks-courier-head">
+      <strong>Delivery charge</strong>
+      <span className="ks-courier-pill" data-state={status}><i aria-hidden="true" />{status === 'PAID' ? 'Paid ✓' : status === 'SENT' ? 'Sent' : 'Not sent'}</span>
+      {order.deliveryChargePaise ? <span className="ks-courier-paid">{`(customer pays ${formatOfferPrice(order.deliveryChargePaise)})`}</span> : null}
+      {status === 'SENT' && order.deliveryLinkUrl && <a href={order.deliveryLinkUrl} className="ks-admin-edit ks-courier-link" target="_blank" rel="noopener noreferrer">Payment link</a>}
+    </div>
     {status !== 'PAID' && <>
-      <label>Courier charge (₹)<input className="ks-control" name="courier-rupees" inputMode="numeric" maxLength={6} value={typed} disabled={pending}
-        onChange={event => setTyped(event.target.value.replace(/\D/g, ''))} /></label>
-      <p className="ks-field-hint" aria-live="polite">{previewText(preview)}</p>
-      <button type="button" className="ks-admin-primary" disabled={!preview || pending} onClick={() => void send()}>Delivery charge on WhatsApp</button>
-      {chat && <p><a href={chat} target="_blank" rel="noopener noreferrer">Open WhatsApp</a></p>}
-      {error && <p role="alert">{error}</p>}
+      <div className="ks-courier-field">
+        <label htmlFor={fieldId}>Courier charge (₹)</label>
+        <div className="ks-courier-input"><span aria-hidden="true">₹</span>
+          <input id={fieldId} className="ks-control" name="courier-rupees" inputMode="numeric" maxLength={6} value={typed} disabled={pending}
+            onChange={event => setTyped(event.target.value.replace(/\D/g, ''))} /></div>
+      </div>
+      <p className="ks-field-hint ks-courier-total" data-ready={preview ? 'yes' : 'no'} aria-live="polite">{previewText(preview)}</p>
+      <button type="button" className="ks-admin-primary ks-courier-send" disabled={!preview || pending} onClick={() => void send()}>Delivery charge on WhatsApp</button>
+      {chat && <p><a href={chat} className="ks-admin-edit ks-courier-link" target="_blank" rel="noopener noreferrer">Open WhatsApp</a></p>}
+      {error && <p role="alert" className="ks-courier-error">{error}</p>}
     </>}
   </section>
 }

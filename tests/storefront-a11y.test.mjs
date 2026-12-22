@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { readFileSync, readdirSync } from 'node:fs'
 import { after, before, test } from 'node:test'
 import { createElement } from 'react'
 import { renderToString } from 'react-dom/server'
@@ -1334,7 +1334,8 @@ test('every add-to-bag place asks isSoldOut for the chosen weight, and the Inven
   }
   const admin = read('pages/AdminPage.tsx')
   assert.doesNotMatch(admin, /name: 'Inventory'|AdminInventory/)
-  assert.match(admin, /<ProductStock product=\{p\} csrfToken=\{csrfToken\} \/>/)
+  assert.match(admin, /<AdminProductRow key=\{p\.id\} product=\{p\}/)
+  assert.match(read('components/AdminProductRow.tsx'), /<ProductStock product=\{product\} csrfToken=\{csrfToken\}/)
   assert.doesNotMatch(admin, /WeightStock/)
   for (const path of ['components/ShoppingOverlays.tsx', 'pages/HomePage.tsx', 'pages/ProductDetailPage.tsx', 'pages/ProductPage.tsx']) assert.doesNotMatch(read(path), /\? 'Out of stock'|<span>Out of stock<\/span>/, path + ' uses soldOutLabel')
   for (const path of ['pages/HomePage.tsx', 'pages/ProductDetailPage.tsx', 'pages/ProductPage.tsx']) assert.match(read(path), /<StockLeft product=/, path)
@@ -1723,4 +1724,28 @@ test('every class the shared help-form parts use has its rules in a file the par
   // Each shared part imports the stylesheet of the classes it renders.
   for (const [part, css] of [['components/Field.tsx', '../styles/forms.css'], ['components/CountryPicker.tsx', './CountryPicker.css'], ['components/WhatsAppOptIn.tsx', './WhatsAppOptIn.css']])
     assert.ok(read(part).includes(`import '${css}'`), part + ' loads ' + css)
+})
+
+test('every class the admin stock row and courier box use has a rule in a stylesheet, and the picked option never fills with currentColor', () => {
+  const root = new URL('../src/', import.meta.url)
+  const sheets = new Map()
+  const walk = dir => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const next = new URL(entry.name + (entry.isDirectory() ? '/' : ''), dir)
+      if (entry.isDirectory()) walk(next)
+      else if (entry.name.endsWith('.css')) sheets.set(entry.name, readFileSync(next, 'utf8'))
+    }
+  }
+  walk(root)
+  const all = [...sheets.values()].join('\n')
+  for (const part of ['components/ProductStock.tsx', 'components/AdminProductRow.tsx', 'pages/AdminCourierCharge.tsx']) {
+    const classes = [...new Set(readFileSync(new URL(part, root), 'utf8').match(/\b(?:ks|cc)-[a-z0-9]+(?:-[a-z0-9]+)*/g))]
+    const missing = classes.filter(name => !new RegExp('\\.' + name + '(?![\\w-])').test(all))
+    assert.deepEqual(missing, [], part + ' uses classes with no CSS rule')
+  }
+  for (const name of ['AdminPage.css', 'ProductStock.css', 'AdminProductRow.css', 'AdminCourierCharge.css'])
+    assert.ok(sheets.has(name) && !/background(-color)?:\s*currentColor/i.test(sheets.get(name)), name + ' exists and sets no currentColor background')
+  // Each part loads its own sheet: the admin pages are lazy chunks.
+  for (const [part, css] of [['components/ProductStock.tsx', './ProductStock.css'], ['components/AdminProductRow.tsx', './AdminProductRow.css'], ['pages/AdminCourierCharge.tsx', './AdminCourierCharge.css']])
+    assert.ok(readFileSync(new URL(part, root), 'utf8').includes("import '" + css + "'"), part + ' imports ' + css)
 })

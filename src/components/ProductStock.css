@@ -1,0 +1,60 @@
+/* Stock on a product card: one connected track (after 21st.dev's Segmented Control), the picked option filled, and the status pill.
+   Loaded with the component: the admin pages are lazy chunks. Colours are the shop's own; every pair is at least 7:1. */
+.ks-stock-pill, .ks-admin-chips, .ks-admin-chip {
+  --tone-bg: #174a39; --tone-fg: #fff7e9; --tone-soft: #e1eee4; --tone-ink: #174a39; --tone-dot: #2f8a57;
+}
+:is(.ks-stock-pill, .ks-admin-chips, .ks-admin-chip)[data-tone='low'] { --tone-bg: #e7b73d; --tone-fg: #2a2000; --tone-soft: #fbefc9; --tone-ink: #5a4200; --tone-dot: #b57f00; }
+:is(.ks-stock-pill, .ks-admin-chips, .ks-admin-chip)[data-tone='out'] { --tone-bg: #9b2226; --tone-fg: #fff6ee; --tone-soft: #f9e0dc; --tone-ink: #8f1d1d; --tone-dot: #c53030; }
+
+.ks-stock-pill { display: inline-flex; align-items: center; gap: 7px; justify-self: start; min-height: 28px; padding: 3px 12px 3px 10px; border-radius: 999px; background: var(--tone-soft); color: var(--tone-ink); font-size: 13px; font-weight: 700; line-height: 1.2; white-space: nowrap; }
+.ks-stock-pill i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--tone-dot); }
+
+.ks-admin-stock { display: grid; gap: 10px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.ks-admin-stock legend { padding: 0; margin-bottom: 8px; font-weight: 700; font-size: 13px; }
+.ks-admin-stock p { margin: 0; }
+
+.ks-admin-chips { position: relative; isolation: isolate; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 4px; border: 1px solid var(--gd-line, #cfc7b2); border-radius: 14px; background: #efe9d7; }
+.ks-admin-chip { position: relative; z-index: 1; display: flex; min-width: 0; }
+.ks-admin-chip:last-of-type { grid-column: 1 / -1; }
+.ks-admin-chip input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+.ks-admin-chip span { display: inline-flex; flex: 1; align-items: center; justify-content: center; gap: 5px; min-height: 44px; padding: 6px 8px; border-radius: 10px; color: var(--gd-ink, #193529); font-size: 14px; font-weight: 700; line-height: 1.2; text-align: center; background: rgb(255 253 244 / 75%); box-shadow: inset 0 0 0 1px var(--gd-line, #cfc7b2); transition: background-color .2s ease, color .2s ease; }
+.ks-admin-chip span svg { flex: none; }
+.ks-admin-chip:hover input:not(:checked) + span { background: rgb(25 53 41 / 8%); }
+.ks-admin-chip input:checked + span { background: var(--tone-bg); color: var(--tone-fg); }
+.ks-admin-chip input:focus-visible + span { outline: 3px solid var(--gd-focus, #2e6248); outline-offset: 2px; }
+.ks-stock-thumb { display: none; }
+
+/* Wide: one row of five, and the picked fill slides to its option. */
+@media (min-width: 700px) {
+  .ks-admin-chips { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 0; }
+  .ks-admin-chip:last-of-type { grid-column: auto; }
+  .ks-stock-thumb { position: absolute; z-index: 0; display: block; inset-block: 4px; inset-inline-start: 4px; width: calc((100% - 8px) / 5); border-radius: 10px; background: var(--tone-bg); transform: translateX(calc(var(--i, 0) * 100%)); transition: transform .24s cubic-bezier(.3, .8, .3, 1), background-color .24s ease; }
+  .ks-admin-chip span { background: transparent; box-shadow: none; }
+  .ks-admin-chips .ks-admin-chip input:checked + span { background: transparent; }
+}
+
+.ks-stock-manual { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 12px; padding: 12px; border: 1px solid var(--gd-line, #cfc7b2); border-radius: 12px; background: var(--gd-field, #fffdf4); }
+.ks-stock-amount { display: grid; gap: 6px; }
+.ks-stock-amount label { font-size: 13px; font-weight: 700; }
+.ks-stock-stepper { display: flex; align-items: stretch; border: 1px solid var(--gd-line, #cfc7b2); border-radius: 10px; background: #fff; overflow: hidden; }
+.ks-stock-stepper:focus-within { outline: 3px solid var(--gd-focus, #2e6248); outline-offset: 2px; }
+.ks-stock-stepper button { flex: none; display: grid; place-items: center; width: 44px; min-height: 44px; border: 0; background: #f2ecda; color: var(--gd-ink, #193529); cursor: pointer; }
+.ks-stock-stepper button:hover { background: #e7dfc8; }
+.ks-stock-stepper button:focus-visible { outline: 3px solid var(--gd-focus, #2e6248); outline-offset: -3px; }
+.ks-stock-stepper input { width: 96px; min-width: 0; min-height: 44px; border: 0; border-inline: 1px solid var(--gd-line, #cfc7b2); border-radius: 0; background: #fff; text-align: center; font-weight: 700; outline: none; box-shadow: none; }
+.ks-stock-manual select { min-height: 44px; min-width: 76px; padding: 0 12px; border: 1px solid var(--gd-line, #cfc7b2); border-radius: 10px; background: #fff; font-weight: 700; }
+.ks-stock-manual select:focus-visible { outline: 3px solid var(--gd-focus, #2e6248); outline-offset: 2px; }
+.ks-stock-save { min-height: 44px; padding-inline: 20px; cursor: pointer; }
+.ks-stock-save[aria-disabled='true'] { opacity: .6; cursor: progress; }
+
+.ks-stock-error { padding: 8px 12px; border-inline-start: 3px solid #9b2226; border-radius: 6px; background: #f9e0dc; color: #7a1519; font-weight: 650; }
+.ks-stock-now { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 13px; }
+.ks-stock-saved { display: inline-flex; align-items: center; gap: 4px; padding: 2px 10px; border-radius: 999px; background: #e1eee4; color: #174a39; font-weight: 750; }
+.ks-admin-stock[aria-busy='true'] .ks-admin-chips { opacity: .7; }
+
+@media (prefers-reduced-motion: reduce) {
+  .ks-stock-thumb, .ks-admin-chip span { transition: none; }
+}
+@media (forced-colors: active) {
+  .ks-admin-chip input:checked + span { outline: 2px solid Highlight; }
+}

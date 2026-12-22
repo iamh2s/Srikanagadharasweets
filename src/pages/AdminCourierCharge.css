@@ -1,0 +1,28 @@
+/* The delivery charge box on an order (Order history). Loaded with the component: the admin pages are lazy chunks. */
+.ks-admin-courier { display: grid; gap: 12px; min-width: 0; margin-top: 12px; padding: 14px; border: 1px solid var(--gd-line, #cfc7b2); border-radius: 12px; background: var(--gd-field, #fffdf4); }
+.ks-admin-courier > p { margin: 0; }
+.ks-courier-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.ks-courier-head strong { font-size: 15px; font-weight: 800; }
+.ks-courier-paid { color: var(--gd-muted, #4f5e50); font-size: 13px; font-weight: 650; }
+.ks-courier-pill { display: inline-flex; align-items: center; gap: 7px; min-height: 28px; padding: 3px 12px 3px 10px; border-radius: 999px; background: #ece6d3; color: #3d4a3f; font-size: 13px; font-weight: 750; white-space: nowrap; }
+.ks-courier-pill i { flex: none; width: 8px; height: 8px; border-radius: 50%; background: #7a7766; }
+.ks-courier-pill[data-state='SENT'] { background: #fbefc9; color: #5a4200; }
+.ks-courier-pill[data-state='SENT'] i { background: #b57f00; }
+.ks-courier-pill[data-state='PAID'] { background: #e1eee4; color: #174a39; }
+.ks-courier-pill[data-state='PAID'] i { background: #2f8a57; }
+.ks-courier-link { min-height: 44px; margin-inline-start: auto; padding-inline: 14px; justify-content: center; }
+.ks-courier-field { display: grid; gap: 6px; max-width: 280px; }
+.ks-courier-field label { font-size: 13px; font-weight: 700; }
+.ks-courier-input { position: relative; display: flex; align-items: center; }
+.ks-courier-input > span { position: absolute; inset-inline-start: 14px; color: var(--gd-muted, #4f5e50); font-weight: 800; pointer-events: none; }
+.ks-courier-input input { width: 100%; min-height: 48px; padding-inline-start: 34px; font-weight: 700; }
+.ks-courier-total { margin: 0; font-size: 13px; color: var(--gd-muted, #4f5e50); }
+.ks-courier-total[data-ready='yes'] { font-size: 17px; font-weight: 800; line-height: 1.35; color: var(--gd-ink, #193529); }
+.ks-courier-send { justify-self: start; min-height: 48px; padding-inline: 22px; cursor: pointer; }
+.ks-courier-send:disabled { opacity: .55; cursor: not-allowed; }
+.ks-courier-error { padding: 8px 12px; border-inline-start: 3px solid #9b2226; border-radius: 6px; background: #f9e0dc; color: #7a1519; font-weight: 650; }
+@media (max-width: 480px) {
+  .ks-courier-link { margin-inline-start: 0; }
+  .ks-courier-field { max-width: none; }
+  .ks-courier-send { justify-self: stretch; }
+}
