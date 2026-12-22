@@ -1626,7 +1626,7 @@ test('the help forms use the checkout\'s own WhatsApp box, field classes and siz
   // The box's rules travel with it: the checkout's stylesheet is a separate lazy chunk that a direct visit to /contact never loads.
   assert.match(read('src/components/WhatsAppOptIn.tsx'), /import '\.\/WhatsAppOptIn\.css'/)
   const css = read('src/components/WhatsAppOptIn.css')
-  for (const rule of ['\\.cc-check \\{', 'input\\[type="checkbox"\\] \\{', '\\.cc-whatsapp \\.ks-field-hint \\{']) assert.match(css, new RegExp(':is\\(\\.customer-commerce, \\.ks-info\\) [^{]*' + rule), rule)
+  for (const rule of ['\\.cc-check \\{', 'input\\[type="checkbox"\\] \\{', '\\.cc-whatsapp > \\.ks-field-hint \\{']) assert.match(css, new RegExp(':is\\(\\.customer-commerce, \\.ks-info\\) [^{]*' + rule), rule)
   assert.doesNotMatch(read('src/pages/CustomerCommerce.css'), /\.cc-check \{|\.cc-whatsapp \.ks-field-hint|input\[type="checkbox"\] \{/, 'no second copy in the checkout stylesheet')
   assert.doesNotMatch(read('src/pages/InfoPage.css'), /ks-whatsapp-tick|position: sticky|overflow: auto/, 'no copied box rules, and no form scrolling inside its own box')
   // The country-code button no longer makes the phone row 1 px taller than the other boxes.
@@ -1708,4 +1708,19 @@ test('a refused WhatsApp proof asks for a new code and keeps the rest of the for
   assert.equal(page.match(/code === 'WHATSAPP_NOT_VERIFIED'\) code\.clear\(\)/g).length, 2, 'both forms clear the verified number')
   assert.equal(page.match(/form\.reset\(\)/g).length, 2, 'only a sent form is cleared: a refusal leaves the typed text')
   assert.match(read('components/WhatsAppVerify.tsx'), /if \(!verified\) \{ setSent\(false\)/, 'the Send code button comes back when the proof is dropped')
+})
+
+test('every class the shared help-form parts use has its rules in a file the part itself loads', () => {
+  const read = path => readFileSync(new URL('../src/' + path, import.meta.url), 'utf8')
+  // The code box carries its own rules; the checkout's stylesheet (a lazy chunk a help page never loads) keeps none of them.
+  assert.match(read('components/WhatsAppVerify.tsx'), /import '\.\/WhatsAppVerify\.css'/)
+  const own = read('components/WhatsAppVerify.css')
+  for (const rule of ['\\.ks-wa-verify \\{', '\\.ks-wa-verify \\.button \\{', '\\.ks-wa-verify-actions \\{', '\\.ks-wa-verify input \\{', '\\.ks-wa-verified \\{']) assert.match(own, new RegExp(rule), rule)
+  assert.doesNotMatch(read('pages/CustomerCommerce.css'), /\.ks-wa-/, 'no .ks-wa- rule left in the checkout stylesheet')
+  // The 21 px indent is the box's own hint only; the code box's hint and status line start at their field's edge.
+  assert.match(read('components/WhatsAppOptIn.css'), /\.cc-whatsapp > \.ks-field-hint \{/)
+  assert.doesNotMatch(read('components/WhatsAppOptIn.css'), /\.cc-whatsapp \.ks-field-hint/)
+  // Each shared part imports the stylesheet of the classes it renders.
+  for (const [part, css] of [['components/Field.tsx', '../styles/forms.css'], ['components/CountryPicker.tsx', './CountryPicker.css'], ['components/WhatsAppOptIn.tsx', './WhatsAppOptIn.css']])
+    assert.ok(read(part).includes(`import '${css}'`), part + ' loads ' + css)
 })

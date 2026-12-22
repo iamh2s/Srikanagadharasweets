@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Field } from './Field'
+import './WhatsAppVerify.css'
 import { digitsOnly } from '../data/numberInput'
 import { checkCode, indianMobileOk, startCode } from '../data/whatsappVerify'
 

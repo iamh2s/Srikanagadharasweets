@@ -11,7 +11,7 @@
   accent-color: #174b32;
 }
 
-/* The hint lines up with the box's label text (box plus the 8px gap). */
-:is(.customer-commerce, .ks-info) .cc-whatsapp .ks-field-hint {
+/* The box's own hint lines up with its label text (box plus the 8px gap); the code box's hint and status line keep the field's edge. */
+:is(.customer-commerce, .ks-info) .cc-whatsapp > .ks-field-hint {
   padding-inline-start: 21px;
 }

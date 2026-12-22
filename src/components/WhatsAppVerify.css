@@ -1,0 +1,6 @@
+/* The code box's own rules, loaded with the component: a help page never loads the checkout's stylesheet. */
+.ks-wa-verify { display: grid; gap: 10px; margin-top: 8px; }
+.ks-wa-verify .button { min-height: 44px; justify-self: start; }
+.ks-wa-verify-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.ks-wa-verify input { min-height: 44px; letter-spacing: 0.3em; }
+.ks-wa-verified { margin: 0; font-weight: 650; color: #174a39; }
