@@ -66,3 +66,5 @@
 .site-shell .ks-info h3 { font-size: clamp(17px, 1.6vw, 19px) !important; }
 /* The site's h2 size is too large for the topic titles on phones; the summary keeps its 44 px tap height. */
 @media (max-width: 599px) { .site-shell .ks-info-help > h2 { font-size: 1.2rem !important; } }
+
+.ks-info-legal { display: block; margin-top: 6px; font-size: 0.9rem; line-height: 1.5; }

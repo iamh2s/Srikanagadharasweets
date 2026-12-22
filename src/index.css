@@ -2634,3 +2634,6 @@ body {
   background: var(--ivory, #fff8eb);
   color: var(--maroon);
 }
+
+.footer-legal { max-width: 1320px; margin: auto; padding: 14px 42px; border-top: 1px solid rgba(243,224,202,.15); color: #fff5dc; font-size: 13px; line-height: 1.5; }
+@media (max-width: 760px) { .footer-legal { padding: 14px 22px; } }

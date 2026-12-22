@@ -1567,3 +1567,18 @@ test('an enquiry with the WhatsApp box ticked and a non-+91 country says why and
   assert.equal(page.match(/INDIA_ONLY_TEXT/g).length >= 3, true, 'both forms refuse on submit')
   assert.equal(page.match(/!isIndia\(place\.country\)/g).length >= 4, true)
 })
+
+test('the footer on every page and the contact page both say the shop is a unit of SHAKSHA GROUP LLP', async () => {
+  const { legalLine } = await vite.ssrLoadModule('/shared/storeLocation.ts')
+  assert.equal(legalLine, 'Sri Kanagadhara Sweets is a unit of SHAKSHA GROUP LLP.')
+  const { SiteFooter } = await vite.ssrLoadModule('/src/components/SiteFooter.tsx')
+  globalThis.window = { location: { hostname: 'shop.test' } }
+  const { InfoPage } = await vite.ssrLoadModule('/src/pages/InfoPage.tsx').finally(() => { delete globalThis.window })
+  const footer = renderToString(createElement(MemoryRouter, null, createElement(SiteFooter, { footerRef: { current: null }, onNavigate: () => {} })))
+  assert.match(footer, /Sri Kanagadhara Sweets is a unit of SHAKSHA GROUP LLP\./, 'the footer shows the line')
+  const contact = renderToString(createElement(MemoryRouter, null, createElement(InfoPage, { page: 'contact' })))
+  const near = contact.match(/<address>[\s\S]*?<\/address>[\s\S]{0,400}/)[0]
+  assert.match(near, /Sri Kanagadhara Sweets is a unit of SHAKSHA GROUP LLP\./, 'the contact page shows the line next to the address')
+  // The owner gave only the name: no registration, GST or registered-address text is added.
+  assert.doesNotMatch(footer + contact, /GSTIN|LLPIN|registered (office|address)/i)
+})
