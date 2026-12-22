@@ -1,0 +1,17 @@
+/* The WhatsApp box's own rules, loaded with the box: a visit straight to /contact never loads the checkout's stylesheet.
+   Scoped as they were at checkout, plus the help page, so every computed style stays the same. */
+:is(.customer-commerce, .ks-info) .cc-check {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  gap: 8px;
+}
+
+:is(.customer-commerce, .ks-info) input[type="checkbox"] {
+  accent-color: #174b32;
+}
+
+/* The hint lines up with the box's label text (box plus the 8px gap). */
+:is(.customer-commerce, .ks-info) .cc-whatsapp .ks-field-hint {
+  padding-inline-start: 21px;
+}

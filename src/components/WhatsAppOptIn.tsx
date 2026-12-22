@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import './WhatsAppOptIn.css'
 
 // The WhatsApp box one way everywhere: the checkout and the Contact and help forms show this same box, hint and code area.
 // Shown only while the server offers WhatsApp messages and the order is not a gift (a request form is never a gift).

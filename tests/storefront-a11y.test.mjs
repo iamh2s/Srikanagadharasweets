@@ -1626,8 +1626,11 @@ test('the help forms use the checkout\'s own WhatsApp box, field classes and siz
   // One component, one set of rules: the checkout re-exports the shared box, and the checkout's rules also reach the help page.
   assert.match(read('src/pages/CustomerCommerce.tsx'), /import \{ WhatsAppOptIn \} from '\.\.\/components\/WhatsAppOptIn'/)
   assert.doesNotMatch(read('src/pages/CustomerCommerce.tsx'), /export function WhatsAppOptIn/)
-  const css = read('src/pages/CustomerCommerce.css')
+  // The box's rules travel with it: the checkout's stylesheet is a separate lazy chunk that a direct visit to /contact never loads.
+  assert.match(read('src/components/WhatsAppOptIn.tsx'), /import '\.\/WhatsAppOptIn\.css'/)
+  const css = read('src/components/WhatsAppOptIn.css')
   for (const rule of ['\\.cc-check \\{', 'input\\[type="checkbox"\\] \\{', '\\.cc-whatsapp \\.ks-field-hint \\{']) assert.match(css, new RegExp(':is\\(\\.customer-commerce, \\.ks-info\\) [^{]*' + rule), rule)
+  assert.doesNotMatch(read('src/pages/CustomerCommerce.css'), /\.cc-check \{|\.cc-whatsapp \.ks-field-hint|input\[type="checkbox"\] \{/, 'no second copy in the checkout stylesheet')
   assert.doesNotMatch(read('src/pages/InfoPage.css'), /ks-whatsapp-tick|position: sticky|overflow: auto/, 'no copied box rules, and no form scrolling inside its own box')
   // The country-code button no longer makes the phone row 1 px taller than the other boxes.
   assert.match(read('src/components/CountryPicker.css'), /\.ks-country-button \{[^}]*min-height: calc\(var\(--field-height\) - 2px\)/)

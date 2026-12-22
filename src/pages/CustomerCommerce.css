@@ -156,21 +156,7 @@
   min-width: 0;
 }
 
-/* =====================================================
-   CHECKBOX
-===================================================== */
-
-:is(.customer-commerce, .ks-info) .cc-check {
-  display: flex;
-  align-items: center;
-  min-height: 44px;
-
-  gap: 8px;
-}
-
-:is(.customer-commerce, .ks-info) input[type="checkbox"] {
-  accent-color: #174b32;
-}
+/* The checkbox rules (.cc-check, the accent colour, the WhatsApp hint) live in src/components/WhatsAppOptIn.css. */
 
 /* =====================================================
    ORDER ITEMS AND LISTS
@@ -472,10 +458,6 @@
 }
 .cc-account-links .cc-link { min-height: 44px; margin: 0; }
 
-/* The WhatsApp hint lines up with its box's label text (box plus the 8px gap). */
-:is(.customer-commerce, .ks-info) .cc-whatsapp .ks-field-hint {
-  padding-inline-start: 21px;
-}
 /* R16 U-1: the cancel question and its two buttons, 44 px targets; the Cancel order link too. */
 .customer-commerce .cc-confirm .button, .customer-commerce .cc-stack > .cc-link { min-height: 44px; }
 
