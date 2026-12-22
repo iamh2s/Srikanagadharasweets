@@ -5,7 +5,7 @@ import { reportingDays } from '../adminReporting.js'
 import { sendMedia } from '../mediaResponse.js'
 import { enquiryInput, inquiryStatus } from '../inquiries.js'
 import { parseSpecialOffer, type SpecialOfferInput, type SpecialOfferStore } from '../specialOffers.js'
-import { type Prisma, type PrismaClient } from '../generated/prisma/client.js'
+import { Prisma, type PrismaClient } from '../generated/prisma/client.js'
 import { adminCatalog, adminFailure, identifier, managementJson, noStore, recheckAdmin, recordAction, strongId } from './adminCatalog.js'
 import { superAdminRoutes, type GoogleDirectory } from './superAdminManagement.js'
 import { AdminMediaError, adminMedia } from './adminMedia.js'
@@ -37,6 +37,55 @@ const addressInput = z.object({
   street: z.string().optional(), city: z.string().optional(), state: z.string().optional(),
   pincode: z.string().optional(), country: z.string().optional(), giftMessage: z.string().optional(),
 })
+
+// The admin report's sales (owner, 22 Dec), summed in SQL. An order counts when it is paid, not archived and not cancelled,
+// on its IST order date. Its money is the order total plus a courier charge paid later, less every refund that has not
+// failed; an order refunded in full counts nowhere. Only sums, product names and city names leave the database.
+const sold = (from: Date, to: Date) => Prisma.sql`
+  SELECT o."id", o."createdAt", o."deliveryAddress",
+    o."deliveryPaise" + CASE WHEN o."deliveryChargeStatus" = 'PAID' THEN COALESCE(o."deliveryChargePaise", 0) ELSE 0 END AS "delivery",
+    o."totalPaise" + CASE WHEN o."deliveryChargeStatus" = 'PAID' THEN COALESCE(o."deliveryChargePaise", 0) ELSE 0 END
+      - COALESCE((SELECT sum(r."amountPaise") FROM "CommerceRefund" r WHERE r."orderId" = o."id" AND r."state" <> 'FAILED'), 0) AS "paise",
+    o."dispatchedAt", o."deliveryChargeStatus"
+  FROM "CommerceOrder" o
+  WHERE o."paymentState" = 'PAID' AND o."adminArchivedAt" IS NULL AND o."cancelledAt" IS NULL
+    AND o."createdAt" >= ${from} AND o."createdAt" < ${to}`
+const counted = (from: Date, to: Date) => Prisma.sql`WITH "sold" AS (SELECT * FROM (${sold(from, to)}) s WHERE s."paise" > 0)`
+type Totals = { revenuePaise: number, deliveryPaise: number, orderCount: number }
+async function salesReport(db: PrismaClient, from: Date, to: Date, previousFrom: Date, rank: 'units' | 'revenue') {
+  const totals = (start: Date, end: Date) => db.$queryRaw<Totals[]>`${counted(start, end)}
+    SELECT COALESCE(sum("paise"), 0)::float8 AS "revenuePaise", COALESCE(sum("delivery"), 0)::float8 AS "deliveryPaise",
+      count(*)::int AS "orderCount" FROM "sold"`
+  const [[now], [before], trend, products, cities, [waiting]] = await Promise.all([
+    totals(from, to), totals(previousFrom, from),
+    db.$queryRaw<{ day: string, paise: number, orders: number }[]>`${counted(from, to)}
+      SELECT to_char("createdAt" AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD') AS "day", sum("paise")::float8 AS "paise", count(*)::int AS "orders"
+      FROM "sold" GROUP BY 1 ORDER BY 1`,
+    // Sweets by product (the SKU's first two parts), offer boxes under the offer's name, line totals before any coupon.
+    db.$queryRaw<{ id: string, label: string, count: number, paise: number }[]>`${counted(from, to)}
+      SELECT "id", "label", "count", "paise" FROM (
+        SELECT split_part(l."sku", '-', 1) || '-' || split_part(l."sku", '-', 2) AS "id", min(l."productName") AS "label",
+          sum(l."quantity")::float8 AS "count", sum(l."lineTotalPaise")::float8 AS "paise"
+        FROM "CommerceOrderLine" l JOIN "sold" s ON s."id" = l."orderId" GROUP BY 1
+        UNION ALL
+        SELECT 'OFFER-' || l."offerId", min(l."title"), sum(l."quantity")::float8, sum(l."lineTotalPaise")::float8
+        FROM "CommerceOrderOfferLine" l JOIN "sold" s ON s."id" = l."orderId" GROUP BY l."offerId"
+      ) p ORDER BY CASE WHEN ${rank}::text = 'revenue' THEN "paise" ELSE "count" END DESC, "label", "id" LIMIT 10`,
+    db.$queryRaw<{ label: string, count: number }[]>`${counted(from, to)}
+      SELECT "label", count(*)::int AS "count" FROM (SELECT concat_ws(', ', NULLIF(btrim("deliveryAddress"->>'city'), ''),
+        NULLIF(btrim("deliveryAddress"->>'state'), '')) AS "label" FROM "sold") c
+      WHERE "label" <> '' GROUP BY 1 ORDER BY 2 DESC, 1 LIMIT 10`,
+    // Waiting now, whatever the period: paid orders not sent yet, and those whose courier charge is not asked yet.
+    db.$queryRaw<{ toDispatch: number, deliveryCharge: number }[]>`${counted(new Date(0), new Date(8.64e15))}
+      SELECT count(*) FILTER (WHERE "dispatchedAt" IS NULL)::int AS "toDispatch",
+        count(*) FILTER (WHERE "dispatchedAt" IS NULL AND "deliveryChargeStatus" = 'NONE')::int AS "deliveryCharge" FROM "sold"`,
+  ])
+  return {
+    sales: { ...now, averagePaise: now.orderCount ? Math.round(now.revenuePaise / now.orderCount) : 0, trend, products, cities },
+    previous: { revenuePaise: before.revenuePaise, orderCount: before.orderCount },
+    waiting,
+  }
+}
 
 const addDays = (date: Date, days: number) => new Date(date.getTime() + days * 86_400_000).toISOString().slice(0, 10)
 
@@ -443,8 +492,11 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
   router.get('/analytics', async (req, res) => {
     const input = z.strictObject({ days, rank: z.enum(['units', 'revenue']).optional() }).safeParse(req.query)
     if (!input.success) return adminFailure(res, 400, 'INVALID_QUERY', 'Check the report filters.')
-    const start = new Date(reportingDays(Number(input.data.days ?? 30)).start)
-    const [activeProducts, archivedProducts, orderStatuses, openEnquiries, activeOffers, topics] = await Promise.all([
+    const period = Number(input.data.days ?? 30)
+    const at = now()
+    const start = new Date(reportingDays(period, at).start)
+    const [figures, activeProducts, archivedProducts, orderStatuses, openEnquiries, activeOffers, topics] = await Promise.all([
+      salesReport(db, start, new Date(at), new Date(start.getTime() - period * 86_400_000), input.data.rank ?? 'units'),
       db.product.count({ where: { active: true } }), db.product.count({ where: { active: false } }),
       db.commerceOrder.groupBy({ by: ['paymentState'], where: { createdAt: { gte: start } }, _count: true }),
       db.customerEnquiry.count({ where: { archivedAt: null, status: { not: 'Resolved' } } }),
@@ -452,8 +504,8 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
       db.customerEnquiry.groupBy({ by: ['subject'], where: { createdAt: { gte: start } },
         _count: { subject: true }, orderBy: [{ _count: { subject: 'desc' } }, { subject: 'asc' }], take: 10 }),
     ])
-    // Existing payment rows have no provenance marker for live transactions. Do not derive revenue from them.
-    res.json({ data: { sales: null, activeProducts, archivedProducts, openEnquiries, activeOffers,
+    // The figures are real sums; only a live checkout makes them real sales, so the page labels the rest as test payments.
+    res.json({ data: { ...figures, salesAreTest: status.checkoutMode !== 'razorpay_live', activeProducts, archivedProducts, openEnquiries, activeOffers,
       orderStatuses: orderStatuses.map(row => ({ label: row.paymentState, count: row._count })),
       inquiryTopics: topics.map(row => ({ label: row.subject, count: row._count.subject })) } })
   })

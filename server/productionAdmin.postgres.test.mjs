@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { test } from 'node:test'
+import express from 'express'
 import sharp from 'sharp'
 import { PrismaPg } from '@prisma/adapter-pg'
 import { createClient } from 'redis'
@@ -317,7 +318,8 @@ test('persistent admin enforces production identity and edits only PostgreSQL re
   assert.equal((await change('DELETE', stockPath)).status, 204)
   assert.equal((await data(await get('/admin/inventory?date=2026-12-04'))).find(item => item.id === variant).stock, null)
   const report = await data(await get('/admin/analytics'))
-  assert.equal(report.sales, null)
+  assert.equal(typeof report.sales.revenuePaise, 'number')
+  assert.equal(report.salesAreTest, true)
   assert.equal(report.activeProducts, 1)
   assert.equal(report.openEnquiries, 1)
   const entries = (await data(await get('/admin/audit'))).events
@@ -1091,4 +1093,95 @@ test('the delivery quotes migration backfills zone modes, keeps R15 orders and r
       ['CommerceCapture_reason', captureRow(100, 'OTHER')],
     ]) await assert.rejects(attempt(statement), error => error.constraint === name, name)
   }
+})
+
+test('the admin report sums paid, kept orders by IST day, with the earlier period and what waits now', async t => {
+  const connectionString = new URL(process.env.SKS_ORDER_TEST_DATABASE_URL)
+  assert.equal(connectionString.hostname, '127.0.0.1')
+  assert.match(connectionString.pathname, /^\/sks_order_test_[a-z0-9]+$/)
+  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: connectionString.href }) })
+  const store = foundationSpecialOfferStore(db)
+  const tag = randomUUID().slice(0, 8)
+  const made = { orders: [] }
+  t.after(async () => {
+    await db.commerceRefund.deleteMany({ where: { orderId: { in: made.orders } } })
+    await db.commerceOrderLine.deleteMany({ where: { orderId: { in: made.orders } } })
+    await db.commerceOrderOfferLine.deleteMany({ where: { orderId: { in: made.orders } } })
+    await db.commerceOrder.deleteMany({ where: { id: { in: made.orders } } })
+    if (made.customer) await db.customer.delete({ where: { id: made.customer } })
+    if (made.variant) await db.productVariant.delete({ where: { id: made.variant } })
+    if (made.product) await db.product.delete({ where: { id: made.product } })
+    if (made.category) await db.category.delete({ where: { id: made.category } })
+    if (made.offer) await db.specialOffer.delete({ where: { id: made.offer } })
+    await db.$disconnect()
+  })
+  // A fixed clock in 2031, so only this test's orders fall in the periods: noon IST on 15 June.
+  const clock = Date.parse('2031-06-15T06:30:00Z')
+  const serve = async mode => {
+    const app = express().use('/admin', postgresAdminRoutes(db, store, (_req, _res, next) => next(), undefined, undefined,
+      { catalogSource: 'postgres', checkoutMode: mode }, undefined, () => clock))
+    const server = app.listen(0, '127.0.0.1')
+    t.after(() => new Promise(resolve => server.close(resolve)))
+    await once(server, 'listening')
+    return async (query = '') => (await (await fetch('http://127.0.0.1:' + server.address().port + '/admin/analytics' + query)).json()).data
+  }
+  const [report, live] = [await serve('razorpay_test'), await serve('razorpay_live')]
+
+  // An empty shop: zeros, and nothing listed.
+  const waitingBefore = (await report('?days=7')).waiting
+  const empty = await report('?days=7')
+  assert.deepEqual([empty.sales, empty.previous], [{ revenuePaise: 0, deliveryPaise: 0, orderCount: 0, averagePaise: 0, trend: [],
+    products: [], cities: [] }, { revenuePaise: 0, orderCount: 0 }])
+  assert.equal(empty.salesAreTest, true)
+  assert.equal((await live('?days=7')).salesAreTest, false)
+
+  made.category = (await db.category.create({ data: { slug: 'fixture-report-' + tag, name: 'Fixture report' } })).id
+  made.product = (await db.product.create({ data: { slug: 'fixture-report-' + tag, categoryId: made.category, name: 'Fixture Sweet', description: 'x' } })).id
+  made.variant = (await db.productVariant.create({ data: { productId: made.product, sku: 'KS-98' + tag + '-250g', weightGrams: 250, pricePaise: 22500 } })).id
+  made.offer = (await db.specialOffer.create({ data: { kind: 'box', title: 'Fixture Box', description: 'x', details: 'x' } })).id
+  made.customer = (await db.customer.create({ data: { firebaseUid: 'customer-fixture-report-' + tag } })).id
+  const order = async (createdAt, fields = {}, { sweets = 0, boxes = 0, city = 'Ambur', refunds = [] } = {}) => {
+    const total = fields.totalPaise ?? 50000
+    const row = await db.commerceOrder.create({ data: { customerId: made.customer, idempotencyKey: randomUUID(), intentHash: '0'.repeat(64),
+      dispatchDate: new Date('2031-06-20'), deliverySlot: 'morning', heldUntil: new Date(createdAt), expiresAt: new Date(createdAt),
+      deliveryAddress: { recipient: 'Test Guest', contact: '+919000099999', street: 'Example Street', city, state: 'Tamil Nadu', pincode: '635802' },
+      subtotalPaise: total, deliveryPaise: 0, paymentState: 'PAID', createdAt: new Date(createdAt), ...fields, totalPaise: total } })
+    made.orders.push(row.id)
+    if (sweets) await db.commerceOrderLine.create({ data: { orderId: row.id, variantId: made.variant, sku: 'KS-98' + tag + '-250g',
+      productName: 'Fixture Sweet', weightGrams: 250, quantity: sweets, unitPricePaise: 22500, lineTotalPaise: sweets * 22500 } })
+    if (boxes) await db.commerceOrderOfferLine.create({ data: { orderId: row.id, offerId: made.offer, title: 'Fixture Box', quantity: boxes,
+      unitPricePaise: 6000, lineTotalPaise: boxes * 6000 } })
+    for (const [amountPaise, state] of refunds) await db.commerceRefund.create({ data: { orderId: row.id, idempotencyKey: randomUUID(),
+      amountPaise, reason: 'fixture', requestedBy: 'admin-fixture', state } })
+    return row
+  }
+  // 23:59 IST on 10 June and 00:01 IST on 11 June fall on different days.
+  await order('2031-06-10T18:29:00Z', { totalPaise: 50000, deliveryPaise: 5000 }, { sweets: 2 })
+  // A courier charge paid later counts in delivery and on its order's day.
+  await order('2031-06-10T18:31:00Z', { totalPaise: 30000, deliveryChargePaise: 6000, deliveryChargeStatus: 'PAID' }, { boxes: 5, city: 'Vellore' })
+  // Part refunded (a failed refund does not count) and refunded in full.
+  await order('2031-06-12T06:00:00Z', { totalPaise: 40000 }, { sweets: 1, refunds: [[5000, 'PENDING'], [10000, 'FAILED']] })
+  await order('2031-06-12T07:00:00Z', { totalPaise: 20000 }, { sweets: 4, refunds: [[20000, 'PROCESSED']] })
+  // Unpaid, archived and cancelled orders count nowhere.
+  await order('2031-06-13T06:00:00Z', { paymentState: 'UNPAID' }, { sweets: 9 })
+  await order('2031-06-13T06:00:00Z', { adminArchivedAt: new Date() }, { sweets: 9 })
+  await order('2031-06-13T06:00:00Z', { cancelledAt: new Date(), cancelReason: 'customer' }, { sweets: 9 })
+  // The 7 days before the period, already sent.
+  await order('2031-06-05T06:00:00Z', { totalPaise: 12000, dispatchedAt: new Date() }, { sweets: 1 })
+
+  const byUnits = await report('?days=7&rank=units')
+  assert.deepEqual(byUnits.sales, {
+    revenuePaise: 121000, deliveryPaise: 11000, orderCount: 3, averagePaise: 40333,
+    trend: [{ day: '2031-06-10', paise: 50000, orders: 1 }, { day: '2031-06-11', paise: 36000, orders: 1 }, { day: '2031-06-12', paise: 35000, orders: 1 }],
+    products: [{ id: 'OFFER-' + made.offer, label: 'Fixture Box', count: 5, paise: 30000 },
+      { id: 'KS-98' + tag, label: 'Fixture Sweet', count: 3, paise: 67500 }],
+    cities: [{ label: 'Ambur, Tamil Nadu', count: 2 }, { label: 'Vellore, Tamil Nadu', count: 1 }],
+  })
+  assert.deepEqual(byUnits.previous, { revenuePaise: 12000, orderCount: 1 })
+  assert.deepEqual(byUnits.waiting, { toDispatch: waitingBefore.toDispatch + 3, deliveryCharge: waitingBefore.deliveryCharge + 2 })
+  assert.deepEqual((await report('?days=7&rank=revenue')).sales.products.map(product => product.label), ['Fixture Sweet', 'Fixture Box'])
+  // Only sums and names: no customer, phone or street in the answer.
+  for (const text of ['Test Guest', '9000099999', 'Example Street', made.customer]) assert.ok(!JSON.stringify(byUnits).includes(text), text)
+  // The input check stays.
+  assert.equal(await report('?days=8'), undefined)
 })
