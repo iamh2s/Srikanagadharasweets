@@ -83,5 +83,20 @@ verdict_is "result: another deploy is running" busy 1 "ERROR: another deploy of 
 verdict_is "result: health gate failed" fail 1 "the health gate failed"
 verdict_is "result: ssh could not connect" fail 255 "ssh: connect to host port 22: Connection timed out"
 verdict_is "result: unknown shop" fail 1 "refused: unknown shop"
+# Fourth block (PD-L1): the tip of main is looked at again before a busy try sends again. Fake git ls-remote, same style as the second block.
+tr -d '\r' <"${wf}" | sed -n '/# resend-check begin/,/# resend-check end/p' | sed 's/^ \{10\}//' >"${tmp}/resend.block"
+[[ "$(grep -c 'resend-check' "${tmp}/resend.block")" -eq 2 ]] || { echo "FAIL: the resend-check markers are not both in the workflow"; exit 1; }
+{ echo 'set -euo pipefail'; cat "${tmp}/resend.block"; echo 'tip_state'; } >"${tmp}/resend.sh"
+state_is() {
+  local name="$1" want="$2" got; shift 2
+  got="$(env -i PATH="${tmp}/bin:/usr/bin:/bin" REPO=o/r SHA="${A}" FAKE_TIP="${A}" "$@" bash "${tmp}/resend.sh" 2>/dev/null)" || got="(script failed)"
+  if [[ "${got}" != "${want}" ]]; then echo "FAIL ${name}: got '${got}', wanted '${want}'"; fails=$((fails + 1)); return; fi
+  echo "ok   ${name}"
+}
+state_is "resend: automatic, still the tip" newest EVENT_NAME=workflow_run
+state_is "resend: automatic, a newer commit arrived" newer EVENT_NAME=workflow_run FAKE_TIP="${B}"
+state_is "resend: automatic, git fails" unreadable EVENT_NAME=workflow_run FAKE_TIP=fail
+state_is "resend: automatic, answer is not a commit" unreadable EVENT_NAME=workflow_run FAKE_TIP=oops
+state_is "resend: manual runs never look at the tip" newest EVENT_NAME=workflow_dispatch FAKE_TIP="${B}"
 [[ "${fails}" -eq 0 ]] || { echo "gate-check: ${fails} failed"; exit 1; }
 echo "gate-check: all checks passed"
