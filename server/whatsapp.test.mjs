@@ -2,10 +2,10 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { buyerFirstName, classify, orderParameters, readWhatsAppConfig, sanitize, sendTemplate, startWhatsAppLoop } from './dist/server/infrastructure/whatsapp.js'
 import { once } from 'node:events'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import express from 'express'
 import { createClient } from 'redis'
-import { FORM_CODES_PER_DAY, formWhatsAppCodes, readVerifyLimits, verifiedWhatsApp, whatsappVerifyRoutes } from './dist/server/infrastructure/whatsappVerify.js'
+import { FORM_CODES_PER_DAY, FORM_CODES_PER_PHONE_DAY, formWhatsAppCodes, readVerifyLimits, verifiedWhatsApp, whatsappVerifyRoutes } from './dist/server/infrastructure/whatsappVerify.js'
 import { inquiryRoutes } from './dist/server/inquiries.js'
 
 // A fake token shape only; never a real one.
@@ -325,8 +325,15 @@ test('enquiry forms: WhatsApp code by verification id, one enquiry per proof, ke
   assert.deepEqual((await call(base + '/whatsapp/check', { verificationId: 'x'.repeat(43), phone, code })).slice(0, 2), [410, 'CODE_EXPIRED'])
   assert.deepEqual((await call(base + '/whatsapp/check', { verificationId, phone, code })).slice(0, 2), [200, { data: { verified: true } }])
   assert.deepEqual((await call(base + '/whatsapp/check', { verificationId, phone, code }))[1], 'CODE_EXPIRED', 'single use')
-  // A form proof never counts for checkout.
+  // A form proof never counts for checkout; Redis holds the id only as a hash.
   assert.equal(await verifiedWhatsApp(redis)({ locals: { customerSession: verificationId } }), undefined)
+  assert.equal((await redis.keys('*' + verificationId + '*')).length, 0)
+  // Five wrong codes lock a form code, even for the right code after.
+  const [, again] = await call(base + '/whatsapp/start', { phone })
+  const lockedId = again.data.verificationId, right = lastCode(), miss = right === '999999' ? '999998' : '999999'
+  for (let i = 0; i < 4; i++) assert.equal((await call(base + '/whatsapp/check', { verificationId: lockedId, phone, code: miss }))[1], 'WRONG_CODE')
+  assert.deepEqual((await call(base + '/whatsapp/check', { verificationId: lockedId, phone, code: miss })).slice(0, 2), [429, 'TOO_MANY_ATTEMPTS'])
+  assert.equal((await call(base + '/whatsapp/check', { verificationId: lockedId, phone, code: right }))[1], 'CODE_EXPIRED')
 
   const enquiry = { type: 'contact', name: 'Test Guest', phone, message: 'Please call me.', whatsappOptIn: true }
   const post = (key, body) => call(base, body, { 'Idempotency-Key': key })
@@ -346,12 +353,20 @@ test('enquiry forms: WhatsApp code by verification id, one enquiry per proof, ke
   await redis.set('sks:wa-verified:' + session, JSON.stringify({ phone, at: Date.now() }), { EX: 60 })
   assert.equal(await codes.spend(session, phone, randomUUID()), false)
 
-  // At most 30 form codes a day.
+  // At most 30 form codes a day; a refused form code uses up none of the shared day.
   await redis.set('sks:wa-cap:form-day', String(FORM_CODES_PER_DAY), { PX: 60_000 })
+  const dayBefore = await redis.get('sks:wa-cap:day')
   const [capped, cappedCode, cappedError] = await call(base + '/whatsapp/start', { phone: '+919000061113' })
   assert.deepEqual([capped, cappedCode], [429, 'TOO_MANY_CODES'])
   assert.ok(cappedError.details.retryAfterSeconds > 0)
+  assert.equal(await redis.get('sks:wa-cap:day'), dayBefore)
   await redis.del(['sks:wa-cap:form-day', 'sks:wa-verified:' + session])
+  // At most 5 form codes a day to one number.
+  const busy = '+919000061114'
+  const hashed = createHash('sha256').update('sks:wa-phone:' + busy).digest('hex').slice(0, 32)
+  await redis.set('sks:wa-cap:form-phone-day:' + hashed, String(FORM_CODES_PER_PHONE_DAY), { PX: 60_000 })
+  assert.deepEqual((await call(base + '/whatsapp/start', { phone: busy })).slice(0, 2), [429, 'TOO_MANY_CODES'])
+  await redis.del('sks:wa-cap:form-phone-day:' + hashed)
 
   for (const line of logs) for (const secret of [code, phone.slice(3), verificationId]) assert.ok(!line.includes(secret), line)
 })

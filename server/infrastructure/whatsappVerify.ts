@@ -28,7 +28,19 @@ const FORM: Scope = { code: 'sks:wa-form-code:', verified: 'sks:wa-form-verified
 const verifiedKey = (session: string) => CHECKOUT.verified + session
 // Form codes come out of the shared daily budget, at most this many a day, so the forms can never use up checkout's codes.
 export const FORM_CODES_PER_DAY = 30
-const count = "local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('PEXPIRE',KEYS[1],ARGV[1]) end; return {n, redis.call('PTTL',KEYS[1])}"
+// And at most this many form codes a day to one number.
+export const FORM_CODES_PER_PHONE_DAY = 5
+// Form ids are kept in Redis only as a hash.
+const formKey = (id: string) => createHash('sha256').update('sks:wa-form-id:' + id).digest('hex')
+// Every cap is read first and all are counted only when none is full, so a refused code uses up no other budget.
+// ARGV: the limits, then the windows in milliseconds. Returns {1}, or {0, the full cap's position, its PTTL}.
+const count = `for i=1,#KEYS do
+  if tonumber(redis.call('GET',KEYS[i]) or '0')>=tonumber(ARGV[i]) then return {0,i,redis.call('PTTL',KEYS[i])} end
+end
+for i=1,#KEYS do
+  if redis.call('INCR',KEYS[i])==1 then redis.call('PEXPIRE',KEYS[i],ARGV[#KEYS+i]) end
+end
+return {1}`
 // One step on the database side: no code, too many tries (removed), or the try number and the stored HMAC.
 const attempt = `if redis.call('EXISTS',KEYS[1])==0 then return {0} end
 local n=redis.call('HINCRBY',KEYS[1],'attempts',1)
@@ -77,12 +89,11 @@ export const sendFailure = (res: Response, failure: Failure) => res.status(failu
 function codeSteps(redis: Redis, config: WhatsAppConfig, template: string, request: typeof fetch) {
   return {
     async send(scope: Scope, id: string, phone: string, caps: (readonly [string, number, number])[], requestId: unknown): Promise<Failure | undefined> {
-      for (const [name, limit, windowMs] of caps) {
-        const [used, ttl] = await redis.eval(count, { keys: ['sks:wa-cap:' + name], arguments: [String(windowMs)] }) as [number, number]
-        if (used > limit) {
-          console.warn(JSON.stringify({ event: 'whatsapp_code_capped', requestId, cap: name.split(':')[0] }))
-          return tooMany(Math.max(1, Math.ceil(ttl / 1000)))
-        }
+      const [open, full, ttl] = await redis.eval(count, { keys: caps.map(([name]) => 'sks:wa-cap:' + name),
+        arguments: [...caps.map(([, limit]) => String(limit)), ...caps.map(([, , windowMs]) => String(windowMs))] }) as [number, number?, number?]
+      if (!open) {
+        console.warn(JSON.stringify({ event: 'whatsapp_code_capped', requestId, cap: caps[full! - 1][0].split(':')[0] }))
+        return tooMany(Math.max(1, Math.ceil(ttl! / 1000)))
       }
       const code = String(randomInt(0, 1_000_000)).padStart(6, '0')
       const key = scope.code + id
@@ -171,21 +182,23 @@ export function formWhatsAppCodes(redis: Redis, config: WhatsAppConfig, template
     perAddress: (stores?: LimitStores) => perAddressLimit(stores, limits),
     async start(phone: string, requestId: unknown): Promise<Failure | { verificationId: string, resendInSeconds: number }> {
       const id = randomBytes(32).toString('base64url')
-      // The per-phone and daily counts are shared with checkout; the form cap is counted before the shared day.
-      const failure = await steps.send(FORM, id, phone, [['phone:' + phoneHash(phone), limits.perPhone, hourMs],
-        ['form-day', FORM_CODES_PER_DAY, 24 * hourMs], ['day', limits.perDay, 24 * hourMs]], requestId)
+      // The per-phone hour and the day total are shared with checkout; the form caps are checked with them in one step.
+      const failure = await steps.send(FORM, formKey(id), phone, [['phone:' + phoneHash(phone), limits.perPhone, hourMs],
+        ['form-phone-day:' + phoneHash(phone), FORM_CODES_PER_PHONE_DAY, 24 * hourMs], ['form-day', FORM_CODES_PER_DAY, 24 * hourMs],
+        ['day', limits.perDay, 24 * hourMs]], requestId)
       return failure ?? { verificationId: id, resendInSeconds: RESEND_SECONDS }
     },
     async check(id: string, phone: string, code: string): Promise<Failure | undefined> {
       if (!verificationId.safeParse(id).success) return { status: 410, code: 'CODE_EXPIRED', message: 'The code expired. Ask for a new one.' }
-      const failure = await steps.check(FORM, id, phone, code)
-      if (!failure) await redis.multi().hSet(FORM.verified + id, { phone: phoneHash(phone) }).expire(FORM.verified + id, VERIFIED_TTL_SECONDS).exec()
+      const failure = await steps.check(FORM, formKey(id), phone, code)
+      const proof = FORM.verified + formKey(id)
+      if (!failure) await redis.multi().hSet(proof, { phone: phoneHash(phone) }).expire(proof, VERIFIED_TTL_SECONDS).exec()
       return failure
     },
     // True when the id proved this phone in the last 30 minutes and serves no other enquiry.
     async spend(id: string, phone: string, enquiryId: string) {
       return verificationId.safeParse(id).success
-        && await redis.eval(spend, { keys: [FORM.verified + id], arguments: [phoneHash(phone), enquiryId] }) === 1
+        && await redis.eval(spend, { keys: [FORM.verified + formKey(id)], arguments: [phoneHash(phone), enquiryId] }) === 1
     },
   }
 }
