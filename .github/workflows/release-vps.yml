@@ -196,11 +196,12 @@ jobs:
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          # tip-check begin (scripts/vps/gate-check.test.sh runs exactly this block with a fake curl)
-          # AS-L1: this job may have waited behind a newer deploy, so look again right before sending. Public API, no token: permissions stay {}.
+          # tip-check begin (scripts/vps/gate-check.test.sh runs exactly this block with a fake git)
+          # AS-L1: this job may have waited behind a newer deploy, so look again right before sending. git ls-remote, not the API: no token, permissions stay {},
+          # and the anonymous API limit (60 an hour, shared by GitHub's runners) once answered 403 and stopped a deploy.
           go=true
           if [[ "${EVENT_NAME}" == workflow_run ]]; then
-            tip="$(curl -fsS --max-time 20 -H 'Accept: application/vnd.github.sha' "https://api.github.com/repos/${REPO}/commits/main")"
+            tip="$(GIT_TERMINAL_PROMPT=0 timeout 20 git ls-remote "https://github.com/${REPO}.git" refs/heads/main | cut -f1)" || tip=""
             [[ "${tip}" =~ ^[0-9a-f]{40}$ ]] || { echo "Could not read the tip of main."; exit 1; }
             if [[ "${tip}" != "${SHA}" ]]; then go=false; echo "A newer commit is on main; this older run sends nothing."; fi
           fi
