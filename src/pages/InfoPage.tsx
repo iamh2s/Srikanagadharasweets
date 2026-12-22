@@ -13,7 +13,8 @@ import { LocationFields, placeAfterPick, submittedLocation, type LocationValues 
 import { PhoneField, isIndia, submittedPhone } from '../components/PhoneField'
 import { Field, RequiredNote } from '../components/Field'
 import { WhatsAppTick } from '../components/WhatsAppTick'
-import { INDIA_ONLY_TEXT } from '../data/whatsappVerify'
+import { WhatsAppVerify } from '../components/WhatsAppVerify'
+import { INDIA_ONLY_TEXT, VERIFY_LINE, checkEnquiryCode, startEnquiryCode } from '../data/whatsappVerify'
 
 // Both forms start in India, so the phone field opens with the fixed +91.
 const startLocation: LocationValues = { country: 'India', state: '', city: '', pincode: '' }
@@ -33,6 +34,24 @@ function MessageField({ label, name, max, missing }: { label: string; name: stri
   </Field>
 }
 
+// The code check behind a help form's WhatsApp box. phone: the 10 digits typed (India only, '' otherwise); wa: the box is ticked.
+// A security token works once, so the form's widget is redrawn after every start and sending the form needs a fresh one.
+function useEnquiryCode(captcha: ReturnType<typeof useInquiryCaptcha>, phone: string, wa: boolean) {
+  const [verifiedPhone, setVerifiedPhone] = useState('')
+  const id = useRef('')
+  useEffect(() => { if (!wa) { setVerifiedPhone(''); id.current = '' } }, [wa])
+  const verified = wa && verifiedPhone !== '' && verifiedPhone === phone
+  const api = {
+    start: async (full: string) => {
+      try { const result = await startEnquiryCode(full, captcha.token); id.current = result.verificationId; return result } finally { captcha.reset() }
+    },
+    check: (full: string, entered: string) => checkEnquiryCode(id.current, full, entered),
+  }
+  const box = <WhatsAppVerify phone={phone} verified={verified} onVerified={() => setVerifiedPhone(phone)} api={api}
+    canStart={captcha.ready} waitText="Tick the security check below, then send the code." />
+  return { verified, id: verified ? id.current : '', box, clear: () => { setVerifiedPhone(''); id.current = '' } }
+}
+
 function EnquiryForm({ topic }: { topic: Topic }) {
   const isGift = topic.request === 'bulk' || topic.request === 'festival'
 
@@ -45,6 +64,8 @@ function EnquiryForm({ topic }: { topic: Topic }) {
   const draftField = useRef<HTMLTextAreaElement>(null)
   const statusLine = useRef<HTMLParagraphElement>(null)
   const captcha = useInquiryCaptcha()
+  const [phoneDigits, setPhoneDigits] = useState('')
+  const code = useEnquiryCode(captcha, isIndia(place.country) ? phoneDigits : '', wa)
 
   async function copyDraft() {
     try {
@@ -71,6 +92,7 @@ function EnquiryForm({ topic }: { topic: Topic }) {
     const whatsappOptIn = values.get('whatsapp-opt-in') === 'on'
     if (whatsappOptIn && !phone) return reportFieldError(form, 'phone', 'Enter your phone number to get WhatsApp updates')
     if (whatsappOptIn && !isIndia(place.country)) return reportFieldError(form, 'phone', INDIA_ONLY_TEXT)
+    if (whatsappOptIn && !code.verified) return reportFieldError(form, 'phone', VERIFY_LINE)
     const body = [
       isGift && `Approximate quantity: ${values.get('quantity')}`,
       isGift && values.get('date') && `Preferred date: ${values.get('date')}`,
@@ -84,12 +106,14 @@ function EnquiryForm({ topic }: { topic: Topic }) {
       try {
         requestKey.current ??= crypto.randomUUID()
         const sent = await sendInquiry({ name, email, phone: phone || undefined,
-          subject: topic.title, message: body, location, whatsappOptIn }, requestKey.current, captcha.token)
+          subject: topic.title, message: body, location, whatsappOptIn, whatsappVerification: whatsappOptIn ? code.id : undefined }, requestKey.current, captcha.token)
         setCopyStatus(enquirySentText(sent.reference, sent.whatsappQueued))
         requestKey.current = null
         form.reset()
         setPlace(startLocation)
         setWa(false)
+        setPhoneDigits('')
+        code.clear()
       } catch (error) { setCopyStatus(error instanceof Error ? error.message : 'The enquiry could not be sent.') }
       // The button was disabled while sending; focus moves to the result, so it is read and the place is kept.
       finally { captcha.reset(); setSending(false); requestAnimationFrame(() => statusLine.current?.focus()) }
@@ -116,8 +140,8 @@ function EnquiryForm({ topic }: { topic: Topic }) {
             <Field label="Name"><input name="name" maxLength={100} autoComplete="name" required /></Field>
             <Field label="Email"><input name="email" type="email" maxLength={254} autoComplete="email" required placeholder="name@example.com" /></Field>
           </div>}
-          <PhoneField country={place.country} onCountry={country => setPlace(placeAfterPick(place, country))} required={inquiryInboxEnabled} />
-          {inquiryInboxEnabled && <WhatsAppTick checked={wa} onChange={setWa} notIndia={!isIndia(place.country)} />}
+          <PhoneField country={place.country} onCountry={country => setPlace(placeAfterPick(place, country))} required={inquiryInboxEnabled} value={phoneDigits} onChange={setPhoneDigits} />
+          {inquiryInboxEnabled && captcha.whatsapp && <WhatsAppTick checked={wa} onChange={setWa} notIndia={!isIndia(place.country)} verify={code.box} />}
         </fieldset>
         <fieldset>
           <legend>Location</legend>
@@ -158,6 +182,8 @@ function ContactForm() {
   const preview = useRef<HTMLTextAreaElement>(null)
   const statusLine = useRef<HTMLParagraphElement>(null)
   const captcha = useInquiryCaptcha()
+  const [phoneDigits, setPhoneDigits] = useState('')
+  const code = useEnquiryCode(captcha, isIndia(place.country) ? phoneDigits : '', wa)
 
   async function prepare(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -171,6 +197,7 @@ function ContactForm() {
     if (!value('message')) return reportFieldError(form, 'message', 'Enter your message')
     if (whatsappOptIn && !phone) return reportFieldError(form, 'phone', 'Enter your phone number to get WhatsApp updates')
     if (whatsappOptIn && !isIndia(place.country)) return reportFieldError(form, 'phone', INDIA_ONLY_TEXT)
+    if (whatsappOptIn && !code.verified) return reportFieldError(form, 'phone', VERIFY_LINE)
 
     if (inquiryInboxEnabled) {
       if (sending || !captcha.ready) return
@@ -179,12 +206,14 @@ function ContactForm() {
       try {
         requestKey.current ??= crypto.randomUUID()
         const sent = await sendInquiry({ type: 'contact', name: value('name'), phone: phone || undefined,
-          message: value('message'), whatsappOptIn }, requestKey.current, captcha.token)
+          message: value('message'), whatsappOptIn, whatsappVerification: whatsappOptIn ? code.id : undefined }, requestKey.current, captcha.token)
         setStatus(enquirySentText(sent.reference, sent.whatsappQueued))
         requestKey.current = null
         form.reset()
         setPlace(startLocation)
         setWa(false)
+        setPhoneDigits('')
+        code.clear()
       } catch (error) {
         setStatus(error instanceof Error ? error.message : 'The message could not be sent.')
       } finally { captcha.reset(); setSending(false); requestAnimationFrame(() => statusLine.current?.focus()) }
@@ -214,8 +243,8 @@ function ContactForm() {
         <fieldset>
           <legend>Your details</legend>
           <Field label="Name"><input name="name" autoComplete="name" maxLength={100} required /></Field>
-          <PhoneField country={place.country} onCountry={country => setPlace(placeAfterPick(place, country))} required={inquiryInboxEnabled} />
-          {inquiryInboxEnabled && <WhatsAppTick checked={wa} onChange={setWa} notIndia={!isIndia(place.country)} />}
+          <PhoneField country={place.country} onCountry={country => setPlace(placeAfterPick(place, country))} required={inquiryInboxEnabled} value={phoneDigits} onChange={setPhoneDigits} />
+          {inquiryInboxEnabled && captcha.whatsapp && <WhatsAppTick checked={wa} onChange={setWa} notIndia={!isIndia(place.country)} verify={code.box} />}
         </fieldset>
         <fieldset>
           <legend>Your message</legend>

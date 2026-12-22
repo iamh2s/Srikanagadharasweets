@@ -24,18 +24,32 @@ export function verifyErrorText(code: string | undefined, details: Details = {})
 // A 10-digit Indian mobile number, as the checkout phone box keeps it.
 export const indianMobileOk = (digits: string) => /^[6-9]\d{9}$/.test(digits)
 
-async function post<T>(path: string, body: object, csrfToken: string): Promise<T> {
-  const response = await fetch('/api/v1/whatsapp/verify/' + path, {
-    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-SKS-Auth': '1', 'X-CSRF-Token': csrfToken }, body: JSON.stringify(body),
-  })
+// One request to a code endpoint; a refusal throws with its plain sentence (or the server's own words) and its code.
+async function send<T>(url: string, headers: Record<string, string>, body: object): Promise<{ data: T; status: number; code?: string }> {
+  const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) })
   const payload = await response.json().catch(() => null)
   const error = payload?.error
-  if (typeof window !== 'undefined' && (response.status === 401 || error?.code === 'CSRF_DENIED')) window.dispatchEvent(new Event('sks-refresh-checkout'))
   if (!response.ok) {
-    throw Object.assign(new Error(verifyErrorText(error?.code, error?.details) ?? (typeof error?.message === 'string' ? error.message : 'The code could not be checked. Please try again.')), { code: error?.code as string | undefined })
+    throw Object.assign(new Error(verifyErrorText(error?.code, error?.details) ?? (typeof error?.message === 'string' ? error.message : 'The code could not be checked. Please try again.')), { code: error?.code as string | undefined, status: response.status })
   }
-  return payload?.data
+  return { data: payload?.data, status: response.status }
+}
+
+// At checkout: a signed-in customer, so the admin-style headers and CSRF; a refused session asks the page for a fresh one.
+async function post<T>(path: string, body: object, csrfToken: string): Promise<T> {
+  try { return (await send<T>('/api/v1/whatsapp/verify/' + path, { 'X-SKS-Auth': '1', 'X-CSRF-Token': csrfToken }, body)).data }
+  catch (err) {
+    const { code, status } = err as { code?: string; status?: number }
+    if (typeof window !== 'undefined' && (status === 401 || code === 'CSRF_DENIED')) window.dispatchEvent(new Event('sks-refresh-checkout'))
+    throw err
+  }
 }
 
 export const startCode = (phone: string, csrfToken: string) => post<{ resendInSeconds: number }>('start', { phone }, csrfToken)
 export const checkCode = (phone: string, code: string, csrfToken: string) => post<{ verified?: boolean }>('check', { phone, code }, csrfToken)
+
+// On the Contact and help forms: a visitor, so the inquiry header. A security token works once: sending a code uses one, checking uses none.
+const inquiry = (path: string, body: object, captchaToken = '') =>
+  send<any>('/api/v1/inquiries/whatsapp/' + path, { 'X-Inquiry-Request': '1', ...(captchaToken ? { 'X-Captcha-Token': captchaToken } : {}) }, body).then(result => result.data)
+export const startEnquiryCode = (phone: string, captchaToken: string): Promise<{ status: string; verificationId: string; resendInSeconds: number }> => inquiry('start', { phone }, captchaToken)
+export const checkEnquiryCode = (verificationId: string, phone: string, code: string): Promise<{ verified?: boolean }> => inquiry('check', { verificationId, phone, code })

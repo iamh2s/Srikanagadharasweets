@@ -4,6 +4,8 @@ import { inquiryInboxEnabled } from '../data/inquiryClient'
 
 export function useInquiryCaptcha() {
   const [siteKey, setSiteKey] = useState<string | null>()
+  // Whether the server has WhatsApp messages on: the forms show their WhatsApp box only when it says so.
+  const [whatsapp, setWhatsapp] = useState(false)
   const [token, setToken] = useState('')
   const [attempt, setAttempt] = useState(0)
   const [failed, setFailed] = useState(false)
@@ -15,7 +17,7 @@ export function useInquiryCaptcha() {
       if (!response.ok) throw new Error('Security check unavailable')
       const { data } = await response.json()
       if (data?.siteKey !== null && typeof data?.siteKey !== 'string') throw new Error('Invalid security settings')
-      if (!controller.signal.aborted) setSiteKey(data.siteKey)
+      if (!controller.signal.aborted) { setSiteKey(data.siteKey); setWhatsapp(data?.whatsapp === true) }
     }).catch(() => { if (!controller.signal.aborted) setFailed(true) })
     return () => controller.abort()
   }, [settingsAttempt])
@@ -28,6 +30,7 @@ export function useInquiryCaptcha() {
   const retry = () => { if (failed) { setFailed(false); setSettingsAttempt(value => value + 1) } else reset() }
   return {
     ready,
+    whatsapp,
     token,
     reset,
     // The status line under the widget says why the send button waits, and what to do if the check fails.

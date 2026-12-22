@@ -1444,16 +1444,12 @@ test('the contact section has a Send us a message form: name, phone, message, an
   assert.match(contact, /<h2[^>]*>Send us a message<\/h2>/)
   for (const name of ['name', 'phone', 'message']) assert.match(contact, new RegExp('<(input|textarea)[^>]* name="' + name + '"'), name)
   assert.doesNotMatch(contact, /name="email"|name="topic"|<legend>Location/, 'no email, topic or location on the short form')
-  const tick = html => html.match(/<input[^>]*name="whatsapp-opt-in"[^>]*>/)?.[0] ?? ''
-  assert.ok(tick(contact) && !/checked/.test(tick(contact)), 'unticked by default')
-  assert.ok(contact.replace(/<[^>]+>/g, '').includes(TICK))
-  assert.equal(contact.match(/name="whatsapp-opt-in"/g).length, 1, 'one form on the contact page')
-  for (const route of ['grievance', 'bulk-enquiry', 'festival-preorders']) {
-    const html = page(route)
-    assert.ok(tick(html) && !/checked/.test(tick(html)), route + ' has the unticked box')
-    assert.ok(html.replace(/<[^>]+>/g, '').includes(TICK), route)
-    assert.equal(html.match(/name="whatsapp-opt-in"/g).length, 1, route + ' shows only its own form')
-  }
+  // The box is off the page until the server says WhatsApp is on (the captcha settings carry it), so it is hidden on first render.
+  for (const route of ['contact', 'grievance', 'bulk-enquiry', 'festival-preorders']) assert.doesNotMatch(page(route), /whatsapp-opt-in/, route + ': hidden until the server offers WhatsApp')
+  const { WhatsAppTick } = await vite.ssrLoadModule('/src/components/WhatsAppTick.tsx')
+  const box = renderToString(createElement(WhatsAppTick, { checked: false, onChange() {} }))
+  assert.ok(/<input[^>]*name="whatsapp-opt-in"/.test(box) && !/<input[^>]*checked/.test(box), 'unticked by default')
+  assert.ok(box.replace(/<[^>]+>/g, '').includes(TICK))
 })
 
 test('an enquiry posts its type and WhatsApp choice, and the thank-you line carries the request number and the WhatsApp note', async () => {
@@ -1617,8 +1613,9 @@ test('the help forms use the checkout\'s own WhatsApp box, field classes and siz
   globalThis.window = { location: { hostname: 'localhost' } }
   const { InfoPage } = await vite.ssrLoadModule('/src/pages/InfoPage.tsx').finally(() => { delete globalThis.window; vite.moduleGraph.invalidateAll() })
   const read = path => readFileSync(new URL('../' + path, import.meta.url), 'utf8')
+  const { WhatsAppTick } = await vite.ssrLoadModule('/src/components/WhatsAppTick.tsx')
   for (const route of ['contact', 'grievance']) {
-    const html = renderToString(createElement(MemoryRouter, null, createElement(InfoPage, { page: route })))
+    const html = renderToString(createElement(WhatsAppTick, { checked: false, onChange() {} })) + route
     assert.match(html, /<div class="cc-whatsapp"><label class="cc-check"><input name="whatsapp-opt-in" type="checkbox"/, route + ': the checkout box')
     assert.match(html, /<p id="whatsapp-opt-in-hint" class="ks-field-hint">Only messages about this request, from Sri Kanagadhara Sweets\.<\/p>/, route)
     assert.doesNotMatch(html, /ks-whatsapp-tick/, route + ': no second copy of the box')
@@ -1631,4 +1628,65 @@ test('the help forms use the checkout\'s own WhatsApp box, field classes and siz
   assert.doesNotMatch(read('src/pages/InfoPage.css'), /ks-whatsapp-tick|position: sticky|overflow: auto/, 'no copied box rules, and no form scrolling inside its own box')
   // The country-code button no longer makes the phone row 1 px taller than the other boxes.
   assert.match(read('src/components/CountryPicker.css'), /\.ks-country-button \{[^}]*min-height: calc\(var\(--field-height\) - 2px\)/)
+})
+
+// ---- The WhatsApp code check on the Contact and help forms (owner, 22 Dec) ----
+test('a help form sends a code with the security token and checks it without one; no CSRF headers, the inquiry ones instead', async () => {
+  const { startEnquiryCode, checkEnquiryCode } = await vite.ssrLoadModule('/src/data/whatsappVerify.ts')
+  const realFetch = globalThis.fetch
+  const seen = []
+  let reply = { status: 202, body: { data: { status: 'sent', verificationId: 'v-1', resendInSeconds: 60 } } }
+  globalThis.fetch = async (url, init) => { seen.push({ url, init }); return new Response(JSON.stringify(reply.body), { status: reply.status, headers: { 'content-type': 'application/json' } }) }
+  try {
+    assert.deepEqual(await startEnquiryCode('+919000000000', 'tok-1'), { status: 'sent', verificationId: 'v-1', resendInSeconds: 60 })
+    assert.equal(seen[0].url, '/api/v1/inquiries/whatsapp/start')
+    assert.equal(seen[0].init.body, '{"phone":"+919000000000"}')
+    assert.equal(seen[0].init.headers['X-Inquiry-Request'], '1')
+    assert.equal(seen[0].init.headers['X-Captcha-Token'], 'tok-1')
+    assert.ok(!('X-CSRF-Token' in seen[0].init.headers) && !('X-SKS-Auth' in seen[0].init.headers), 'a visitor has no checkout session')
+    reply = { status: 200, body: { data: { verified: true } } }
+    await checkEnquiryCode('v-1', '+919000000000', '123456')
+    assert.equal(seen[1].url, '/api/v1/inquiries/whatsapp/check')
+    assert.deepEqual(JSON.parse(seen[1].init.body), { verificationId: 'v-1', phone: '+919000000000', code: '123456' })
+    assert.ok(!('X-Captcha-Token' in seen[1].init.headers), 'no security token on the check')
+    assert.equal(seen[1].init.headers['X-Inquiry-Request'], '1')
+    reply = { status: 422, body: { error: { code: 'WRONG_CODE', message: 'raw', details: { triesLeft: 2 } } } }
+    await assert.rejects(checkEnquiryCode('v-1', '+919000000000', '000000'), { message: 'Wrong code. 2 tries left.' })
+    reply = { status: 422, body: { error: { code: 'WHATSAPP_INDIA_ONLY', message: 'raw' } } }
+    await assert.rejects(startEnquiryCode('+6591234567', 'tok-2'), { message: 'WhatsApp updates work only for Indian (+91) numbers.' })
+  } finally { globalThis.fetch = realFetch }
+})
+
+test('the enquiry carries the verification id, and a refused one says to verify', async () => {
+  globalThis.window = { location: { hostname: 'shop.test' } }
+  const client = await vite.ssrLoadModule('/src/data/inquiryClient.ts').finally(() => { delete globalThis.window })
+  const realFetch = globalThis.fetch
+  let sent, reply = { status: 201, body: { data: { reference: 'SKS-20', whatsappQueued: true } } }
+  globalThis.fetch = async (url, init) => { sent = JSON.parse(init.body); return new Response(JSON.stringify(reply.body), { status: reply.status, headers: { 'content-type': 'application/json' } }) }
+  try {
+    await client.sendInquiry({ type: 'contact', name: 'Asha', phone: '+919876543210', message: 'Hi', whatsappOptIn: true, whatsappVerification: 'v-1' }, 'k1', 't')
+    assert.equal(sent.whatsappVerification, 'v-1')
+    reply = { status: 409, body: { error: { code: 'WHATSAPP_NOT_VERIFIED', message: 'raw words' } } }
+    await assert.rejects(client.sendInquiry({ name: 'A', email: 'a@b.co', subject: 'S', message: 'm', whatsappOptIn: true }, 'k2'), { message: 'Verify your WhatsApp number, or untick the box.' })
+  } finally { globalThis.fetch = realFetch }
+})
+
+test('the code box can use another API and wait for the security check; a help form hides the tick until the server offers WhatsApp', async () => {
+  const { WhatsAppVerify } = await vite.ssrLoadModule('/src/components/WhatsAppVerify.tsx')
+  const view = props => renderToString(createElement(WhatsAppVerify, { phone: '9000000000', verified: false, onVerified() {}, ...props }))
+  const send = html => html.match(/<button[^>]*>Send code on WhatsApp<\/button>/)?.[0] ?? ''
+  const api = { start: async () => ({ resendInSeconds: 60 }), check: async () => ({}) }
+  assert.ok(send(view({ api })) && !/disabled/.test(send(view({ api }))), 'no csrf token needed with its own API')
+  const waiting = view({ api, canStart: false, waitText: 'Tick the security check below, then send the code.' })
+  assert.match(send(waiting), /disabled/)
+  assert.ok(waiting.replace(/<[^>]+>/g, '').includes('Tick the security check below, then send the code.'))
+  const read = path => readFileSync(new URL('../src/' + path, import.meta.url), 'utf8')
+  const captcha = read('components/InquiryCaptcha.tsx'), page = read('pages/InfoPage.tsx')
+  assert.match(captcha, /data\?\.whatsapp === true/, 'the server says whether WhatsApp is on')
+  assert.equal(page.match(/captcha\.whatsapp && <WhatsAppTick/g).length, 2, 'both forms wait for the server')
+  assert.equal(page.match(/startEnquiryCode\(full, captcha\.token\)/g).length + page.match(/useEnquiryCode\(/g).length >= 3, true, 'the start uses the form\'s security token')
+  assert.match(page, /finally \{ captcha\.reset\(\) \}/, 'a token works once: the widget is redrawn after every start')
+  assert.equal(page.match(/whatsappVerification/g).length >= 2, true, 'both forms send the id')
+  assert.equal(page.match(/code\.verified/g).length >= 2, true, 'both forms stop an unverified tick before sending')
+  assert.match(page, /if \(!wa\)/, 'unticking clears the verified number')
 })

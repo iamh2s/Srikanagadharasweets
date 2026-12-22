@@ -1,4 +1,5 @@
 import { reportFieldError, validFormEmail } from './formValidation'
+import { verifyErrorText } from './whatsappVerify'
 import type { LocationValues } from '../components/LocationFields'
 
 export const inquiryInboxEnabled = import.meta.env.VITE_INQUIRY_INBOX === '1' ||
@@ -20,7 +21,7 @@ export function checkEnquiryContact(form: HTMLFormElement, name: string, email: 
 export const enquirySentText = (reference: string, whatsappQueued: boolean) =>
   `Thank you! We have received your request. Your request number is ${reference}.${whatsappQueued ? ' We have also sent this to you on WhatsApp.' : ''}`
 
-export async function sendInquiry(fields: { type?: 'contact'; name: string; email?: string; phone?: string; subject?: string; message: string; location?: Partial<LocationValues>; whatsappOptIn?: boolean }, key: string, captchaToken?: string) {
+export async function sendInquiry(fields: { type?: 'contact'; name: string; email?: string; phone?: string; subject?: string; message: string; location?: Partial<LocationValues>; whatsappOptIn?: boolean; whatsappVerification?: string }, key: string, captchaToken?: string) {
   const response = await fetch('/api/v1/inquiries', {
     method: 'POST', headers: {
       'Content-Type': 'application/json', 'X-Inquiry-Request': '1', 'Idempotency-Key': key,
@@ -30,7 +31,8 @@ export async function sendInquiry(fields: { type?: 'contact'; name: string; emai
   })
   const payload = await response.json().catch(() => null)
   if (!response.ok || typeof payload?.data?.reference !== 'string') {
-    throw new Error(payload?.error?.message ?? 'The enquiry could not be sent. Please try again.')
+    // A refused WhatsApp check or an out-of-India number gets the page's own sentence; any other refusal keeps the server's words.
+    throw new Error(verifyErrorText(payload?.error?.code, payload?.error?.details) ?? payload?.error?.message ?? 'The enquiry could not be sent. Please try again.')
   }
   return { reference: payload.data.reference as string, whatsappQueued: payload.data.whatsappQueued === true }
 }
