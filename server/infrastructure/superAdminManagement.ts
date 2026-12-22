@@ -84,6 +84,14 @@ export async function acceptAdminInvitation(db: PrismaClient, identity: GoogleAd
   })
 }
 
+// Owner-only routes: after adminOnly, any other Super Admin gets 403 OWNER_REQUIRED.
+export const ownerOnly = (db: PrismaClient, message = 'Only the store owner can change administrator access.') =>
+  async (_req: Request, res: Response, next: NextFunction) => {
+    const actor = await db.administrator.findUnique({ where: { firebaseUid: res.locals.adminUid }, select: { isOwner: true } })
+    if (actor?.isOwner) return next()
+    adminFailure(res, 403, 'OWNER_REQUIRED', message)
+  }
+
 export function superAdminRoutes(db: PrismaClient, directory: GoogleDirectory) {
   const router = Router()
   const body = json({ limit: '1kb', inflate: false })
@@ -93,11 +101,7 @@ export function superAdminRoutes(db: PrismaClient, directory: GoogleDirectory) {
     return false
   }
   // Early refusal keeps non-owners away from directory lookups; the transaction re-checks.
-  const ownerOnly = async (_req: Request, res: Response, next: NextFunction) => {
-    const actor = await db.administrator.findUnique({ where: { firebaseUid: res.locals.adminUid }, select: { isOwner: true } })
-    if (actor?.isOwner) return next()
-    reply(res, 'owner')
-  }
+  const owner = ownerOnly(db)
 
   router.get('/administrators', async (_req, res) => {
     const [admins, invitations, audit] = await Promise.all([
@@ -133,7 +137,7 @@ export function superAdminRoutes(db: PrismaClient, directory: GoogleDirectory) {
     } })
   })
 
-  router.post('/administrators', body, ownerOnly, async (req, res) => {
+  router.post('/administrators', body, owner, async (req, res) => {
     const input = invitationInput.safeParse(req.body)
     if (!input.success) return adminFailure(res, 400, 'INVALID_INPUT', 'Enter a valid Gmail address.')
     if (!requireRecent(res)) return
@@ -162,7 +166,7 @@ export function superAdminRoutes(db: PrismaClient, directory: GoogleDirectory) {
     return reply(res, result, true)
   })
 
-  router.patch('/administrators/account/:id', body, ownerOnly, async (req, res) => {
+  router.patch('/administrators/account/:id', body, owner, async (req, res) => {
     const id = strongId.safeParse(req.params.id)
     const input = stateInput.safeParse(req.body)
     if (!id.success || !input.success) return adminFailure(res, 400, 'INVALID_INPUT', 'Check the administrator action.')
@@ -197,7 +201,7 @@ export function superAdminRoutes(db: PrismaClient, directory: GoogleDirectory) {
     return reply(res, result)
   })
 
-  router.patch('/administrators/invitation/:id', body, ownerOnly, async (req, res) => {
+  router.patch('/administrators/invitation/:id', body, owner, async (req, res) => {
     const id = z.uuid().safeParse(req.params.id)
     const input = stateInput.safeParse(req.body)
     if (!id.success || !input.success) return adminFailure(res, 400, 'INVALID_INPUT', 'Check the invitation action.')

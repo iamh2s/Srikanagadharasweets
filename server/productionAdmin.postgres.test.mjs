@@ -1190,3 +1190,83 @@ test('the admin report sums paid, kept orders by IST day, with the earlier perio
   // The input check stays.
   assert.equal(await report('?days=8'), undefined)
 })
+
+test('only the owner sees what the database holds: table names, exact counts and sizes, never rows', async t => {
+  const connectionString = new URL(process.env.SKS_ORDER_TEST_DATABASE_URL)
+  assert.equal(connectionString.hostname, '127.0.0.1')
+  assert.match(connectionString.pathname, /^\/sks_order_test_[a-z0-9]+$/)
+  const redisUrl = new URL(process.env.SKS_RATE_LIMIT_TEST_REDIS_URL)
+  assert.equal(redisUrl.hostname, '127.0.0.1')
+  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString: connectionString.href }) })
+  const redis = createClient({ url: redisUrl.href })
+  const store = foundationSpecialOfferStore(db)
+  const catalog = catalogDatabase(':memory:', store)
+  const slug = 'fixture-database-' + randomUUID().slice(0, 8)
+  t.after(async () => { if (redis.isOpen) redis.destroy(); await db.category.deleteMany({ where: { slug } }); await db.$disconnect(); catalog.close() })
+  await redis.connect()
+  // The database keeps one owner for good, so the test uses the one already there or adds it once.
+  const owner = (await db.administrator.findFirst({ where: { isOwner: true } })
+    ?? await db.administrator.create({ data: { firebaseUid: 'admin-owner-fixture', isOwner: true } })).firebaseUid
+  const second = 'admin-second-' + randomUUID()
+  await db.administrator.create({ data: { firebaseUid: second } })
+  const origin = 'https://store.example.invalid'
+  const session = identityRoutes({ ...firebaseIdentity(db, redis, 'fixture-database', undefined, true),
+    async allowSignIn() { return true },
+    async verify(token) {
+      const uid = token === 'owner-token-fixture' ? owner : token === 'second-token-fixture' ? second : null
+      return uid && { uid, provider: 'google.com', authTime: Math.floor(Date.now() / 1000), emailVerified: true, mfa: false }
+    },
+    async account() { return { disabled: false, validAfter: 0 } },
+  }, { authOrigin: origin, secure: true, captcha: { siteKey: 'fixture', async verify(token) { return token === 'fixture' } } })
+  const server = createApp(240, catalog, false, undefined, async () => true, session.router, postgresCatalog(db),
+    undefined, undefined, undefined, false, session.customerOnly, undefined, false, undefined,
+    { admin: postgresAdminRoutes(db, store, session.adminOnly), enquiries: postgresEnquiries(db), origin }).listen(0, '127.0.0.1')
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  await once(server, 'listening')
+  const base = 'http://127.0.0.1:' + server.address().port + '/api/v1'
+  async function signIn(idToken) {
+    const r = await fetch(base + '/auth/session', { method: 'POST', headers: { Origin: origin, 'X-SKS-Auth': '1', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ intent: 'admin', idToken, captchaToken: 'fixture' }) })
+    assert.equal(r.status, 200)
+    return { Cookie: r.headers.get('set-cookie').split(';')[0], Origin: origin, 'X-SKS-Auth': '1' }
+  }
+  const look = async headers => {
+    const response = await fetch(base + '/admin/database', { headers })
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+    return [response.status, await response.json()]
+  }
+
+  // Signed out, and a Super Admin who is not the owner, are refused.
+  const [signedOut, refused] = await look({ Origin: origin, 'X-SKS-Auth': '1' })
+  assert.deepEqual([signedOut, refused.error.code], [403, 'ADMIN_ACCESS_DENIED'])
+  const [notOwner, ownerRequired] = await look(await signIn('second-token-fixture'))
+  assert.deepEqual([notOwner, ownerRequired.error.code], [403, 'OWNER_REQUIRED'])
+
+  const staff = await signIn('owner-token-fixture')
+  const [status, before] = await look(staff)
+  assert.equal(status, 200)
+  assert.deepEqual(Object.keys(before), ['data'])
+  assert.deepEqual(Object.keys(before.data).sort(), ['migrations', 'sizeBytes', 'tables', 'version'])
+  assert.match(before.data.version, /^\d+(\.\d+)?$/)
+  assert.ok(Number.isInteger(before.data.sizeBytes) && before.data.sizeBytes > 0)
+  assert.deepEqual(Object.keys(before.data.migrations).sort(), ['applied', 'newestAt', 'unfinished'])
+  assert.ok(before.data.migrations.applied > 0)
+  assert.equal(before.data.migrations.unfinished, 0)
+  assert.ok(!Number.isNaN(Date.parse(before.data.migrations.newestAt)))
+  const names = before.data.tables.map(table => table.name)
+  assert.deepEqual(names, [...names].sort((a, b) => a < b ? -1 : a > b ? 1 : 0))
+  for (const table of before.data.tables) {
+    assert.deepEqual(Object.keys(table).sort(), ['name', 'rows', 'sizeBytes'])
+    assert.ok(Number.isInteger(table.rows) && Number.isInteger(table.sizeBytes))
+  }
+  const rows = (answer, name) => answer.data.tables.find(table => table.name === name).rows
+  assert.equal(rows(before, 'Category'), await db.category.count())
+  assert.equal(rows(before, 'Administrator'), await db.administrator.count())
+
+  // Exact counts: one more category row shows at once.
+  await db.category.create({ data: { slug, name: 'Fixture database view' } })
+  const [, after] = await look(staff)
+  assert.equal(rows(after, 'Category'), rows(before, 'Category') + 1)
+  // No row contents: neither the new row nor the owner's account appears in the answer.
+  for (const text of [slug, 'Fixture database view', owner, second]) assert.ok(!JSON.stringify(after).includes(text), text)
+})
