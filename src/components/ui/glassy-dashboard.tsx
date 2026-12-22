@@ -20,7 +20,7 @@ const groups: { title: string; pages: string[] }[] = [
   { title: 'Shop', pages: ['Overview', 'Order history', 'Products', 'Categories', 'Offers', 'Coupons'] },
   { title: 'Customers and money', pages: ['Enquiries', 'Payment review', 'Delete customer data'] },
   { title: 'Reports', pages: ['Analytics', 'Audit log'] },
-  { title: 'Administrators', pages: ['Super Admin Management'] },
+  { title: 'Administrators', pages: ['Super Admin Management', 'Database'] },
 ]
 
 export function GlassySurface({ children, className = '' }: { children: ReactNode; className?: string }) {
