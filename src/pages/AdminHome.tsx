@@ -24,8 +24,8 @@ function Change({ now, before, orders }: { now: number; before?: number; orders?
   const percent = Math.round(Math.abs(now - before) / before * 100)
   const up = now >= before
   const Arrow = up ? ArrowUpRight : ArrowDownRight
-  return <span className="ah-change" data-direction={up ? 'up' : 'down'}><Arrow size={14} aria-hidden="true" />
-    <span aria-hidden="true">{percent}%</span><span className="sr-only">{up ? 'Up' : 'Down'} {percent}% on the 30 days before</span></span>
+  return <span className="ah-delta"><span className="ah-change" data-direction={up ? 'up' : 'down'}><Arrow size={14} aria-hidden="true" />
+    <span aria-hidden="true">{percent}%</span><span className="sr-only">{up ? 'Up' : 'Down'} {percent}%</span></span><span className="ah-vs">vs 30 days before</span></span>
 }
 
 function Bars({ days }: { days: Day[] }) {
@@ -42,12 +42,13 @@ function Line({ days }: { days: Day[] }) {
 }
 
 type Shade = 'black' | 'white' | 'grey' | 'stone'
-function Figure({ shade, label, children, tag, graphic }: { shade: Shade; label: string; children: ReactNode; tag?: ReactNode; graphic?: ReactNode }) {
+function Figure({ shade, label, children, tag, graphic, to, more }: { shade: Shade; label: string; children: ReactNode; tag?: ReactNode; graphic?: ReactNode; to: string; more: string }) {
   return <li className="ah-card ah-figure" data-shade={shade}>
     <span className="ah-label">{label}</span>
     <strong className="ah-number">{children}</strong>
     {tag}
     {graphic}
+    <Link className="ah-more" to={adminPath + to}>{more} <ArrowRight size={14} aria-hidden="true" /></Link>
   </li>
 }
 
@@ -87,18 +88,18 @@ export default function AdminHome({ orders, orderStatus, inquiries, inquiryStatu
     {notice}
     {report?.salesAreTest && <TestSalesNote />}
     <ul className="ah-figures" aria-label="The last 30 days">
-      <Figure shade="black" label="Paid orders, last 30 days" graphic={days30 && <Bars days={days30} />}
+      <Figure shade="black" label="Paid orders, last 30 days" to="/orders" more="See orders" graphic={days30 && <Bars days={days30} />}
         tag={sales && <Change now={sales.revenuePaise} before={report?.previous?.revenuePaise} orders={report?.previous?.orderCount} />}>
         {sales ? money(sales.revenuePaise) : <span className="ah-none">{missing}</span>}
       </Figure>
-      <Figure shade="white" label="Orders" graphic={days30 && <Line days={days30} />}
+      <Figure shade="white" label="Orders" to="/orders" more="See orders" graphic={days30 && <Line days={days30} />}
         tag={sales && <Change now={sales.orderCount} before={report?.previous?.orderCount} orders={report?.previous?.orderCount} />}>
         {sales ? sales.orderCount : <span className="ah-none">{missing}</span>}
       </Figure>
-      <Figure shade="grey" label="Average order">
+      <Figure shade="grey" label="Average order" to="/analytics" more="See analytics">
         {sales && sales.orderCount ? money(sales.averagePaise) : <span className="ah-none">{sales ? 'No orders yet' : missing}</span>}
       </Figure>
-      <Figure shade="stone" label="Open enquiries">
+      <Figure shade="stone" label="Open enquiries" to="/inquiries" more="See enquiries">
         {openEnquiries ?? <span className="ah-none">{inquiryStatus === 'failed' ? 'Not available' : 'Loading…'}</span>}
       </Figure>
     </ul>

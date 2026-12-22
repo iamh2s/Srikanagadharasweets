@@ -50,6 +50,8 @@
 
 .gd-app *, .gd-app *::before, .gd-app *::after { box-sizing: border-box; }
 .gd-app :is(a, button, summary, [tabindex], [type=checkbox], [type=radio]):focus-visible { outline: 2px solid var(--gd-focus); outline-offset: 3px; }
+/* A text field shows one ring: the border and the outline touch (the shared form rule leaves a gap). */
+.gd-app :is(.ks-field :is(input, select, textarea), .ks-control):focus-visible { outline: 2px solid var(--gd-focus); outline-offset: 0; border-color: var(--gd-focus); }
 .gd-app :is(.gd-on-dark, .gd-pills [aria-current='page'], .gd-pills [data-current='true']):focus-visible, .gd-on-dark :is(a, button):focus-visible { outline-color: var(--gd-on-black); box-shadow: 0 0 0 4px var(--gd-black); }
 .gd-surround { width: min(1440px, calc(100% - 48px)); margin-inline: auto; padding-block: 20px 44px; }
 
