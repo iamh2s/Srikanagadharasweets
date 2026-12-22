@@ -1,0 +1,46 @@
+/* Database page (owner only, look only). Colours come from the admin tokens on .gd-app; no colour is written here. */
+.gd-app .adb { display: grid; gap: 16px; min-width: 0; }
+.gd-app .adb-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; }
+.gd-app .adb-head p, .gd-app .adb-note { margin: 0; color: var(--gd-muted); }
+.gd-app .adb-note strong { color: var(--gd-ink); }
+.gd-app .adb-note .ks-admin-edit { margin-inline-start: 8px; }
+
+.gd-app .adb-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 0; padding: 0; list-style: none; }
+.gd-app .adb-cards > li { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 22px; border-radius: 24px; background: var(--gd-card); color: var(--gd-ink); box-shadow: 0 0 0 1px var(--gd-line); }
+.gd-app .adb-cards > li[data-shade='black'] { background: var(--gd-black); color: var(--gd-on-black); box-shadow: none; }
+.gd-app .adb-cards > li[data-shade='grey'] { background: var(--gd-grey); box-shadow: none; }
+.gd-app .adb-cards span { color: var(--gd-muted); font-size: 13px; font-weight: 700; }
+.gd-app .adb-cards [data-shade='black'] span { color: var(--gd-muted-on-black); }
+.gd-app .adb-cards strong { font: 800 clamp(26px, 2.6vw, 38px)/1.1 'Manrope Variable', sans-serif; letter-spacing: -.035em; overflow-wrap: anywhere; }
+.gd-app .adb-cards em { color: var(--gd-muted); font: 700 16px/1.3 'Manrope Variable', sans-serif; font-style: normal; letter-spacing: 0; }
+.gd-app .adb-cards [data-shade='black'] em { color: var(--gd-muted-on-black); }
+
+.gd-app .adb-scroll { min-width: 0; padding: 6px 22px 12px; border-radius: 24px; background: var(--gd-card); box-shadow: 0 0 0 1px var(--gd-line); }
+.gd-app .adb-table { width: 100%; border-collapse: collapse; color: var(--gd-ink); font-size: 14px; }
+.gd-app .adb-table :is(th, td) { padding: 10px 12px 10px 0; text-align: start; vertical-align: middle; border-bottom: 1px solid var(--gd-line); }
+.gd-app .adb-table thead th { color: var(--gd-muted); font-size: 13px; font-weight: 700; }
+.gd-app .adb-table :is(td, thead th):not(:first-child) { white-space: nowrap; }
+.gd-app .adb-table tbody th.adb-what { font-weight: 400; }
+.gd-app .adb-plain { display: block; font-weight: 750; overflow-wrap: anywhere; }
+.gd-app .adb-tech { display: block; color: var(--gd-muted); font-size: 12px; overflow-wrap: anywhere; }
+.gd-app .adb-table tr.adb-group th { padding-top: 22px; border-bottom-color: var(--gd-ink); color: var(--gd-ink); font: 800 15px/1.25 'Manrope Variable', sans-serif; letter-spacing: -.01em; }
+.gd-app .adb-table tbody:first-of-type tr.adb-group th { padding-top: 10px; }
+.gd-app .adb-see { text-align: end; }
+.gd-app .adb-see a { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; color: var(--gd-ink); font-size: 13px; font-weight: 750; text-decoration: underline; text-underline-offset: 3px; }
+
+@media (max-width: 699px) {
+  .gd-app .adb-cards { grid-template-columns: minmax(0, 1fr); gap: 10px; }
+  .gd-app .adb-cards > li { padding: 18px; border-radius: 22px; }
+  .gd-app .adb-scroll { padding: 4px 16px 8px; border-radius: 22px; }
+  /* Each table becomes a stack of small cards: name on top, rows and size under it, the link on the right. */
+  .gd-app .adb-table, .gd-app .adb-table tbody { display: block; }
+  .gd-app .adb-table thead { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); }
+  .gd-app .adb-table tr { display: grid; grid-template-columns: auto auto 1fr; align-items: center; gap: 0 16px; padding: 10px 0; border-bottom: 1px solid var(--gd-line); }
+  .gd-app .adb-table tr.adb-group { display: block; padding: 0; border-bottom: 0; }
+  .gd-app .adb-table :is(th, td) { padding: 0; border-bottom: 0; }
+  .gd-app .adb-table tr.adb-group th { display: block; padding: 18px 0 8px; border-bottom: 1px solid var(--gd-ink); }
+  .gd-app .adb-table tbody:first-of-type tr.adb-group th { padding-top: 8px; }
+  .gd-app .adb-table th.adb-what { grid-column: 1 / -1; padding-bottom: 4px; }
+  .gd-app .adb-table td[data-label]::before { content: attr(data-label) ' '; color: var(--gd-muted); font-size: 12px; font-weight: 700; }
+  .gd-app .adb-see { grid-column: 3; justify-self: end; }
+}

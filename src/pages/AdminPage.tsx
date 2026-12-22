@@ -2,7 +2,7 @@ import { adminPath } from '../data/adminRoute'
 import { AdminFilters } from './AdminFilters'
 import { lazy, Suspense, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { ArrowRight, Boxes, ChartNoAxesColumnIncreasing, ClipboardList, History, IndianRupee, LayoutDashboard, Mail, Package, Percent, TicketPercent, Pencil, Search, Trash2, UserRoundCog, UserRoundX, X } from 'lucide-react'
+import { ArrowRight, Boxes, ChartNoAxesColumnIncreasing, ClipboardList, Database as DatabaseIcon, History, IndianRupee, LayoutDashboard, Mail, Package, Percent, TicketPercent, Pencil, Search, Trash2, UserRoundCog, UserRoundX, X } from 'lucide-react'
 import { categories, formatPrice } from '../data/storefront'
 import { reportFieldError } from '../data/formValidation'
 import { decimalOnly, digitsOnly, keepClean } from '../data/numberInput'
@@ -31,6 +31,7 @@ import { AdminOrderMeta, adminStageOptions, stageFilterParam } from './AdminOrde
 import type { AdminOrderStageFields } from '../../shared/orderStages'
 import { arrivalWindow } from '../data/deliveryText'
 import { AdminAnalytics, AdminAudit } from './AdminReporting'
+import AdminDatabase from './AdminDatabase'
 import AdminHome from './AdminHome'
 import GlassyDashboard, { GlassySurface } from '../components/ui/glassy-dashboard'
 
@@ -45,6 +46,7 @@ const navigation = [
   { name: 'Order history', path: adminPath + '/orders', icon: ClipboardList },
   { name: 'Super Admin Management', path: adminPath + '/administrators', icon: UserRoundCog },
   { name: 'Delete customer data', path: adminPath + '/customer-data', icon: UserRoundX },
+  { name: 'Database', path: adminPath + '/database', icon: DatabaseIcon },
   { name: 'Payment review', path: adminPath + '/payments', icon: IndianRupee },
   { name: 'Enquiries', path: adminPath + '/inquiries', icon: Mail },
 ]
@@ -816,6 +818,16 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
   // Delivery quotes and Payment review need the PostgreSQL order routes (R16 §13); their badges count what waits there.
   const orderRoutes = persistent && postgresCheckoutEnabled
   const [quoteCounts, setQuoteCounts] = useState<{ waiting: number; toRefund: number } | null>(null)
+  // The Database page is for the store owner: the same answer that lets only the owner change administrators decides who sees its menu entry.
+  const [owner, setOwner] = useState(false)
+  useEffect(() => {
+    if (!administratorManagement) return
+    const request = new AbortController()
+    fetch('/api/v1/admin/administrators', { cache: 'no-store', signal: request.signal })
+      .then(async response => { const body = response.ok ? await response.json() : null; if (!request.signal.aborted) setOwner(body?.data?.canManage === true) })
+      .catch(() => {})
+    return () => request.abort()
+  }, [administratorManagement])
   useEffect(() => {
     if (!orderRoutes) return
     const request = new AbortController()
@@ -827,7 +839,9 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
   // Delete customer data uses the PostgreSQL records and is for Super Admins only; the server also needs a recent sign-in.
   const routes = navigation.filter(item => (persistent || !['Delete customer data'].includes(item.name)) &&
     (orderRoutes || !['Payment review', 'Coupons'].includes(item.name)) &&
-    (administratorManagement || !['Super Admin Management', 'Delete customer data'].includes(item.name)))
+    (administratorManagement || !['Super Admin Management', 'Delete customer data'].includes(item.name)) &&
+    // A non-owner who opens /database directly keeps the page and reads its plain "owner only" sentence.
+    (item.name !== 'Database' || (persistent && administratorManagement && (owner || path === item.path))))
     .map(item => item.name === 'Payment review' ? { ...item, badge: { count: quoteCounts?.toRefund ?? 0, label: 'to refund' } } : item)
   const section = routes.find((item) => item.path === path)?.name
   const bundledCatalog = operating.catalogSource === 'bundled'
@@ -1127,6 +1141,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
         checkoutTest={operating.checkoutMode === 'razorpay_test'}
         notice={checkoutStatus ? <p className="ah-pay-note" role="note"><b>Checkout and payments:</b> {checkoutStatus} <Link to={adminPath + '/orders'}>View orders <ArrowRight size={14} aria-hidden="true" /></Link></p> : undefined} />}
       {section === 'Analytics' && <AdminAnalytics persistent={persistent} />}
+      {section === 'Database' && <AdminDatabase links={new Set(routes.map(item => item.path.slice(adminPath.length)))} />}
       {section === 'Super Admin Management' && <SuperAdminManagement csrfToken={csrfToken} signOut={signOut} />}
       {section === 'Delete customer data' && persistent && <CustomerErasureAdmin csrfToken={csrfToken} signOut={signOut} />}
       {section === 'Coupons' && orderRoutes && <CouponsAdmin csrfToken={csrfToken} />}
@@ -1181,7 +1196,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
           {persistent && <label>Order stage<select className="ks-control" name="order-stage" value={orderStage} onChange={event => { setOrderCursor(null); setOrderStage(event.target.value) }}>
             {adminStageOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
           </select></label>}
-          <button type="button" className="ks-admin-edit" onClick={() => { setOrderCursor(null); setOrderPayment(''); setOrderStage(''); setOrderQuery(''); setOrderFrom(''); setOrderTo('') }}>Clear filters</button>
+          <button type="button" className="ks-admin-edit" onClick={() => { setOrderCursor(null); setOrderPayment(''); setOrderStage(''); setOrderQuery(''); setOrderFrom(''); setOrderTo(''); setOrderArchived(false) }}>Clear filters</button>
         </AdminFilters>
         {orderStatus === 'failed' && <p role="status">Orders are unavailable.</p>}
         {orderRows(filteredOrders)}

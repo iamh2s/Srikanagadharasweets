@@ -204,3 +204,20 @@ test('a link to an anchor on the info page survives a broken escape in the hash 
   assert.equal(hashAnchorId('#%E0%A4'), '')
   assert.equal(hashAnchorId(''), '')
 })
+
+test('the Database page reads only a complete server answer, shows sizes in plain units and starts in a loading state', async () => {
+  const { readAnswer, formatBytes, default: AdminDatabase } = await vite.ssrLoadModule('/src/pages/AdminDatabase.tsx')
+  const good = { data: { version: 'PostgreSQL 16.4 on x86_64', sizeBytes: 8_400_000, tables: [{ name: 'CommerceOrder', rows: 12, sizeBytes: 16384 }], migrations: { applied: 40, unfinished: 0, newestAt: '2026-12-20T10:00:00Z' } } }
+  assert.equal(readAnswer(good)?.tables[0].name, 'CommerceOrder')
+  assert.equal(readAnswer({ data: { ...good.data, tables: [{ name: 'Product', rows: '3', sizeBytes: 1 }] } }), null, 'a text row count is refused')
+  assert.equal(readAnswer({ data: { ...good.data, sizeBytes: -1 } }), null)
+  assert.equal(readAnswer({}), null)
+  assert.equal(readAnswer({ data: { ...good.data, migrations: undefined } }).migrations, null)
+  assert.equal(formatBytes(512), '512 bytes')
+  assert.equal(formatBytes(8_400_000), '8 MB')
+  assert.equal(formatBytes(1536), '1.5 KB')
+  const html = renderToString(createElement(AdminDatabase, { links: new Set(['/orders']) }))
+  assert.match(html, /Look only\. Nothing can be changed here\./)
+  assert.match(html, /Loading the database figures/)
+  assert.doesNotMatch(html, /<table/, 'no table until the answer is there')
+})
