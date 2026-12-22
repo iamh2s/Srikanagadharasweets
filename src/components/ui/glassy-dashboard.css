@@ -1,145 +1,139 @@
+/* Admin panel frame and colour tokens. The look follows Halden by Code and Chill (21st.dev/@codeandchill/components/halden-sales-crm)
+   and the Corbel colour template (21st.dev/@codeandchill/components/corbel-sales-dashboard); the shop's own words, data and fonts.
+   Every admin colour lives in the token block below; a test fails on a hex colour anywhere else in the admin CSS. */
 .gd-app {
-  --gd-background: #f6f0e1;
-  --gd-highlight: #fffdf5;
-  --gd-ink: #193529;
-  --gd-muted: #4f5e50;
-  --gd-accent: #24513e;
-  --gd-line: rgb(55 78 59 / 26%);
-  --gd-rim: rgb(255 247 231 / 75%);
-  --gd-gloss: rgb(255 253 246 / 52%);
-  --gd-rail: rgb(255 252 241 / 88%);
-  --gd-frame: rgb(234 230 211 / 82%);
-  --gd-card: rgb(255 253 244 / 77%);
-  --gd-field: #fffdf4;
-  --gd-pick: #e9eee0;
-  --gd-pick-ink: #193529;
-  --gd-button: #214c3a;
-  --gd-button-ink: #fff7e9;
-  --gd-danger: #962b2c;
-  --gd-focus: #2e6248;
-  --gd-shadow: rgb(29 51 37 / 18%);
-  --admin-green: var(--gd-accent);
+  /* tokens:start */
+  --gd-page-top: #ecedea; --gd-page-bottom: #e3e3e1;
+  --gd-card: #ffffff; --gd-soft: #f8f8f8; --gd-grey: #dddedb; --gd-stone: #cccdc6; --gd-track: #e4e5e2; --gd-line: #d6d7d4;
+  --gd-ink: #141412; --gd-black: #141412; --gd-button: #060604; --gd-on-black: #ffffff;
+  --gd-muted: #5f605d; --gd-muted-on-stone: #4a4b48; --gd-muted-on-black: #b4b5b1;
+  --gd-chart-1: #c9cac7; --gd-chart-2: #b8b8b6; --gd-chart-3: #8f908c; --gd-chart-4: #5f605d; --gd-chart-5: #131311;
+  --gd-up-bg: #d8eee2; --gd-up: #1f6b47; --gd-up-bg-on-black: #203028; --gd-up-on-black: #8fdcb4;
+  --gd-down-bg: #f6dcdc; --gd-down: #9b2c2c; --gd-down-on-black: #f4a3a3;
+  --gd-amber: #b07508; --gd-amber-bg: #f7ecd0; --gd-amber-ink: #5a4200;
+  --gd-shade: 20 20 18;
+  /* tokens:end */
+  --gd-button-ink: var(--gd-on-black);
+  --gd-focus: var(--gd-black);
+  --gd-danger: var(--gd-down);
+  --gd-field: var(--gd-card);
+  --gd-pick: var(--gd-track);
+  --gd-pick-ink: var(--gd-ink);
+  --gd-accent: var(--gd-ink);
+  --gd-rim: var(--gd-line);
+  --admin-green: var(--gd-ink);
   --admin-ink: var(--gd-ink);
   --admin-muted: var(--gd-muted);
   --admin-line: var(--gd-line);
+  --field-radius: 12px;
+  --field-border: var(--gd-chart-3);
+  --field-hover: var(--gd-chart-4);
+  --field-bg: var(--gd-card);
+  --field-text: var(--gd-ink);
+  --field-hint: var(--gd-muted);
+  --field-placeholder: var(--gd-muted);
+  --field-muted-bg: var(--gd-track);
+  --field-error: var(--gd-down);
+  --field-valid: var(--gd-up);
+  --field-focus: var(--gd-black);
   position: relative;
   isolation: isolate;
   inline-size: 100%;
   min-inline-size: 0;
   min-block-size: 100svh;
   color: var(--gd-ink);
-  background: radial-gradient(ellipse at top left, var(--gd-highlight), transparent 65%), var(--gd-background);
+  background: linear-gradient(180deg, var(--gd-page-top), var(--gd-page-bottom)) fixed;
   font: 550 14px/1.5 'Manrope Variable', system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
   color-scheme: light;
 }
 
 .gd-app *, .gd-app *::before, .gd-app *::after { box-sizing: border-box; }
-.gd-app :is(a, button, [type=checkbox]):focus-visible { outline: 2px solid var(--gd-focus); outline-offset: 3px; }
-.gd-surround { width: min(1376px, calc(100% - 64px)); margin-inline: auto; padding-block: 22px 30px; }
-.gd-top, .gd-stage, .gd-dock, .gd-menu, .gd-app .ks-admin-login section {
-  border: 1px solid var(--gd-rim);
-  background: linear-gradient(155deg, var(--gd-gloss), transparent 44%), var(--gd-rail);
-  box-shadow: inset 0 1px 0 var(--gd-gloss), 0 10px 26px var(--gd-shadow);
-  backdrop-filter: blur(16px) saturate(1.18);
-}
-.gd-top { display: grid; grid-template-columns: minmax(0, 1fr) minmax(180px, 360px) minmax(0, 1fr); align-items: center; gap: 12px; min-height: 64px; padding: 8px 10px; border-radius: 999px; }
-.gd-brand { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.gd-brand strong, .gd-brand small { display: block; line-height: 1.2; }
-.gd-brand strong { font-size: 13px; letter-spacing: .11em; text-transform: uppercase; }
-.gd-brand small { color: var(--gd-muted); font-size: 11px; margin-top: 4px; }
-.gd-logo, .gd-icon { flex: none; display: inline-grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; }
-.gd-logo { background: var(--gd-pick); color: var(--gd-pick-ink); }
-.gd-icon, .gd-command { color: inherit; background: var(--gd-card); border: 1px solid var(--gd-line); cursor: pointer; }
-.gd-icon:hover, .gd-command:hover { box-shadow: inset 0 0 0 1px var(--gd-rim); }
-.gd-icon:disabled { opacity: .6; cursor: wait; }
-.gd-command { display: flex; align-items: center; gap: 9px; justify-content: start; min-height: 44px; min-width: 0; border-radius: 999px; padding: 6px 13px; font-weight: 750; }
+.gd-app :is(a, button, summary, [tabindex], [type=checkbox], [type=radio]):focus-visible { outline: 2px solid var(--gd-focus); outline-offset: 3px; }
+.gd-app :is(.gd-on-dark, .gd-pills [aria-current='page'], .gd-pills [data-current='true']):focus-visible, .gd-on-dark :is(a, button):focus-visible { outline-color: var(--gd-on-black); box-shadow: 0 0 0 4px var(--gd-black); }
+.gd-surround { width: min(1440px, calc(100% - 48px)); margin-inline: auto; padding-block: 20px 44px; }
+
+/* Top bar: brand, a white pill menu in the middle with the current page black, the page finder and icons at the right. */
+.gd-top { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 16px; min-height: 60px; }
+.gd-brand { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.gd-brand > span:last-child { min-width: 0; }
+.gd-brand strong, .gd-brand small { display: block; line-height: 1.2; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gd-brand strong { font-size: 15px; font-weight: 800; letter-spacing: -.01em; }
+.gd-brand small { margin-top: 2px; color: var(--gd-muted); font-size: 12px; }
+.gd-logo { flex: none; display: grid; place-items: center; width: 44px; height: 44px; overflow: hidden; border-radius: 14px; background: var(--gd-black); color: var(--gd-on-black); }
+.gd-pills { display: flex; align-items: center; gap: 2px; padding: 4px; border-radius: 999px; background: var(--gd-card); box-shadow: 0 0 0 1px var(--gd-line), 0 1px 2px rgb(var(--gd-shade) / 6%); }
+.gd-app .gd-pills :is(a, button) { display: inline-flex; align-items: center; gap: 7px; min-height: 44px; padding: 0 17px; border: 0; border-radius: 999px; background: transparent; color: var(--gd-ink); font-size: 14px; font-weight: 750; white-space: nowrap; cursor: pointer; transition: background-color .18s ease, color .18s ease; }
+.gd-pills :is(a, button):hover { background: var(--gd-track); }
+.gd-app .gd-pills :is([aria-current='page'], [data-current='true']) { background: var(--gd-black); color: var(--gd-on-black); }
+.gd-app .gd-pills :is([aria-current='page'], [data-current='true']):hover { background: var(--gd-black); }
+.gd-top-actions { display: flex; align-items: center; justify-content: end; gap: 8px; min-width: 0; }
+.gd-icon, .gd-command { display: inline-flex; align-items: center; justify-content: center; border: 0; background: var(--gd-card); color: var(--gd-ink); box-shadow: 0 0 0 1px var(--gd-line); cursor: pointer; }
+.gd-icon { flex: none; width: 44px; height: 44px; border-radius: 50%; }
+.gd-icon:hover, .gd-command:hover { background: var(--gd-track); }
+.gd-icon:disabled { color: var(--gd-muted); cursor: wait; }
+.gd-command { gap: 9px; min-height: 44px; min-width: 0; padding: 0 14px; border-radius: 999px; font-weight: 750; }
 .gd-command span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.gd-command kbd { margin-left: auto; white-space: nowrap; padding: 2px 6px; border: 1px solid var(--gd-line); border-radius: 6px; font: inherit; font-size: 11px; }
-.gd-top-actions { display: flex; justify-content: end; gap: 6px; }
-.gd-stage { display: grid; grid-template-columns: minmax(0, 160px) minmax(0, 1fr); gap: 14px; padding: 15px; margin-top: 16px; border-radius: 28px; background-color: var(--gd-frame); }
-.gd-dock { display: flex; align-items: stretch; align-self: start; padding: 6px; gap: 5px; }
-.gd-side-dock { position: sticky; top: 14px; flex-direction: column; border-radius: 22px; }
-.gd-dock :is(a, button), .gd-menu nav a { display: flex; align-items: center; gap: 8px; min-height: 44px; min-width: 0; padding: 7px 9px; border: 1px solid transparent; border-radius: 14px; color: var(--gd-ink); font-size: 13px; font-weight: 750; }
-.gd-dock button { background: transparent; cursor: pointer; }
-.gd-dock :is(a, button):hover, .gd-menu nav a:hover { background: var(--gd-card); }
-.gd-dock :is([aria-current='page'], [data-current='true']), .gd-menu nav [aria-current='page'] { background: var(--gd-pick); color: var(--gd-pick-ink); border-color: var(--gd-line); }
-.gd-dock svg, .gd-menu svg { flex: none; }
+.gd-command kbd { margin-left: 6px; padding: 2px 7px; border: 1px solid var(--gd-line); border-radius: 7px; background: var(--gd-soft); color: var(--gd-muted); font: inherit; font-size: 11px; white-space: nowrap; }
+.gd-pills svg, .gd-bottom-dock svg, .gd-menu svg { flex: none; }
+.gd-stage { margin-top: 22px; }
 .gd-bottom-dock { display: none; }
-.gd-menu { width: min(500px, calc(100% - 24px)); max-height: calc(100vh - 28px); max-height: calc(100dvh - 28px); margin: auto; padding: 0; border-radius: 23px; color: var(--gd-ink); }
-.gd-menu::backdrop { background: rgb(11 33 24 / 58%); }
-.gd-menu-inner { display: grid; gap: 14px; padding: clamp(14px, 4vw, 24px); }
+
+/* A count on a nav entry (orders waiting for a delivery charge, payments to refund). */
+.gd-badge { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; margin-inline-start: auto; border-radius: 999px; background: var(--gd-down); color: var(--gd-on-black); font-size: .75rem; font-weight: 700; }
+.gd-pills .gd-badge { margin-inline-start: 2px; }
+
+/* The page finder and the "More" list, in groups. */
+.gd-menu { width: min(560px, calc(100% - 24px)); max-height: calc(100vh - 28px); max-height: calc(100dvh - 28px); margin: auto; padding: 0; overflow: auto; border: 0; border-radius: 26px; background: var(--gd-card); color: var(--gd-ink); box-shadow: 0 30px 80px rgb(var(--gd-shade) / 35%); }
+.gd-menu::backdrop { background: rgb(var(--gd-shade, 20 20 18) / 55%); }
+.gd-menu-inner { display: grid; gap: 16px; padding: clamp(16px, 4vw, 26px); }
 .gd-menu header { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-.gd-menu label { display: grid; gap: 4px; }
-.gd-menu nav { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(145px, 100%), 1fr)); gap: 5px; }
-.gd-menu footer { display: flex; flex-wrap: wrap; gap: 8px; border-top: 1px solid var(--gd-line); padding-top: 10px; }
+.gd-menu h2 { margin: 0; font: 800 22px/1.2 'Manrope Variable', sans-serif; letter-spacing: -.02em; }
+.gd-menu label { display: grid; gap: 6px; font-weight: 700; }
+.gd-menu-group { display: grid; gap: 6px; }
+.gd-menu-group h3 { margin: 0; color: var(--gd-muted); font-size: 12px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+.gd-menu nav { display: grid; gap: 6px; }
+.gd-menu-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(190px, 100%), 1fr)); gap: 6px; }
+.gd-menu nav a { display: flex; align-items: center; gap: 10px; min-height: 48px; min-width: 0; padding: 8px 12px; border-radius: 14px; background: var(--gd-soft); color: var(--gd-ink); font-size: 14px; font-weight: 750; }
+.gd-menu nav a:hover { background: var(--gd-track); }
+.gd-menu nav [aria-current='page'] { background: var(--gd-black); color: var(--gd-on-black); }
+.gd-menu footer { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 12px; border-top: 1px solid var(--gd-line); }
 
-.gd-app .ks-admin-main { width: 100%; padding: clamp(5px, 1.5vw, 21px); display: grid; align-content: start; gap: 16px; }
-.gd-app .ks-admin-heading { margin: 0 0 3px; align-items: start; }
-.gd-app .ks-admin-heading h1 { color: var(--gd-ink); font: 850 clamp(25px, 4vw, 44px)/1.1 'Manrope Variable', sans-serif; letter-spacing: -.045em; }
-.gd-app :is(.ks-admin-panel, .ks-admin-metrics a, .ks-admin-dialog, .ks-admin-report-grid > section, .ks-admin-report-metrics > div) {
-  color: var(--gd-ink); background: var(--gd-card); border: 1px solid var(--gd-rim); border-radius: 19px; box-shadow: inset 0 1px 0 var(--gd-gloss);
+/* Page heading: a small greeting above the title. */
+.gd-app .ks-admin-main { width: 100%; margin: 0; padding: 0; display: grid; align-content: start; gap: 18px; }
+.gd-app .ks-admin-heading { align-items: end; margin: 0; }
+.gd-greeting { margin: 0 0 4px; color: var(--gd-muted); font-size: 14px; font-weight: 700; }
+.gd-app .ks-admin-heading h1 { color: var(--gd-ink); font: 800 clamp(28px, 4vw, 42px)/1.1 'Manrope Variable', sans-serif; letter-spacing: -.035em; }
+
+/* The side columns are narrow beside the pill menu: the finder shows its label only on a wide screen. */
+@media (max-width: 1439px) {
+  .gd-command span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .gd-command kbd { margin-left: 0; }
 }
-.gd-app .ks-admin-metrics { margin: 0; }
-.gd-app .ks-admin-metrics a strong { font: 800 clamp(22px, 4vw, 34px)/1 'Manrope Variable', sans-serif; }
-.gd-app :is(.ks-admin-panel-title h2, .ks-admin-dialog h2, .ks-admin-row h3, .ks-admin-login h1) { color: var(--gd-ink); font-family: 'Manrope Variable', sans-serif; font-weight: 800; }
-.gd-app :is(.ks-admin-panel-title h2, .ks-admin-dialog h2) { font-size: clamp(17px, 2.4vw, 23px); line-height: 1.2; }
-.gd-app :is(.ks-admin-tag, .ks-admin-pill, .ks-admin-status:not(:empty)) { background: var(--gd-card); color: var(--gd-accent); border: 1px solid var(--gd-line); }
-.gd-app .ks-admin-status:empty { display: none; }
-.gd-app :is(.ks-admin-edit, .ks-admin-icon-btn) { color: var(--gd-ink); background: var(--gd-field); border-color: var(--gd-line); border-radius: 11px; }
-.gd-app .ks-admin-edit, .gd-app .ks-admin-primary { min-height: 44px; }
-.gd-app .ks-admin-primary { color: var(--gd-button-ink); background: var(--gd-button); border-radius: 13px; font-weight: 750; }
-.gd-app .ks-admin-edit:hover { background: var(--gd-card); }
-.gd-app .ks-admin-remove, .gd-app .ks-admin-login [role='alert'] { color: var(--gd-danger); }
-.gd-app .ks-admin-row > div, .gd-app .ks-admin-tools label { min-width: 0; overflow-wrap: anywhere; }
-.gd-app .ks-admin-tools label.ks-admin-checkbox { display: flex; align-items: center; }
-.gd-app .ks-admin-record-actions select { width: auto; max-width: 100%; }
-.gd-app .ks-admin-report-grid > section, .gd-app .ks-admin-report-metrics > div { min-width: 0; padding: 14px; }
-.gd-app .ks-admin-table-scroll :is(th, td) { border-color: var(--gd-line); }
-.gd-app .ks-admin-dialog { background: var(--gd-rail); padding: clamp(14px, 4vw, 24px); }
-.gd-app .ks-admin-login { background: transparent; color: var(--gd-ink); }
-.gd-app .ks-admin-login section { border-radius: 26px; }
-.gd-app .ks-admin-login :is(a, section > svg) { color: var(--gd-accent); }
-.gd-foundation .ks-admin-login > section { display: grid; gap: 14px; width: min(100%, 540px); }
-.gd-foundation .cc-link { color: var(--gd-accent); }
-.gd-foundation .cc-panel { color: var(--gd-ink); background: var(--gd-card); border-color: var(--gd-line); }
-.gd-foundation .cc-panel p { color: inherit; }
-
-@media (max-width: 820px) {
-  .gd-surround { width: calc(100% - 28px); padding: 12px 0 calc(82px + env(safe-area-inset-bottom)); }
-  .gd-top { grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
-  .gd-command kbd, .gd-top-actions, .gd-side-dock { display: none; }
-  .gd-stage { grid-template-columns: minmax(0, 1fr); margin-top: 12px; padding: 12px; border-radius: 22px; }
-  .gd-bottom-dock { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); position: fixed; z-index: 4; bottom: calc(7px + env(safe-area-inset-bottom)); inset-inline: 12px; border-radius: 20px; }
-  /* WCAG 2.4.11: a control Tab focuses near the bottom scrolls clear of the fixed dock (about 80 px with its margin). */
-  html:has(.gd-bottom-dock) { scroll-padding-bottom: calc(92px + env(safe-area-inset-bottom)); }
-  /* Top-aligned so a two-line label such as "Order history" keeps its icon in line with the others. */
-  .gd-bottom-dock :is(a, button) { flex-direction: column; justify-content: flex-start; gap: 3px; padding: 10px 2px 4px; font-size: 11px; line-height: 1.15; text-align: center; }
+@media (max-width: 1180px) {
+  .gd-top { grid-template-columns: minmax(0, auto) 1fr auto; }
+  .gd-pills { justify-self: center; }
+  .gd-pills :is(a, button) { padding: 0 13px; }
+  .gd-command kbd { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .gd-command { width: 44px; padding: 0; }
+  .gd-brand small { display: none; }
+}
+@media (max-width: 960px) {
+  .gd-surround { width: calc(100% - 28px); padding: 12px 0 calc(92px + env(safe-area-inset-bottom)); }
+  .gd-top { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+  .gd-pills, .gd-top-actions .gd-desktop-action { display: none; }
+  .gd-stage { margin-top: 14px; }
+  .gd-bottom-dock { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 2px; position: fixed; z-index: 4; bottom: calc(8px + env(safe-area-inset-bottom)); inset-inline: 10px; padding: 5px; border-radius: 26px; background: var(--gd-card); box-shadow: 0 0 0 1px var(--gd-line), 0 12px 30px rgb(var(--gd-shade) / 18%); }
+  /* WCAG 2.4.11: a control Tab focuses near the bottom scrolls clear of the fixed bar. */
+  html:has(.gd-bottom-dock) { scroll-padding-bottom: calc(100px + env(safe-area-inset-bottom)); }
+  .gd-app .gd-bottom-dock :is(a, button) { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 3px; min-height: 54px; min-width: 0; padding: 8px 2px 4px; border: 0; border-radius: 20px; background: transparent; color: var(--gd-ink); font-size: clamp(10px, 2.9vw, 12px); font-weight: 750; line-height: 1.15; text-align: center; cursor: pointer; }
+  .gd-app .gd-bottom-dock :is([aria-current='page'], [data-current='true']) { background: var(--gd-black); color: var(--gd-on-black); }
+  .gd-bottom-dock .gd-badge { position: absolute; top: 2px; inset-inline-end: 6px; min-width: 18px; height: 18px; margin: 0; }
 }
 @media (max-width: 490px) {
   .gd-surround { width: calc(100% - 16px); }
-  .gd-top { padding: 6px; }
-  .gd-command { width: 44px; justify-content: center; padding: 0; }
-  .gd-command span { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
-  .gd-brand { gap: 6px; }
-  .gd-brand strong { letter-spacing: .04em; }
-  .gd-stage { padding: 8px; }
-  .gd-app .ks-admin-main { padding: 4px; }
-  .gd-app .ks-admin-row { align-items: flex-start; flex-wrap: wrap; }
-  .gd-app .ks-admin-row > div { max-width: 100%; }
-  .gd-app .ks-admin-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .gd-app .ks-admin-metrics a:last-child { grid-column: 1 / -1; }
-  .gd-app .ks-admin-report-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-  .gd-app .ks-admin-report-metrics dd { font-size: clamp(14px, 4vw, 19px); overflow-wrap: anywhere; }
-  .gd-app .ks-admin-table-scroll table { min-width: 450px; }
-  .gd-bottom-dock :is(a, button) { font-size: clamp(9px, 2.65vw, 11px); }
+  .gd-brand { gap: 8px; }
 }
-@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
-  .gd-app { --gd-rail: #fffdf3; --gd-frame: #eeeadb; --gd-card: #fffdf5; }
-  .gd-top, .gd-stage, .gd-dock, .gd-menu, .gd-app .ks-admin-login section { backdrop-filter: none; }
-}
+@media (prefers-reduced-motion: reduce) { .gd-pills :is(a, button) { transition: none; } }
 @media (forced-colors: active) {
-  .gd-dock [aria-current='page'], .gd-dock [data-current='true'] { border: 2px solid Highlight; }
+  .gd-pills [aria-current='page'], .gd-pills [data-current='true'], .gd-bottom-dock [aria-current='page'], .gd-bottom-dock [data-current='true'] { border: 2px solid Highlight; }
 }
-/* A count on a nav entry (R16: orders waiting for a delivery charge, payments to refund). */
-.gd-badge { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; margin-inline-start: auto; border-radius: 999px; background: #8a2b1d; color: #fff; font-size: .75rem; font-weight: 700; }

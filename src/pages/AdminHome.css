@@ -1,0 +1,80 @@
+/* Store overview. Colours come from the admin tokens on .gd-app (glassy-dashboard.css); no colour is written here. */
+.ah { display: grid; gap: 16px; min-width: 0; }
+.ah-card { position: relative; min-width: 0; padding: 22px; border-radius: 24px; background: var(--gd-card); color: var(--gd-ink); box-shadow: 0 0 0 1px var(--gd-line); }
+.ah-card[data-shade='black'] { background: var(--gd-black); color: var(--gd-on-black); box-shadow: none; }
+.ah-card[data-shade='grey'] { background: var(--gd-grey); box-shadow: none; }
+.ah-card[data-shade='stone'] { background: var(--gd-stone); box-shadow: none; }
+.ah h2 { margin: 0; font: 800 18px/1.25 'Manrope Variable', sans-serif; letter-spacing: -.02em; }
+.ah-card-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; margin-bottom: 14px; }
+.ah-card-head a { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; color: var(--gd-ink); font-size: 13px; font-weight: 750; text-decoration: underline; text-underline-offset: 3px; }
+.ah-empty { margin: 0; color: var(--gd-muted); }
+.ah-none { color: var(--gd-muted); font-size: 16px; font-weight: 700; letter-spacing: 0; }
+[data-shade='black'] .ah-none { color: var(--gd-muted-on-black); }
+[data-shade='stone'] .ah-none { color: var(--gd-muted-on-stone); }
+.ah-retry { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin: 0; color: var(--gd-muted); }
+
+/* Four numbers */
+.ah-figures { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; margin: 0; padding: 0; list-style: none; }
+.ah-figure { display: grid; align-content: start; gap: 6px; min-height: 148px; overflow: hidden; }
+.ah-label { color: var(--gd-muted); font-size: 13px; font-weight: 700; }
+[data-shade='black'] > .ah-label { color: var(--gd-muted-on-black); }
+[data-shade='stone'] > .ah-label { color: var(--gd-muted-on-stone); }
+.ah-number { font: 800 clamp(26px, 2.6vw, 38px)/1.1 'Manrope Variable', sans-serif; letter-spacing: -.035em; overflow-wrap: anywhere; }
+.ah-change { justify-self: start; display: inline-flex; align-items: center; gap: 3px; padding: 3px 9px 3px 6px; border-radius: 999px; font-size: 12px; font-weight: 800; }
+.ah-change[data-direction='up'] { background: var(--gd-up-bg); color: var(--gd-up); }
+.ah-change[data-direction='down'] { background: var(--gd-down-bg); color: var(--gd-down); }
+[data-shade='black'] .ah-change[data-direction='up'] { background: var(--gd-up-bg-on-black); color: var(--gd-up-on-black); }
+.ah-mini-bars, .ah-mini-line { position: absolute; inset-inline-end: 20px; bottom: 18px; inline-size: 42%; block-size: 46px; }
+.ah-mini-bars { display: flex; align-items: flex-end; gap: 2px; }
+.ah-mini-bars i { flex: 1; min-inline-size: 1px; border-radius: 2px 2px 0 0; background: var(--gd-chart-4); }
+.ah-mini-bars i:last-child { background: var(--gd-on-black); }
+.ah-mini-line { color: var(--gd-ink); overflow: visible; }
+
+/* Needs you now */
+.ah-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 16px; }
+.ah-grid-lists { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+.ah-needs h2 { margin-bottom: 12px; }
+.ah-needs ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.ah-needs a { display: grid; grid-template-columns: 2.4ch minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 48px; padding: 6px 10px; border-radius: 14px; color: var(--gd-on-black); }
+.ah-needs a:hover { background: color-mix(in srgb, var(--gd-on-black) 12%, transparent); }
+.ah-needs a strong { font: 800 22px/1 'Manrope Variable', sans-serif; }
+.ah-needs a span { font-weight: 700; }
+.ah-needs p { margin: 0; color: var(--gd-muted-on-black); }
+.ah-done { display: flex; align-items: center; gap: 10px; }
+.ah-done b { color: var(--gd-on-black); }
+
+/* Revenue by day: the period switch (the chart itself is AdminRevenueChart.css) */
+.ah-switch { display: inline-flex; padding: 3px; border-radius: 999px; background: var(--gd-track); }
+.ah .ah-switch button { min-height: 44px; padding: 0 16px; border: 0; border-radius: 999px; background: transparent; color: var(--gd-ink); font: 750 13px/1 'Manrope Variable', sans-serif; cursor: pointer; }
+.ah-switch button[aria-pressed='true'] { background: var(--gd-black); color: var(--gd-on-black); }
+
+/* Lists */
+.ah-orders, .ah-top, .ah-low { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.ah-orders a { display: grid; grid-template-columns: 44px minmax(0, 1fr) auto auto; align-items: center; gap: 4px 14px; min-height: 64px; padding: 8px; margin-inline: -8px; border-radius: 16px; color: var(--gd-ink); }
+.ah-orders a:hover { background: var(--gd-soft); }
+.ah-tile { display: grid; place-items: center; inline-size: 44px; block-size: 44px; border-radius: 14px; background: var(--gd-grey); font-weight: 800; }
+.ah-order-text, .ah-order-side { display: grid; min-width: 0; }
+.ah-order-side { text-align: end; }
+.ah-order-text b, .ah-order-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ah-orders small { color: var(--gd-muted); font-size: 12px; }
+.ah-top li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; padding-block: 8px; }
+.ah-top li span { overflow-wrap: anywhere; font-weight: 700; }
+.ah-top li b { font-weight: 800; }
+.ah-top i { grid-column: 1 / -1; display: block; block-size: 8px; overflow: hidden; border-radius: 999px; background: var(--gd-track); }
+.ah-top em { display: block; block-size: 100%; border-radius: 999px; background: var(--gd-chart-5); }
+.ah-low li { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 6px 12px; min-height: 48px; padding-block: 6px; border-top: 1px solid var(--gd-line); }
+.ah-low li:first-child { border-top: 0; }
+.ah-low li span:first-child { font-weight: 700; overflow-wrap: anywhere; }
+
+@media (max-width: 1100px) {
+  .ah-figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ah-grid, .ah-grid-lists { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 600px) {
+  .ah-card { padding: 18px; border-radius: 22px; }
+  .ah-figures { gap: 10px; }
+  .ah-figure { min-height: 132px; }
+  .ah-mini-bars, .ah-mini-line { position: static; inline-size: 100%; block-size: 34px; margin-top: 6px; }
+  .ah-orders a { grid-template-columns: 44px minmax(0, 1fr) auto; }
+  .ah-orders .ks-admin-pill { grid-column: 2 / -1; justify-self: start; }
+}

@@ -30,6 +30,7 @@ import { AdminOrderMeta, adminStageOptions, stageFilterParam } from './AdminOrde
 import type { AdminOrderStageFields } from '../../shared/orderStages'
 import { arrivalWindow } from '../data/deliveryText'
 import { AdminAnalytics, AdminAudit } from './AdminReporting'
+import AdminHome from './AdminHome'
 import GlassyDashboard, { GlassySurface } from '../components/ui/glassy-dashboard'
 
 const navigation = [
@@ -1049,7 +1050,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
   const orderRows = (data: StoreOrder[]) => <>
     {orderStatus === 'loading' && <p role="status">Loading orders…</p>}
     {orderStatus === 'ready' && !data.length && <p className="ks-admin-empty">{hasOrderFilters || orders.length ? 'No orders match these filters.' : persistent ? section === ordersSection && orderArchived ? 'No archived orders.' : 'No orders have been recorded yet.' : 'No active verified orders.'}</p>}
-    {data.map(order => <article className="ks-admin-row" key={order.reference}>
+    {data.map(order => <article className="ks-admin-row ks-order-card" key={order.reference}>
       <div><h3>{formatPrice(order.amountPaise / 100)}</h3>
         <p>{new Date(order.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST</p>
         <AdminOrderMeta order={order} />
@@ -1111,29 +1112,15 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
     setNotice('Category deleted.' + shoppersSee)
   }
   return <GlassyDashboard routes={routes} currentPath={path} title={section === 'Overview' ? 'Store overview' : section ?? 'Page unavailable'}
-    onSignOut={signOut} busy={busy} photoUrl={photoUrl} workspaceLabel={persistent ? 'PostgreSQL workspace' : 'Local preview'}>
+    onSignOut={signOut} busy={busy} photoUrl={photoUrl} workspaceLabel={persistent ? 'Shop database' : 'Local preview'}>
       <p className="ks-admin-status" role="status">{notice}</p>
       {section === 'Overview' && postgresCheckoutEnabled && <PaymentReview csrfToken={csrfToken} />}
-      {section === 'Overview' && <>
-        {checkoutStatus && <section className="ks-admin-panel">
+      {section === 'Overview' && <AdminHome orders={orders} orderStatus={orderStatus} inquiries={inquiries} inquiryStatus={inquiryStatus}
+        counts={quoteCounts} persistent={persistent} products={persistent ? catalogStatus === 'ready' ? catalog : null : bundledCatalog ? storefront.products ?? null : null}
+        notice={checkoutStatus ? <section className="ks-admin-panel">
           <div className="ks-admin-panel-title"><h2>Checkout and payments</h2><Link to={adminPath + '/orders'}>View orders <ArrowRight size={14} /></Link></div>
           <p className="ks-admin-note">{checkoutStatus}</p>
-        </section>}
-        <div className="ks-admin-metrics">{[
-          {
-            title: bundledCatalog ? 'Storefront products' : persistent ? 'Managed products' : 'Catalog products',
-            value: bundledCatalog ? storefront.products?.length ?? (storefront.failed ? 'Unavailable' : 'Loading…')
-              : catalogStatus === 'ready' ? catalog.length : catalogStatus === 'failed' ? 'Unavailable' : 'Loading…',
-            to: 'products', icon: Package,
-          },
-          { title: persistent ? 'Recent orders' : 'Active orders', value: orderStatus === 'ready' ? orders.length : orderStatus === 'failed' ? 'Unavailable' : 'Loading...', to: 'orders', icon: ClipboardList },
-          { title: 'Recent open enquiries', value: inquiryStatus === 'ready' ? inquiries.filter((i) => i.status !== 'Resolved').length : inquiryStatus === 'failed' ? 'Unavailable' : 'Loading...', to: 'inquiries', icon: Mail },
-        ].map(({ title, value, to, icon: Icon }) => <Link key={to} to={adminPath + '/' + to}><Icon size={22} /><span>{title}</span><strong>{value}</strong><ArrowRight className="ks-admin-metric-arrow" size={16} /></Link>)}</div>
-        <AdminAnalytics overview persistent={persistent} />
-        <section className="ks-admin-panel"><div className="ks-admin-panel-title"><h2>Recent orders</h2><Link to={adminPath + '/orders'}>Manage orders <ArrowRight size={14} /></Link></div>
-          {orderRows(orders.slice(0, 5))}
-        </section>
-      </>}
+        </section> : undefined} />}
       {section === 'Analytics' && <AdminAnalytics persistent={persistent} />}
       {section === 'Super Admin Management' && <SuperAdminManagement csrfToken={csrfToken} signOut={signOut} />}
       {section === 'Delete customer data' && persistent && <CustomerErasureAdmin csrfToken={csrfToken} signOut={signOut} />}

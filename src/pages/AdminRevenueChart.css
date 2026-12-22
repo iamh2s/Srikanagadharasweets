@@ -1,0 +1,20 @@
+/* The daily revenue bars (Store overview and Analytics). Colours come from the admin tokens on .gd-app (glassy-dashboard.css). */
+.ah-chart { position: relative; padding-top: 22px; }
+.ah-chart-max { position: absolute; top: 0; inset-inline-start: 0; color: var(--gd-muted); font-size: 12px; font-weight: 700; }
+.ah-bars { display: flex; align-items: stretch; block-size: 220px; border-bottom: 1px solid var(--gd-line); }
+.ah-bar { position: relative; flex: 1; min-inline-size: 0; --h: 0%; }
+.ah-bar button { position: absolute; inset: 0; padding: 0; border: 0; background: none; cursor: pointer; }
+.ah-bar button::after { content: ''; position: absolute; inset-inline: 14%; bottom: 0; block-size: max(var(--h), 3px); border: 1px solid var(--gd-chart-3); border-bottom: 0; border-radius: 8px 8px 0 0; background: repeating-linear-gradient(-45deg, var(--gd-chart-3) 0 2px, transparent 2px 7px); }
+.ah-bar:hover button::after, .ah-bar button:focus-visible::after { background: repeating-linear-gradient(-45deg, var(--gd-chart-4) 0 2px, transparent 2px 7px); border-color: var(--gd-chart-4); }
+.ah-bar[data-today] button::after, .ah-bar[data-today]:hover button::after { border-color: var(--gd-black); background: var(--gd-black); }
+.ah-bar button:focus-visible { outline: 2px solid var(--gd-focus); outline-offset: -2px; border-radius: 8px; }
+.ah-tip { position: absolute; z-index: 2; bottom: calc(var(--h) + 10px); inset-inline-start: 50%; translate: -50% 0; padding: 8px 12px; border-radius: 12px; background: var(--gd-black); color: var(--gd-on-black); font-size: 12px; font-weight: 700; white-space: nowrap; pointer-events: none; opacity: 0; }
+.ah-tip b { display: block; font-weight: 800; }
+.ah-bar[data-edge='start'] .ah-tip { inset-inline-start: 0; translate: 0 0; }
+.ah-bar[data-edge='end'] .ah-tip { inset-inline-start: auto; inset-inline-end: 0; translate: 0 0; }
+.ah-bar:hover .ah-tip, .ah-bar:focus-within .ah-tip { opacity: 1; }
+.ah-axis { display: flex; justify-content: space-between; padding-top: 8px; color: var(--gd-muted); font-size: 12px; font-weight: 700; }
+.ah-test { margin: 0; padding: 12px 18px; border-radius: 18px; background: var(--gd-stone); color: var(--gd-ink); }
+@media (prefers-reduced-motion: no-preference) { .ah-tip { transition: opacity .12s ease; } }
+@media (max-width: 600px) { .ah-bars { block-size: 180px; } }
+@media (forced-colors: active) { .ah-bar button::after { background: CanvasText; } }

@@ -1,19 +1,19 @@
 /* The product card on the admin Products list. Loaded with the component: the admin pages are lazy chunks.
    article.… is specific enough to win over the shared .ks-admin-row flex rules wherever the sheets load. */
 article.ks-admin-row.ks-product-card { display: grid; grid-template-columns: 72px minmax(0, 1fr) auto; grid-template-areas: 'photo info actions' 'stock stock stock'; align-items: start; gap: 14px 16px; }
-.ks-product-photo { grid-area: photo; display: block; width: 72px; height: 72px; border-radius: 12px; object-fit: cover; background: #efe9d7; }
-.ks-product-photo-empty { display: grid; place-items: center; color: #4f5e50; font: 800 26px/1 'Manrope Variable', system-ui, sans-serif; text-transform: uppercase; }
+.ks-product-photo { grid-area: photo; display: block; width: 72px; height: 72px; border-radius: 16px; object-fit: cover; background: var(--gd-track); }
+.ks-product-photo-empty { display: grid; place-items: center; color: var(--gd-muted); font: 800 26px/1 'Manrope Variable', system-ui, sans-serif; text-transform: uppercase; }
 .ks-product-info { grid-area: info; display: grid; gap: 4px; min-width: 0; justify-items: start; }
 .ks-product-info > p, .ks-product-info h3 { margin: 0; }
 .ks-product-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
 .ks-product-meta small { margin: 0; }
-.ks-product-tag { padding: 2px 9px; border-radius: 999px; background: #174a39; color: #fff7e9; font-size: 11px; font-weight: 750; letter-spacing: .03em; }
+.ks-product-tag { padding: 2px 9px; border-radius: 999px; background: var(--gd-black); color: var(--gd-on-black); font-size: 11px; font-weight: 750; letter-spacing: .03em; }
 .ks-product-price { font-weight: 650; font-variant-numeric: tabular-nums; }
 .ks-product-info .ks-stock-pill { margin-top: 4px; }
 .ks-product-actions { grid-area: actions; display: flex; gap: 8px; }
 .ks-product-actions .ks-admin-edit { min-height: 44px; min-width: 44px; justify-content: center; }
 .ks-product-actions .ks-admin-edit svg { flex: none; }
-.ks-product-stock { grid-area: stock; min-width: 0; padding-top: 14px; border-top: 1px dashed var(--gd-line, #cfc7b2); }
+.ks-product-stock { grid-area: stock; min-width: 0; padding-top: 14px; border-top: 1px dashed var(--gd-chart-2); }
 @media (max-width: 480px) {
   article.ks-admin-row.ks-product-card { grid-template-columns: 56px minmax(0, 1fr) auto; gap: 12px; }
   .ks-product-photo { width: 56px; height: 56px; border-radius: 10px; }

@@ -1,0 +1,26 @@
+/* Analytics and the audit log. Colours come from the admin tokens on .gd-app (glassy-dashboard.css). */
+.ar .ks-admin-tools { align-items: end; }
+.ar > p { margin: 0; padding: 0 clamp(14px, 3vw, 26px); }
+.ar .ah-test { margin-inline: clamp(14px, 3vw, 26px); }
+.ar-tiles, .ar-counts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 14px; margin: 0; padding: 14px clamp(14px, 3vw, 26px); }
+.ar-tiles > div, .ar-counts > div { min-width: 0; padding: 18px 20px; border-radius: 22px; background: var(--gd-soft); box-shadow: inset 0 0 0 1px var(--gd-line); }
+.ar-tiles > div[data-shade='black'] { background: var(--gd-black); color: var(--gd-on-black); box-shadow: none; }
+.ar-tiles > div[data-shade='white'] { background: var(--gd-card); }
+.ar-tiles > div[data-shade='grey'] { background: var(--gd-grey); box-shadow: none; }
+.ar-tiles > div[data-shade='stone'] { background: var(--gd-stone); box-shadow: none; }
+.ar dt { color: var(--gd-muted); font-size: 13px; font-weight: 700; }
+.ar [data-shade='black'] dt { color: var(--gd-muted-on-black); }
+.ar [data-shade='stone'] dt { color: var(--gd-muted-on-stone); }
+.ar dd { margin: 6px 0 0; font: 800 clamp(22px, 2.4vw, 32px)/1.1 'Manrope Variable', sans-serif; letter-spacing: -.03em; overflow-wrap: anywhere; }
+.ar-counts dd { font-size: 24px; }
+.ar .ks-admin-report-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); }
+.ar .ks-admin-report-grid > section { padding: 18px 20px; border-radius: 22px; background: var(--gd-soft); box-shadow: inset 0 0 0 1px var(--gd-line); }
+.ar .ks-admin-report-grid > .ar-wide { grid-column: 1 / -1; background: var(--gd-card); }
+.ar .ks-admin-report-grid h3 { margin: 0 0 12px; font: 800 16px/1.3 'Manrope Variable', sans-serif; letter-spacing: -.01em; }
+.ar-ranked { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.ar-ranked li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; padding-block: 6px; }
+.ar-ranked li span { font-weight: 700; overflow-wrap: anywhere; }
+.ar-ranked li b { font-weight: 800; text-align: end; }
+.ar-ranked i { grid-column: 1 / -1; display: block; block-size: 8px; overflow: hidden; border-radius: 999px; background: var(--gd-track); }
+.ar-ranked em { display: block; block-size: 100%; border-radius: 999px; background: var(--gd-chart-5); }
+.ks-admin-table-scroll thead th { color: var(--gd-muted); font-size: 12px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }

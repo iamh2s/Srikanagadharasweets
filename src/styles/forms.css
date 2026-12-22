@@ -16,18 +16,7 @@
   --field-valid: #286549;
   --field-focus: #286549;
 }
-.gd-app {
-  --field-radius: 11px;
-  --field-border: #888d79;
-  --field-hover: #5b6458;
-  --field-bg: var(--gd-field);
-  --field-text: var(--gd-ink);
-  --field-hint: var(--gd-muted);
-  --field-muted-bg: var(--gd-pick);
-  --field-error: var(--gd-danger);
-  --field-valid: var(--gd-accent);
-  --field-focus: var(--gd-focus);
-}
+/* The admin panel sets these field tokens itself (glassy-dashboard.css). */
 
 .ks-form, .ks-form fieldset, .ks-form-pair { display: grid; gap: var(--form-gap); min-width: 0; }
 .ks-form fieldset { margin: 0; padding: 0; border: 0; }

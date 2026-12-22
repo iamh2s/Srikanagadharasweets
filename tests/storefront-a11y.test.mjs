@@ -1749,3 +1749,31 @@ test('every class the admin stock row and courier box use has a rule in a styles
   for (const [part, css] of [['components/ProductStock.tsx', './ProductStock.css'], ['components/AdminProductRow.tsx', './AdminProductRow.css'], ['pages/AdminCourierCharge.tsx', './AdminCourierCharge.css']])
     assert.ok(readFileSync(new URL(part, root), 'utf8').includes("import '" + css + "'"), part + ' imports ' + css)
 })
+
+// ---- Admin redesign: colours live in tokens, and the token pairs are readable ----
+const adminSheets = ['components/ui/glassy-dashboard.css', 'pages/AdminPage.css', 'pages/AdminHome.css', 'pages/AdminReporting.css', 'pages/AdminRevenueChart.css',
+  'components/ProductStock.css', 'components/AdminProductRow.css', 'pages/AdminCourierCharge.css']
+const sheetText = name => readFileSync(new URL('../src/' + name, import.meta.url), 'utf8')
+
+test('no hex colour in the admin CSS outside the token block, and every admin part loads its own sheet', () => {
+  for (const name of adminSheets) {
+    let css = sheetText(name)
+    if (name.endsWith('glassy-dashboard.css')) css = css.replace(/\/\* tokens:start \*\/[\s\S]*?\/\* tokens:end \*\//, '')
+    css = css.replace(/\/\*[\s\S]*?\*\//g, '')
+    assert.deepEqual(css.match(/#[0-9a-f]{3,8}\b/gi) ?? [], [], name + ' writes a hex colour outside the tokens')
+  }
+  for (const [part, css] of [['pages/AdminHome.tsx', './AdminHome.css'], ['pages/AdminReporting.tsx', './AdminReporting.css'], ['pages/AdminRevenueChart.tsx', './AdminRevenueChart.css']])
+    assert.ok(sheetText(part).includes(`import '${css}'`), part + ' imports ' + css)
+})
+
+test('every text and fill pair of the admin tokens reads at 4.5:1 or better', () => {
+  const block = sheetText('components/ui/glassy-dashboard.css').match(/\/\* tokens:start \*\/([\s\S]*?)\/\* tokens:end \*\//)[1]
+  const token = Object.fromEntries([...block.matchAll(/--gd-([a-z0-9-]+):\s*(#[0-9a-f]{6})/gi)].map(match => [match[1], match[2]]))
+  const light = hex => [1, 3, 5].map(at => parseInt(hex.slice(at, at + 2), 16) / 255).map(v => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0)
+  const ratio = (a, b) => { const [hi, lo] = [light(token[a]), light(token[b])].sort((x, y) => y - x); return (hi + 0.05) / (lo + 0.05) }
+  const pairs = [['ink', 'card'], ['ink', 'soft'], ['ink', 'grey'], ['ink', 'stone'], ['ink', 'track'], ['ink', 'page-top'], ['ink', 'page-bottom'], ['muted', 'card'], ['muted', 'soft'], ['muted', 'grey'], ['muted', 'track'], ['muted', 'page-bottom'],
+    ['muted-on-stone', 'stone'], ['on-black', 'black'], ['muted-on-black', 'black'], ['on-black', 'button'], ['up', 'up-bg'], ['down', 'down-bg'], ['up-on-black', 'up-bg-on-black'], ['amber-ink', 'amber-bg'], ['down', 'card'], ['down', 'soft']]
+  for (const [text, ground] of pairs) assert.ok(ratio(text, ground) >= 4.5, `${text} on ${ground} is ${ratio(text, ground).toFixed(2)}:1`)
+  // Pictures need 3:1: the hatched bars and the stock dots against a white card.
+  for (const fill of ['chart-3', 'amber', 'up', 'down']) assert.ok(ratio(fill, 'card') >= 3, fill + ' on card is ' + ratio(fill, 'card').toFixed(2) + ':1')
+})

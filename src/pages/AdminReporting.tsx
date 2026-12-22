@@ -1,21 +1,23 @@
 import { useEffect, useState } from 'react'
+import { RevenueChart, TestSalesNote, inWeeks, lastDays, money } from './AdminRevenueChart'
+import './AdminReporting.css'
 
-type Sales = {
+export type Sales = {
   revenuePaise: number; deliveryPaise: number; orderCount: number; averagePaise: number
   trend: { day: string; paise: number; orders: number }[]
   products: { id: string; label: string; count: number; paise: number }[]
   cities: { label: string; count: number }[]
 }
-type Report = { sales: Sales | null; activeProducts?: number; archivedProducts?: number; openEnquiries?: number; activeOffers?: number;
+// previous, waiting and salesAreTest come from the server's analytics answer (docs/api-contracts.md); each may be missing on an older server.
+export type Report = { sales: Sales | null; previous?: { revenuePaise: number; orderCount: number } | null
+  waiting?: { toDispatch: number; deliveryCharge: number } | null; salesAreTest?: boolean; activeProducts?: number; archivedProducts?: number; openEnquiries?: number; activeOffers?: number;
   orderStatuses?: { label: string; count: number }[]; inquiryTopics: { label: string; count: number }[] }
 type Audit = { events: { id: string; occurredAt: string; actor: string; action: string; reference: string | null; detail: string | null }[]; nextOffset: number | null }
 const periods = [7, 30, 90, 365]
 const actions = ['Signed in', 'Signed out', 'Sessions revoked', 'Product created', 'Product edited', 'Product archived', 'Bestseller changed', 'Stock status changed',
   'Order archived', 'Enquiry archived', 'Enquiry status saved', 'Product restored', 'Category edited', 'Offer created', 'Offer edited', 'Offer archived', 'Inventory edited', 'Inventory removed', 'Category created', 'Enquiry created', 'Enquiry edited', 'Order restored', 'Enquiry restored', 'Order note saved']
-const rupees = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' })
-const money = (paise: number) => rupees.format(paise / 100)
 
-function useReport<T>(path: string) {
+export function useReport<T>(path: string) {
   const [attempt, setAttempt] = useState(0)
   const [result, setResult] = useState<{ path: string; data: T | null }>()
   useEffect(() => {
@@ -36,21 +38,31 @@ function Period({ days, setDays }: { days: number; setDays: (days: number) => vo
   </select></label>
 }
 
-export function AdminAnalytics({ overview = false, persistent = false }: { overview?: boolean; persistent?: boolean }) {
+function Ranked({ rows, unit }: { rows: { label: string; count: number; note?: string }[]; unit: string }) {
+  const peak = Math.max(1, ...rows.map(row => row.count))
+  return <ol className="ar-ranked">{rows.map(row => <li key={row.label}>
+    <span>{row.label}</span><b>{row.count} {unit}{row.note ? ' · ' + row.note : ''}</b>
+    <i aria-hidden="true"><em style={{ inlineSize: `${row.count / peak * 100}%` }} /></i>
+  </li>)}</ol>
+}
+
+export function AdminAnalytics({ persistent = false }: { persistent?: boolean }) {
   const [days, setDays] = useState(30)
   const [rank, setRank] = useState('units')
   const { data: report, retry } = useReport<Report>('analytics?days=' + days + '&rank=' + rank)
   const sales = report?.sales
-  const peak = Math.max(1, ...(sales?.trend.map(entry => entry.paise) ?? []))
-  return <section className="ks-admin-panel ks-admin-report">
-    <div className="ks-admin-panel-title"><h2>{persistent ? 'Store activity' : overview ? 'Revenue · Last 30 days' : 'Revenue and demand'}</h2></div>
-    {!overview && <div className="ks-admin-tools"><Period days={days} setDays={setDays} />
+  const daily = sales ? lastDays(days, sales.trend) : null
+  const shades = ['black', 'white', 'grey', 'stone'] as const
+  return <section className="ks-admin-panel ks-admin-report ar">
+    <div className="ks-admin-panel-title"><h2>{persistent ? 'Store activity' : 'Revenue and demand'}</h2></div>
+    <div className="ks-admin-tools"><Period days={days} setDays={setDays} />
       <label>Rank products by<select className="ks-control" name="report-ranking" value={rank} onChange={event => setRank(event.target.value)}>
         <option value="units">Units sold</option><option value="revenue">Item revenue</option>
       </select></label>
-    </div>}
+    </div>
     <p>{persistent ? 'Sales totals appear only when live payments can be verified.' : 'Verified Razorpay payments in INR. Totals include delivery fees and archived orders, grouped by order date in IST.'}</p>
-    {persistent && report && <dl className="ks-admin-report-metrics">
+    {report?.salesAreTest && <TestSalesNote />}
+    {persistent && report && <dl className="ks-admin-report-metrics ar-counts">
       <div><dt>Active managed products</dt><dd>{report.activeProducts}</dd></div>
       <div><dt>Archived managed products</dt><dd>{report.archivedProducts}</dd></div>
       <div><dt>Open enquiries</dt><dd>{report.openEnquiries}</dd></div>
@@ -60,28 +72,19 @@ export function AdminAnalytics({ overview = false, persistent = false }: { overv
     {report === null && <button type="button" className="ks-admin-edit" onClick={retry}>Retry analytics</button>}
     {report === undefined && <p role="status">Loading analytics…</p>}
     {report && !sales && !persistent && <p>Payment reporting is unavailable.</p>}
-    {sales && <dl className="ks-admin-report-metrics">
-      <div><dt>Gross revenue</dt><dd>{money(sales.revenuePaise)}</dd></div>
-      <div><dt>Verified orders</dt><dd>{sales.orderCount}</dd></div>
-      <div><dt>Average order value</dt><dd>{money(sales.averagePaise)}</dd></div>
-      <div><dt>Recorded delivery fees</dt><dd>{money(sales.deliveryPaise)}</dd></div>
+    {sales && <dl className="ks-admin-report-metrics ar-tiles">
+      {[['Gross revenue', money(sales.revenuePaise)], ['Verified orders', sales.orderCount], ['Average order value', money(sales.averagePaise)], ['Recorded delivery fees', money(sales.deliveryPaise)]]
+        .map(([label, value], index) => <div key={label} data-shade={shades[index]}><dt>{label}</dt><dd>{value}</dd></div>)}
     </dl>}
-    {!overview && report && <div className="ks-admin-report-grid">
-      <section><h3>Daily revenue</h3>{sales?.trend.length ? <ol className="ks-admin-trend">
-        {sales.trend.map(day => <li key={day.day}>
-          <time dateTime={day.day}>{day.day}</time><meter aria-label={`Revenue on ${day.day}`} value={day.paise} max={peak} />
-          <span>{money(day.paise)} · {day.orders} {day.orders === 1 ? 'order' : 'orders'}</span>
-        </li>)}
-      </ol> : <p>No verified payments in this period.</p>}</section>
-      <section><h3>Top products</h3>{sales?.products.length ? <ol>
-        {sales.products.map(product => <li key={product.id}>{product.label} · {product.count} units · {money(product.paise)}</li>)}
-      </ol> : <p>No product snapshots in this period.</p>}</section>
-      <section><h3>Top delivery cities</h3>{sales?.cities.length ? <ol>
-        {sales.cities.map(city => <li key={city.label}>{city.label} · {city.count}</li>)}
-      </ol> : <p>No delivery cities recorded in this period.</p>}</section>
-      <section><h3>Most common enquiry topics</h3>{report.inquiryTopics.length ? <ol>
-        {report.inquiryTopics.map(topic => <li key={topic.label}>{topic.label} · {topic.count}</li>)}
-      </ol> : <p>No enquiries in this period.</p>}</section>
+    {report && <div className="ks-admin-report-grid">
+      <section className="ar-wide"><h3>Daily revenue</h3>{daily && sales?.trend.length
+        ? <RevenueChart key={days} days={days > 90 ? inWeeks(daily) : daily} unit={days > 90 ? 'week' : 'day'} />
+        : <p>No verified payments in this period.</p>}</section>
+      <section><h3>Top products</h3>{sales?.products.length
+        ? <Ranked rows={sales.products.map(product => ({ label: product.label, count: product.count, note: money(product.paise) }))} unit="units" />
+        : <p>No product snapshots in this period.</p>}</section>
+      <section><h3>Top delivery cities</h3>{sales?.cities.length ? <Ranked rows={sales.cities} unit="orders" /> : <p>No delivery cities recorded in this period.</p>}</section>
+      <section><h3>Most common enquiry topics</h3>{report.inquiryTopics.length ? <Ranked rows={report.inquiryTopics} unit="enquiries" /> : <p>No enquiries in this period.</p>}</section>
     </div>}
   </section>
 }
