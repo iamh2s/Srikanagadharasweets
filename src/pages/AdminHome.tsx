@@ -102,7 +102,7 @@ export default function AdminHome({ orders, orderStatus, inquiries, inquiryStatu
         {openEnquiries ?? <span className="ah-none">{inquiryStatus === 'failed' ? 'Not available' : 'Loading…'}</span>}
       </Figure>
     </ul>
-    {!(report?.salesAreTest && checkoutTest) && notice}
+    {(!checkoutTest || report === null || (report && !report.salesAreTest)) && notice}
     {report === null && <p className="ah-retry" role="status">Sales could not be loaded. <button type="button" className="ks-admin-edit" onClick={retry}>Retry analytics</button></p>}
 
     <div className="ah-grid">

@@ -454,7 +454,8 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   await wait("document.body?.innerText.includes('Store overview')")
 
   await send('Page.reload')
-  await wait("document.body?.innerText.includes('Store overview') && document.body?.innerText.includes('Razorpay Test Mode is enabled')")
+  await wait("document.body?.innerText.includes('Store overview') && document.body?.innerText.includes('Test payments, not real sales.')")
+  assert.ok(await run("!document.body.innerText.includes('Checkout and payments')"), 'test mode shows one note, not a second Checkout and payments line')
   assert.equal(await run("document.querySelector('.ks-admin-tag').textContent"), 'Shop database')
   const storefrontCount = await run("fetch('/api/v1/products?limit=50').then(async response => (await response.json()).data.length)")
   assert.ok(storefrontCount > 0)
