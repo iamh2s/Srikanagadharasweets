@@ -1,7 +1,7 @@
 name: Release to VPS
 
 # Ships one commit of main to one shop on the VPS (docs/HOSTINGER_VPS_PLAN.md section 9).
-# PD-1: the staging deploy runs as three tries on three runners (see the deploy job); production runs one.
+# PD-1: the staging deploy runs as three tries on three runners (see the deploy job); production runs one try, with the same done/busy answer handling.
 # Two ways in. (1) workflow_dispatch: the owner starts it for staging or production (production is NEVER started any other way).
 # (2) workflow_run: after a green "Security checks" push run on main, the TEST shop (sksstaging, environment staging) deploys that commit by itself.
 # The deploy job waits for the approval rules of the "production" (or "staging") environment, which allows main only.
@@ -179,7 +179,7 @@ jobs:
     environment: ${{ needs.gate.outputs.environment }}
     # PD-1: port 22 of the server sometimes answers nothing to one GitHub runner (all 6 tries time out; a re-run on another runner works). So the TEST shop gets
     # three identical tries on three runners: one approval click starts all three, try 2 and 3 start 2 and 4 minutes later, and only the first that gets through
-    # does the work. A later try finds the commit already live (or a deploy running) and ends green. Production keeps ONE try until this has proven itself on staging.
+    # does the work. A later try that finds the commit already live ends green; one that finds a deploy running waits and asks again (for automatic runs it looks at the tip of main again first, PD-L1). Production keeps ONE try (same done/busy handling) until this has proven itself on staging.
     strategy:
       fail-fast: false
       matrix:
@@ -232,6 +232,8 @@ jobs:
           KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
           VPS_HOST: ${{ secrets.VPS_HOST }}
           TRY: ${{ matrix.try }}
+          EVENT_NAME: ${{ github.event_name }}
+          REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
           # Values pasted into GitHub through a browser can carry CR line endings: a CR breaks the key blob, the known_hosts line and the host name.
@@ -292,6 +294,16 @@ jobs:
             else echo fail; fi
           }
           # result-check end
+          # resend-check begin (scripts/vps/gate-check.test.sh runs exactly this block with a fake git)
+          # PD-L1: after a busy wait a try sends again, so an automatic run looks at the tip of main again first and never lands an older commit after a newer deploy.
+          # newest = still the tip (or a manual run, which never looks); newer = a newer commit is on main; unreadable = could not ask.
+          tip_state() {
+            local tip
+            [[ "${EVENT_NAME}" == workflow_run ]] || { echo newest; return; }
+            tip="$(GIT_TERMINAL_PROMPT=0 timeout 20 git ls-remote "https://github.com/${REPO}.git" refs/heads/main | cut -f1)" || tip=""
+            if [[ ! "${tip}" =~ ^[0-9a-f]{40}$ ]]; then echo unreadable; elif [[ "${tip}" == "${SHA}" ]]; then echo newest; else echo newer; fi
+          }
+          # resend-check end
           echo "uploading $(stat -c %s "${RUNNER_TEMP}/in/release.tar.gz") bytes (try ${TRY})"
           out="${RUNNER_TEMP}/ssh/out"; : >"${out}"
           for attempt in 1 2 3 4 5 6; do
@@ -302,7 +314,12 @@ jobs:
                 "deploy@${VPS_HOST}" "deploy ${SHOP} ${SHA}" <"${RUNNER_TEMP}/in/release.tar.gz" 2>&1 | tee "${out}" || rc=$?
             case "$(verdict "${rc}" "${out}")" in
               done) rm -rf "${RUNNER_TEMP}/ssh"; echo "Done (try ${TRY}): ${SHA:0:12} is live."; exit 0 ;;
-              busy) echo "Another deploy is running on the server (attempt ${attempt} of 6); asking again in 40 s."; sleep 40 ;;
+              busy) echo "Another deploy is running on the server (attempt ${attempt} of 6); asking again in 40 s."; sleep 40
+                case "$(tip_state)" in
+                  newest) ;;
+                  newer) rm -rf "${RUNNER_TEMP}/ssh"; echo "A newer commit is on main; this older try stops without sending again."; exit 0 ;;
+                  *) rm -rf "${RUNNER_TEMP}/ssh"; echo "Could not read the tip of main."; exit 1 ;;
+                esac ;;
               *) rm -rf "${RUNNER_TEMP}/ssh"; exit "${rc}" ;;
             esac
           done
