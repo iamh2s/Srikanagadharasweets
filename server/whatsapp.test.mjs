@@ -340,8 +340,9 @@ test('enquiry forms: WhatsApp code by verification id, one enquiry per proof, ke
   assert.deepEqual((await post(randomUUID(), enquiry)).slice(0, 2), [409, 'WHATSAPP_NOT_VERIFIED'], 'no proof')
   assert.deepEqual((await post(randomUUID(), { ...enquiry, phone: '+919000061112', whatsappVerification: verificationId })).slice(0, 2),
     [409, 'WHATSAPP_NOT_VERIFIED'], 'another phone')
+  // The enquiry phone is trimmed before it is compared with the proof.
   const key = randomUUID()
-  assert.equal((await post(key, { ...enquiry, whatsappVerification: verificationId }))[0], 201)
+  assert.equal((await post(key, { ...enquiry, phone: ' ' + phone + ' ', whatsappVerification: verificationId }))[0], 201)
   assert.equal(made.get(key).whatsappVerification, undefined, 'the proof is not stored')
   assert.equal((await post(key, { ...enquiry, whatsappVerification: verificationId }))[0], 200, 'a retry of the same enquiry')
   assert.deepEqual((await post(randomUUID(), { ...enquiry, whatsappVerification: verificationId })).slice(0, 2),
@@ -367,6 +368,12 @@ test('enquiry forms: WhatsApp code by verification id, one enquiry per proof, ke
   await redis.set('sks:wa-cap:form-phone-day:' + hashed, String(FORM_CODES_PER_PHONE_DAY), { PX: 60_000 })
   assert.deepEqual((await call(base + '/whatsapp/start', { phone: busy })).slice(0, 2), [429, 'TOO_MANY_CODES'])
   await redis.del('sks:wa-cap:form-phone-day:' + hashed)
+
+  // On staging, a number off the allowlist gets no message.
+  const before = sent.length
+  const staged = formWhatsAppCodes(redis, { ...readWhatsAppConfig(full), allowedTo: ['919000000001'] }, 'sks_whatsapp_code', readVerifyLimits({}), request)
+  assert.equal((await staged.start('+919000061115', 'fixture')).code, 'WHATSAPP_SEND_FAILED')
+  assert.equal(sent.length, before)
 
   for (const line of logs) for (const secret of [code, phone.slice(3), verificationId]) assert.ok(!line.includes(secret), line)
 })
