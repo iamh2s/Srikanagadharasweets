@@ -1124,6 +1124,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
       {section === 'Overview' && postgresCheckoutEnabled && <PaymentReview csrfToken={csrfToken} />}
       {section === 'Overview' && <AdminHome orders={orders} orderStatus={orderStatus} inquiries={inquiries} inquiryStatus={inquiryStatus}
         counts={quoteCounts} persistent={persistent} products={persistent ? catalogStatus === 'ready' ? catalog : null : bundledCatalog ? storefront.products ?? null : null}
+        checkoutTest={operating.checkoutMode === 'razorpay_test'}
         notice={checkoutStatus ? <p className="ah-pay-note" role="note"><b>Checkout and payments:</b> {checkoutStatus} <Link to={adminPath + '/orders'}>View orders <ArrowRight size={14} aria-hidden="true" /></Link></p> : undefined} />}
       {section === 'Analytics' && <AdminAnalytics persistent={persistent} />}
       {section === 'Super Admin Management' && <SuperAdminManagement csrfToken={csrfToken} signOut={signOut} />}

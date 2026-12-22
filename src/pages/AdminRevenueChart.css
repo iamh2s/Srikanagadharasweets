@@ -15,6 +15,7 @@
 .ah-bar:hover .ah-tip, .ah-bar:focus-within .ah-tip { opacity: 1; }
 .ah-axis { display: flex; justify-content: space-between; padding-top: 8px; color: var(--gd-muted); font-size: 12px; font-weight: 700; }
 .ah-test { margin: 0; padding: 12px 18px; border-radius: 18px; background: var(--gd-stone); color: var(--gd-ink); }
+.ah-test a { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; margin-inline-start: 10px; color: var(--gd-ink); font-weight: 750; text-decoration: underline; text-underline-offset: 3px; vertical-align: middle; }
 @media (prefers-reduced-motion: no-preference) { .ah-tip { transition: opacity .12s ease; } }
 @media (max-width: 600px) { .ah-bars { block-size: 180px; } }
 @media (forced-colors: active) { .ah-bar button::after { background: CanvasText; } }

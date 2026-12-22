@@ -56,9 +56,9 @@ function Need({ count, text, to }: { count: number; text: string; to: string }) 
   return <li><Link to={adminPath + to}><strong>{count}</strong><span>{text}</span><ArrowRight size={16} aria-hidden="true" /></Link></li>
 }
 
-export default function AdminHome({ orders, orderStatus, inquiries, inquiryStatus, counts, products, persistent, notice }: {
+export default function AdminHome({ orders, orderStatus, inquiries, inquiryStatus, counts, products, persistent, notice, checkoutTest }: {
   orders: HomeOrder[]; orderStatus: Load; inquiries: { status: string }[]; inquiryStatus: Load
-  counts: { waiting: number; toRefund: number } | null; products: HomeProduct[] | null; persistent: boolean; notice?: ReactNode
+  counts: { waiting: number; toRefund: number } | null; products: HomeProduct[] | null; persistent: boolean; notice?: ReactNode; checkoutTest?: boolean
 }) {
   const { data: report, retry } = useReport<Report>('analytics?days=30&rank=units')
   // A phone has room for seven bars big enough to touch, not thirty.
@@ -85,7 +85,7 @@ export default function AdminHome({ orders, orderStatus, inquiries, inquiryStatu
   const missing = report === undefined ? 'Loading…' : 'Not available'
 
   return <div className="ah">
-    {report?.salesAreTest && <TestSalesNote />}
+    {report?.salesAreTest && <TestSalesNote><Link to={adminPath + '/orders'}>View orders <ArrowRight size={14} aria-hidden="true" /></Link></TestSalesNote>}
     <ul className="ah-figures" aria-label="The last 30 days">
       <Figure shade="black" label="Paid orders, last 30 days" to="/orders" more="See orders" graphic={days30 && <Bars days={days30} />}
         tag={sales && <Change now={sales.revenuePaise} before={report?.previous?.revenuePaise} orders={report?.previous?.orderCount} />}>
@@ -102,7 +102,7 @@ export default function AdminHome({ orders, orderStatus, inquiries, inquiryStatu
         {openEnquiries ?? <span className="ah-none">{inquiryStatus === 'failed' ? 'Not available' : 'Loading…'}</span>}
       </Figure>
     </ul>
-    {notice}
+    {!(report?.salesAreTest && checkoutTest) && notice}
     {report === null && <p className="ah-retry" role="status">Sales could not be loaded. <button type="button" className="ks-admin-edit" onClick={retry}>Retry analytics</button></p>}
 
     <div className="ah-grid">

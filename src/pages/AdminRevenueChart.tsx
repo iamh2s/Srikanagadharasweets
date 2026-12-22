@@ -1,4 +1,4 @@
-import { useRef, useState, type CSSProperties, type KeyboardEvent } from 'react'
+import { useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import './AdminRevenueChart.css'
 
 // The daily revenue bars shared by the Store overview and Analytics. Real numbers only; the caller decides what to say when there are none.
@@ -8,8 +8,8 @@ const dayLabel = new Intl.DateTimeFormat('en-IN', { timeZone: 'UTC', weekday: 's
 const weekLabel = new Intl.DateTimeFormat('en-IN', { timeZone: 'UTC', day: 'numeric', month: 'short' })
 
 /** The note shown when the figures come from payments made in Razorpay Test Mode. */
-export function TestSalesNote() {
-  return <p className="ah-test" role="note"><b>Test payments, not real sales.</b> The figures here count payments made in Razorpay Test Mode.</p>
+export function TestSalesNote({ children }: { children?: ReactNode }) {
+  return <p className="ah-test" role="note"><b>Test payments, not real sales.</b> The figures here count payments made in Razorpay Test Mode.{children}</p>
 }
 
 export type Day = { key: string; label: string; paise: number; orders: number }
