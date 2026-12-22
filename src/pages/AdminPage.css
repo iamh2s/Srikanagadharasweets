@@ -19,7 +19,7 @@
 .ks-admin-metric-arrow { position: absolute; right: 18px; bottom: 21px; }
 .ks-admin-panel { overflow: hidden; }
 .ks-admin-row, .ks-admin-panel-title, .ks-admin-tools, .ks-admin-invite { padding: 17px clamp(14px, 3vw, 26px); }
-.ks-admin-panel > .ks-form-note { padding: 0 clamp(14px, 3vw, 26px); }
+.ks-admin-panel > .ks-form-note { padding: 0 clamp(14px, 3vw, 26px) 14px; }
 .ks-admin-row { border-top: 1px solid var(--admin-line); }
 .ks-admin-row:first-child { border-top: 0; }
 .ks-admin-row h3 { font: 600 16px/1.4 'Manrope Variable',system-ui,sans-serif; color: var(--admin-ink); overflow-wrap: anywhere; }
@@ -188,6 +188,10 @@
 .gd-app .ks-admin-panel-title > a { min-height: 44px; padding-inline: 4px; }
 /* Every checkbox row is one 44 px target (the whole label). */
 .gd-app .ks-admin-checkbox { display: flex; align-items: center; gap: 8px; min-block-size: 44px; }
+.gd-app .ks-admin-checkbox input { flex: none; inline-size: 20px; block-size: 20px; }
+.gd-app .ks-admin-panel > :is(p.ks-admin-note, p.ks-admin-empty) { padding-inline: clamp(14px, 3vw, 26px); }
+/* Full-width pills on phones keep their words in the middle. */
+.gd-app :is(.ks-admin-edit, .ks-admin-primary) { justify-content: center; text-align: center; }
 /* The Google sign-in button wears the same black pill as Continue (it is the shop gold elsewhere). */
 .gd-app .ks-admin-login .button-primary { min-height: 48px; border-radius: 999px; background: var(--gd-button); color: var(--gd-button-ink); font-weight: 750; }
 .gd-app .ks-admin-login .button-primary:hover:not(:disabled) { background: var(--gd-chart-5); }

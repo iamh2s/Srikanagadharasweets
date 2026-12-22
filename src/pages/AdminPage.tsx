@@ -566,9 +566,9 @@ function SpecialOffersAdmin({ csrfToken }: { csrfToken: string }) {
     <div className="ks-admin-panel-title"><h2>Special and combo offers</h2>
       <button className="ks-admin-primary" type="button" onClick={() => setEditing(null)}>Create offer</button>
     </div>
-    <p>Manage public offer details, discounts, publishing and media.</p>
-    {notice && <p role={status === 'failed' ? 'alert' : 'status'}>{notice}</p>}
-    {status === 'loading' && <p role="status">Loading offers…</p>}
+    <p className="ks-form-note">Manage public offer details, discounts, publishing and media.</p>
+    {notice && <p className="ks-admin-note" role={status === 'failed' ? 'alert' : 'status'}>{notice}</p>}
+    {status === 'loading' && <p className="ks-admin-note" role="status">Loading offers…</p>}
     {status === 'ready' && !offers.length && <p className="ks-admin-empty">No offers yet. Create one to show it in the storefront.</p>}
     {offers.map(offer => <article className="ks-admin-row ks-admin-offer-row" key={offer.id}>
       {offer.imageUrl && <img className="ks-admin-offer-thumb" src={offer.imageUrl} alt="" />}
@@ -594,20 +594,22 @@ function SpecialOffersAdmin({ csrfToken }: { csrfToken: string }) {
   </section>
 }
 
-export function Queue({ items, stages, update, remove, restore, pending, archived, edit }: {
+export function Queue({ items, stages, update, remove, restore, pending, archived, edit, extra, notice }: {
   items: Inquiry[]; stages: readonly string[]; update: (id: string, stage: string) => void
   remove: (id: string) => void; restore: (id: string) => void; pending: boolean; archived: boolean
-  edit?: (item: Inquiry) => void
+  edit?: (item: Inquiry) => void; extra?: ReactNode; notice?: ReactNode
 }) {
   const [filter, setFilter] = useState('')
   const [query, setQuery] = useState('')
   const term = query.trim().toLowerCase()
   const visible = items.filter(item => (!filter || item.status === filter) &&
     [item.id, item.subject, item.name, item.email, item.phone, item.location?.city].some(value => value?.toLowerCase().includes(term)))
-  return <section className="ks-admin-panel">
+  return <div className="ks-admin-queue">
     <div className="ks-admin-tools"><label>Status<select className="ks-control" name="inquiry-status-filter" value={filter} onChange={(e) => setFilter(e.target.value)}><option value="">All statuses</option>{stages.map((s) => <option key={s}>{s}</option>)}</select></label>
       <label>Search this page<input className="ks-control" name="inquiry-search" type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Reference, topic or customer" /></label>
+      {extra}
     </div>
+    {notice}
     {visible.map((item) => <article key={item.id} className="ks-admin-row">
       <div><small>{new Date(item.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST</small>
         <h3>{item.subject}</h3><p>{[item.name, item.email, item.phone].filter(Boolean).join(' · ')}</p><p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{item.message}</p>
@@ -623,8 +625,8 @@ export function Queue({ items, stages, update, remove, restore, pending, archive
           aria-label={`Remove enquiry ${item.id}`} onClick={() => remove(item.id)}>Archive</button></>}
       </div>
     </article>)}
-    {!visible.length && <p className="ks-admin-empty">{items.length ? 'No enquiries match these filters.' : archived ? 'No archived enquiries.' : 'No enquiries have been recorded yet.'}</p>}
-  </section>
+    {!notice && !visible.length && <p className="ks-admin-empty">{items.length ? 'No enquiries match these filters.' : archived ? 'No archived enquiries.' : 'No enquiries have been recorded yet.'}</p>}
+  </div>
 }
 
 export function EnquiryEditor({ item, csrfToken, save, close }: {
@@ -1185,25 +1187,23 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
         {persistent && orderCursor && <button className="ks-admin-edit" onClick={() => setOrderCursor(null)}>First page</button>}
         {persistent && nextOrders && <button className="ks-admin-edit" onClick={() => setOrderCursor(nextOrders)}>Next page</button>}
       </section>}
-      {section === enquiriesSection && <>
+      {section === enquiriesSection && <section className="ks-admin-panel">
         <div className="ks-admin-panel-title"><h2>Customer enquiries</h2><div className="ks-admin-record-actions">
           {persistent && !enquiryArchived && <button className="ks-admin-primary" type="button" disabled={removing || Boolean(inquiryPending)} onClick={() => setEnquiryEdit(null)}>Add enquiry</button>}
           <button type="button" className="ks-admin-edit" disabled={removing || Boolean(inquiryPending)} onClick={() => setInquiryRefresh(value => value + 1)}>Refresh</button>
           <button type="button" className="ks-admin-edit ks-admin-remove" disabled={removing || Boolean(inquiryPending) || enquiryArchived || inquiryStatus !== 'ready' || !inquiries.length}
             onClick={() => void removeRecords('inquiries')}>Archive all enquiries</button>
         </div></div>
-        {persistent && <label className="ks-admin-checkbox"><input type="checkbox" checked={enquiryArchived} disabled={removing || Boolean(inquiryPending)}
-          onChange={event => { setEnquiryCursor(null); setEnquiryArchived(event.target.checked) }} /> Archived enquiries</label>}
-        {inquiryStatus === 'failed' && <p role="status">Enquiries are unavailable.</p>}
-        {inquiryStatus === 'loading' && <p role="status">Loading enquiries…</p>}
-        {inquiryStatus === 'ready' && <Queue items={inquiries} stages={inquiryStages} update={updateInquiry}
+        <Queue notice={inquiryStatus === 'failed' ? <p className="ks-admin-note" role="status">Enquiries are unavailable.</p> : inquiryStatus === 'loading' ? <p className="ks-admin-note" role="status">Loading enquiries…</p> : undefined}
+          extra={persistent ? <label className="ks-admin-checkbox"><input type="checkbox" checked={enquiryArchived} disabled={removing || Boolean(inquiryPending)}
+            onChange={event => { setEnquiryCursor(null); setEnquiryArchived(event.target.checked) }} /> Archived enquiries</label> : undefined} items={inquiryStatus === 'ready' ? inquiries : []} stages={inquiryStages} update={updateInquiry}
           remove={id => void removeRecords('inquiries', id)} restore={id => void restoreRecord('inquiries', id)}
-          archived={enquiryArchived} edit={persistent ? setEnquiryEdit : undefined} pending={removing || Boolean(inquiryPending)} />}
+          archived={enquiryArchived} edit={persistent ? setEnquiryEdit : undefined} pending={removing || Boolean(inquiryPending)} />
         {inquiryStatus === 'ready' && persistent && <div className="ks-admin-tools">
           {enquiryCursor && <button type="button" className="ks-admin-edit" onClick={() => setEnquiryCursor(null)}>First page</button>}
           {nextEnquiry && <button type="button" className="ks-admin-edit" onClick={() => setEnquiryCursor(nextEnquiry)}>Next page</button>}
         </div>}
-      </>}
+      </section>}
       {!section && <Link className="ks-admin-edit" to={adminPath}>Return to overview</Link>}
     {productEdit !== undefined && <ProductEditor csrfToken={csrfToken} product={productEdit} names={categoryNames} close={() => setProductEdit(undefined)} remove={(id) => {
       setCatalog(items => items.filter(item => item.id !== id))
