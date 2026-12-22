@@ -1,7 +1,7 @@
 import { Link } from 'react-router-dom'
 import type { RefObject } from 'react'
 import { BrandMark } from './Navbar'
-import { contactLinks, storeAddress, storeContactEmail, storeEmail, storeEmailLink, storePhone, storePhoneHref } from '../data/storeContact'
+import { contactLinks, legalLine, storeAddress, storeContactEmail, storeEmail, storeEmailLink, storePhone, storePhoneHref } from '../data/storeContact'
 
 type SiteFooterProps = {
   footerRef: RefObject<HTMLElement>
@@ -43,6 +43,7 @@ export function SiteFooter({ footerRef, onNavigate }: SiteFooterProps) {
           {storeContactEmail !== storeEmail && <a href={storeEmailLink('Store inquiry')}>{storeContactEmail}</a>}
         </div>
       </div>
+      <p className="footer-legal">{legalLine}</p>
       <div className="footer-bottom">
         <span>© {new Date().getFullYear()} Sri Kanagadhara Sweets. Made with a little sweetness.</span>
         <div><button type="button" onClick={() => window.dispatchEvent(new Event('sks-cookie-settings'))}>Cookie settings</button><Link to="/privacy">Privacy</Link><Link to="/cookies">Cookies</Link><Link to="/terms">Terms</Link><button type="button" onClick={() => window.scrollTo({top:0})}>Back to top ↑</button></div>

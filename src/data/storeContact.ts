@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 import { internationalPhone, storeEmail } from '../../shared/storeLocation'
-export { storeAddress, storeEmail, storePhone } from '../../shared/storeLocation'
+export { legalLine, storeAddress, storeEmail, storePhone } from '../../shared/storeLocation'
 
 const configuredEmail = import.meta.env.VITE_STORE_CONTACT_EMAIL?.trim() ?? ''
 export const storePhoneHref = `tel:${internationalPhone}`
