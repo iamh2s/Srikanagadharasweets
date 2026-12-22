@@ -1693,3 +1693,19 @@ test('the code box can use another API and wait for the security check; a help f
   assert.equal(page.match(/code\.verified/g).length >= 2, true, 'both forms stop an unverified tick before sending')
   assert.match(page, /if \(!wa\)/, 'unticking clears the verified number')
 })
+
+test('a refused WhatsApp proof asks for a new code and keeps the rest of the form', async () => {
+  globalThis.window = { location: { hostname: 'shop.test' } }
+  const client = await vite.ssrLoadModule('/src/data/inquiryClient.ts').finally(() => { delete globalThis.window })
+  const realFetch = globalThis.fetch
+  globalThis.fetch = async () => new Response(JSON.stringify({ error: { code: 'WHATSAPP_NOT_VERIFIED', message: 'raw' } }), { status: 409, headers: { 'content-type': 'application/json' } })
+  try {
+    await assert.rejects(client.sendInquiry({ name: 'A', email: 'a@b.co', subject: 'S', message: 'm', whatsappOptIn: true, whatsappVerification: 'old' }, 'k'),
+      { message: 'Verify your WhatsApp number, or untick the box.', code: 'WHATSAPP_NOT_VERIFIED' }, 'the code stays on the error')
+  } finally { globalThis.fetch = realFetch }
+  const read = path => readFileSync(new URL('../src/' + path, import.meta.url), 'utf8')
+  const page = read('pages/InfoPage.tsx')
+  assert.equal(page.match(/code === 'WHATSAPP_NOT_VERIFIED'\) code\.clear\(\)/g).length, 2, 'both forms clear the verified number')
+  assert.equal(page.match(/form\.reset\(\)/g).length, 2, 'only a sent form is cleared: a refusal leaves the typed text')
+  assert.match(read('components/WhatsAppVerify.tsx'), /if \(!verified\) \{ setSent\(false\)/, 'the Send code button comes back when the proof is dropped')
+})

@@ -19,6 +19,8 @@ export function WhatsAppVerify({ phone, csrfToken = '', verified, onVerified, ap
   const box = useRef<HTMLDivElement>(null)
   const full = '+91' + phone
 
+  // A number that stops being verified (the server dropped the proof) starts again at Send code.
+  useEffect(() => { if (!verified) { setSent(false); setCode(''); setWait(0) } }, [verified])
   // A different number needs its own code.
   useEffect(() => { setSent(false); setCode(''); setMessage(''); setWait(0) }, [phone])
   useEffect(() => {

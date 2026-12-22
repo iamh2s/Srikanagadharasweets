@@ -114,7 +114,10 @@ function EnquiryForm({ topic }: { topic: Topic }) {
         setWa(false)
         setPhoneDigits('')
         code.clear()
-      } catch (error) { setCopyStatus(error instanceof Error ? error.message : 'The enquiry could not be sent.') }
+      } catch (error) {
+        // The server no longer holds the proof (30 minutes, or another request id): ask for a new code, keep the rest of the form.
+        if ((error as { code?: string }).code === 'WHATSAPP_NOT_VERIFIED') code.clear()
+        setCopyStatus(error instanceof Error ? error.message : 'The enquiry could not be sent.') }
       // The button was disabled while sending; focus moves to the result, so it is read and the place is kept.
       finally { captcha.reset(); setSending(false); requestAnimationFrame(() => statusLine.current?.focus()) }
       return
@@ -215,6 +218,7 @@ function ContactForm() {
         setPhoneDigits('')
         code.clear()
       } catch (error) {
+        if ((error as { code?: string }).code === 'WHATSAPP_NOT_VERIFIED') code.clear()
         setStatus(error instanceof Error ? error.message : 'The message could not be sent.')
       } finally { captcha.reset(); setSending(false); requestAnimationFrame(() => statusLine.current?.focus()) }
       return

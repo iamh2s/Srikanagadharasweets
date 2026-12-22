@@ -32,7 +32,7 @@ export async function sendInquiry(fields: { type?: 'contact'; name: string; emai
   const payload = await response.json().catch(() => null)
   if (!response.ok || typeof payload?.data?.reference !== 'string') {
     // A refused WhatsApp check or an out-of-India number gets the page's own sentence; any other refusal keeps the server's words.
-    throw new Error(verifyErrorText(payload?.error?.code, payload?.error?.details) ?? payload?.error?.message ?? 'The enquiry could not be sent. Please try again.')
+    throw Object.assign(new Error(verifyErrorText(payload?.error?.code, payload?.error?.details) ?? payload?.error?.message ?? 'The enquiry could not be sent. Please try again.'), { code: payload?.error?.code as string | undefined })
   }
   return { reference: payload.data.reference as string, whatsappQueued: payload.data.whatsappQueued === true }
 }
