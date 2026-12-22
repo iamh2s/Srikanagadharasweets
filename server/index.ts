@@ -24,7 +24,7 @@ import { commercePaymentRoutes } from './infrastructure/commercePayments.js'
 import { startReferenceNotifications } from './referenceNotifications.js'
 import { originLock } from './security/originLock.js'
 import { readQuoteMessages, readWhatsAppConfig, startWhatsAppLoop, whatsAppSender } from './infrastructure/whatsapp.js'
-import { readVerifyLimits, verifiedWhatsApp, whatsappVerifyRoutes } from './infrastructure/whatsappVerify.js'
+import { formWhatsAppCodes, readVerifyLimits, verifiedWhatsApp, whatsappVerifyRoutes } from './infrastructure/whatsappVerify.js'
 
 // ======================================================
 // ENVIRONMENT CONFIGURATION
@@ -116,6 +116,7 @@ const ready = foundation
 const whatsapp = foundation ? readWhatsAppConfig() : undefined
 // R16's quote-order messages and shop alert (docs/delivery-quotes-spec.md §7) ride on the same switch and credentials.
 const quoteMessages = whatsapp ? readQuoteMessages() : undefined
+const otpTemplate = /^[a-z0-9_]{1,512}$/.test(process.env.WHATSAPP_OTP_TEMPLATE ?? '') ? process.env.WHATSAPP_OTP_TEMPLATE! : 'sks_whatsapp_code'
 // Started after the erasure ledger sync (below), like every background loop.
 let stopWhatsApp: ReturnType<typeof startWhatsAppLoop> | undefined
 
@@ -285,7 +286,8 @@ const persistentManagement = foundation && identity && env.POSTGRES_ADMIN_ENABLE
           : env.CHECKOUT_MODE === 'live' ? 'razorpay_live' : closing ? 'closing' : 'disabled',
       }, firebaseAccounts && customerErasureRoutes(foundation.prisma, foundation.redis, firebaseAccounts, identity.adminOnly, rateLimitStore), Date.now,
         Boolean(whatsapp && quoteMessages)),
-      enquiries: postgresEnquiries(foundation.prisma, Boolean(whatsapp && quoteMessages)), origin: env.AUTH_ORIGIN }
+      enquiries: postgresEnquiries(foundation.prisma, Boolean(whatsapp && quoteMessages)), origin: env.AUTH_ORIGIN,
+      ...(whatsapp && quoteMessages && { whatsappCodes: formWhatsAppCodes(foundation.redis, whatsapp, otpTemplate, readVerifyLimits()) }) }
   : undefined
 
 const app = createApp(
@@ -310,7 +312,7 @@ const app = createApp(
   startup?.starting,
   { open: enableTestOrders || env.CHECKOUT_MODE === 'staging' || env.CHECKOUT_MODE === 'live', closing },
   foundation && identity && whatsapp ? whatsappVerifyRoutes(foundation.redis, identity.customerOnly, whatsapp,
-    /^[a-z0-9_]{1,512}$/.test(process.env.WHATSAPP_OTP_TEMPLATE ?? '') ? process.env.WHATSAPP_OTP_TEMPLATE! : 'sks_whatsapp_code', rateLimitStore,
+    otpTemplate, rateLimitStore,
     readVerifyLimits()) : undefined,
 )
 

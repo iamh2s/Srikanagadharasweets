@@ -137,7 +137,7 @@ test('requires a fresh enquiry CAPTCHA when configured', async t => {
     body: JSON.stringify({ name: 'Fixture Customer', email: 'customer@example.invalid',
       subject: 'Fixture enquiry', message: 'A test enquiry.' }),
   })
-  assert.deepEqual(await (await fetch(url + '/captcha')).json(), { data: { siteKey: 'fixture-site-key' } })
+  assert.deepEqual(await (await fetch(url + '/captcha')).json(), { data: { siteKey: 'fixture-site-key', whatsapp: false } })
   assert.equal((await post()).status, 403)
   assert.equal((await post('invalid')).status, 403)
   assert.equal((await post('outage')).status, 503)

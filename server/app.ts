@@ -24,6 +24,7 @@ import { razorpayTestPayments } from './razorpayTest.js'
 import type { postgresAdminRoutes } from './infrastructure/postgresAdmin.js'
 import { publicAnnouncements, type AnnouncementSource } from './infrastructure/announcements.js'
 import type { postgresEnquiries } from './infrastructure/postgresEnquiries.js'
+import type { formWhatsAppCodes } from './infrastructure/whatsappVerify.js'
 import type { postgresCatalog } from './infrastructure/postgresCatalog.js'
 import type { originLock } from './security/originLock.js'
 import { inquiryRoutes } from './inquiries.js'
@@ -121,7 +122,8 @@ export function createApp(
   rateLimits?: { store?: Store; trustedProxies?: string[]; originLock?: ReturnType<typeof originLock> },
   orderCheckoutEnabled = true,
   inquiryProtection?: { captcha?: Parameters<typeof inquiryRoutes>[2]; stores?: LimitStores },
-  persistentManagement?: { admin: ReturnType<typeof postgresAdminRoutes>; enquiries: ReturnType<typeof postgresEnquiries>; origin: string },
+  persistentManagement?: { admin: ReturnType<typeof postgresAdminRoutes>; enquiries: ReturnType<typeof postgresEnquiries>; origin: string,
+    whatsappCodes?: ReturnType<typeof formWhatsAppCodes> },
   announcements?: AnnouncementSource,
   // The real checkout's delivery zones (index.ts passes them whenever it has a database, as orders need one too).
   deliveryZones?: ZoneSource,
@@ -307,6 +309,7 @@ export function createApp(
     app.use('/api/v1/admin', persistentManagement.admin)
     app.use('/api/v1/inquiries', inquiryRoutes(
       persistentManagement.enquiries, respondError, inquiryProtection?.captcha, inquiryProtection?.stores, persistentManagement.origin,
+      persistentManagement.whatsappCodes,
     ))
   }
   if (localAdmin) {
