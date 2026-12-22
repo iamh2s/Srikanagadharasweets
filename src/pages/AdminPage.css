@@ -184,6 +184,8 @@
 .gd-app .ks-admin-remove { color: var(--gd-down); }
 .gd-app .ks-admin-row > div, .gd-app .ks-admin-tools label { min-width: 0; overflow-wrap: anywhere; }
 .gd-app .ks-admin-tools label.ks-admin-checkbox { display: flex; align-items: center; }
+/* Stand-alone link in a panel title (View orders): a 44 px target. */
+.gd-app .ks-admin-panel-title > a { min-height: 44px; padding-inline: 4px; }
 /* Search boxes: wide enough to read their hint on desktop, the full row on phones. */
 .gd-app .ks-admin-tools :is(input[type='search'], .ks-admin-search) { min-width: 320px; }
 @media (max-width: 699px) { .gd-app .ks-admin-tools :is(input[type='search'], .ks-admin-search) { min-width: 0; } }
