@@ -38,7 +38,7 @@
 .ah-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 16px; }
 .ah-grid-lists { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
 .ah-needs { display: flex; flex-direction: column; }
-.ah-needs h2 { margin-bottom: 20px; }
+.gd-app .ah-needs h2 { margin-bottom: 18px; } /* .gd-app wins over the shared admin rule that zeroes heading margins */
 .ah-needs ul { flex: 1; display: grid; grid-auto-rows: minmax(52px, 1fr); margin: 0; padding: 0; list-style: none; }
 .ah-needs li { display: grid; border-top: 1px solid color-mix(in srgb, var(--gd-on-black) 16%, transparent); }
 .ah-needs a { display: grid; grid-template-columns: 2.4ch minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 48px; padding: 6px 10px; margin-inline: -10px; border-radius: 14px; color: var(--gd-on-black); }
