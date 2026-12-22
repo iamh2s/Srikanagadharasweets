@@ -34,6 +34,10 @@
 .ah-mini-bars i:last-child { background: var(--gd-on-black); }
 .ah-mini-line { color: var(--gd-ink); overflow: visible; }
 
+/* One slim line under the number cards: checkout mode and the way to the orders. */
+.ah-pay-note { margin: 0; padding: 2px 22px; border-radius: 999px; background: var(--gd-stone); color: var(--gd-ink); font-size: 13px; line-height: 44px; }
+.ah-pay-note a { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; margin-inline-start: 8px; color: var(--gd-ink); font-weight: 750; text-decoration: underline; text-underline-offset: 3px; vertical-align: top; }
+@media (max-width: 699px) { .ah-pay-note { border-radius: 24px; line-height: 1.5; padding-block: 12px 0; } .ah-pay-note a { display: flex; margin-inline-start: 0; } }
 /* Needs you now */
 .ah-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 16px; }
 .ah-grid-lists { grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr); align-items: start; }

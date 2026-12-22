@@ -1,0 +1,10 @@
+/* Phone filter fold (Order history, Products, Enquiries). */
+.gd-app .ks-filters > details { display: grid; gap: 10px; }
+.gd-app .ks-filters summary { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 18px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--gd-line); background: var(--gd-card); color: var(--gd-ink); font: 750 14px/1 'Manrope Variable', sans-serif; cursor: pointer; list-style: none; }
+.gd-app .ks-filters summary::-webkit-details-marker { display: none; }
+.gd-app .ks-filters summary::after { content: '+'; margin-inline-start: auto; font-size: 18px; }
+.gd-app .ks-filters details[open] > summary::after { content: '\2212'; }
+.gd-app .ks-filters-count { padding: 3px 9px; border-radius: 999px; background: var(--gd-black); color: var(--gd-on-black); font-size: 12px; }
+.gd-app .ks-filters-body { display: grid; gap: 10px; padding-top: 10px; }
+.gd-app .ks-filters-body > label { display: grid; gap: 6px; min-width: 0; }
+.gd-app .ks-filters-body > label.ks-admin-checkbox { display: flex; }

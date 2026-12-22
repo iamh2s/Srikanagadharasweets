@@ -1,4 +1,5 @@
 import { adminPath } from '../data/adminRoute'
+import { AdminFilters } from './AdminFilters'
 import { lazy, Suspense, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { ArrowRight, Boxes, ChartNoAxesColumnIncreasing, ClipboardList, History, IndianRupee, LayoutDashboard, Mail, Package, Percent, TicketPercent, Pencil, Search, Trash2, UserRoundCog, UserRoundX, X } from 'lucide-react'
@@ -605,10 +606,11 @@ export function Queue({ items, stages, update, remove, restore, pending, archive
   const visible = items.filter(item => (!filter || item.status === filter) &&
     [item.id, item.subject, item.name, item.email, item.phone, item.location?.city].some(value => value?.toLowerCase().includes(term)))
   return <div className="ks-admin-queue">
-    <div className="ks-admin-tools"><label>Status<select className="ks-control" name="inquiry-status-filter" value={filter} onChange={(e) => setFilter(e.target.value)}><option value="">All statuses</option>{stages.map((s) => <option key={s}>{s}</option>)}</select></label>
-      <label>Search this page<input className="ks-control" name="inquiry-search" type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Reference, topic or customer" /></label>
+    <AdminFilters at={1} active={Number(Boolean(filter)) + Number(archived)}
+      lead={<label>Search this page<input className="ks-control" name="inquiry-search" type="search" value={query} onChange={event => setQuery(event.target.value)} placeholder="Reference, topic or customer" /></label>}>
+      <label>Status<select className="ks-control" name="inquiry-status-filter" value={filter} onChange={(e) => setFilter(e.target.value)}><option value="">All statuses</option>{stages.map((s) => <option key={s}>{s}</option>)}</select></label>
       {extra}
-    </div>
+    </AdminFilters>
     {notice}
     {visible.map((item) => <article key={item.id} className="ks-admin-row">
       <div><small>{new Date(item.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST</small>
@@ -1122,10 +1124,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
       {section === 'Overview' && postgresCheckoutEnabled && <PaymentReview csrfToken={csrfToken} />}
       {section === 'Overview' && <AdminHome orders={orders} orderStatus={orderStatus} inquiries={inquiries} inquiryStatus={inquiryStatus}
         counts={quoteCounts} persistent={persistent} products={persistent ? catalogStatus === 'ready' ? catalog : null : bundledCatalog ? storefront.products ?? null : null}
-        notice={checkoutStatus ? <section className="ks-admin-panel">
-          <div className="ks-admin-panel-title"><h2>Checkout and payments</h2><Link to={adminPath + '/orders'}>View orders <ArrowRight size={14} /></Link></div>
-          <p className="ks-admin-note">{checkoutStatus}</p>
-        </section> : undefined} />}
+        notice={checkoutStatus ? <p className="ah-pay-note" role="note"><b>Checkout and payments:</b> {checkoutStatus} <Link to={adminPath + '/orders'}>View orders <ArrowRight size={14} aria-hidden="true" /></Link></p> : undefined} />}
       {section === 'Analytics' && <AdminAnalytics persistent={persistent} />}
       {section === 'Super Admin Management' && <SuperAdminManagement csrfToken={csrfToken} signOut={signOut} />}
       {section === 'Delete customer data' && persistent && <CustomerErasureAdmin csrfToken={csrfToken} signOut={signOut} />}
@@ -1137,11 +1136,12 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
         <div className="ks-admin-panel-title"><h2>{persistent ? 'Managed catalog' : 'Storefront catalog'}</h2>{!archived && <button className="ks-admin-primary" type="button" disabled={persistent && !categoryRows.length} onClick={() => setProductEdit(null)}>Add product</button>}</div>
         {operating.catalogSource === 'bundled' && <p className="ks-admin-note">The public storefront uses its bundled catalog. Changes here take effect on the storefront after the PostgreSQL catalog switch.</p>}
         {persistent && catalogStatus === 'ready' && !categoryRows.length && !categoryError && <p>Create a category before adding products. <button type="button" className="ks-admin-edit" onClick={() => setCategoryEdit(null)}>Add category</button></p>}
-        <div className="ks-admin-tools"><label>Find a product<span className="ks-admin-search"><Search size={16} /><input className="ks-control" name="product-search" type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search by name" /></span></label>
+        <AdminFilters at={0} active={Number(Boolean(category)) + Number(bestsellersOnly) + Number(persistent && archived)}
+          lead={<label>Find a product<span className="ks-admin-search"><Search size={16} /><input className="ks-control" name="product-search" type="search" value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search by name" /></span></label>}>
           <label>Category<select className="ks-control" name="product-category-filter" value={category} onChange={(e) => setCategory(e.target.value)}><option value="">All categories</option>{categoryRows.map((c) => <option key={c.name} value={c.name}>{categoryNames[c.name]}</option>)}</select></label>
           <label className="ks-admin-checkbox"><input name="bestsellers-only" type="checkbox" checked={bestsellersOnly} onChange={event => setBestsellersOnly(event.target.checked)} /> Bestsellers only</label>
           {persistent && <label className="ks-admin-checkbox"><input type="checkbox" checked={archived} onChange={event => setArchived(event.target.checked)} /> Archived products</label>}
-        </div>
+        </AdminFilters>
         {visibleProducts.map((p) => <AdminProductRow key={p.id} product={p} categoryName={categoryNames[p.category]} canSetStock={persistent} archived={persistent && archived} csrfToken={csrfToken}
           edit={() => setProductEdit(p)} restore={() => void restoreProduct(p.id)} />)}
         {catalogStatus === 'failed' && <button type="button" className="ks-admin-edit" onClick={() => setCatalogReload(value => value + 1)}>Retry catalog</button>}
@@ -1168,10 +1168,10 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
             onClick={() => void removeRecords('orders')}>Archive all orders</button>
         </div></div>
         {checkoutStatus && <p className="ks-admin-note">{checkoutStatus}</p>}
-        <div className="ks-admin-tools">
+        <AdminFilters at={persistent ? 1 : 0} active={Number(orderArchived) + Number(Boolean(orderFrom)) + Number(Boolean(orderTo)) + Number(Boolean(orderPayment)) + Number(Boolean(orderStage))}
+          lead={<label>Search orders<input className="ks-control" name="order-search" type="search" value={orderQuery} onChange={event => { setOrderCursor(null); setOrderQuery(event.target.value) }} placeholder="Reference, customer or PIN" /></label>}>
           {persistent && <label className="ks-admin-checkbox"><input type="checkbox" checked={orderArchived} disabled={removing}
             onChange={event => { setOrderCursor(null); setOrderArchived(event.target.checked) }} /> Archived orders</label>}
-          <label>Search orders<input className="ks-control" name="order-search" type="search" value={orderQuery} onChange={event => { setOrderCursor(null); setOrderQuery(event.target.value) }} placeholder="Reference, customer or PIN" /></label>
           <label>From (IST)<input className="ks-control" name="order-from" type="date" value={orderFrom} max={orderTo || undefined} onChange={event => { setOrderCursor(null); setOrderFrom(event.target.value) }} /></label>
           <label>To (IST)<input className="ks-control" name="order-to" type="date" value={orderTo} min={orderFrom || undefined} onChange={event => { setOrderCursor(null); setOrderTo(event.target.value) }} /></label>
           {persistent && <label>Payment status<select className="ks-control" value={orderPayment} onChange={event => { setOrderCursor(null); setOrderPayment(event.target.value) }}>
@@ -1181,7 +1181,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
             {adminStageOptions.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
           </select></label>}
           <button type="button" className="ks-admin-edit" onClick={() => { setOrderCursor(null); setOrderPayment(''); setOrderStage(''); setOrderQuery(''); setOrderFrom(''); setOrderTo('') }}>Clear filters</button>
-        </div>
+        </AdminFilters>
         {orderStatus === 'failed' && <p role="status">Orders are unavailable.</p>}
         {orderRows(filteredOrders)}
         {persistent && orderCursor && <button className="ks-admin-edit" onClick={() => setOrderCursor(null)}>First page</button>}

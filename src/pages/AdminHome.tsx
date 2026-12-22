@@ -85,7 +85,6 @@ export default function AdminHome({ orders, orderStatus, inquiries, inquiryStatu
   const missing = report === undefined ? 'Loading…' : 'Not available'
 
   return <div className="ah">
-    {notice}
     {report?.salesAreTest && <TestSalesNote />}
     <ul className="ah-figures" aria-label="The last 30 days">
       <Figure shade="black" label="Paid orders, last 30 days" to="/orders" more="See orders" graphic={days30 && <Bars days={days30} />}
@@ -103,6 +102,7 @@ export default function AdminHome({ orders, orderStatus, inquiries, inquiryStatu
         {openEnquiries ?? <span className="ah-none">{inquiryStatus === 'failed' ? 'Not available' : 'Loading…'}</span>}
       </Figure>
     </ul>
+    {notice}
     {report === null && <p className="ah-retry" role="status">Sales could not be loaded. <button type="button" className="ks-admin-edit" onClick={retry}>Retry analytics</button></p>}
 
     <div className="ah-grid">
