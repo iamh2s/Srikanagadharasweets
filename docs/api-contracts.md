@@ -258,6 +258,10 @@ On staging (`CHECKOUT_MODE=staging`), or whenever `WHATSAPP_ALLOWED_TO` is set, 
 
 The admin order JSON adds `whatsappMessages: {enabled, optedIn, allowed: {order_confirmed, order_cancelled, delivery_charge}, status: {order_confirmed?, order_cancelled?, delivery_charge?}}`, each status `queued`, `sent` or `failed`; the delivery charge status is for the current link. The older `whatsapp` field is unchanged.
 
+### Database summary for the owner
+
+`GET /api/v1/admin/database` returns `{ data: { version, sizeBytes, tables: [{ name, rows, sizeBytes }], migrations: { applied, unfinished, newestAt } } }` to the store owner only. Other Super Admins get 403 `OWNER_REQUIRED`, and signed-out requests get the usual 403 `ADMIN_ACCESS_DENIED` of every admin route. `version` is the PostgreSQL major and minor version, such as `"18.7"`. `tables` lists the tables of the `public` schema by name, with exact row counts and their size on disk in bytes, including indexes. `migrations` counts the applied and the unfinished schema migrations, and `newestAt` is when the newest one finished, or null. The answer holds names, counts and sizes only, never row contents, and is sent with `Cache-Control: no-store`. If the summary cannot be read in time, the route answers 503 `DATABASE_SUMMARY_UNAVAILABLE`.
+
 ### Preview admin reports
 
 - `GET /api/v1/admin/analytics?days=30&rank=units` returns gross verified Razorpay test payment amounts in integer paise, order counts, average order value, recorded delivery charges, daily totals, top products, top delivery cities and enquiry topics. Accepted periods are 7, 30, 90 and 365 days. Use `rank=revenue` to rank products by item revenue. Totals include archived orders, use the order creation date in IST and exclude pending or review payments. Item and delivery breakdowns depend on saved snapshots.

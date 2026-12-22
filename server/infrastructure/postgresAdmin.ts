@@ -7,7 +7,7 @@ import { enquiryInput, inquiryStatus } from '../inquiries.js'
 import { parseSpecialOffer, type SpecialOfferInput, type SpecialOfferStore } from '../specialOffers.js'
 import { Prisma, type PrismaClient } from '../generated/prisma/client.js'
 import { adminCatalog, adminFailure, identifier, managementJson, noStore, recheckAdmin, recordAction, strongId } from './adminCatalog.js'
-import { superAdminRoutes, type GoogleDirectory } from './superAdminManagement.js'
+import { ownerOnly, superAdminRoutes, type GoogleDirectory } from './superAdminManagement.js'
 import { AdminMediaError, adminMedia } from './adminMedia.js'
 import { announcementAdminRoutes, announcementStore } from './announcements.js'
 import { couponAdminRoutes, orderCoupon } from './couponStore.js'
@@ -170,6 +170,36 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
   router.get('/workspace', (_req, res) => res.json({ data: { source: 'postgres', ...(directory && { administratorManagement: true }), ...status } }))
   router.use(adminCatalog(db, media, adminOnly))
   if (directory) router.use(superAdminRoutes(db, directory))
+  // What the database holds, for the owner (22 Dec): table names, exact row counts and sizes only, never row contents.
+  // Fixed SQL in a read-only transaction with a short statement limit.
+  router.get('/database', ownerOnly(db, 'Only the store owner can see the database summary.'), async (_req, res) => {
+    try {
+      const data = await db.$transaction(async tx => {
+        await tx.$executeRaw`SET TRANSACTION READ ONLY`
+        await tx.$executeRaw`SET LOCAL statement_timeout = 4000`
+        const [[about], tables, [migrations]] = [
+          await tx.$queryRaw<{ version: string, sizeBytes: number }[]>`SELECT substring(current_setting('server_version') from '^[0-9]+(?:[.][0-9]+)?') AS "version",
+            pg_database_size(current_database())::float8 AS "sizeBytes"`,
+          // Each count runs through format(%I) on names read from the catalog, so nothing outside the query shapes it.
+          await tx.$queryRaw<{ name: string, rows: number, sizeBytes: number }[]>`SELECT c.relname AS "name",
+              ((xpath('/row/n/text()', query_to_xml(format('SELECT count(*) AS n FROM %I.%I', n.nspname, c.relname), false, true, '')))[1])::text::float8 AS "rows",
+              pg_total_relation_size(c.oid)::float8 AS "sizeBytes"
+            FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') ORDER BY c.relname COLLATE "C"`,
+          await tx.$queryRaw<{ applied: number, unfinished: number, newestAt: Date | null }[]>`SELECT
+              count(*) FILTER (WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL)::int AS "applied",
+              count(*) FILTER (WHERE finished_at IS NULL AND rolled_back_at IS NULL)::int AS "unfinished",
+              max(finished_at) AS "newestAt" FROM public._prisma_migrations`,
+        ]
+        return { ...about, tables, migrations }
+      }, { timeout: 6000 })
+      res.json({ data })
+    } catch (error) {
+      console.error(JSON.stringify({ event: 'admin_database_summary_failed', requestId: res.locals.requestId,
+        code: (error as { code?: string })?.code ?? 'unknown' }))
+      adminFailure(res, 503, 'DATABASE_SUMMARY_UNAVAILABLE', 'The database summary is unavailable right now. Try again shortly.')
+    }
+  })
   router.use(announcementAdminRoutes(announcementStore(db), adminOnly))
   router.use(deliveryZoneAdminRoutes(deliveryZoneStore(db), adminOnly))
   router.use(couponAdminRoutes(db, adminOnly))
