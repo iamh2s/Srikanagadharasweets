@@ -77,7 +77,6 @@ export function AdminCourierCharge({ order, csrfToken, changed }: {
       <strong>Delivery charge</strong>
       <span className="ks-courier-pill" data-state={status}><i aria-hidden="true" />{status === 'PAID' ? 'Paid ✓' : status === 'SENT' ? 'Sent' : 'Not sent'}</span>
       {order.deliveryChargePaise ? <span className="ks-courier-paid">{`(customer pays ${formatOfferPrice(order.deliveryChargePaise)})`}</span> : null}
-      {status === 'SENT' && order.deliveryLinkUrl && <a href={order.deliveryLinkUrl} className="ks-admin-edit ks-courier-link" target="_blank" rel="noopener noreferrer">Payment link</a>}
     </div>
     {status !== 'PAID' && <>
       <div className="ks-courier-field">
@@ -87,7 +86,10 @@ export function AdminCourierCharge({ order, csrfToken, changed }: {
             onChange={event => setTyped(event.target.value.replace(/\D/g, ''))} /></div>
       </div>
       <p className="ks-field-hint ks-courier-total" data-ready={preview ? 'yes' : 'no'} aria-live="polite">{previewText(preview)}</p>
-      <button type="button" className="ks-admin-primary ks-courier-send" disabled={!preview || pending} onClick={() => void send()}>Delivery charge on WhatsApp</button>
+      <div className="ks-courier-actions">
+        <button type="button" className="ks-admin-primary ks-courier-send" disabled={!preview || pending} onClick={() => void send()}>Delivery charge on WhatsApp</button>
+        {status === 'SENT' && order.deliveryLinkUrl && <a href={order.deliveryLinkUrl} className="ks-admin-edit ks-courier-link" target="_blank" rel="noopener noreferrer">Payment link</a>}
+      </div>
       {chat && <p><a href={chat} className="ks-admin-edit ks-courier-link" target="_blank" rel="noopener noreferrer">Open WhatsApp</a></p>}
       {error && <p role="alert" className="ks-courier-error">{error}</p>}
     </>}

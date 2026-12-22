@@ -27,18 +27,22 @@ export function AdminOrderStagePill({ order }: { order: Pick<AdminOrderMetaOrder
 
 // The reference the customer sees, the full id, who ordered, and the times that matter. Delivery details and the Razorpay ids
 // stay in the existing details list beneath.
-export function AdminOrderMeta({ order }: { order: AdminOrderMetaOrder }) {
+// part: "reference" is the small grey id, "status" is the pill and the times; no part shows both (the order list puts them in two columns).
+export function AdminOrderMeta({ order, part }: { order: AdminOrderMetaOrder; part?: 'reference' | 'status' }) {
   const { account, paidAt, sentAt, cancel } = order
+  const hasTimes = Boolean(account || order.stage || cancel)
   return <>
-    <small>{/^[a-f0-9-]{36}$/i.test(order.reference) ? `Reference ${order.reference.slice(0, 8).toUpperCase()} · ${order.reference}` : `Reference ${order.reference}`}</small>
+    {part !== 'status' && <small>{/^[a-f0-9-]{36}$/i.test(order.reference) ? `Reference ${order.reference.slice(0, 8).toUpperCase()} · ${order.reference}` : `Reference ${order.reference}`}</small>}
+    {part !== 'reference' && <>
     <span className="ks-admin-pill">{adminOrderLabel(order)}</span>
-    <dl className="ks-admin-order-details">
+    {hasTimes && <dl className="ks-admin-order-details">
       {account && <><dt>Customer account</dt><dd>{account.name} · {account.email} · {account.uid}</dd></>}
       {order.stage && <>
         <dt>Paid</dt><dd>{paidAt ? istTime(paidAt) : 'Not paid'}</dd>
         <dt>Sent</dt><dd>{sentAt ? istTime(sentAt) : 'Not sent yet'}</dd>
       </>}
       {cancel && <><dt>Cancelled</dt><dd>{cancel.at ? istTime(cancel.at) : 'time not recorded'} ({cancelReasons[cancel.reason]})</dd></>}
-    </dl>
+    </dl>}
+    </>}
   </>
 }

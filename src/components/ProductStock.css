@@ -13,7 +13,7 @@
 .ks-admin-stock legend { padding: 0; margin-bottom: 8px; font-weight: 700; font-size: 13px; }
 .ks-admin-stock p { margin: 0; }
 
-.ks-admin-chips { position: relative; isolation: isolate; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 4px; border-radius: 999px; background: var(--gd-track); }
+.ks-admin-chips { position: relative; isolation: isolate; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px; padding: 4px; border-radius: 28px; background: var(--gd-track); }
 .ks-admin-chip { position: relative; z-index: 1; display: flex; min-width: 0; }
 .ks-admin-chip:last-of-type { grid-column: 1 / -1; }
 .ks-admin-chip input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
@@ -27,7 +27,7 @@
 
 /* Wide: one row of five, and the picked fill slides to its option. */
 @media (min-width: 700px) {
-  .ks-admin-chips { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 0; }
+  .ks-admin-chips { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 0; border-radius: 999px; }
   .ks-admin-chip:last-of-type { grid-column: auto; }
   .ks-stock-thumb { position: absolute; z-index: 0; display: block; inset-block: 4px; inset-inline-start: 4px; width: calc((100% - 8px) / 5); border-radius: 999px; background: var(--gd-black); transform: translateX(calc(var(--i, 0) * 100%)); transition: transform .24s cubic-bezier(.3, .8, .3, 1), background-color .24s ease; }
   .ks-admin-chip span { background: transparent; box-shadow: none; }

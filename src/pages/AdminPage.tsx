@@ -1051,9 +1051,8 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
     {orderStatus === 'loading' && <p role="status">Loading orders…</p>}
     {orderStatus === 'ready' && !data.length && <p className="ks-admin-empty">{hasOrderFilters || orders.length ? 'No orders match these filters.' : persistent ? section === ordersSection && orderArchived ? 'No archived orders.' : 'No orders have been recorded yet.' : 'No active verified orders.'}</p>}
     {data.map(order => <article className="ks-admin-row ks-order-card" key={order.reference}>
-      <div><h3>{formatPrice(order.amountPaise / 100)}</h3>
+      <div className="ks-order-main"><h3>{formatPrice(order.amountPaise / 100)}</h3>
         <p>{new Date(order.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST</p>
-        <AdminOrderMeta order={order} />
         {order.quote && <><dl className="ks-admin-order-details">
           <dt>Recipient</dt><dd>{order.quote.customer?.recipient ?? 'Unavailable'}</dd>
           <dt>Phone number</dt><dd>{order.quote.customer?.contact ?? 'Unavailable'}</dd>
@@ -1072,13 +1071,16 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
           {order.providerOrderId && <><dt>Razorpay order</dt><dd>{order.providerOrderId}</dd></>}
           {order.providerPaymentId && <><dt>Razorpay payment</dt><dd>{order.providerPaymentId}</dd></>}
         </dl><ul>{order.quote.lines.map(line => <li key={line.sku}>{line.quantity} × {line.name} ({line.weight}) · {formatPrice(line.totalPaise / 100)}</li>)}</ul></>}
+        <AdminOrderMeta order={order} part="reference" />
+      </div><div className="ks-order-side">
+        <AdminOrderMeta order={order} part="status" />
         {orderRoutes && persistent && section === ordersSection && !orderArchived && courierPanelShows(order) && <AdminCourierCharge csrfToken={csrfToken}
           order={{ reference: order.reference, recipient: order.quote?.customer?.recipient, contact: order.quote?.customer?.contact, deliveryChargeStatus: order.deliveryChargeStatus, deliveryChargePaise: order.deliveryChargePaise, deliveryLinkUrl: order.deliveryLinkUrl }}
           changed={update => setOrders(items => items.map(item => item.reference === order.reference ? { ...item, ...update } : item))} />}
         {orderRoutes && persistent && section === ordersSection && !orderArchived && <AdminWhatsAppPanel order={order} csrfToken={csrfToken} refresh={() => setOrderRefresh(value => value + 1)} />}
         {courierRefundNote(order) && <p role="status"><strong>{courierRefundNote(order)}</strong></p>}
         {order.adminNote && <p><strong>Internal note</strong> {order.adminNote}</p>}
-      </div><div className="ks-admin-record-actions">
+        <div className="ks-admin-record-actions">
         {persistent && section === ordersSection && !orderArchived && <button className="ks-admin-edit" type="button"
           disabled={removing || orderStatus !== 'ready'} onClick={() => setOrderEdit(order)}>Edit note</button>}
         {section === ordersSection && (orderArchived
@@ -1086,6 +1088,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
             onClick={() => void restoreRecord('orders', order.reference)}>Restore</button>
           : <button className="ks-admin-edit ks-admin-remove" type="button" disabled={removing || orderStatus !== 'ready'}
             aria-label={`Archive order ${order.reference}`} onClick={() => void removeRecords('orders', order.reference)}>Archive</button>)}
+        </div>
       </div>
     </article>)}
   </>
@@ -1157,7 +1160,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
         </article>)}
       </section>}
       {section === ordersSection && <section className="ks-admin-panel">
-        <div className="ks-admin-panel-title"><h2>{persistent ? 'Order history' : 'Verified orders'}</h2><div className="ks-admin-record-actions">
+        <div className="ks-admin-panel-title"><h2 className="sr-only">{persistent ? 'Order history' : 'Verified orders'}</h2><div className="ks-admin-record-actions">
           <button type="button" className="ks-admin-edit" disabled={removing} onClick={() => setOrderRefresh(value => value + 1)}>Refresh</button>
           <button type="button" className="ks-admin-edit ks-admin-remove" disabled={removing || orderArchived || orderStatus !== 'ready' || !orders.length}
             onClick={() => void removeRecords('orders')}>Archive all orders</button>

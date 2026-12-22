@@ -10,7 +10,8 @@
 .ks-courier-pill[data-state='SENT'] i { background: var(--gd-amber); }
 .ks-courier-pill[data-state='PAID'] { background: var(--gd-up-bg); color: var(--gd-up); }
 .ks-courier-pill[data-state='PAID'] i { background: var(--gd-up); }
-.ks-courier-link { min-height: 44px; margin-inline-start: auto; padding-inline: 14px; justify-content: center; }
+.ks-courier-link { min-height: 48px; padding-inline: 18px; justify-content: center; }
+.ks-courier-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .ks-courier-field { display: grid; gap: 6px; max-width: 280px; }
 .ks-courier-field label { font-size: 13px; font-weight: 700; }
 .ks-courier-input { position: relative; display: flex; align-items: center; }
@@ -22,7 +23,6 @@
 .ks-courier-send:disabled { background: var(--gd-track); color: var(--gd-muted); cursor: not-allowed; }
 .ks-courier-error { padding: 8px 12px; border-radius: 14px; background: var(--gd-down-bg); color: var(--gd-down); font-weight: 650; }
 @media (max-width: 480px) {
-  .ks-courier-link { margin-inline-start: 0; }
-  .ks-courier-field { max-width: none; }
+    .ks-courier-field { max-width: none; }
   .ks-courier-send { justify-self: stretch; }
 }

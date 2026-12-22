@@ -14,6 +14,7 @@ export type Report = { sales: Sales | null; previous?: { revenuePaise: number; o
   orderStatuses?: { label: string; count: number }[]; inquiryTopics: { label: string; count: number }[] }
 type Audit = { events: { id: string; occurredAt: string; actor: string; action: string; reference: string | null; detail: string | null }[]; nextOffset: number | null }
 const periods = [7, 30, 90, 365]
+const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1).toLowerCase()
 const actions = ['Signed in', 'Signed out', 'Sessions revoked', 'Product created', 'Product edited', 'Product archived', 'Bestseller changed', 'Stock status changed',
   'Order archived', 'Enquiry archived', 'Enquiry status saved', 'Product restored', 'Category edited', 'Offer created', 'Offer edited', 'Offer archived', 'Inventory edited', 'Inventory removed', 'Category created', 'Enquiry created', 'Enquiry edited', 'Order restored', 'Enquiry restored', 'Order note saved']
 
@@ -32,10 +33,11 @@ export function useReport<T>(path: string) {
   return { data: result?.path === path ? result.data : undefined, retry() { setResult(undefined); setAttempt(value => value + 1) } }
 }
 
+const periodLabel = (period: number) => (period === 365 ? 'Year' : period + ' days')
 function Period({ days, setDays }: { days: number; setDays: (days: number) => void }) {
-  return <label>Period<select className="ks-control" name="report-period" value={days} onChange={event => setDays(Number(event.target.value))}>
-    {periods.map(period => <option key={period} value={period}>Last {period} days</option>)}
-  </select></label>
+  return <div className="ar-switch" role="group" aria-label="Period">
+    {periods.map(period => <button key={period} type="button" aria-pressed={days === period} aria-label={'Last ' + period + ' days'} onClick={() => setDays(period)}>{periodLabel(period)}</button>)}
+  </div>
 }
 
 function Ranked({ rows, unit }: { rows: { label: string; count: number; note?: string }[]; unit: string }) {
@@ -60,15 +62,9 @@ export function AdminAnalytics({ persistent = false }: { persistent?: boolean })
         <option value="units">Units sold</option><option value="revenue">Item revenue</option>
       </select></label>
     </div>
-    <p>{persistent ? 'Sales totals appear only when live payments can be verified.' : 'Verified Razorpay payments in INR. Totals include delivery fees and archived orders, grouped by order date in IST.'}</p>
+    {persistent ? report && !sales && <p className="ar-calm">Sales totals appear only when live payments can be verified.</p>
+      : <p>Verified Razorpay payments in INR. Totals include delivery fees and archived orders, grouped by order date in IST.</p>}
     {report?.salesAreTest && <TestSalesNote />}
-    {persistent && report && <dl className="ks-admin-report-metrics ar-counts">
-      <div><dt>Active managed products</dt><dd>{report.activeProducts}</dd></div>
-      <div><dt>Archived managed products</dt><dd>{report.archivedProducts}</dd></div>
-      <div><dt>Open enquiries</dt><dd>{report.openEnquiries}</dd></div>
-      <div><dt>Active offers</dt><dd>{report.activeOffers}</dd></div>
-      {report.orderStatuses?.map(item => <div key={item.label}><dt>{item.label.replace(/_/g, ' ').toLowerCase()} orders</dt><dd>{item.count}</dd></div>)}
-    </dl>}
     {report === null && <button type="button" className="ks-admin-edit" onClick={retry}>Retry analytics</button>}
     {report === undefined && <p role="status">Loading analytics…</p>}
     {report && !sales && !persistent && <p>Payment reporting is unavailable.</p>}
@@ -84,6 +80,15 @@ export function AdminAnalytics({ persistent = false }: { persistent?: boolean })
         ? <Ranked rows={sales.products.map(product => ({ label: product.label, count: product.count, note: money(product.paise) }))} unit="units" />
         : <p>No product snapshots in this period.</p>}</section>
       <section><h3>Top delivery cities</h3>{sales?.cities.length ? <Ranked rows={sales.cities} unit="orders" /> : <p>No delivery cities recorded in this period.</p>}</section>
+    </div>}
+    {persistent && report && <dl className="ks-admin-report-metrics ar-counts">
+      <div><dt>Active managed products</dt><dd>{report.activeProducts}</dd></div>
+      <div><dt>Archived managed products</dt><dd>{report.archivedProducts}</dd></div>
+      <div><dt>Open enquiries</dt><dd>{report.openEnquiries}</dd></div>
+      <div><dt>Active offers</dt><dd>{report.activeOffers}</dd></div>
+      {report.orderStatuses?.map(item => <div key={item.label}><dt>{sentence(item.label.replace(/_/g, ' ') + ' orders')}</dt><dd>{item.count}</dd></div>)}
+    </dl>}
+    {report && <div className="ks-admin-report-grid ar-topics">
       <section><h3>Most common enquiry topics</h3>{report.inquiryTopics.length ? <Ranked rows={report.inquiryTopics} unit="enquiries" /> : <p>No enquiries in this period.</p>}</section>
     </div>}
   </section>

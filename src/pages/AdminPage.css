@@ -22,7 +22,7 @@
 .ks-admin-panel > .ks-form-note { padding: 0 clamp(14px, 3vw, 26px); }
 .ks-admin-row { border-top: 1px solid var(--admin-line); }
 .ks-admin-row:first-child { border-top: 0; }
-.ks-admin-row h3 { font: 600 16px/1.4 'DM Sans',system-ui,sans-serif; color: var(--admin-ink); overflow-wrap: anywhere; }
+.ks-admin-row h3 { font: 600 16px/1.4 'Manrope Variable',system-ui,sans-serif; color: var(--admin-ink); overflow-wrap: anywhere; }
 .ks-admin-row p, .ks-admin-panel-title span, .ks-admin-row small { font-size: 13px; line-height: 1.5; color: var(--admin-muted); }
 .ks-admin-row small { display: inline-block; margin-bottom: 3px; font-size: 11px; letter-spacing: .04em; }
 .ks-admin-panel-title h2, .ks-admin-dialog h2 { font: 800 22px 'Manrope Variable',sans-serif; color: var(--admin-green); }
@@ -30,7 +30,7 @@
 .ks-admin-edit, .ks-admin-icon-btn { border: 1px solid var(--admin-line); background: var(--gd-card); border-radius: 6px; padding: 8px 12px; cursor: pointer; }
 .ks-admin-edit:hover, .ks-admin-icon-btn:hover { background: var(--gd-track); }
 .ks-admin-tools { display: flex; gap: 16px; flex-wrap: wrap; align-items: end; }
-.ks-admin-tools label, .ks-admin-dialog label { font: 600 12px/1.4 'DM Sans',sans-serif; }
+.ks-admin-tools label, .ks-admin-dialog label { font: 600 12px/1.4 'Manrope Variable',sans-serif; }
 .ks-admin-tools > label { display: grid; gap: 6px; }
 .ks-admin-search { display: flex; align-items: center; position: relative; }
 .ks-admin-search svg { position: absolute; left: 10px; }
@@ -109,7 +109,7 @@
 .ks-admin-row-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
 .ks-admin-category-photo { flex: none; width: 48px; height: 48px; border-radius: 50%; object-fit: cover; background: var(--gd-soft); }
 .ks-admin-picture { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; min-width: 0; margin: 0; padding: 0; border: 0; }
-.ks-admin-picture legend { margin-bottom: 4px; font: 600 12px/1.4 'DM Sans',sans-serif; }
+.ks-admin-picture legend { margin-bottom: 4px; font: 600 12px/1.4 'Manrope Variable',sans-serif; }
 .ks-admin-picture .ks-admin-category-photo { width: 96px; height: 96px; }
 .ks-admin-dialog .ks-admin-picture .ks-admin-checkbox { min-height: 44px; gap: 8px; }
 .ks-admin-dialog-actions { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 22px; }
@@ -201,19 +201,34 @@
 
 /* Order history: one soft card per order. Amount and status on top, the customer and sweets below, the actions on the right. */
 .gd-app .ks-order-card, .gd-app article.ks-admin-row.ks-product-card { margin: 0 clamp(14px, 3vw, 26px) 14px; padding: 20px; border: 0; border-radius: 22px; background: var(--gd-soft); box-shadow: inset 0 0 0 1px var(--gd-line); }
-.gd-app .ks-order-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: 14px 20px; }
-.ks-order-card > div:first-child { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-content: start; gap: 2px 12px; min-width: 0; }
-.ks-order-card > div:first-child > * { grid-column: 1 / -1; }
-.ks-order-card > div:first-child > h3 { grid-column: 1; font-size: 24px; letter-spacing: -.03em; }
-.ks-order-card > div:first-child > .ks-admin-pill { grid-column: 2; grid-row: 1; align-self: start; justify-self: end; }
-.ks-order-card .ks-admin-order-details { grid-template-columns: minmax(0, 9rem) minmax(0, 1fr); margin: 10px 0; padding-block: 10px; border-block: 1px solid var(--gd-line); font-size: 13.5px; }
+.gd-app .ks-order-card { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 16px 28px; }
+.ks-order-main, .ks-order-side { display: grid; align-content: start; gap: 2px; min-width: 0; }
+.ks-order-side { gap: 12px; }
+.ks-order-main > h3 { font-size: 24px; letter-spacing: -.03em; }
+.ks-order-main > small { margin: 12px 0 0; color: var(--gd-muted); overflow-wrap: anywhere; }
+.ks-order-side > .ks-admin-pill { justify-self: start; }
+.ks-order-card .ks-admin-order-details { grid-template-columns: minmax(0, 9rem) minmax(0, 1fr); margin: 10px 0 0; padding-block: 10px 0; border-block: 0; border-top: 1px solid var(--gd-line); font-size: 13.5px; }
+.ks-order-side .ks-admin-order-details { margin-top: 0; padding-top: 0; border-top: 0; }
 .ks-order-card .ks-admin-order-details dt { color: var(--gd-muted); }
-.ks-order-card .ks-admin-order-details + .ks-admin-order-details { margin-top: -10px; border-top: 0; } /* one rule between two lists */
-.ks-order-card ul { margin: 0; padding-inline-start: 18px; }
-.ks-order-card .ks-admin-record-actions { flex-direction: column; align-items: stretch; }
+.ks-order-card ul { margin: 10px 0 0; padding-inline-start: 18px; }
+.ks-order-card .ks-admin-record-actions { gap: 10px; }
+@media (min-width: 900px) {
+  .gd-app .ks-order-card { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+}
+/* Phones: one column, with the status pill and the paid/sent times straight under the date. */
+@media (max-width: 899px) {
+  .gd-app .ks-order-card { gap: 0; }
+  .ks-order-main, .ks-order-side { display: contents; }
+  .ks-order-card > div > * { margin-block: 0; }
+  .ks-order-card h3 { order: 1; } .ks-order-main > p { order: 2; } .ks-order-side > .ks-admin-pill { order: 3; margin-top: 10px; }
+  .ks-order-side > .ks-admin-order-details { order: 4; margin-top: 8px; }
+  .ks-order-main > .ks-admin-order-details { order: 5; margin-top: 10px; }
+  .ks-order-card .ks-order-main > ul { order: 6; margin-top: 10px; } .ks-order-card .ks-order-main > small { order: 7; margin-top: 12px; }
+  .ks-order-side > :not(.ks-admin-pill, .ks-admin-order-details, .ks-admin-record-actions) { order: 8; margin-top: 14px; }
+  .ks-order-side > .ks-admin-record-actions { order: 9; margin-top: 14px; }
+}
 @media (max-width: 700px) {
-  .gd-app .ks-order-card { grid-template-columns: minmax(0, 1fr); padding: 16px; }
-  .ks-order-card .ks-admin-record-actions { flex-direction: row; }
+  .gd-app .ks-order-card { padding: 16px; }
   .ks-order-card .ks-admin-order-details { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .ks-order-card .ks-admin-order-details dd { margin-bottom: 6px; }
 }
