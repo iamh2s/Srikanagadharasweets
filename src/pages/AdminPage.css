@@ -184,6 +184,10 @@
 .gd-app .ks-admin-remove { color: var(--gd-down); }
 .gd-app .ks-admin-row > div, .gd-app .ks-admin-tools label { min-width: 0; overflow-wrap: anywhere; }
 .gd-app .ks-admin-tools label.ks-admin-checkbox { display: flex; align-items: center; }
+/* Search boxes: wide enough to read their hint on desktop, the full row on phones. */
+.gd-app .ks-admin-tools :is(input[type='search'], .ks-admin-search) { min-width: 320px; }
+@media (max-width: 699px) { .gd-app .ks-admin-tools :is(input[type='search'], .ks-admin-search) { min-width: 0; } }
+.gd-app .ks-admin-tools .ks-admin-search input { width: 100%; }
 .gd-app .ks-admin-record-actions select { width: auto; max-width: 100%; }
 .gd-app .ks-admin-login section { border: 0; border-radius: 28px; background: var(--gd-card); box-shadow: 0 0 0 1px var(--gd-line), 0 24px 60px rgb(var(--gd-shade) / 14%); }
 .gd-app .ks-admin-login :is(a, section > svg) { color: var(--gd-ink); }
