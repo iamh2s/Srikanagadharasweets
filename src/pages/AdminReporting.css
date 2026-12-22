@@ -8,6 +8,8 @@
 .ar .ks-admin-tools > label { justify-items: start; }
 .ar select.ks-control { width: auto; min-width: 11.5rem; padding-inline-end: 2.5rem; }
 .ar .ah-test { margin-inline: clamp(14px, 3vw, 26px); }
+/* Beats the muted paragraph colour of the report panel; the muted grey fails on the stone note. */
+.gd-app .ks-admin-report > p.ah-test { color: var(--gd-ink); }
 .ar-tiles, .ar-counts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 14px; margin: 0; padding: 14px clamp(14px, 3vw, 26px); }
 .ar-tiles > div, .ar-counts > div { min-width: 0; padding: 18px 20px; border-radius: 22px; background: var(--gd-soft); box-shadow: inset 0 0 0 1px var(--gd-line); }
 .ar-tiles > div[data-shade='black'] { background: var(--gd-black); color: var(--gd-on-black); box-shadow: none; }

@@ -186,6 +186,12 @@
 .gd-app .ks-admin-tools label.ks-admin-checkbox { display: flex; align-items: center; }
 /* Stand-alone link in a panel title (View orders): a 44 px target. */
 .gd-app .ks-admin-panel-title > a { min-height: 44px; padding-inline: 4px; }
+/* Every checkbox row is one 44 px target (the whole label). */
+.gd-app .ks-admin-checkbox { display: flex; align-items: center; gap: 8px; min-block-size: 44px; }
+/* The Google sign-in button wears the same black pill as Continue (it is the shop gold elsewhere). */
+.gd-app .ks-admin-login .button-primary { min-height: 48px; border-radius: 999px; background: var(--gd-button); color: var(--gd-button-ink); font-weight: 750; }
+.gd-app .ks-admin-login .button-primary:hover:not(:disabled) { background: var(--gd-chart-5); }
+.gd-app .ks-admin-login .button-primary:disabled { background: var(--gd-track); color: var(--gd-muted); opacity: 1; cursor: not-allowed; }
 /* Search boxes: wide enough to read their hint on desktop, the full row on phones. */
 .gd-app .ks-admin-tools :is(input[type='search'], .ks-admin-search) { min-width: 320px; }
 @media (max-width: 699px) { .gd-app .ks-admin-tools :is(input[type='search'], .ks-admin-search) { min-width: 0; } }

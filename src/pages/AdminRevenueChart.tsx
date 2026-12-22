@@ -53,7 +53,7 @@ export function RevenueChart({ days, unit = 'day' }: { days: Day[]; unit?: 'day'
     <div className="ah-bars">{days.map((day, index) => {
       const text = `${day.label}: ${money(day.paise)}, ${day.orders} ${day.orders === 1 ? 'order' : 'orders'}`
       return <div className="ah-bar" key={day.key} data-today={(unit === 'day' && index === days.length - 1) || undefined}
-        data-edge={days.length > 7 && index < 3 ? 'start' : days.length > 7 && index > days.length - 4 ? 'end' : undefined}
+        data-edge={index < (days.length > 7 ? 3 : 2) ? 'start' : index >= days.length - (days.length > 7 ? 3 : 2) ? 'end' : undefined}
         style={{ '--h': `${day.paise / peak * 100}%` } as CSSProperties}>
         <button type="button" ref={node => { buttons.current[index] = node }} tabIndex={index === current ? 0 : -1} aria-label={text}
           onKeyDown={event => move(event, index)} onFocus={() => setActive(index)} />
