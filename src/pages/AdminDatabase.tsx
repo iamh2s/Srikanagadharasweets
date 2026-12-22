@@ -88,7 +88,12 @@ export default function AdminDatabase({ links }: { links: ReadonlySet<string> })
     const request = new AbortController()
     fetch('/api/v1/admin/database', { cache: 'no-store', signal: request.signal }).then(async response => {
       if (request.signal.aborted) return
-      if (response.status === 403) return setLoad({ state: 'owner-only' })
+      // Any other Super Admin gets 403 OWNER_REQUIRED; a signed-out request gets a different 403 and is shown as a failure.
+      if (response.status === 403) {
+        const code = await response.json().then((body: { error?: { code?: string } }) => body?.error?.code, () => undefined)
+        if (!request.signal.aborted) setLoad({ state: code === 'OWNER_REQUIRED' ? 'owner-only' : 'failed' })
+        return
+      }
       const data = response.ok ? readAnswer(await response.json()) : null
       if (!request.signal.aborted) setLoad(data ? { state: 'ready', data } : { state: 'failed' })
     }).catch(() => { if (!request.signal.aborted) setLoad({ state: 'failed' }) })
@@ -96,7 +101,7 @@ export default function AdminDatabase({ links }: { links: ReadonlySet<string> })
   }, [again])
   const refresh = () => { setLoad({ state: 'loading' }); setAgain(value => value + 1) }
 
-  if (load.state === 'owner-only') return <section className="adb"><p className="adb-note" role="status">Only the store owner can see the database page.</p></section>
+  if (load.state === 'owner-only') return <section className="adb"><p className="adb-note" role="status">Only the store owner can see this page.</p></section>
   const data = load.state === 'ready' ? load.data : null
   const known = data ? data.tables.filter(table => plain[table.name]).sort((a, b) => order.indexOf(a.name) - order.indexOf(b.name)) : []
   const technical = data ? data.tables.filter(table => !plain[table.name]).sort((a, b) => a.name.localeCompare(b.name)) : []
@@ -113,7 +118,7 @@ export default function AdminDatabase({ links }: { links: ReadonlySet<string> })
       <li data-shade="grey"><span>PostgreSQL version</span><strong>{data ? shortVersion(data.version) : <em>{missing}</em>}</strong></li>
     </ul>
     {load.state === 'loading' && <p className="adb-note" role="status">Loading the database figures…</p>}
-    {load.state === 'failed' && <p className="adb-note" role="alert">The database figures could not be loaded. <button type="button" className="ks-admin-edit" onClick={refresh}>Retry</button></p>}
+    {load.state === 'failed' && <p className="adb-note" role="alert">The database figures could not be loaded. <button type="button" className="ks-admin-edit" onClick={refresh}>Try again</button></p>}
     {data?.migrations && <p className="adb-note">Database updates applied: {number.format(data.migrations.applied)}
       {data.migrations.newestAt && !Number.isNaN(Date.parse(data.migrations.newestAt)) ? ', the newest on ' + day.format(new Date(data.migrations.newestAt)) : ''}.
       {data.migrations.unfinished > 0 && <strong> {number.format(data.migrations.unfinished)} update{data.migrations.unfinished === 1 ? ' is' : 's are'} not finished. Tell the developer.</strong>}</p>}

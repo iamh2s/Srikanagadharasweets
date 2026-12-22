@@ -818,16 +818,6 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
   // Delivery quotes and Payment review need the PostgreSQL order routes (R16 §13); their badges count what waits there.
   const orderRoutes = persistent && postgresCheckoutEnabled
   const [quoteCounts, setQuoteCounts] = useState<{ waiting: number; toRefund: number } | null>(null)
-  // The Database page is for the store owner: the same answer that lets only the owner change administrators decides who sees its menu entry.
-  const [owner, setOwner] = useState(false)
-  useEffect(() => {
-    if (!administratorManagement) return
-    const request = new AbortController()
-    fetch('/api/v1/admin/administrators', { cache: 'no-store', signal: request.signal })
-      .then(async response => { const body = response.ok ? await response.json() : null; if (!request.signal.aborted) setOwner(body?.data?.canManage === true) })
-      .catch(() => {})
-    return () => request.abort()
-  }, [administratorManagement])
   useEffect(() => {
     if (!orderRoutes) return
     const request = new AbortController()
@@ -840,8 +830,8 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
   const routes = navigation.filter(item => (persistent || !['Delete customer data'].includes(item.name)) &&
     (orderRoutes || !['Payment review', 'Coupons'].includes(item.name)) &&
     (administratorManagement || !['Super Admin Management', 'Delete customer data'].includes(item.name)) &&
-    // A non-owner who opens /database directly keeps the page and reads its plain "owner only" sentence.
-    (item.name !== 'Database' || (persistent && administratorManagement && (owner || path === item.path))))
+    // The page does not know who the owner is, so every Super Admin sees the entry; the server answers 403 OWNER_REQUIRED to the others and the page says so.
+    (item.name !== 'Database' || (persistent && administratorManagement)))
     .map(item => item.name === 'Payment review' ? { ...item, badge: { count: quoteCounts?.toRefund ?? 0, label: 'to refund' } } : item)
   const section = routes.find((item) => item.path === path)?.name
   const bundledCatalog = operating.catalogSource === 'bundled'
