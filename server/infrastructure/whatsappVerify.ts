@@ -20,8 +20,14 @@ const e164 = /^\+[1-9]\d{7,14}$/
 const macKey = randomBytes(32)
 const mac = (session: string, phone: string, code: string) => createHmac('sha256', macKey).update(session + '\n' + phone + '\n' + code).digest()
 const phoneHash = (phone: string) => createHash('sha256').update('sks:wa-phone:' + phone).digest('hex').slice(0, 32)
-const codeKey = (session: string) => 'sks:wa-code:' + session
-const verifiedKey = (session: string) => 'sks:wa-verified:' + session
+// Checkout codes are keyed by the sign-in session, form codes by a random verification id. The prefixes differ, so a code
+// or a proof from one can never be used for the other.
+type Scope = { code: string, verified: string }
+const CHECKOUT: Scope = { code: 'sks:wa-code:', verified: 'sks:wa-verified:' }
+const FORM: Scope = { code: 'sks:wa-form-code:', verified: 'sks:wa-form-verified:' }
+const verifiedKey = (session: string) => CHECKOUT.verified + session
+// Form codes come out of the shared daily budget, at most this many a day, so the forms can never use up checkout's codes.
+export const FORM_CODES_PER_DAY = 30
 const count = "local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('PEXPIRE',KEYS[1],ARGV[1]) end; return {n, redis.call('PTTL',KEYS[1])}"
 // One step on the database side: no code, too many tries (removed), or the try number and the stored HMAC.
 const attempt = `if redis.call('EXISTS',KEYS[1])==0 then return {0} end
@@ -30,6 +36,13 @@ if n>tonumber(ARGV[1]) then redis.call('DEL',KEYS[1]); return {2} end
 return {1, n, redis.call('HGET',KEYS[1],'mac')}`
 // Only the request that removes the code wins, so a code works once.
 const claim = "if redis.call('HGET',KEYS[1],'mac')==ARGV[1] then return redis.call('DEL',KEYS[1]) end; return 0"
+// A form proof names one phone and serves one enquiry: the first enquiry id is kept, and only that id (a retry) passes again.
+const spend = `local p=redis.call('HGET',KEYS[1],'phone')
+if not p or p~=ARGV[1] then return 0 end
+local used=redis.call('HGET',KEYS[1],'used')
+if not used then redis.call('HSET',KEYS[1],'used',ARGV[2]); return 1 end
+if used==ARGV[2] then return 1 end
+return 0`
 
 export type VerifyLimits = { perSession: number, perPhone: number, perDay: number, perAddress: number }
 export function readVerifyLimits(env: Record<string, string | undefined> = process.env): VerifyLimits {
@@ -49,73 +62,130 @@ export const verifiedWhatsApp = (redis: Redis) => async (res: Response) => {
   return value && Date.now() - value.at < VERIFIED_TTL_SECONDS * 1000 ? value.phone : undefined
 }
 
+type Failure = { status: number, code: string, message: string, details?: object }
+const tooMany = (retryAfterSeconds: number): Failure =>
+  ({ status: 429, code: 'TOO_MANY_CODES', message: 'Too many codes. Please try again later.', details: { retryAfterSeconds } })
+const tooManyAttempts: Failure = { status: 429, code: 'TOO_MANY_ATTEMPTS', message: 'Too many wrong codes. Ask for a new one.' }
+const wrongPhone = (phone: string): Failure | undefined =>
+  !e164.test(phone) ? { status: 422, code: 'INVALID_PHONE', message: 'Enter the full number, for example +91 98765 43210.' }
+  : !india.test(phone) ? { status: 422, code: 'WHATSAPP_INDIA_ONLY', message: 'WhatsApp codes go to Indian mobile numbers only.' } : undefined
+export const whatsappCodeOff: Failure = { status: 409, code: 'WHATSAPP_OFF', message: 'WhatsApp messages are switched off.' }
+export const sendFailure = (res: Response, failure: Failure) => res.status(failure.status)
+  .json({ error: { code: failure.code, message: failure.message, ...(failure.details && { details: failure.details }) }, requestId: res.locals.requestId })
+
+// The shared steps: count the caps, make, keep and send a code, and check a code. Used by checkout and by the forms.
+function codeSteps(redis: Redis, config: WhatsAppConfig, template: string, request: typeof fetch) {
+  return {
+    async send(scope: Scope, id: string, phone: string, caps: (readonly [string, number, number])[], requestId: unknown): Promise<Failure | undefined> {
+      for (const [name, limit, windowMs] of caps) {
+        const [used, ttl] = await redis.eval(count, { keys: ['sks:wa-cap:' + name], arguments: [String(windowMs)] }) as [number, number]
+        if (used > limit) {
+          console.warn(JSON.stringify({ event: 'whatsapp_code_capped', requestId, cap: name.split(':')[0] }))
+          return tooMany(Math.max(1, Math.ceil(ttl / 1000)))
+        }
+      }
+      const code = String(randomInt(0, 1_000_000)).padStart(6, '0')
+      const key = scope.code + id
+      // A new code replaces the old one, with fresh tries.
+      await redis.multi().del(key).hSet(key, { mac: mac(key, phone, code).toString('hex'), attempts: '0' }).expire(key, CODE_TTL_SECONDS).exec()
+      const outcome = await sendTemplate(config, request, phone, template, [
+        { type: 'body', parameters: [{ type: 'text', text: code }] },
+        { type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: code }] },
+      ])
+      // One answer whether or not the number is on WhatsApp; any other provider error is generic.
+      if (outcome.kind === 'sent' || outcome.code === 'NOT_WHATSAPP_USER') return undefined
+      await redis.del(key)
+      console.warn(JSON.stringify({ event: 'whatsapp_code_failed', requestId, code: outcome.code }))
+      return { status: 502, code: 'WHATSAPP_SEND_FAILED', message: 'We could not send the code. Please try again.' }
+    },
+    // Undefined when the code is right; the caller then records the proof.
+    async check(scope: Scope, id: string, phone: string, code: string): Promise<Failure | undefined> {
+      const key = scope.code + id
+      const [state, tries, stored] = await redis.eval(attempt, { keys: [key], arguments: [String(MAX_ATTEMPTS)] }) as [number, number?, string?]
+      if (state === 0) return { status: 410, code: 'CODE_EXPIRED', message: 'The code expired. Ask for a new one.' }
+      if (state === 2) return tooManyAttempts
+      const expected = Buffer.from(stored!, 'hex')
+      const given = mac(key, phone, code)
+      if (expected.length === given.length && timingSafeEqual(expected, given)
+        && await redis.eval(claim, { keys: [key], arguments: [stored!] }) === 1) return undefined
+      if (tries! >= MAX_ATTEMPTS) {
+        await redis.del(key)
+        return tooManyAttempts
+      }
+      return { status: 422, code: 'WRONG_CODE', message: 'That code is not right.', details: { triesLeft: MAX_ATTEMPTS - tries! } }
+    },
+  }
+}
+
+const perAddressLimit = (stores: LimitStores | undefined, limits: VerifyLimits) => formLimit(stores, { name: 'whatsapp-code',
+  limit: limits.perAddress, windowMs: hourMs, message: 'Too many codes. Please try again later.' })
+
 export function whatsappVerifyRoutes(redis: Redis, customerOnly: RequestHandler, config: WhatsAppConfig | undefined, template: string,
   stores?: LimitStores, limits = readVerifyLimits({}), request: typeof fetch = fetch) {
   const router = Router()
-  const fail = (res: Response, status: number, code: string, message: string, details?: object) =>
-    res.status(status).json({ error: { code, message, ...(details && { details }) }, requestId: res.locals.requestId })
+  const steps = config && codeSteps(redis, config, template, request)
   const input = z.strictObject({ phone: z.string().max(20), code: z.string().regex(/^\d{6}$/).optional() })
   // Off, the body, the phone: the cheap checks come before any limit counts.
   const checked: RequestHandler = (req, res, next) => {
-    if (!config) return fail(res, 409, 'WHATSAPP_OFF', 'WhatsApp messages are switched off.')
-    if (!res.locals.customerSession) return fail(res, 401, 'SIGN_IN_REQUIRED', 'Sign in as a customer.')
+    if (!config) return sendFailure(res, whatsappCodeOff)
+    if (!res.locals.customerSession) return sendFailure(res, { status: 401, code: 'SIGN_IN_REQUIRED', message: 'Sign in as a customer.' })
     const body = input.safeParse(req.body)
-    if (!body.success || (req.path === '/check') !== (body.data.code !== undefined)) return fail(res, 422, 'INVALID_INPUT', 'Provide your phone number and code.')
-    if (!e164.test(body.data.phone)) return fail(res, 422, 'INVALID_PHONE', 'Enter the full number, for example +91 98765 43210.')
-    if (!india.test(body.data.phone)) return fail(res, 422, 'WHATSAPP_INDIA_ONLY', 'WhatsApp codes go to Indian mobile numbers only.')
+    if (!body.success || (req.path === '/check') !== (body.data.code !== undefined)) {
+      return sendFailure(res, { status: 422, code: 'INVALID_INPUT', message: 'Provide your phone number and code.' })
+    }
+    const phone = wrongPhone(body.data.phone)
+    if (phone) return sendFailure(res, phone)
     res.locals.whatsappVerify = body.data
     next()
   }
   router.use(customerOnly, json({ limit: '1kb', inflate: false }))
 
-  router.post('/start', checked, formLimit(stores, { name: 'whatsapp-code', limit: limits.perAddress, windowMs: hourMs,
-    message: 'Too many codes. Please try again later.' }), async (_req, res) => {
+  router.post('/start', checked, perAddressLimit(stores, limits), async (_req, res) => {
     const session: string = res.locals.customerSession
     const { phone } = res.locals.whatsappVerify as { phone: string }
-    const caps = [['session:' + session, limits.perSession, hourMs], ['phone:' + phoneHash(phone), limits.perPhone, hourMs],
-      ['day', limits.perDay, 24 * hourMs]] as const
-    for (const [name, limit, windowMs] of caps) {
-      const [used, ttl] = await redis.eval(count, { keys: ['sks:wa-cap:' + name], arguments: [String(windowMs)] }) as [number, number]
-      if (used > limit) {
-        console.warn(JSON.stringify({ event: 'whatsapp_code_capped', requestId: res.locals.requestId, cap: name.split(':')[0] }))
-        return fail(res, 429, 'TOO_MANY_CODES', 'Too many codes. Please try again later.', { retryAfterSeconds: Math.max(1, Math.ceil(ttl / 1000)) })
-      }
-    }
-    const code = String(randomInt(0, 1_000_000)).padStart(6, '0')
-    // A new code replaces the old one, with fresh tries.
-    await redis.multi().del(codeKey(session)).hSet(codeKey(session), { mac: mac(session, phone, code).toString('hex'), attempts: '0' })
-      .expire(codeKey(session), CODE_TTL_SECONDS).exec()
-    const outcome = await sendTemplate(config!, request, phone, template, [
-      { type: 'body', parameters: [{ type: 'text', text: code }] },
-      { type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: code }] },
-    ])
-    // One answer whether or not the number is on WhatsApp; any other provider error is generic.
-    if (outcome.kind === 'sent' || outcome.code === 'NOT_WHATSAPP_USER') {
-      return res.status(202).json({ data: { status: 'sent', resendInSeconds: RESEND_SECONDS } })
-    }
-    await redis.del(codeKey(session))
-    console.warn(JSON.stringify({ event: 'whatsapp_code_failed', requestId: res.locals.requestId, code: outcome.code }))
-    return fail(res, 502, 'WHATSAPP_SEND_FAILED', 'We could not send the code. Please try again.')
+    const failure = await steps!.send(CHECKOUT, session, phone, [['session:' + session, limits.perSession, hourMs],
+      ['phone:' + phoneHash(phone), limits.perPhone, hourMs], ['day', limits.perDay, 24 * hourMs]], res.locals.requestId)
+    if (failure) return sendFailure(res, failure)
+    return res.status(202).json({ data: { status: 'sent', resendInSeconds: RESEND_SECONDS } })
   })
 
   router.post('/check', checked, async (_req, res) => {
     const session: string = res.locals.customerSession
     const { phone, code } = res.locals.whatsappVerify as { phone: string, code: string }
-    const [state, tries, stored] = await redis.eval(attempt, { keys: [codeKey(session)], arguments: [String(MAX_ATTEMPTS)] }) as [number, number?, string?]
-    if (state === 0) return fail(res, 410, 'CODE_EXPIRED', 'The code expired. Ask for a new one.')
-    if (state === 2) return fail(res, 429, 'TOO_MANY_ATTEMPTS', 'Too many wrong codes. Ask for a new one.')
-    const expected = Buffer.from(stored!, 'hex')
-    const given = mac(session, phone, code)
-    if (expected.length === given.length && timingSafeEqual(expected, given)
-      && await redis.eval(claim, { keys: [codeKey(session)], arguments: [stored!] }) === 1) {
-      await redis.multi().set(verifiedKey(session), JSON.stringify({ phone, at: Date.now() }), { EX: VERIFIED_TTL_SECONDS }).exec()
-      return res.json({ data: { verified: true } })
-    }
-    if (tries! >= MAX_ATTEMPTS) {
-      await redis.del(codeKey(session))
-      return fail(res, 429, 'TOO_MANY_ATTEMPTS', 'Too many wrong codes. Ask for a new one.')
-    }
-    return fail(res, 422, 'WRONG_CODE', 'That code is not right.', { triesLeft: MAX_ATTEMPTS - tries! })
+    const failure = await steps!.check(CHECKOUT, session, phone, code)
+    if (failure) return sendFailure(res, failure)
+    await redis.set(verifiedKey(session), JSON.stringify({ phone, at: Date.now() }), { EX: VERIFIED_TTL_SECONDS })
+    return res.json({ data: { verified: true } })
   })
   return router
+}
+
+// The enquiry forms (22 Dec): no sign-in, so each code gets a random verification id. The enquiry route checks the form's
+// guards and captcha first, then calls these.
+const verificationId = z.string().regex(/^[A-Za-z0-9_-]{43}$/)
+export function formWhatsAppCodes(redis: Redis, config: WhatsAppConfig, template: string, limits = readVerifyLimits({}),
+  request: typeof fetch = fetch) {
+  const steps = codeSteps(redis, config, template, request)
+  return {
+    phoneProblem: wrongPhone,
+    perAddress: (stores?: LimitStores) => perAddressLimit(stores, limits),
+    async start(phone: string, requestId: unknown): Promise<Failure | { verificationId: string, resendInSeconds: number }> {
+      const id = randomBytes(32).toString('base64url')
+      // The per-phone and daily counts are shared with checkout; the form cap is counted before the shared day.
+      const failure = await steps.send(FORM, id, phone, [['phone:' + phoneHash(phone), limits.perPhone, hourMs],
+        ['form-day', FORM_CODES_PER_DAY, 24 * hourMs], ['day', limits.perDay, 24 * hourMs]], requestId)
+      return failure ?? { verificationId: id, resendInSeconds: RESEND_SECONDS }
+    },
+    async check(id: string, phone: string, code: string): Promise<Failure | undefined> {
+      if (!verificationId.safeParse(id).success) return { status: 410, code: 'CODE_EXPIRED', message: 'The code expired. Ask for a new one.' }
+      const failure = await steps.check(FORM, id, phone, code)
+      if (!failure) await redis.multi().hSet(FORM.verified + id, { phone: phoneHash(phone) }).expire(FORM.verified + id, VERIFIED_TTL_SECONDS).exec()
+      return failure
+    },
+    // True when the id proved this phone in the last 30 minutes and serves no other enquiry.
+    async spend(id: string, phone: string, enquiryId: string) {
+      return verificationId.safeParse(id).success
+        && await redis.eval(spend, { keys: [FORM.verified + id], arguments: [phoneHash(phone), enquiryId] }) === 1
+    },
+  }
 }

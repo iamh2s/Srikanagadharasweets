@@ -233,6 +233,15 @@ In the SQLite preview, authenticated `DELETE /api/v1/admin/orders/:id` and `DELE
 
 `POST /api/v1/inquiries` keeps its origin, captcha, size and rate limits. Forms may send `type`: `contact`, `grievance`, `bulk` or `festival`. The contact form sends name, phone (required) and message, and may leave out the email; the server stores the subject `Message to the shop` and an empty email, and the email limits skip it. Other forms keep name, email, subject and message. Every form may send `whatsappOptIn: boolean` (default false); a ticked form needs a +91 mobile, otherwise `422 WHATSAPP_INDIA_ONLY`. The 201/200 response is `{data: {reference, whatsappQueued}}`. When WhatsApp is on, an opted-in enquiry queues one `sks_request_received` message (`WHATSAPP_REQUEST_TEMPLATE`; text header, body only: the fixed word "there", the reference, and the topic: Message to the shop, Concern, Bulk order or Festival preorder). No typed text is sent. At most one goes to a phone in 24 hours and 50 a day in all; past that the enquiry is still stored with `whatsappQueued: false`. It has its own outbox table with the order messages' retries; erasing the enquiry deletes the row.
 
+### WhatsApp code on the enquiry forms
+
+The public forms check a WhatsApp number with the same codes as checkout, without a sign-in. `GET /api/v1/inquiries/captcha` returns `{data: {siteKey, whatsapp}}`; `whatsapp: false` means the forms hide the WhatsApp tick. Both routes take the same `X-Inquiry-Request: 1` header and origin checks as `POST /api/v1/inquiries`; with WhatsApp off they answer `409 WHATSAPP_OFF`.
+
+- `POST /api/v1/inquiries/whatsapp/start` `{phone}` with `X-Captcha-Token` → `202 {"data": {"status": "sent", "verificationId", "resendInSeconds": 60}}`. The security check passes before any code is sent. `verificationId` is 43 URL-safe characters (32 random bytes) and names this code. The phone rules, the 5-minute code, the 5 tries and the error codes are those of the checkout check. The per-address and per-phone limits are counted together with checkout; form codes come out of the same daily total, and at most 30 a day may go to the forms.
+- `POST /api/v1/inquiries/whatsapp/check` `{verificationId, phone, code}` (no security check; at most 30 checks an hour per address) → `200 {"data": {"verified": true}}`, and the code is used up. An unknown or expired id is `410 CODE_EXPIRED`.
+- `POST /api/v1/inquiries` takes an optional `whatsappVerification` (the `verificationId`). With WhatsApp on, `whatsappOptIn: true` needs one that proved exactly this phone in the last 30 minutes, else `409 WHATSAPP_NOT_VERIFIED`. A proof serves one enquiry: a retry with the same `Idempotency-Key` still passes, any other enquiry is refused. The proof is never stored with the enquiry.
+- A form proof never counts at checkout, and a checkout proof never counts on a form.
+
 ### WhatsApp number check before the checkout tick
 
 Signed-in customers only, with the customer session, CSRF and origin checks of the other customer writes. Only +91 mobiles (`422 WHATSAPP_INDIA_ONLY`); another shape is `422 INVALID_PHONE`; `409 WHATSAPP_OFF` when WhatsApp is off.

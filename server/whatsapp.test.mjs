@@ -5,7 +5,8 @@ import { once } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import express from 'express'
 import { createClient } from 'redis'
-import { readVerifyLimits, verifiedWhatsApp, whatsappVerifyRoutes } from './dist/server/infrastructure/whatsappVerify.js'
+import { FORM_CODES_PER_DAY, formWhatsAppCodes, readVerifyLimits, verifiedWhatsApp, whatsappVerifyRoutes } from './dist/server/infrastructure/whatsappVerify.js'
+import { inquiryRoutes } from './dist/server/inquiries.js'
 
 // A fake token shape only; never a real one.
 const token = 'EAAfixture' + 'x'.repeat(40)
@@ -264,4 +265,93 @@ test('WhatsApp number check: codes, tries, sessions, phones and caps', { skip: !
   const codes = sent.map(body => body.template.components[0].parameters[0].text)
   const phones = sent.map(body => body.to.slice(2))
   for (const line of logs) for (const secret of [...codes, ...phones]) assert.ok(!line.includes(secret), line)
+})
+
+test('enquiry forms: WhatsApp code by verification id, one enquiry per proof, kept apart from checkout', { skip: !redisUrl && 'requires disposable Redis' }, async t => {
+  const redis = createClient({ url: redisUrl })
+  await redis.connect()
+  t.after(() => redis.quit())
+  await redis.del(['sks:wa-cap:day', 'sks:wa-cap:form-day'])
+  const logs = []
+  for (const method of ['log', 'info', 'warn', 'error']) t.mock.method(console, method, (...args) => { logs.push(args.map(String).join(' ')) })
+  const sent = []
+  const request = async (_target, init) => { sent.push(JSON.parse(init.body)); return Response.json({ messages: [{ id: 'wamid.form' }] }) }
+  let human = true
+  const captcha = { siteKey: 'fixture-site-key', verify: async () => human }
+  const made = new Map()
+  const store = { create: (id, fields) => made.has(id) ? 'repeat' : (made.set(id, fields), 'created') }
+  const fail = (res, status, code, message) => res.status(status).json({ error: { code, message } })
+  const codes = formWhatsAppCodes(redis, readWhatsAppConfig(full), 'sks_whatsapp_code', readVerifyLimits({}), request)
+  const serve = async withCodes => {
+    const server = express().use('/inquiries', inquiryRoutes(store, fail, captcha, undefined, undefined, withCodes ? codes : undefined))
+      .listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    t.after(() => server.close())
+    return 'http://127.0.0.1:' + server.address().port + '/inquiries'
+  }
+  const [base, off] = [await serve(true), await serve(false)]
+  const call = async (target, body, headers = {}) => {
+    const response = await fetch(target, { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json',
+      'X-Inquiry-Request': '1', 'X-Captcha-Token': 'fixture', ...headers } })
+    const json = await response.json()
+    return [response.status, json.error ? json.error.code : json, json.error]
+  }
+  const lastCode = () => sent.at(-1).template.components[0].parameters[0].text
+  const phone = '+919000061111'
+
+  // The public config tells the page whether to offer the tick.
+  assert.equal((await (await fetch(base + '/captcha')).json()).data.whatsapp, true)
+  assert.equal((await (await fetch(off + '/captcha')).json()).data.whatsapp, false)
+  // Header, off, phone and security check, all before any code is sent.
+  assert.deepEqual((await call(base + '/whatsapp/start', { phone }, { 'X-Inquiry-Request': '0' })).slice(0, 2), [403, 'ORIGIN_DENIED'])
+  assert.deepEqual((await call(off + '/whatsapp/start', { phone })).slice(0, 2), [409, 'WHATSAPP_OFF'])
+  assert.deepEqual((await call(base + '/whatsapp/start', { phone: '+14155550100' })).slice(0, 2), [422, 'WHATSAPP_INDIA_ONLY'])
+  human = false
+  assert.deepEqual((await call(base + '/whatsapp/start', { phone })).slice(0, 2), [403, 'CAPTCHA_REQUIRED'])
+  human = true
+  assert.equal(sent.length, 0)
+
+  const day = Number(await redis.get('sks:wa-cap:day') ?? 0)
+  const [status, started] = await call(base + '/whatsapp/start', { phone })
+  assert.equal(status, 202)
+  const { verificationId } = started.data
+  assert.match(verificationId, /^[A-Za-z0-9_-]{43}$/)
+  assert.deepEqual(started.data, { status: 'sent', verificationId, resendInSeconds: 60 })
+  assert.equal(Number(await redis.get('sks:wa-cap:day')), day + 1, 'counted in the shared day')
+  const code = lastCode()
+  const wrong = code === '000000' ? '000001' : '000000'
+  assert.deepEqual((await call(base + '/whatsapp/check', { verificationId, phone, code: wrong }))[2].details, { triesLeft: 4 })
+  assert.deepEqual((await call(base + '/whatsapp/check', { verificationId, phone: '+919000061112', code }))[1], 'WRONG_CODE', 'another phone')
+  assert.deepEqual((await call(base + '/whatsapp/check', { verificationId: 'x'.repeat(43), phone, code })).slice(0, 2), [410, 'CODE_EXPIRED'])
+  assert.deepEqual((await call(base + '/whatsapp/check', { verificationId, phone, code })).slice(0, 2), [200, { data: { verified: true } }])
+  assert.deepEqual((await call(base + '/whatsapp/check', { verificationId, phone, code }))[1], 'CODE_EXPIRED', 'single use')
+  // A form proof never counts for checkout.
+  assert.equal(await verifiedWhatsApp(redis)({ locals: { customerSession: verificationId } }), undefined)
+
+  const enquiry = { type: 'contact', name: 'Test Guest', phone, message: 'Please call me.', whatsappOptIn: true }
+  const post = (key, body) => call(base, body, { 'Idempotency-Key': key })
+  assert.deepEqual((await post(randomUUID(), enquiry)).slice(0, 2), [409, 'WHATSAPP_NOT_VERIFIED'], 'no proof')
+  assert.deepEqual((await post(randomUUID(), { ...enquiry, phone: '+919000061112', whatsappVerification: verificationId })).slice(0, 2),
+    [409, 'WHATSAPP_NOT_VERIFIED'], 'another phone')
+  const key = randomUUID()
+  assert.equal((await post(key, { ...enquiry, whatsappVerification: verificationId }))[0], 201)
+  assert.equal(made.get(key).whatsappVerification, undefined, 'the proof is not stored')
+  assert.equal((await post(key, { ...enquiry, whatsappVerification: verificationId }))[0], 200, 'a retry of the same enquiry')
+  assert.deepEqual((await post(randomUUID(), { ...enquiry, whatsappVerification: verificationId })).slice(0, 2),
+    [409, 'WHATSAPP_NOT_VERIFIED'], 'one enquiry per proof')
+  assert.equal((await post(randomUUID(), { ...enquiry, whatsappOptIn: false })).at(0), 201, 'no tick needs no code')
+
+  // A checkout proof never counts for a form, even with an id of the same shape.
+  const session = 'C'.repeat(43)
+  await redis.set('sks:wa-verified:' + session, JSON.stringify({ phone, at: Date.now() }), { EX: 60 })
+  assert.equal(await codes.spend(session, phone, randomUUID()), false)
+
+  // At most 30 form codes a day.
+  await redis.set('sks:wa-cap:form-day', String(FORM_CODES_PER_DAY), { PX: 60_000 })
+  const [capped, cappedCode, cappedError] = await call(base + '/whatsapp/start', { phone: '+919000061113' })
+  assert.deepEqual([capped, cappedCode], [429, 'TOO_MANY_CODES'])
+  assert.ok(cappedError.details.retryAfterSeconds > 0)
+  await redis.del(['sks:wa-cap:form-day', 'sks:wa-verified:' + session])
+
+  for (const line of logs) for (const secret of [code, phone.slice(3), verificationId]) assert.ok(!line.includes(secret), line)
 })
