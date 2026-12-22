@@ -490,6 +490,7 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
     res.json({ data: { events: events.slice(0, 50), nextOffset: events.length > 50 && offset < 99950 ? offset + 50 : null } })
   })
   router.get('/analytics', async (req, res) => {
+    res.set('Cache-Control', 'no-store')
     const input = z.strictObject({ days, rank: z.enum(['units', 'revenue']).optional() }).safeParse(req.query)
     if (!input.success) return adminFailure(res, 400, 'INVALID_QUERY', 'Check the report filters.')
     const period = Number(input.data.days ?? 30)

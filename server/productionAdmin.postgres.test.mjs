@@ -1123,7 +1123,11 @@ test('the admin report sums paid, kept orders by IST day, with the earlier perio
     const server = app.listen(0, '127.0.0.1')
     t.after(() => new Promise(resolve => server.close(resolve)))
     await once(server, 'listening')
-    return async (query = '') => (await (await fetch('http://127.0.0.1:' + server.address().port + '/admin/analytics' + query)).json()).data
+    return async (query = '') => {
+      const response = await fetch('http://127.0.0.1:' + server.address().port + '/admin/analytics' + query)
+      assert.equal(response.headers.get('cache-control'), 'no-store')
+      return (await response.json()).data
+    }
   }
   const [report, live] = [await serve('razorpay_test'), await serve('razorpay_live')]
 
@@ -1180,8 +1184,8 @@ test('the admin report sums paid, kept orders by IST day, with the earlier perio
   assert.deepEqual(byUnits.previous, { revenuePaise: 12000, orderCount: 1 })
   assert.deepEqual(byUnits.waiting, { toDispatch: waitingBefore.toDispatch + 3, deliveryCharge: waitingBefore.deliveryCharge + 2 })
   assert.deepEqual((await report('?days=7&rank=revenue')).sales.products.map(product => product.label), ['Fixture Sweet', 'Fixture Box'])
-  // Only sums and names: no customer, phone or street in the answer.
-  for (const text of ['Test Guest', '9000099999', 'Example Street', made.customer]) assert.ok(!JSON.stringify(byUnits).includes(text), text)
+  // Only sums and names: no customer, phone, street or PIN in the answer.
+  for (const text of ['Test Guest', '9000099999', 'Example Street', '635802', made.customer]) assert.ok(!JSON.stringify(byUnits).includes(text), text)
   // The input check stays.
   assert.equal(await report('?days=8'), undefined)
 })
