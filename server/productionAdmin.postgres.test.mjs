@@ -1142,21 +1142,22 @@ test('the admin report sums paid, kept orders by IST day, with the earlier perio
   made.category = (await db.category.create({ data: { slug: 'fixture-report-' + tag, name: 'Fixture report' } })).id
   made.product = (await db.product.create({ data: { slug: 'fixture-report-' + tag, categoryId: made.category, name: 'Fixture Sweet', description: 'x' } })).id
   made.variant = (await db.productVariant.create({ data: { productId: made.product, sku: 'KS-98' + tag + '-250g', weightGrams: 250, pricePaise: 22500 } })).id
-  made.offer = (await db.specialOffer.create({ data: { kind: 'box', title: 'Fixture Box', description: 'x', details: 'x' } })).id
+  made.offer = (await db.specialOffer.create({ data: { kind: 'combo', title: 'Fixture Box', description: 'x', details: 'x' } })).id
   made.customer = (await db.customer.create({ data: { firebaseUid: 'customer-fixture-report-' + tag } })).id
   const order = async (createdAt, fields = {}, { sweets = 0, boxes = 0, city = 'Ambur', refunds = [] } = {}) => {
     const total = fields.totalPaise ?? 50000
     const row = await db.commerceOrder.create({ data: { customerId: made.customer, idempotencyKey: randomUUID(), intentHash: '0'.repeat(64),
-      dispatchDate: new Date('2031-06-20'), deliverySlot: 'morning', heldUntil: new Date(createdAt), expiresAt: new Date(createdAt),
+      dispatchDate: new Date('2031-06-20'), deliverySlot: 'morning', heldUntil: new Date(Date.parse(createdAt) + 1000), expiresAt: new Date(Date.parse(createdAt) + 2000),
       deliveryAddress: { recipient: 'Test Guest', contact: '+919000099999', street: 'Example Street', city, state: 'Tamil Nadu', pincode: '635802' },
-      subtotalPaise: total, deliveryPaise: 0, paymentState: 'PAID', createdAt: new Date(createdAt), ...fields, totalPaise: total } })
+      subtotalPaise: total, deliveryPaise: 0, paymentState: 'PAID', createdAt: new Date(createdAt), ...fields, totalPaise: total, subtotalPaise: total - (fields.deliveryPaise ?? 0),
+      paidAt: (fields.paymentState ?? 'PAID') === 'PAID' ? new Date(createdAt) : null } })
     made.orders.push(row.id)
     if (sweets) await db.commerceOrderLine.create({ data: { orderId: row.id, variantId: made.variant, sku: 'KS-98' + tag + '-250g',
       productName: 'Fixture Sweet', weightGrams: 250, quantity: sweets, unitPricePaise: 22500, lineTotalPaise: sweets * 22500 } })
     if (boxes) await db.commerceOrderOfferLine.create({ data: { orderId: row.id, offerId: made.offer, title: 'Fixture Box', quantity: boxes,
       unitPricePaise: 6000, lineTotalPaise: boxes * 6000 } })
     for (const [amountPaise, state] of refunds) await db.commerceRefund.create({ data: { orderId: row.id, idempotencyKey: randomUUID(),
-      amountPaise, reason: 'fixture', requestedBy: 'admin-fixture', state } })
+      amountPaise, reason: 'fixture', requestedBy: 'admin-fixture', state, providerRefundId: 'rfnd_fixture_' + randomUUID().slice(0, 12) } })
     return row
   }
   // 23:59 IST on 10 June and 00:01 IST on 11 June fall on different days.
