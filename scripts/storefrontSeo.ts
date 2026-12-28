@@ -162,6 +162,8 @@ export function storefrontSeo(): Plugin {
         emit('sitemap.xml', '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">\n' + urls.join('\n') + '\n</urlset>\n')
         emit('llms.txt', llmsText(origin))
         emit('robots.txt', `User-agent: *\nDisallow: /api/\nSitemap: ${origin}/sitemap.xml\n`)
+        // Google Search Console: ties the site to the shop's Google account. Public by design; keep it, Google checks again.
+        emit('google59f36804e7d22b3d.html', 'google-site-verification: google59f36804e7d22b3d.html')
       },
     },
     configurePreviewServer(server) {

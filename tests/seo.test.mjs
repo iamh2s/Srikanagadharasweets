@@ -29,6 +29,8 @@ test('every sitemap URL has distinct, indexable HTML with its own canonical and 
   assert.equal(new Set(urls.map(url => url.href)).size, urls.length)
   const robots = await artifact('robots.txt')
   assert.ok(robots.includes('Sitemap: ' + urls[0].origin + '/sitemap.xml'))
+  // Google compares this file byte by byte.
+  assert.equal(await artifact('google59f36804e7d22b3d.html'), 'google-site-verification: google59f36804e7d22b3d.html')
   const titles = new Set()
   const descriptions = new Set()
   for (const url of urls) {
@@ -145,6 +147,7 @@ test('the API serves the built shop with the routes and headers of vercel.json',
       ['/sitemap.xml', 200, 'sitemap.xml'],
       ['/robots.txt', 200, 'robots.txt'],
       ['/llms.txt', 200, 'llms.txt'],
+      ['/google59f36804e7d22b3d.html', 200, 'google59f36804e7d22b3d.html'],
       [asset, 200, asset.slice(1)],
       ['/no-such-page', 404, '404.html'],
       ['/assets/missing.js', 404, '404.html'],
