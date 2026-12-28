@@ -1777,3 +1777,14 @@ test('every text and fill pair of the admin tokens reads at 4.5:1 or better', ()
   // Pictures need 3:1: the hatched bars and the stock dots against a white card.
   for (const fill of ['chart-3', 'amber', 'up', 'down']) assert.ok(ratio(fill, 'card') >= 3, fill + ' on card is ' + ratio(fill, 'card').toFixed(2) + ':1')
 })
+
+test('an offer without a discount does not advertise 0% off', async () => {
+  const { SpecialOffersPage } = await vite.ssrLoadModule('/src/pages/SpecialOffersPage.tsx')
+  const offer = (id, discountPercent) => ({ id, kind: 'discount', title: `Box ${id}`, description: '', details: '', imageUrl: null, videoUrl: null,
+    basePricePaise: 75000, discountPercent, discountPaise: 750 * discountPercent, offerPricePaise: 75000 - 750 * discountPercent })
+  const html = renderToString(createElement(MemoryRouter, null, createElement(SpecialOffersPage, {
+    addToCart: () => {}, offerFeed: { items: [offer(1, 0), offer(2, 10)], status: 'ready', error: '' },
+  }))).replaceAll('<!-- -->', '')
+  assert.deepEqual([...html.matchAll(/class="special-offer-kicker">([^<]*)</g)].map(match => match[1]), ['SPECIAL OFFER', 'SPECIAL OFFER · 10% OFF'])
+  assert.doesNotMatch(html, /\b0% off/i)
+})

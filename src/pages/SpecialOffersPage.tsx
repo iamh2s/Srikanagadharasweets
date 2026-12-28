@@ -85,7 +85,7 @@ export function SpecialOffersPage({ addToCart, offerFeed }: {
               <img src={optimizedCloudinaryImage(offer.imageUrl, 840)} alt="" width={840} height={840} loading="lazy" decoding="async" />
             </Link>}
             <div className="special-offer-card-copy">
-              <p className="special-offer-kicker">{offer.kind === 'combo' ? 'COMBO OFFER' : 'SPECIAL OFFER'} · {offer.discountPercent}% OFF</p>
+              <p className="special-offer-kicker">{offer.kind === 'combo' ? 'COMBO OFFER' : 'SPECIAL OFFER'}{offer.discountPercent > 0 && ` · ${offer.discountPercent}% OFF`}</p>
               <h3>{offer.title}</h3>
               <p>{offer.description}</p>
               <div className="special-offer-pricing">
