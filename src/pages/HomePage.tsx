@@ -234,7 +234,7 @@ export function HomePage({
 <section className="craft-section" id="gift-offer" aria-labelledby="offers-heading">
   <div className="craft-heading">
     <h2 id="offers-heading">Sweet discounts &amp; combo offers</h2>
-    {offerStatus === 'loading' && <p role="status">Loading offers?</p>}
+    {offerStatus === 'loading' && <p role="status">Loading offers…</p>}
     {offerStatus === 'failed' && <p role="alert">Offers are temporarily unavailable.</p>}
     {offerStatus === 'ready' && !specialOffers.length && <p>No offers are available right now.</p>}
   </div>
