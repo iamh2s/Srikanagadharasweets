@@ -5,9 +5,21 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { createServer } from 'vite'
 
 const artifact = path => readFile(new URL('../dist/' + path, import.meta.url), 'utf8')
 const htmlFor = path => artifact(path.replace(/^\//, '') + (path === '/' ? '' : '/') + 'index.html')
+// Every JSON-LD block is one @graph; node(graph, type) picks a part of it.
+const graphOf = html => JSON.parse(html.match(/<script[^>]+type="application\/ld\+json"[^>]*>([^<]+)<\/script>/)?.[1] ?? '{}')['@graph'] ?? []
+const node = (graph, type) => graph.find(item => item['@type'] === type)
+const unescapeHtml = text => text.replaceAll('&lt;', '<').replaceAll('&gt;', '>').replaceAll('&quot;', '"').replaceAll('&#39;', "'").replaceAll('&amp;', '&')
+const sitemapPaths = async () => [...(await artifact('sitemap.xml')).matchAll(/<loc>([^<]+)<\/loc>/g)].map(match => new URL(match[1]).pathname)
+// The source modules, for what only happens in the browser (live titles and offers).
+async function fromSource(t, ...files) {
+  const vite = await createServer({ configFile: false, optimizeDeps: { noDiscovery: true, include: [] }, server: { middlewareMode: true, hmr: false, watch: null }, appType: 'custom' })
+  t.after(() => vite.close())
+  return Promise.all(files.map(file => vite.ssrLoadModule(file)))
+}
 
 test('every sitemap URL has distinct, indexable HTML with its own canonical and description', async () => {
   const xml = await artifact('sitemap.xml')
@@ -35,8 +47,8 @@ test('every sitemap URL has distinct, indexable HTML with its own canonical and 
 test('product and local business details are available before JavaScript runs', async () => {
   for (const [path, type] of [['/stores', 'Store'], ['/products/mysore-pak', 'Product']]) {
     const html = await htmlFor(path)
-    const schema = JSON.parse(html.match(/<script[^>]+type="application\/ld\+json"[^>]*>([^<]+)<\/script>/)[1])
-    assert.equal(schema['@type'], type)
+    const schema = node(graphOf(html), type)
+    assert.ok(schema, path + ' ' + type)
     const detail = type === 'Store' ? schema.address.postalCode : '250g'
     assert.ok(html.slice(html.indexOf('<body>')).includes(detail))
   }
@@ -132,6 +144,7 @@ test('the API serves the built shop with the routes and headers of vercel.json',
       ['/festival/diwali', 200, 'festival-preorders/index.html'],
       ['/sitemap.xml', 200, 'sitemap.xml'],
       ['/robots.txt', 200, 'robots.txt'],
+      ['/llms.txt', 200, 'llms.txt'],
       [asset, 200, asset.slice(1)],
       ['/no-such-page', 404, '404.html'],
       ['/assets/missing.js', 404, '404.html'],
@@ -190,16 +203,141 @@ test('the API serves the built shop with the routes and headers of vercel.json',
   })
 })
 
-test('built pages keep plain static copy out of the visible startup document', async () => {
-  for (const file of ['index.html', 'shop-all/index.html', 'products/mysore-pak/index.html', 'private.html', '404.html']) {
+// Many AI readers drop <noscript>, so public pages carry their text in #root. It never shows while the script runs:
+// the class hides it (no flash, no jump, not read aloud), and React replaces it on its first render.
+test('public pages carry their text in the root, private and 404 pages keep it in noscript', async () => {
+  for (const file of ['index.html', 'private.html', '404.html', 'shop-all/index.html', 'faq/index.html', 'products/mysore-pak/index.html']) {
     const html = await artifact(file)
     const body = html.slice(html.indexOf('<body>'))
     assert.match(body, /id="store-startup" class="tl tl--waiting"/, file)
-    assert.match(body, /<div id="root"><\/div>/, file)
-    assert.match(body, /<noscript>\s*<main><h1>[^<]+<\/h1>[\s\S]*?<\/noscript>/, file)
-    assert.doesNotMatch(body.replace(/<noscript>[\s\S]*?<\/noscript>/g, ''), /<h1>|<main>/, file)
-    assert.match(html, /<noscript>\s*<style>\s*#store-startup\s*\{\s*display:\s*none/, file)
+    assert.match(html, /<style>\s*\.seo-text\s*\{\s*display:\s*none;?\s*\}\s*<\/style>\s*<noscript>\s*<style>[\s\S]*?#store-startup\s*\{\s*display:\s*none[\s\S]*?\.seo-text\s*\{\s*display:\s*block/, file)
+    if (['private.html', '404.html'].includes(file)) {
+      assert.match(body, /<div id="root"><\/div>/, file)
+      assert.match(body, /<noscript>\s*<main><h1>[^<]+<\/h1>[\s\S]*?<\/noscript>/, file)
+    } else {
+      assert.match(body, /<div id="root"><div class="seo-text"><main><h1>[^<]+<\/h1>[\s\S]*?<\/nav><\/div><\/div>/, file)
+      assert.doesNotMatch(body, /<noscript>/, file)
+    }
   }
+})
+
+test('the home, stores and contact pages describe the shop, with nothing invented', async () => {
+  for (const path of ['/', '/stores', '/contact']) {
+    const store = node(graphOf(await htmlFor(path)), 'Store')
+    assert.equal(store.name, 'Sri Kanagadhara Sweets', path)
+    assert.equal(store.alternateName, 'Kanagadhara Sweets')
+    assert.equal(store.email, 'srikanagadharasweets@gmail.com')
+    assert.equal(store.telephone, '+917603945699')
+    assert.equal(store.address.postalCode, '635802')
+    assert.equal(store.areaServed.name, 'India')
+    assert.equal(store.currenciesAccepted, 'INR')
+    assert.match(store.logo, /^https:\/\/.+sri-kanagadhara-logo/)
+    const map = new URL(store.hasMap)
+    assert.equal(map.origin + map.pathname, 'https://www.google.com/maps/search/')
+    assert.match(map.searchParams.get('query'), /^Sri Kanagadhara Sweets, .*Ambur.*635802$/)
+    assert.equal(store.parentOrganization.name, 'SHAKSHA GROUP LLP')
+  }
+  const site = node(graphOf(await htmlFor('/')), 'WebSite')
+  assert.equal(site.name, 'Sri Kanagadhara Sweets')
+  assert.equal(site.alternateName, 'Kanagadhara Sweets')
+  // Nothing we do not have, and no price in a static file: the admin can change prices.
+  for (const path of await sitemapPaths()) {
+    assert.doesNotMatch(JSON.stringify(graphOf(await htmlFor(path))), /openingHours|aggregateRating|"review|"geo"|sameAs|foundingDate|"offers"/, path)
+  }
+})
+
+test('product, category and information pages carry breadcrumbs, and lists name their sweets', async () => {
+  for (const [path, names] of [
+    ['/products/mysore-pak', ['Home', 'Shop the Sweets Collection', 'Mysore Pak']],
+    ['/sweets/milk-sweets', ['Home', 'Shop the Sweets Collection', 'Milk Sweets']],
+    ['/shipping', ['Home', 'Shipping and Delivery']],
+    ['/gift-boxes', ['Home', 'Sweet Gift Boxes']],
+  ]) {
+    const html = await htmlFor(path)
+    const trail = node(graphOf(html), 'BreadcrumbList').itemListElement
+    assert.deepEqual(trail.map(item => item.name), names, path)
+    assert.deepEqual(trail.map(item => item.position), names.map((_, i) => i + 1))
+    assert.ok(html.includes('rel="canonical" href="' + trail.at(-1).item + '"'), path)
+    assert.equal(new URL(trail[0].item).pathname, '/')
+  }
+  const all = node(graphOf(await htmlFor('/shop-all')), 'ItemList').itemListElement
+  const products = (await sitemapPaths()).filter(path => path.startsWith('/products/'))
+  assert.deepEqual(all.map(item => new URL(item.url).pathname).sort(), products.sort())
+  assert.deepEqual(node(graphOf(await htmlFor('/sweets/milk-sweets')), 'ItemList').itemListElement.map(item => item.name), ['Khoya Samosa', 'Milk Cake', 'Kalakand'])
+})
+
+test('the FAQ answers the questions people ask, and its data matches the visible words', async () => {
+  const html = await htmlFor('/faq')
+  const visible = [...html.matchAll(/<section[^>]*><h2>([^<]+)<\/h2><p>([^<]+)<\/p><\/section>/g)].map(match => [unescapeHtml(match[1]), unescapeHtml(match[2])])
+  const faq = node(graphOf(html), 'FAQPage').mainEntity
+  assert.deepEqual(faq.map(item => [item.name, item.acceptedAnswer.text]), visible)
+  const answer = question => visible.find(([asked]) => asked === question)?.[1] ?? ''
+  for (const [question, words] of [
+    ['Where is the shop?', ['No. 3, Gandhi Road, Krishnapuram', 'Ambur']],
+    ['How do I order?', ['7603-945699', 'Contact page', 'when online payment is open']],
+    ['Do you deliver outside Ambur, and what does it cost?', ['all over India', '₹50 to ₹90', 'not in the price']],
+    ['Which sweets do you sell?', ['Mysore Pak', 'Kaju Katli', 'Kalakand', 'Sonpapdi', 'Dry Fruit Halwa']],
+    ['Do you take orders for weddings and offices?', ['Yes', 'Bulk enquiries']],
+    ['What is the 1 kg assorted box?', ['₹750', 'Kaju Katli and Kaju Roll are not included']],
+    ['Can I cancel my order?', ['within 1 hour', '10%']],
+    ['Do prices include GST?', ['Yes', 'GST']],
+  ]) for (const word of words) assert.ok(answer(question).includes(word), question + ' → ' + word)
+})
+
+test('product and category titles name the place and stay short, the same when the page is live', async t => {
+  const paths = (await sitemapPaths()).filter(path => /^\/(products|sweets)(\/|$)|^\/gift-boxes$/.test(path))
+  assert.ok(paths.length > 15)
+  for (const path of paths) {
+    const title = unescapeHtml((await htmlFor(path)).match(/<title>([^<]+)<\/title>/)[1])
+    assert.match(title, / in Ambur \| Sri Kanagadhara Sweets$/, path)
+    assert.ok(title.length <= 60, title + ' is ' + title.length)
+  }
+  assert.match(await htmlFor('/'), /<title>Traditional Indian Sweets in Ambur \| Sri Kanagadhara Sweets<\/title>/)
+  const [{ livePage }] = await fromSource(t, '/src/usePageMetadata.ts')
+  const product = { id: 1, name: 'Mysore Pak', description: 'Fixture.', category: 'Traditional Sweets', image: '/products/mysore-pak.webp', prices: { '250g': 160 } }
+  assert.equal(livePage('/products/mysore-pak', '', product).title, 'Mysore Pak in Ambur | Sri Kanagadhara Sweets')
+  const category = { name: 'Milk Sweets', slug: 'milk-sweets', route: 'sweets', image: '/brand/hero-slide-5.webp' }
+  assert.equal(livePage('/sweets/milk-sweets', '', undefined, category).title, 'Milk Sweets in Ambur | Sri Kanagadhara Sweets')
+})
+
+test('a live product offers its pack prices, with the availability the shop really has', async t => {
+  const [{ liveOffers, livePage }, { getHeadFields, defaultSiteOrigin }] = await fromSource(t, '/src/usePageMetadata.ts', '/shared/seoHead.ts')
+  assert.equal(defaultSiteOrigin, 'https://srikanagadharasweets.shakshagroupllp.in')
+  const product = { id: 1, name: 'Mysore Pak', description: 'Fixture.', category: 'Traditional Sweets', image: '/products/mysore-pak.webp',
+    prices: { '250g': 170, '500g': 320, '1kg': 640 }, soldOut: ['1kg'] }
+  const availability = open => liveOffers(product, open).map(offer => [offer.weight, offer.price, offer.availability])
+  assert.deepEqual(availability(false), [['250g', 170, 'InStoreOnly'], ['500g', 320, 'InStoreOnly'], ['1kg', 640, 'OutOfStock']])
+  assert.deepEqual(availability(true), [['250g', 170, 'InStock'], ['500g', 320, 'InStock'], ['1kg', 640, 'OutOfStock']])
+  assert.ok(liveOffers({ ...product, inStock: false }, true).every(offer => offer.availability === 'OutOfStock'))
+  const page = livePage('/products/mysore-pak', '', product)
+  const schema = getHeadFields(page, 'https://shop.example', true, liveOffers(product, true)).schema['@graph']
+  assert.deepEqual(node(schema, 'Product').offers[0], { '@type': 'Offer', name: '250g', price: 170, priceCurrency: 'INR',
+    availability: 'https://schema.org/InStock', url: 'https://shop.example/products/mysore-pak',
+    seller: { '@type': 'Store', '@id': 'https://shop.example/#store', name: 'Sri Kanagadhara Sweets' } })
+  assert.equal(node(getHeadFields(page, 'https://shop.example', true).schema['@graph'], 'Product').offers, undefined)
+})
+
+test('the sitemap lists product and category pictures, with no made-up dates', async () => {
+  const xml = await artifact('sitemap.xml')
+  assert.ok(xml.includes('xmlns:image="http://www.google.com/schemas/sitemap-image/1.1"'))
+  assert.doesNotMatch(xml, /lastmod/)
+  const entry = path => [...xml.matchAll(/<url>[\s\S]*?<\/url>/g)].map(match => match[0]).find(url => url.includes(path + '</loc>'))
+  for (const [path, picture] of [['/products/mysore-pak', 'mysore-pak'], ['/sweets/milk-sweets', 'hero-slide-5'], ['/gift-boxes', 'sweetbox']]) {
+    assert.match(entry(path), new RegExp('<image:image><image:loc>https://[^<]*' + picture + '[^<]*</image:loc></image:image>'), path)
+  }
+  // No photograph has been supplied for Milk Cake, so none is claimed.
+  assert.doesNotMatch(entry('/products/milk-cake'), /image:image/)
+})
+
+test('llms.txt says who and where the shop is, how to order, and lists its pages and sweets', async () => {
+  const text = await artifact('llms.txt')
+  assert.match(text, /^# Sri Kanagadhara Sweets\n/)
+  for (const words of ['Kanagadhara Sweets', 'No. 3, Gandhi Road, Krishnapuram', '7603-945699', 'srikanagadharasweets@gmail.com',
+    'How to order', 'all over India', '₹50 to ₹90', 'Prices can change']) assert.ok(text.includes(words), words)
+  for (const path of await sitemapPaths()) assert.ok(text.includes('](https://srikanagadharasweets') && text.includes(path + ')'), path)
+  assert.match(text, /\[Mysore Pak\]\([^)]+\/products\/mysore-pak\): 250g, 500g, 1kg\r?\n/)
+  // Only the box offer has a fixed price; product prices are on the pages, where the shop's own figures show.
+  assert.doesNotMatch(text.slice(text.indexOf('## Sweets')), /₹/)
 })
 
 test('the startup loader names the page while the script loads', async () => {

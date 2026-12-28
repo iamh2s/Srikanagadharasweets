@@ -1,12 +1,76 @@
-import { publicPages, type SeoPage } from './seo'
-import { postalAddress, internationalPhone } from './storeLocation'
+import { getSeoPage, publicPages, type SeoPage } from './seo'
+import { postalAddress, internationalPhone, storeAddress, storeEmail } from './storeLocation'
+import { catalogProducts, categories } from './catalog'
+import { catalogSlug } from './catalogSlug'
+import { topics } from './supportTopics'
 import { cloudinaryMedia } from './cloudinaryMedia'
 
-export const defaultSiteOrigin = 'https://srikanagadharasweets.vercel.app'
+export const defaultSiteOrigin = 'https://srikanagadharasweets.shakshagroupllp.in'
 const businessName = 'Sri Kanagadhara Sweets'
+const shortName = 'Kanagadhara Sweets'
 const canonicalPaths = new Set(publicPages.map(page => page.path))
 
-export function getHeadFields(page: SeoPage, siteUrl: string, liveCatalogPage = false) {
+// One pack of a live product. The static pages carry none: the admin can change prices and stock.
+export type LiveOffer = { weight: string; price: number; availability: 'InStock' | 'InStoreOnly' | 'OutOfStock' }
+
+// The sweets a static list page names: every one on /shop-all, the category's own on a category page.
+function listedProducts(path: string) {
+  if (path === '/shop-all') return catalogProducts
+  const category = categories.find(item => path === '/sweets/' + catalogSlug(item.name))
+  return category ? catalogProducts.filter(item => item.category === category.name) : []
+}
+
+// Only what we know: no opening hours, rating, founding date, coordinates or social links.
+function graphFor(page: SeoPage, origin: string, canonical: string, image: string, offers?: LiveOffer[]) {
+  const url = (path: string) => new URL(path, origin).href
+  const storeId = origin + '/#store'
+  const logo = url(cloudinaryMedia('/brand/sri-kanagadhara-logo.webp'))
+  const graph: Record<string, unknown>[] = []
+  if (['/', '/stores', '/contact'].includes(page.path)) {
+    graph.push({
+      '@type': 'Store', '@id': storeId, name: businessName, alternateName: shortName, url: url('/'), logo, image: logo,
+      email: storeEmail, telephone: internationalPhone, address: { '@type': 'PostalAddress', ...postalAddress },
+      areaServed: { '@type': 'Country', name: 'India' }, currenciesAccepted: 'INR',
+      hasMap: 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(businessName + ', ' + storeAddress),
+      parentOrganization: { '@type': 'Organization', name: 'SHAKSHA GROUP LLP' },
+    })
+  }
+  if (page.path === '/') {
+    graph.push({ '@type': 'WebSite', '@id': origin + '/#website', url: url('/'), name: businessName, alternateName: shortName, publisher: { '@id': storeId } })
+    return graph
+  }
+  const product = page.path.startsWith('/products/')
+  if (product) {
+    graph.push({
+      '@type': 'Product', name: page.heading, description: page.description, url: canonical, image,
+      brand: { '@type': 'Brand', name: businessName },
+      ...(offers?.length && { offers: offers.map(offer => ({
+        '@type': 'Offer', name: offer.weight, price: offer.price, priceCurrency: 'INR',
+        availability: 'https://schema.org/' + offer.availability, url: canonical,
+        seller: { '@type': 'Store', '@id': storeId, name: businessName },
+      })) }),
+    })
+  }
+  const middle = product || page.path.startsWith('/sweets/') ? [getSeoPage('/shop-all')] : []
+  graph.push({
+    '@type': 'BreadcrumbList',
+    itemListElement: [{ heading: 'Home', path: '/' }, ...middle, page].map((step, index) =>
+      ({ '@type': 'ListItem', position: index + 1, name: step.heading, item: url(step.path) })),
+  })
+  const listed = listedProducts(page.path)
+  if (listed.length) {
+    graph.push({ '@type': 'ItemList', itemListElement: listed.map((item, index) =>
+      ({ '@type': 'ListItem', position: index + 1, name: item.name, url: url('/products/' + catalogSlug(item.name)) })) })
+  }
+  if (page.path === '/faq') {
+    // The visible questions and answers, word for word.
+    graph.push({ '@type': 'FAQPage', mainEntity: topics.faq.entries.map(([name, text]) =>
+      ({ '@type': 'Question', name, acceptedAnswer: { '@type': 'Answer', text } })) })
+  }
+  return graph
+}
+
+export function getHeadFields(page: SeoPage, siteUrl: string, liveCatalogPage = false, offers?: LiveOffer[]) {
   const site = new URL(siteUrl || defaultSiteOrigin)
   if (!['https:', 'http:'].includes(site.protocol)) throw new Error('VITE_SITE_URL must be an HTTP or HTTPS origin')
   const canonical = (canonicalPaths.has(page.path) || liveCatalogPage) ? new URL(page.path, site.origin).href : ''
@@ -27,28 +91,8 @@ export function getHeadFields(page: SeoPage, siteUrl: string, liveCatalogPage = 
     'twitter:description': page.description,
     'twitter:image': image,
   }
-  let schema: Record<string, unknown> | null = null
-  if (page.indexable && ['/', '/stores', '/contact'].includes(page.path)) {
-    schema = {
-      '@context': 'https://schema.org',
-      '@type': 'Store',
-      '@id': site.origin + '/#store',
-      name: businessName,
-      url: site.origin + '/',
-      image: new URL(cloudinaryMedia('/brand/sri-kanagadhara-logo.webp'), site.origin).href,
-      telephone: internationalPhone,
-      address: { '@type': 'PostalAddress', ...postalAddress },
-    }
-  } else if (page.indexable && product) {
-    schema = {
-      '@context': 'https://schema.org',
-      '@type': 'Product',
-      name: page.heading,
-      description: page.description,
-      url: canonical,
-      image,
-      brand: { '@type': 'Brand', name: businessName },
-    }
-  }
+  const schema = page.indexable && canonical
+    ? { '@context': 'https://schema.org', '@graph': graphFor(page, site.origin, canonical, image, offers) }
+    : null
   return { canonical, meta, schema }
 }

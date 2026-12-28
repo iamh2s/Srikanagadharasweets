@@ -1,3 +1,4 @@
+import { assortedSweetsOffer, catalogProducts } from './catalog.js'
 import { storeAddress, storeEmail, storePhone } from './storeLocation.js'
 
 export type Topic = {
@@ -8,11 +9,22 @@ export type Topic = {
   request?: 'bulk' | 'festival' | 'grievance'
 }
 
+const sweetNames = catalogProducts.map(product => product.name)
+const sweetList = sweetNames.slice(0, -1).join(', ') + ' and ' + sweetNames[sweetNames.length - 1]
+
 export const topics: Record<string, Topic> = {
   faq: {
     title: 'Frequently asked questions',
     intro: 'Find help with choosing a pack, saving favourites and contacting the shop.',
     entries: [
+      ['Where is the shop?', `Our shop is at ${storeAddress}. Call ${storePhone} to confirm visiting hours before you come.`],
+      ['How do I order?', `Call us on ${storePhone} or send a message from our Contact page, or order on this site when online payment is open. We confirm every order on WhatsApp.`],
+      ['Do you deliver outside Ambur, and what does it cost?', 'Yes, we deliver all over India by courier, and the courier charge is not in the price of the sweets. It is usually ₹50 to ₹90, depending on where you live. After you order, we send you the charge and a payment link on WhatsApp; the link adds about 3% for the online payment fee.'],
+      ['Which sweets do you sell?', `We sell sweets only, including ${sweetList}. Each sweet’s page shows its pack sizes and prices.`],
+      ['Do you take orders for weddings and offices?', 'Yes. Send your preferred sweets, the approximate quantity and the date you need them from our Bulk enquiries page. An enquiry becomes a booking only after we confirm the price and availability.'],
+      ['What is the 1 kg assorted box?', `It is a ${assortedSweetsOffer.description} After you order, call or WhatsApp us with your choice of sweets.`],
+      ['Can I cancel my order?', `Yes, free within 1 hour of placing it, if we have not dispatched it yet: call us on ${storePhone}. After 1 hour we keep a 10% cancellation fee and refund the rest, and a dispatched order cannot be cancelled.`],
+      ['Do prices include GST?', 'Yes, prices are in Indian rupees and include GST. The delivery charge is not in the price.'],
       ['How do I choose a pack size?', 'Open a product, choose its weight and check the displayed price before adding it to your bag. Different weights appear as separate items.'],
       ['Where can I see my favourites?', 'Select the heart on a product, then open the wishlist from the navigation bar. Your saved selection is specific to this browser.'],
       ['Can I check ingredients or allergens?', 'Ask the shop about the exact sweet, pack size and batch before ordering if you need ingredient or allergen information.'],

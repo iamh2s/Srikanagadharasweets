@@ -5,9 +5,9 @@ import { assortedSweetsOffer, catalogProducts, categories } from '../shared/cata
 import { catalogSlug } from '../shared/catalogSlug'
 import { getSeoPage, publicPages, seoAliases } from '../shared/seo'
 import { defaultSiteOrigin, getHeadFields } from '../shared/seoHead'
-import { storeAddress, storePhone, internationalPhone } from '../shared/storeLocation'
+import { legalLine, storeAddress, storeEmail, storePhone, internationalPhone } from '../shared/storeLocation'
 import { topics } from '../shared/supportTopics'
-import { firstHomeSlide, heroImageSources } from '../shared/cloudinaryMedia'
+import { cloudinaryMedia, firstHomeSlide, heroImageSources } from '../shared/cloudinaryMedia'
 import { loaderLine } from '../shared/loaderLine'
 
 type Page = ReturnType<typeof getSeoPage>
@@ -28,6 +28,30 @@ function linkList(items: { path: string; heading: string }[]) {
 const productPath = (name: string) => '/products/' + catalogSlug(name)
 const categoryPath = (item: typeof categories[number]) =>
   item.route === 'gift-boxes' ? '/gift-boxes' : '/sweets/' + catalogSlug(item.name)
+
+// The picture of a category or a product. Milk Cake has no photograph yet (see seo.ts), so none is claimed for it.
+function pictureOf(path: string) {
+  const picture = categories.find(item => categoryPath(item) === path)?.image ?? catalogProducts.find(item => productPath(item.name) === path)?.image
+  return picture === '/products/milk-cake.webp' ? undefined : picture
+}
+
+// https://llmstxt.org: a plain summary of the shop for AI readers, from the same data as the pages.
+function llmsText(origin: string) {
+  const url = (path: string) => new URL(path, origin).href
+  const answer = (question: string) => topics.faq.entries.find(([asked]) => asked === question)![1]
+  return [
+    '# Sri Kanagadhara Sweets', '',
+    `> Traditional Indian sweets from our shop in Ambur, Tamil Nadu, delivered all over India by courier. Also called Kanagadhara Sweets. ${legalLine}`, '',
+    '## Where and contact', '', `- Address: ${storeAddress}`, `- Phone: ${storePhone}`, `- Email: ${storeEmail}`, '',
+    '## How to order', '', answer('How do I order?'), '',
+    '## Delivery', '', answer('Do you deliver outside Ambur, and what does it cost?'), '',
+    '## Sweets', '', 'Pack sizes are listed here. Prices can change: see the page of each sweet.', '',
+    ...catalogProducts.map(product => `- [${product.name}](${url(productPath(product.name))}): ${
+      Object.keys(product.prices).join(', ')}`), '',
+    '## Pages', '',
+    ...publicPages.filter(page => page.indexable && !page.path.startsWith('/products/')).map(page => `- [${page.heading}](${url(page.path)})`),
+  ].join('\n') + '\n'
+}
 
 function renderBody(page: Page) {
   const product = catalogProducts.find(item => productPath(item.name) === page.path)
@@ -77,8 +101,13 @@ function renderPage(template: string, page: Page, origin: string, genericPrivate
   if (schema) {
     elements.push(`<script type="application/ld+json" id="store-seo-schema">${JSON.stringify(schema).replace(/</g, '\\u003c')}</script>`)
   }
+  // In #root, not <noscript>: many AI readers drop noscript. private.html and 404 keep theirs in noscript.
+  const inRoot = !genericPrivate && publicPages.some(item => item.path === page.path)
+  const body = renderBody(page)
   return template.replace(/<!--seo-head-->[\s\S]*?<!--\/seo-head-->/, () => elements.join('\n'))
-    .replace('<!--storefront-fallback-->', () => renderBody(page))
+    .replace(/<div id="root"><\/div>(\s*)<noscript><!--storefront-fallback--><\/noscript>/, (_all, space: string) => inRoot
+      ? `<div id="root"><div class="seo-text">${body}</div></div>`
+      : `<div id="root"></div>${space}<noscript>${body}</noscript>`)
     .replace('<!--loader-line-->', () => escape(loaderLine(genericPrivate ? '/' : page.path)))
 }
 
@@ -106,7 +135,7 @@ export function storefrontSeo(): Plugin {
         const index = bundle['index.html']
         if (index?.type !== 'asset' || typeof index.source !== 'string') throw new Error('Missing built storefront HTML.')
         const template = index.source
-        if (!template.includes('<!--seo-head-->') || !template.includes('<!--/seo-head-->') || !template.includes('<!--storefront-fallback-->')) {
+        if (!template.includes('<!--seo-head-->') || !template.includes('<!--/seo-head-->') || !/<div id="root"><\/div>\s*<noscript><!--storefront-fallback--><\/noscript>/.test(template)) {
           throw new Error('Missing storefront SEO template markers.')
         }
         const emit = (fileName: string, source: string) => this.emitFile({ type: 'asset', fileName, source })
@@ -125,9 +154,13 @@ export function storefrontSeo(): Plugin {
         }
         emit('private.html', renderPage(template, privateShell, origin, true))
         emit('404.html', renderPage(template, getSeoPage('/404'), origin))
-        const urls = publicPages.filter(page => page.indexable).map(page =>
-          `  <url><loc>${escape(new URL(page.path, origin).href)}</loc></url>`)
-        emit('sitemap.xml', '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n' + urls.join('\n') + '\n</urlset>\n')
+        const urls = publicPages.filter(page => page.indexable).map(page => {
+          const picture = pictureOf(page.path)
+          const image = picture ? `<image:image><image:loc>${escape(new URL(cloudinaryMedia(picture), origin).href)}</image:loc></image:image>` : ''
+          return `  <url><loc>${escape(new URL(page.path, origin).href)}</loc>${image}</url>`
+        })
+        emit('sitemap.xml', '<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">\n' + urls.join('\n') + '\n</urlset>\n')
+        emit('llms.txt', llmsText(origin))
         emit('robots.txt', `User-agent: *\nDisallow: /api/\nSitemap: ${origin}/sitemap.xml\n`)
       },
     },

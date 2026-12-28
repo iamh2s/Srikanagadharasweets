@@ -14,6 +14,9 @@ export type SeoPage = {
 const brand = 'Sri Kanagadhara Sweets'
 const defaultImage = '/brand/indian-sweets-hero.webp'
 
+// Category and product titles name the place people type; the static page and the live page share this.
+export const catalogTitle = (name: string) => `${name} in Ambur | ${brand}`
+
 function page(path: string, heading: string, description: string, image = defaultImage): SeoPage {
   // The catalog reserves this path, but the Milk Cake photograph has not been supplied.
   const previewImage = image === '/products/milk-cake.webp' ? defaultImage : image
@@ -23,8 +26,8 @@ function page(path: string, heading: string, description: string, image = defaul
 const informationPages = [
   page('/', 'Traditional Indian Sweets in Ambur', 'Explore Sri Kanagadhara Sweets in Ambur, Tamil Nadu. Browse traditional sweets, compare pack sizes and discover gifts for family and festive occasions.'),
   page('/shop-all', 'Shop the Sweets Collection', 'Browse the full Sri Kanagadhara collection by category. Compare Mysore Pak, Kaju Katli, laddus and other favourites, with weights and prices for each pack.'),
-  page('/sweets', 'Indian Sweets', 'Choose traditional, milk, cashew and ghee sweets from our Ambur shop. Explore the collection and find a sweet for your next family visit or celebration.'),
-  page('/gift-boxes', 'Sweet Gift Boxes', 'Explore gift ideas for festivals, weddings and office gatherings. See our 1 kg assorted sweets box for ₹750 and contact our Ambur shop to pre-book.'),
+  { ...page('/sweets', 'Indian Sweets', 'Choose traditional, milk, cashew and ghee sweets from our Ambur shop. Explore the collection and find a sweet for your next family visit or celebration.'), title: catalogTitle('Indian Sweets') },
+  { ...page('/gift-boxes', 'Sweet Gift Boxes', 'Explore gift ideas for festivals, weddings and office gatherings. See our 1 kg assorted sweets box for ₹750 and contact our Ambur shop to pre-book.'), title: catalogTitle('Sweet Gift Boxes') },
   page('/special-offers', 'Special Offers', 'ASSORTED SWEETS: a 1 kg box of sweets of your choice for ₹750 at Sri Kanagadhara Sweets. Kaju Katli and Kaju Roll are not included.'),
   page('/our-story', 'Our Story', 'Meet Sri Kanagadhara Sweets and discover the textures, flavours and gifting traditions behind a shared box of Indian sweets.', '/brand/laddu-maker.webp'),
   page('/contact', 'Contact the Ambur Shop', 'Contact Sri Kanagadhara Sweets in Ambur for questions about products, gift boxes, bulk quantities, pre-booking and orders.'),
@@ -46,14 +49,17 @@ const collectionPages = categories.filter(category => category.route !== 'gift-b
   const description = examples
     ? `Explore ${category.name.toLowerCase()} at our Ambur shop. The selection includes ${examples}. View pack sizes and product details.`
     : `Explore the ${category.name.toLowerCase()} collection at Sri Kanagadhara Sweets in Ambur.`
-  return page(`/sweets/${catalogSlug(category.name)}`, category.name, description, items[0]?.image)
+  return { ...page(`/sweets/${catalogSlug(category.name)}`, category.name, description, items[0]?.image), title: catalogTitle(category.name) }
 })
 
-const productPages = catalogProducts.map(product => page(
-  `/products/${catalogSlug(product.name)}`, product.name,
-  `${product.description} Explore ${product.name} pack sizes at Sri Kanagadhara Sweets in Ambur.`,
-  product.image,
-))
+const productPages = catalogProducts.map(product => ({
+  ...page(
+    `/products/${catalogSlug(product.name)}`, product.name,
+    `${product.description} Explore ${product.name} pack sizes at Sri Kanagadhara Sweets in Ambur.`,
+    product.image,
+  ),
+  title: catalogTitle(product.name),
+}))
 
 export const publicPages = [...informationPages, ...collectionPages, ...productPages]
 const byPath = new Map(publicPages.map(item => [item.path, item]))
