@@ -248,9 +248,20 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   await wait("location.pathname==='/checkout' && document.querySelector('input[name=email]')?.value==='buyer@example.invalid'")
   assert.equal(await run("document.querySelector('input[autocomplete=street-address]').value"), savedDetails.street)
   assert.equal(await run("document.querySelector('input[name=pincode]').value"), savedDetails.pin)
+  // What a shopper types: a Chennai address (PIN 600001) and the fixture phone number.
+  const typedDetails = { pincode: '600001', street: '12 Example Street', city: 'Chennai', state: 'Tamil Nadu', contact: '9000000000', name: 'Sample Guest' }
+  const fillDetails = async () => {
+    await run(`(() => {
+      for (const [name, value] of ${JSON.stringify(Object.entries(typedDetails))}) {
+        const field = document.querySelector('.customer-commerce input[name=' + name + ']');
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field, value);
+        field.dispatchEvent(new Event('input',{bubbles:true}));
+      }
+    })()`)
+    await wait("document.querySelector('input[name=pincode]')?.value==='600001'")
+  }
   async function review() {
-    await click('Fill sample details')
-    await wait("document.querySelector('input[name=contact]')?.value==='9000000000'")
+    await fillDetails()
     await run(`(() => {
       const field = document.querySelector('input[name=email]');
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,'fixture@example.invalid');
@@ -273,9 +284,8 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   assert.deepEqual(await run("[...document.querySelectorAll('select[name=delivery-slot] option')].map(option => option.textContent)"), ['09:00–12:00 IST', '14:00–18:00 IST'])
   await click('Edit details')
   // Every other zone is still closed: the sample PIN 600001 (Tamil Nadu) asks the shopper to call the shop.
-  await wait("document.body?.innerText.includes('Fill sample details')")
-  await click('Fill sample details')
-  await wait("document.querySelector('input[name=pincode]')?.value === '600001'")
+  await wait("Boolean(document.querySelector('input[name=pincode]'))")
+  await fillDetails()
   await run("document.querySelector('.customer-commerce form').requestSubmit()")
   await wait("document.querySelector('.customer-commerce [role=alert]')?.textContent.startsWith('Delivery to this PIN code isn’t open yet.')")
   assert.match(await run("document.querySelector('.customer-commerce [role=alert] a').getAttribute('href')"), /^tel:\+91\d{10}$/)
@@ -294,7 +304,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   await wait(reserveDisabled + ' === false')
   assert.equal(await db.commerceOrder.count(), 0)
   await click('Edit details')
-  await wait("document.body?.innerText.includes('Fill sample details')")
+  await wait("Boolean(document.querySelector('input[name=pincode]'))")
   // Once an admin opens Tamil Nadu, the same PIN shows its charge, the dispatch date and when the order should arrive.
   await db.deliveryZone.update({ where: { id: 'tamil-nadu' }, data: { mode: 'FIXED', chargePaise: 9000, minDays: 2, maxDays: 4 } })
   await reserve()
@@ -311,7 +321,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   await wait("document.body?.innerText.includes('Order confirmed')")
   assert.equal((await db.product.findUniqueOrThrow({ where: { slug: 'fixture-mysore-pak' } })).stockLeftGrams / 250, 1)
   await send('Page.navigate', { url: origin + '/checkout' })
-  await wait("document.body?.innerText.includes('Fill sample details')")
+  await wait("Boolean(document.querySelector('input[name=pincode]'))")
   await reserve()
   await click('Pay with Razorpay')
   await wait("document.body?.innerText.includes('Payment not completed')")
@@ -343,7 +353,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   }
   const ordersBefore = await db.commerceOrder.count()
   await send('Page.navigate', { url: origin + '/checkout' })
-  await wait("document.body?.innerText.includes('Fill sample details')")
+  await wait("Boolean(document.querySelector('input[name=pincode]'))")
   await review()
   await typeCode('nosuchcode')
   assert.equal(await run(`${couponBox}.value`), 'NOSUCHCODE', 'the box shows capitals')
@@ -358,7 +368,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   assert.equal(await run("[...document.querySelectorAll('.cc-total')].some(row => row.textContent.startsWith('Coupon'))"), false)
   // A real code, typed in lower case: the server's discount and total, at 320 and 1440 px without sideways scrolling.
   await send('Page.navigate', { url: origin + '/checkout' })
-  await wait("document.body?.innerText.includes('Fill sample details')")
+  await wait("Boolean(document.querySelector('input[name=pincode]'))")
   await review()
   await typeCode('test10')
   assert.equal(await run(`${couponBox}.value`), 'TEST10')
@@ -407,7 +417,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   await wait("[...document.querySelectorAll('a')].some(link => link.textContent.trim().startsWith('Review checkout'))")
   assert.equal(await run("Boolean(document.querySelector('.atb-region [aria-label=\"Close message\"]'))"), false, 'opening the bag dismisses the message')
   await run("[...document.querySelectorAll('a')].find(link => link.textContent.trim().startsWith('Review checkout')).click()")
-  await wait("location.pathname==='/checkout' && document.body?.innerText.includes('Fill sample details')")
+  await wait("location.pathname==='/checkout' && Boolean(document.querySelector('input[name=pincode]'))")
   const boxOrdersBefore = await db.commerceOrder.count()
   await review()
   const totals = "[...document.querySelectorAll('.cc-total')].map(row => row.textContent).filter(text => !text.startsWith('Estimated'))"

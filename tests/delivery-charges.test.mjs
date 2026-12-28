@@ -1010,3 +1010,9 @@ test('closed checkout offers the phone and a message, and does not read like an 
   assert.match(html, /<a class="button button-primary" href="tel:\+917603945699">Call 7603-945699<\/a>.*href="\/contact"[^>]*>Send a message<\/a>.*href="\/cart"[^>]*>Return to your bag<\/a>/)
   assert.doesNotMatch(html, /unavailable|unable/i)
 })
+
+test('the checkout form offers no sample details: a buyer types their own address', () => {
+  const html = renderToString(createElement(MemoryRouter, null, createElement(checkout.CustomerCheckout, { cart: [], cartTotal: 0, profile: { details: {}, csrfToken: 'fixture' } })))
+  assert.match(html, /name="pincode"/)
+  assert.doesNotMatch(html, /sample|Example Street|9000000000/i)
+})

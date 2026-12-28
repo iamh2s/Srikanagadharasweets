@@ -40,7 +40,6 @@ const ordersKey = 'kanagadhara.demo.orders.v1'
 const demoAddressesEnabled = import.meta.env.DEV && ['localhost', '127.0.0.1'].includes(window.location.hostname)
 const addressesKey = 'kanagadhara.demo.addresses.v1'
 const blankAddress: Address = { name: '', street: '', city: '', state: '', pin: '' }
-const sampleAddress: Address = { name: 'Sample Guest', street: '12 Example Street', city: 'Chennai', state: 'Tamil Nadu', pin: '600001' }
 const addressFields: { key: keyof Address; label: string; limit: number }[] = [
   { key: 'name', label: 'Recipient name', limit: 120 }, { key: 'street', label: 'Street address', limit: 180 },
   { key: 'city', label: 'Town or city', limit: 80 }, { key: 'state', label: 'State or union territory', limit: 80 },
@@ -324,7 +323,6 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
     </Panel> : <form className="ks-form" onSubmit={review}><Panel title="Contact and delivery">
       <fieldset className="cc-checkout-fields" disabled={busy}>
       <RequiredNote />
-      <button type="button" className="cc-link" onClick={() => { setAddress(sampleAddress); setArea(''); setContact(value => value || '9000000000') }}>Fill sample details</button>
       <fieldset>
         <legend>Delivery address</legend>
         <AddressBlock value={address} area={area} change={place => setAddress({ ...address, ...place })} changeArea={setArea} />
@@ -394,7 +392,6 @@ function AddressBook() {
       <button className="cc-link" onClick={() => change(saved(addressesKey, isAddress).filter(other => addressText(other) !== addressText(a)), 'Address removed.')}>Remove {a.name}</button></li>)}</ul> : <p>Your demo address book is empty.</p>}
   </Panel><Panel title="Add a demo address"><p>Use a fictional address. Saving it makes it visible to anyone using this browser.</p>
     <form className="ks-form" onSubmit={add}><RequiredNote />
-      <button type="button" className="cc-link" onClick={() => setAddress(sampleAddress)}>Fill sample address</button>
       <AddressFields value={address} change={setAddress} /><button className="button button-primary" type="submit">Save demo address on this device</button></form>
   </Panel></div><p role="status" ref={noticeLine} tabIndex={-1}>{notice}</p></>
 }
