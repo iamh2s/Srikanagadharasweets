@@ -1002,3 +1002,11 @@ test('the privacy page names every WhatsApp message the opt-in covers', () => {
   const topics = readFileSync(new URL('../shared/supportTopics.ts', import.meta.url), 'utf8')
   assert.ok(topics.includes('the shop sends your order confirmation, delivery charge link, order updates and updates on your requests through WhatsApp'))
 })
+
+test('closed checkout offers the phone and a message, and does not read like an error', async () => {
+  const html = renderToString(createElement(MemoryRouter, null, createElement(checkout.CheckoutUnavailable))).replaceAll('<!-- -->', '')
+  assert.match(html, /<h2[^>]*>Order by phone for now<\/h2>/)
+  assert.match(html, /Online payment opens here soon\. Your bag stays saved\./)
+  assert.match(html, /<a class="button button-primary" href="tel:\+917603945699">Call 7603-945699<\/a>.*href="\/contact"[^>]*>Send a message<\/a>.*href="\/cart"[^>]*>Return to your bag<\/a>/)
+  assert.doesNotMatch(html, /unavailable|unable/i)
+})

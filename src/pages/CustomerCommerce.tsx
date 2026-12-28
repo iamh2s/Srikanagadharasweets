@@ -10,6 +10,7 @@ import TestPayment, { readCheckout } from './TestPayment'
 import { firebaseSignInEnabled } from '../data/firebaseConfig'
 import { DeliveryClosed, PostgresCheckoutPayment, postgresCheckoutEnabled, authWrite, type OrderInput } from './PostgresCheckoutPayment'
 import { arrivalWindow, deliveryDate } from '../data/deliveryText'
+import { storePhone, storePhoneHref } from '../data/storeContact'
 import { LocationFields } from '../components/LocationFields'
 import { PhoneField } from '../components/PhoneField'
 import { WhatsAppVerify } from '../components/WhatsAppVerify'
@@ -131,11 +132,12 @@ function CheckoutGate({ children }: { children: ReactNode }) {
   return open ? <>{children}</> : <CheckoutUnavailable />
 }
 
-function CheckoutUnavailable() {
-  return <Panel title="Online checkout is unavailable">
-    <p>You can keep items in your bag for later. The website is currently unable to accept orders or payments.</p>
-    <div className="cc-stack">
-      <Link className="button button-primary" to="/contact">Contact the shop</Link>
+export function CheckoutUnavailable() {
+  return <Panel title="Order by phone for now">
+    <p>Online payment opens here soon. Your bag stays saved. To order today, call us or send us a message.</p>
+    <div className="cc-stack cc-closed">
+      <a className="button button-primary" href={storePhoneHref}>Call {storePhone}</a>
+      <Link className="button button-outline" to="/contact">Send a message</Link>
       <Link className="cc-link" to="/cart">Return to your bag</Link>
     </div>
   </Panel>

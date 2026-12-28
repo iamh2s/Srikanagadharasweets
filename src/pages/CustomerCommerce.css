@@ -533,3 +533,7 @@
 }
 .customer-commerce .cc-chip input:checked + span { border-color: currentColor; background: var(--field-muted-bg, rgb(0 0 0 / .08)); }
 .customer-commerce .cc-chip input:focus-visible + span { outline: 3px solid var(--field-focus, currentColor); outline-offset: 2px; }
+
+/* Closed checkout has two buttons and a link: keep them apart, and let them wrap on a narrow phone. */
+.customer-commerce .cc-closed { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.customer-commerce .cc-closed .button { margin: 0; }

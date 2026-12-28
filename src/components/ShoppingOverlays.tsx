@@ -162,7 +162,7 @@ export function CartDrawer({
                   </a>
                 </>
               ) : (
-                <p className="checkout-notice">Checkout preview is available. Live orders are currently unavailable.</p>
+                <p className="checkout-notice">Online payment opens here soon. Your bag stays saved. To order today, call us or send us a message.</p>
               )}
               <button className="continue-shopping" onClick={onClose}>Continue browsing</button>
             </div>
