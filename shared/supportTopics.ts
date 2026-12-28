@@ -17,9 +17,9 @@ export const topics: Record<string, Topic> = {
     title: 'Frequently asked questions',
     intro: 'Find help with choosing a pack, saving favourites and contacting the shop.',
     entries: [
+      ['Do you deliver all over Tamil Nadu?', 'Yes, by courier to every district of Tamil Nadu and all over India. The courier charge is not in the price of the sweets; it is usually ₹50 to ₹90, depending on where you live. After you order, we send you the charge and a payment link on WhatsApp; the link adds about 3% for the online payment fee.'],
       ['Where is the shop?', `Our shop is at ${storeAddress}. Call ${storePhone} to confirm visiting hours before you come.`],
       ['How do I order?', `Call us on ${storePhone} or send a message from our Contact page, or order on this site when online payment is open. We confirm every order on WhatsApp.`],
-      ['Do you deliver outside Ambur, and what does it cost?', 'Yes, we deliver all over India by courier, and the courier charge is not in the price of the sweets. It is usually ₹50 to ₹90, depending on where you live. After you order, we send you the charge and a payment link on WhatsApp; the link adds about 3% for the online payment fee.'],
       ['Which sweets do you sell?', `We sell sweets only, including ${sweetList}. Each sweet’s page shows its pack sizes and prices.`],
       ['Do you take orders for weddings and offices?', 'Yes. Send your preferred sweets, the approximate quantity and the date you need them from our Bulk enquiries page. An enquiry becomes a booking only after we confirm the price and availability.'],
       ['What is the 1 kg assorted box?', `It is a ${assortedSweetsOffer.description} After you order, call or WhatsApp us with your choice of sweets.`],
@@ -35,7 +35,7 @@ export const topics: Record<string, Topic> = {
     title: 'Shipping and delivery',
     intro: 'Where we deliver, what it costs and how long it takes.',
     entries: [
-      ['Delivery area', 'We deliver all over India.'],
+      ['Delivery area', 'We deliver all over Tamil Nadu and the rest of India.'],
       ['Delivery by courier only', 'We deliver by courier only. The delivery charge is not in the price of the sweets. After you order, we call the courier and send you the courier charge and a payment link on WhatsApp. The charge is usually ₹50 to ₹90, depending on where you live, and the link adds about 3% for the online payment fee. We send your sweets after you pay it.'],
       ['Order confirmation', 'We confirm every order on WhatsApp.'],
       ['Delivery time', 'How long delivery takes depends on the distance to your address. Ask us for the expected time for your PIN code before you order. We dispatch an order only after its payment is confirmed.'],

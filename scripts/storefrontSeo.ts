@@ -41,10 +41,10 @@ function llmsText(origin: string) {
   const answer = (question: string) => topics.faq.entries.find(([asked]) => asked === question)![1]
   return [
     '# Sri Kanagadhara Sweets', '',
-    `> Traditional Indian sweets from our shop in Ambur, Tamil Nadu, delivered all over India by courier. Also called Kanagadhara Sweets. ${legalLine}`, '',
+    `> Traditional Indian sweets from our shop in Ambur, Tamil Nadu, delivered all over Tamil Nadu and India by courier. Also called Kanagadhara Sweets. ${legalLine}`, '',
     '## Where and contact', '', `- Address: ${storeAddress}`, `- Phone: ${storePhone}`, `- Email: ${storeEmail}`, '',
     '## How to order', '', answer('How do I order?'), '',
-    '## Delivery', '', answer('Do you deliver outside Ambur, and what does it cost?'), '',
+    '## Delivery', '', answer('Do you deliver all over Tamil Nadu?'), '',
     '## Sweets', '', 'Pack sizes are listed here. Prices can change: see the page of each sweet.', '',
     ...catalogProducts.map(product => `- [${product.name}](${url(productPath(product.name))}): ${
       Object.keys(product.prices).join(', ')}`), '',
@@ -164,6 +164,9 @@ export function storefrontSeo(): Plugin {
         emit('robots.txt', `User-agent: *\nDisallow: /api/\nSitemap: ${origin}/sitemap.xml\n`)
         // Google Search Console: ties the site to the shop's Google account. Public by design; keep it, Google checks again.
         emit('google59f36804e7d22b3d.html', 'google-site-verification: google59f36804e7d22b3d.html')
+        // IndexNow (Bing, and through it ChatGPT search and Copilot): public by design, it shows the page list comes from this site.
+        const indexNowFile = '7c1e94b2d5f84a63a0b9e27d416fc358'
+        emit(indexNowFile + '.txt', indexNowFile)
       },
     },
     configurePreviewServer(server) {

@@ -30,7 +30,7 @@ function graphFor(page: SeoPage, origin: string, canonical: string, image: strin
     graph.push({
       '@type': 'Store', '@id': storeId, name: businessName, alternateName: shortName, url: url('/'), logo, image: logo,
       email: storeEmail, telephone: internationalPhone, address: { '@type': 'PostalAddress', ...postalAddress },
-      areaServed: { '@type': 'Country', name: 'India' }, currenciesAccepted: 'INR',
+      areaServed: [{ '@type': 'State', name: 'Tamil Nadu' }, { '@type': 'Country', name: 'India' }], currenciesAccepted: 'INR',
       hasMap: 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(businessName + ', ' + storeAddress),
       parentOrganization: { '@type': 'Organization', name: 'SHAKSHA GROUP LLP' },
     })

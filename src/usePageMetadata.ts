@@ -1,5 +1,5 @@
 import { useEffect } from 'react'
-import { catalogTitle, getSeoPage, type SeoPage } from '../shared/seo'
+import { catalogTitle, categoryDescription, getSeoPage, productDescription, type SeoPage } from '../shared/seo'
 import { categoryShopPath, isSoldOut, productSlug, type CatalogCategory } from './data/catalogClient'
 import { checkoutIsOpen } from './data/orderStage'
 import type { Product, Weight } from './pages/ModulePages'
@@ -11,10 +11,10 @@ export function livePage(pathname: string, search: string, product?: Product, ca
   const filtered = ['q', 'sort', 'wishlist'].some(key => new URLSearchParams(search).has(key))
   if (product) {
     Object.assign(page, { path: '/products/' + productSlug(product), title: catalogTitle(product.name),
-      heading: product.name, description: product.description, image: product.image, indexable: !filtered })
+      heading: product.name, description: productDescription(product.name, product.description), image: product.image, indexable: !filtered })
   } else if (category && category.route !== 'gift-boxes') {
     Object.assign(page, { path: '/' + categoryShopPath(category), title: catalogTitle(category.name),
-      heading: category.name, description: 'Explore the ' + category.name + ' collection at Sri Kanagadhara Sweets.', image: category.image, indexable: !filtered })
+      heading: category.name, description: categoryDescription(category.name), image: category.image, indexable: !filtered })
   }
   return page
 }

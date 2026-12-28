@@ -232,7 +232,7 @@ test('the home, stores and contact pages describe the shop, with nothing invente
     assert.equal(store.email, 'srikanagadharasweets@gmail.com')
     assert.equal(store.telephone, '+917603945699')
     assert.equal(store.address.postalCode, '635802')
-    assert.equal(store.areaServed.name, 'India')
+    assert.deepEqual(store.areaServed.map(area => [area['@type'], area.name]), [['State', 'Tamil Nadu'], ['Country', 'India']])
     assert.equal(store.currenciesAccepted, 'INR')
     assert.match(store.logo, /^https:\/\/.+sri-kanagadhara-logo/)
     const map = new URL(store.hasMap)
@@ -274,11 +274,13 @@ test('the FAQ answers the questions people ask, and its data matches the visible
   const visible = [...html.matchAll(/<section[^>]*><h2>([^<]+)<\/h2><p>([^<]+)<\/p><\/section>/g)].map(match => [unescapeHtml(match[1]), unescapeHtml(match[2])])
   const faq = node(graphOf(html), 'FAQPage').mainEntity
   assert.deepEqual(faq.map(item => [item.name, item.acceptedAnswer.text]), visible)
+  assert.equal(visible[0][0], 'Do you deliver all over Tamil Nadu?')
+  assert.ok((await htmlFor('/shipping')).includes('We deliver all over Tamil Nadu and the rest of India.'))
   const answer = question => visible.find(([asked]) => asked === question)?.[1] ?? ''
   for (const [question, words] of [
     ['Where is the shop?', ['No. 3, Gandhi Road, Krishnapuram', 'Ambur']],
     ['How do I order?', ['7603-945699', 'Contact page', 'when online payment is open']],
-    ['Do you deliver outside Ambur, and what does it cost?', ['all over India', '₹50 to ₹90', 'not in the price']],
+    ['Do you deliver all over Tamil Nadu?', ['every district', 'all over India', '₹50 to ₹90', 'not in the price']],
     ['Which sweets do you sell?', ['Mysore Pak', 'Kaju Katli', 'Kalakand', 'Sonpapdi', 'Dry Fruit Halwa']],
     ['Do you take orders for weddings and offices?', ['Yes', 'Bulk enquiries']],
     ['What is the 1 kg assorted box?', ['₹750', 'Kaju Katli and Kaju Roll are not included']],
@@ -287,20 +289,26 @@ test('the FAQ answers the questions people ask, and its data matches the visible
   ]) for (const word of words) assert.ok(answer(question).includes(word), question + ' → ' + word)
 })
 
-test('product and category titles name the place and stay short, the same when the page is live', async t => {
+test('titles name Tamil Nadu and stay short, the same when the page is live', async t => {
   const paths = (await sitemapPaths()).filter(path => /^\/(products|sweets)(\/|$)|^\/gift-boxes$/.test(path))
   assert.ok(paths.length > 15)
   for (const path of paths) {
     const title = unescapeHtml((await htmlFor(path)).match(/<title>([^<]+)<\/title>/)[1])
-    assert.match(title, / in Ambur \| Sri Kanagadhara Sweets$/, path)
-    assert.ok(title.length <= 60, title + ' is ' + title.length)
+    assert.match(title, / Online in Tamil Nadu \| Sri Kanagadhara Sweets$/, path)
+    assert.ok(title.length <= 65, title + ' is ' + title.length)
   }
-  assert.match(await htmlFor('/'), /<title>Traditional Indian Sweets in Ambur \| Sri Kanagadhara Sweets<\/title>/)
-  const [{ livePage }] = await fromSource(t, '/src/usePageMetadata.ts')
+  assert.match(await htmlFor('/'), /<title>Traditional Tamil Nadu Sweets Online \| Sri Kanagadhara Sweets<\/title>/)
+  // Google Maps needs the town: the shop's own pages keep Ambur.
+  for (const path of ['/stores', '/contact']) assert.match(await htmlFor(path), /<title>[^<]*Ambur[^<]*\| Sri Kanagadhara Sweets<\/title>/, path)
+  const [{ livePage }, { catalogProducts }] = await fromSource(t, '/src/usePageMetadata.ts', '/shared/catalog.ts')
   const product = { id: 1, name: 'Mysore Pak', description: 'Fixture.', category: 'Traditional Sweets', image: '/products/mysore-pak.webp', prices: { '250g': 160 } }
-  assert.equal(livePage('/products/mysore-pak', '', product).title, 'Mysore Pak in Ambur | Sri Kanagadhara Sweets')
+  assert.equal(livePage('/products/mysore-pak', '', product).title, 'Mysore Pak Online in Tamil Nadu | Sri Kanagadhara Sweets')
+  // A long name drops "Online" rather than be cut off in the results.
+  assert.equal(livePage('/products/x', '', { ...product, name: 'Premium Dry Fruit Halwa' }).title, 'Premium Dry Fruit Halwa in Tamil Nadu | Sri Kanagadhara Sweets')
+  // The live page describes itself with the static page's words.
+  assert.ok((await htmlFor('/products/mysore-pak')).includes(livePage('/products/mysore-pak', '', { ...product, description: catalogProducts.find(item => item.name === 'Mysore Pak').description }).description))
   const category = { name: 'Milk Sweets', slug: 'milk-sweets', route: 'sweets', image: '/brand/hero-slide-5.webp' }
-  assert.equal(livePage('/sweets/milk-sweets', '', undefined, category).title, 'Milk Sweets in Ambur | Sri Kanagadhara Sweets')
+  assert.equal(livePage('/sweets/milk-sweets', '', undefined, category).title, 'Milk Sweets Online in Tamil Nadu | Sri Kanagadhara Sweets')
 })
 
 test('a live product offers its pack prices, with the availability the shop really has', async t => {
@@ -318,6 +326,21 @@ test('a live product offers its pack prices, with the availability the shop real
     availability: 'https://schema.org/InStock', url: 'https://shop.example/products/mysore-pak',
     seller: { '@type': 'Store', '@id': 'https://shop.example/#store', name: 'Sri Kanagadhara Sweets' } })
   assert.equal(node(getHeadFields(page, 'https://shop.example', true).schema['@graph'], 'Product').offers, undefined)
+})
+
+test('the home, product and category descriptions say where the sweets are made and sent', async () => {
+  const categories = ['/sweets', '/gift-boxes']
+  for (const path of await sitemapPaths()) {
+    if (path !== '/' && !/^\/(products|sweets)\//.test(path) && !categories.includes(path)) continue
+    const description = unescapeHtml((await htmlFor(path)).match(/<meta name="description" content="([^"]+)"/)[1])
+    assert.match(description, /made in our Ambur shop/i, path)
+    assert.match(description, /by courier all over Tamil Nadu and India/, path)
+  }
+})
+
+// IndexNow: Bing (and through it ChatGPT search and Copilot) reads this file before it takes our page list.
+test('the IndexNow file is built next to robots.txt, with no line break', async () => {
+  assert.equal(await artifact('7c1e94b2d5f84a63a0b9e27d416fc358.txt'), '7c1e94b2d5f84a63a0b9e27d416fc358')
 })
 
 test('the sitemap lists product and category pictures, with no made-up dates', async () => {
