@@ -50,14 +50,16 @@ const mutation = (body?: unknown, csrfToken?: string): RequestInit => ({
   body: body === undefined ? undefined : JSON.stringify(body),
 })
 
-export default function FirebaseAccount({ admin = false, renderAdmin, wrapSignIn }: {
+export default function FirebaseAccount({ admin = false, renderAdmin, renderCustomer, wrapSignIn }: {
   admin?: boolean
+  // A page only a signed-in customer may see (/received). Google only: the person's Gmail is what it checks.
+  renderCustomer?: (controls: { csrfToken: string; signOut: () => void; busy: boolean }) => ReactNode
   wrapSignIn?: (panel: ReactNode) => ReactNode
   renderAdmin?: (controls: { csrfToken: string; signOut: () => void; busy: boolean; photoUrl?: string }) => ReactNode
 }) {
   const [params] = useSearchParams()
   const sessionScope = admin ? '?intent=admin' : ''
-  const emailSignIn = emailSignInOn(admin, import.meta.env.VITE_EMAIL_SIGN_IN)
+  const emailSignIn = emailSignInOn(admin || Boolean(renderCustomer), import.meta.env.VITE_EMAIL_SIGN_IN)
   const keepIdentity = useRef(false)
   const [emailStep, setEmailStep] = useState<EmailStep>('signin')
   const heading = useRef<HTMLHeadingElement>(null)
@@ -241,6 +243,9 @@ export default function FirebaseAccount({ admin = false, renderAdmin, wrapSignIn
   const canSignIn = signInAllowed({ admin, config: captcha, unavailable: captchaUnavailable, ticked: captchaReady })
   if (!checking && admin && signedIn && session && renderAdmin) {
     return renderAdmin({ csrfToken: session.csrfToken, signOut: () => void logout(false), busy, photoUrl: session.photoUrl })
+  }
+  if (!checking && !admin && signedIn && session && renderCustomer) {
+    return renderCustomer({ csrfToken: session.csrfToken, signOut: () => void logout(false), busy })
   }
   const googleButton = <button type="button" className="button button-primary" disabled={busy || !canSignIn} onClick={() => void authenticate(async () => {
     const provider = new GoogleAuthProvider()
