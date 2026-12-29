@@ -93,8 +93,9 @@ export function confirmedChat({ reference, recipient = '', contact = '', totalPa
 
 export function ConfirmedLink({ order }: { order: ConfirmedOrder }) {
   const chat = confirmedChat(order)
-  return chat && <div className="ks-admin-record-actions">
-    <a href={chat} className="ks-admin-edit ks-courier-link" target="_blank" rel="noopener noreferrer">Tell the customer: order confirmed</a>
+  // A plain box: on a phone it then stands above "Cancel and refund", as on the computer.
+  return chat && <div>
+    <a href={chat} className="ks-admin-edit ks-courier-link" target="_blank" rel="noopener noreferrer">Order confirmed on WhatsApp</a>
   </div>
 }
 
