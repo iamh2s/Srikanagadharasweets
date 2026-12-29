@@ -10,8 +10,10 @@ import './AdminCancelRefund.css'
 // Cancel a paid order, or send money back, from its card (docs/cancel-and-code-owners-spec.md). The server decides
 // everything; the numbers here only fill the form.
 
-export type CancelRefundOrder = Pick<Partial<AdminOrderStageFields>, 'cancel' | 'sentAt' | 'refunds'> & {
-  reference: string; totalPaise: number; createdAt: string; recipient?: string; contact?: string
+export type CancelRefundOrder = Pick<Partial<AdminOrderStageFields>, 'cancel' | 'refunds'> & {
+  reference: string; totalPaise: number; recipient?: string; contact?: string
+  // The delivery part of totalPaise: it goes back in full, the fee is on the sweets only.
+  quote?: { deliveryPaise?: number }
   whatsappMessages?: { allowed: { order_cancelled: boolean }; status: { order_cancelled?: string } }
 }
 export type Choice = CancelledBy | 'money'
@@ -23,8 +25,8 @@ const number = (id: string) => id.slice(0, 8).toUpperCase()
 /** What has been asked back from the payment company and has not failed: the server's own sum. */
 export const sentBack = (refunds: AdminRefund[]) => refunds.reduce((sum, refund) => sum + (refund.state === 'FAILED' ? 0 : refund.amountPaise), 0)
 
-export const suggestedPaise = (choice: Choice, order: CancelRefundOrder, now: number) => choice === 'money' ? null
-  : suggestedRefund({ paidPaise: order.totalPaise, refundedPaise: sentBack(order.refunds ?? []), by: choice, orderedAt: order.createdAt, sent: Boolean(order.sentAt), now }).refundPaise
+export const suggestedPaise = (choice: Choice, order: CancelRefundOrder) => choice === 'money' ? null
+  : suggestedRefund({ paidPaise: order.totalPaise, deliveryPaise: order.quote?.deliveryPaise ?? 0, refundedPaise: sentBack(order.refunds ?? []), by: choice }).refundPaise
 
 export const parseRupees = (text: string) => /^\d{1,7}(\.\d{0,2})?$/.test(text) ? Math.round(Number(text) * 100) : null
 
@@ -101,7 +103,7 @@ export function AdminCancelRefund({ order, csrfToken, changed, startOpen = false
 
   const { cancel, refunds = [] } = order
   const left = order.totalPaise - sentBack(refunds)
-  const suggestion = suggestedPaise(choice, order, Date.now())
+  const suggestion = suggestedPaise(choice, order)
   const text = typed ?? (suggestion === null ? '' : String(suggestion / 100))
   const paise = parseRupees(text)
   const problem = amountProblem(choice, paise, left)

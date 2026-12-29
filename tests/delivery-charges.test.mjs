@@ -896,6 +896,10 @@ test('the courier panel shows only on paid orders that carry the charge fields',
   // A cancelled order takes no new courier charge; one already paid still shows.
   for (const status of ['NONE', 'SENT']) assert.equal(courierPanelShows({ orderStatus: 'Paid', stage: 'cancelled', deliveryChargeStatus: status }), false, status)
   assert.equal(courierPanelShows({ orderStatus: 'Paid', stage: 'cancelled', deliveryChargeStatus: 'PAID' }), true)
+  // Delivery paid with the sweets: no courier link to send, unless one already was.
+  assert.equal(courierPanelShows({ orderStatus: 'Paid', deliveryChargeStatus: 'NONE', quote: { deliveryPaise: 7000 } }), false)
+  for (const status of ['SENT', 'PAID']) assert.equal(courierPanelShows({ orderStatus: 'Paid', deliveryChargeStatus: status, quote: { deliveryPaise: 7000 } }), true, status)
+  assert.equal(courierPanelShows({ orderStatus: 'Paid', deliveryChargeStatus: 'NONE', quote: { deliveryPaise: 0 } }), true)
   const admin = readFileSync(new URL('../src/pages/AdminPage.tsx', import.meta.url), 'utf8')
   assert.match(admin, /courierPanelShows\(order\) && <AdminCourierCharge /)
 })
@@ -1023,20 +1027,21 @@ test('the checkout form offers no sample details: a buyer types their own addres
 // Cancel and refund (docs/cancel-and-code-owners-spec.md). The percent and the days come from shared/cancelRule.ts.
 const cancelModule = () => vite.ssrLoadModule('/src/pages/AdminCancelRefund.tsx')
 const ruleModule = () => vite.ssrLoadModule('/shared/cancelRule.ts')
-const paidOrder = extra => ({ reference: 'abcdef12-3456-4789-8abc-def012345678', totalPaise: 100000, createdAt: '2026-12-01T10:00:00.000Z',
-  recipient: 'Priya Kumar', contact: '+91 98765 43210', sentAt: null, cancel: null, refunds: [], ...extra })
+const paidOrder = extra => ({ reference: 'abcdef12-3456-4789-8abc-def012345678', totalPaise: 100000, 
+  recipient: 'Priya Kumar', contact: '+91 98765 43210', cancel: null, refunds: [], ...extra })
 const refund = (amountPaise, state) => ({ id: 'r' + amountPaise + state, amountPaise, state, createdAt: '2026-12-02T10:00:00.000Z' })
 
 test('the refund box is filled by the shared rule, and the second step names the order and the amount', async () => {
   const panel = await cancelModule()
   const { CANCEL_FEE_PERCENT } = await ruleModule()
-  const later = Date.parse('2026-12-02T10:00:00.000Z')
-  const fee = Math.floor(100000 * CANCEL_FEE_PERCENT / 10000) * 100
-  assert.equal(panel.suggestedPaise('customer', paidOrder(), later), 100000 - fee)
-  assert.equal(panel.suggestedPaise('shop', paidOrder(), later), 100000)
-  assert.equal(panel.suggestedPaise('money', paidOrder(), later), null)
+  const fee = base => Math.floor(base * CANCEL_FEE_PERCENT / 10000) * 100
+  assert.equal(panel.suggestedPaise('customer', paidOrder()), 100000 - fee(100000))
+  // Delivery paid in the same payment goes back in full: the fee is on the sweets only.
+  assert.equal(panel.suggestedPaise('customer', paidOrder({ totalPaise: 57000, quote: { deliveryPaise: 7000 } })), 57000 - fee(50000))
+  assert.equal(panel.suggestedPaise('shop', paidOrder()), 100000)
+  assert.equal(panel.suggestedPaise('money', paidOrder()), null)
   // Money already sent back comes off; a failed refund sent nothing.
-  assert.equal(panel.suggestedPaise('shop', paidOrder({ refunds: [refund(10000, 'PROCESSED'), refund(5000, 'FAILED')] }), later), 90000)
+  assert.equal(panel.suggestedPaise('shop', paidOrder({ refunds: [refund(10000, 'PROCESSED'), refund(5000, 'FAILED')] })), 90000)
   assert.equal(panel.parseRupees('800'), 80000)
   assert.equal(panel.parseRupees('99.5'), 9950)
   for (const bad of ['', '.', '1.234', 'abc']) assert.equal(panel.parseRupees(bad), null, bad)

@@ -1063,7 +1063,8 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
   const orderRows = (data: StoreOrder[]) => <>
     {orderStatus === 'loading' && <p role="status">Loading orders…</p>}
     {orderStatus === 'ready' && !data.length && <p className="ks-admin-empty">{hasOrderFilters || orders.length ? 'No orders match these filters.' : persistent ? section === ordersSection && orderArchived ? 'No archived orders.' : 'No orders have been recorded yet.' : 'No active verified orders.'}</p>}
-    {data.map(order => <article className="ks-admin-row ks-order-card" key={order.reference}>
+    {/* A search by order number can match phones too: that order goes first. */}
+    {[...data].sort((a, b) => Number(b.reference.startsWith(orderTerm)) - Number(a.reference.startsWith(orderTerm))).map(order => <article className="ks-admin-row ks-order-card" key={order.reference}>
       <div className="ks-order-main"><h3>{formatPrice(order.amountPaise / 100)}</h3>
         <p>{new Date(order.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST</p>
         {order.quote && <><dl className="ks-admin-order-details">
