@@ -14,7 +14,7 @@ import { couponAdminRoutes, orderCoupon } from './couponStore.js'
 import { deliveryZoneAdminRoutes, deliveryZoneStore } from './deliveryZoneStore.js'
 import { deliveryZoneNames, type DeliveryZoneId } from '../deliveryZones.js'
 import { chargeSelect, endedCharge } from '../deliveryQuotes.js'
-import { ADMIN_MESSAGES, courierChannel, payButtonSuffix, SEND_WINDOW_HOURS, UPDATE_OPT_IN_LABELS, unqueuedWhatsApp, type AdminMessage } from './whatsapp.js'
+import { ADMIN_MESSAGES, courierChannel, payButtonSuffix, rupees, SEND_WINDOW_HOURS, UPDATE_OPT_IN_LABELS, unqueuedWhatsApp, type AdminMessage } from './whatsapp.js'
 import { adminStageFields, missingRefund, orderMoney, ownRefunds, stageWhere } from './orderStage.js'
 import { orderStages } from '../../shared/orderStages.js'
 
@@ -39,14 +39,14 @@ const addressInput = z.object({
 })
 
 // The admin report's sales (owner, 22 Dec), summed in SQL. An order counts when it is paid, not archived and not cancelled,
-// on its IST order date. Its money is the order total plus a courier charge paid later, less every refund that has not
+// on its IST order date. Its money is the order total plus a courier charge paid later and not refunded, less every refund that has not
 // failed; an order refunded in full counts nowhere. Only sums, product names and city names leave the database.
 const sold = (from: Date, to: Date) => Prisma.sql`
   SELECT o."id", o."createdAt", o."deliveryAddress",
-    o."deliveryPaise" + CASE WHEN o."deliveryChargeStatus" = 'PAID' THEN COALESCE(o."deliveryChargePaise", 0) ELSE 0 END AS "delivery",
-    o."totalPaise" + CASE WHEN o."deliveryChargeStatus" = 'PAID' THEN COALESCE(o."deliveryChargePaise", 0) ELSE 0 END
+    o."deliveryPaise" + CASE WHEN o."deliveryChargeStatus" = 'PAID' AND o."deliveryRefundedAt" IS NULL THEN COALESCE(o."deliveryChargePaise", 0) ELSE 0 END AS "delivery",
+    o."totalPaise" + CASE WHEN o."deliveryChargeStatus" = 'PAID' AND o."deliveryRefundedAt" IS NULL THEN COALESCE(o."deliveryChargePaise", 0) ELSE 0 END
       - COALESCE((SELECT sum(r."amountPaise") FROM "CommerceRefund" r WHERE r."orderId" = o."id" AND r."state" <> 'FAILED'), 0) AS "paise",
-    o."dispatchedAt", o."deliveryChargeStatus"
+    o."dispatchedAt", o."deliveryChargeStatus", o."deliveryPaise"
   FROM "CommerceOrder" o
   WHERE o."paymentState" = 'PAID' AND o."adminArchivedAt" IS NULL AND o."cancelledAt" IS NULL
     AND o."createdAt" >= ${from} AND o."createdAt" < ${to}`
@@ -84,7 +84,7 @@ async function salesReport(db: PrismaClient, from: Date, to: Date, previousFrom:
     // Waiting now, whatever the period: paid orders not sent yet, and those whose courier charge is not asked yet.
     db.$queryRaw<{ toDispatch: number, deliveryCharge: number }[]>`${counted(new Date(0), new Date(8.64e15))}
       SELECT count(*) FILTER (WHERE "dispatchedAt" IS NULL)::int AS "toDispatch",
-        count(*) FILTER (WHERE "dispatchedAt" IS NULL AND "deliveryChargeStatus" = 'NONE')::int AS "deliveryCharge" FROM "sold"`,
+        count(*) FILTER (WHERE "dispatchedAt" IS NULL AND "deliveryChargeStatus" = 'NONE' AND "deliveryPaise" = 0)::int AS "deliveryCharge" FROM "sold"`,
   ])
   return {
     sales: { ...now, ...cancelled, averagePaise: now.orderCount ? Math.round(now.revenuePaise / now.orderCount) : 0, trend, products, cities },
@@ -127,6 +127,12 @@ function whatsAppMessages(row: OrderRow, enabled: boolean) {
   return { public: { enabled, optedIn: Boolean(row.whatsappOptInAt), allowed, status }, consent, fits, done }
 }
 
+// A paid courier charge on an order refunded in full, cancelled before it was sent, or cancelled before this charge was
+// paid: the shop refunds that charge too, in Razorpay, and then marks it here.
+const courierRefundDue = (row: OrderRow) => row.deliveryChargeStatus === 'PAID' && !row.deliveryRefundedAt &&
+  ((orderMoney(row)?.refundPaise ?? 0) >= row.totalPaise ||
+    Boolean(row.cancelledAt && (!row.dispatchedAt || (row.deliveryPaidAt && row.deliveryPaidAt >= row.cancelledAt))))
+
 function asOrder(row: OrderRow, at: number, whatsappEnabled = false) {
   const date = row.dispatchDate.toISOString().slice(0, 10)
   const [start, end] = row.deliverySlot === 'morning' ? ['09:00', '12:00']
@@ -143,10 +149,7 @@ function asOrder(row: OrderRow, at: number, whatsappEnabled = false) {
     // The courier charge after payment: what the buyer pays (fee included), its link for WhatsApp, and whether it is paid.
     deliveryChargePaise: row.deliveryChargePaise, deliveryChargeStatus: row.deliveryChargeStatus, deliveryLinkUrl: row.deliveryLinkUrl,
     deliveryPaidAt: row.deliveryPaidAt,
-    // A paid courier charge on an order refunded in full, cancelled before it was sent, or cancelled before
-    // this charge was paid: the shop refunds that charge too, in Razorpay.
-    courierRefundDue: row.deliveryChargeStatus === 'PAID' && ((money?.refundPaise ?? 0) >= row.totalPaise ||
-      Boolean(row.cancelledAt && (!row.dispatchedAt || (row.deliveryPaidAt && row.deliveryPaidAt >= row.cancelledAt)))),
+    courierRefundDue: courierRefundDue(row), courierRefundedAt: row.deliveryRefundedAt,
     // R16: null on FIXED orders; dispatch is set once by "Mark as sent" (docs/delivery-quotes-spec.md §6, §10).
     quoteState: row.quoteState, endedCharge: endedCharge(row.paymentState, row.captures), dispatch: row.dispatchedAt ? { at: row.dispatchedAt, courier: row.courierName, tracking: row.trackingNumber } : null,
     // null means only "not opted in". Opted in with no row reads QUEUED (Waiting) only while a message can still come.
@@ -287,6 +290,8 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
         lte: to ? new Date(to + 'T23:59:59.999+05:30') : undefined } } : {}),
       ...(q && text && { OR: [
         ...(identifier.safeParse(q).success ? [{ id: q }] : []),
+        // The order number people see: the first 8 characters of the id.
+        ...(/^[0-9a-f]{8}$/i.test(q) ? [{ id: { gte: q + '-0000-0000-0000-000000000000', lte: q + '-ffff-ffff-ffff-ffffffffffff' } }] : []),
         { payment: { providerOrderId: { contains: text } } }, { payment: { providerPaymentId: { contains: text } } },
         { customer: { OR: [{ email: { contains: text, mode: 'insensitive' } },
           { name: { contains: text, mode: 'insensitive' } }, { phone: { contains: text } }] } },
@@ -349,6 +354,26 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
       NOT_ALLOWED_NOW: [409, 'This message does not fit the order right now.'] } as const
     if (outcome !== 'QUEUED') return adminFailure(res, errors[outcome][0], outcome, errors[outcome][1])
     res.status(202).json({ status: 'queued' })
+  })
+
+  // The admin refunded a paid courier charge in Razorpay's dashboard: takes the reminder off. It moves no money.
+  router.post('/orders/:id/courier-refunded', async (req, res) => {
+    const id = identifier.safeParse(req.params.id)
+    if (!id.success) return adminFailure(res, 400, 'INVALID_INPUT', 'Use a valid record ID.')
+    const outcome = await db.$transaction(async tx => {
+      await tx.$queryRaw`SELECT "id" FROM "CommerceOrder" WHERE "id" = ${id.data}::uuid FOR UPDATE`
+      const row = await tx.commerceOrder.findFirst({ where: { id: id.data, adminArchivedAt: null }, include: orderData })
+      if (!row) return 'NOT_FOUND'
+      if (row.deliveryRefundedAt) return row.deliveryRefundedAt
+      if (!courierRefundDue(row)) return 'NOT_DUE'
+      const at = new Date(now())
+      await tx.commerceOrder.update({ where: { id: id.data }, data: { deliveryRefundedAt: at } })
+      await recordAction(tx, res, 'Courier charge refunded', id.data, `₹${rupees(row.deliveryChargePaise ?? 0)}, in Razorpay`)
+      return at
+    })
+    if (outcome === 'NOT_FOUND') return adminFailure(res, 404, outcome, 'Order unavailable.')
+    if (outcome === 'NOT_DUE') return adminFailure(res, 409, outcome, 'This order has no courier charge to refund.')
+    res.json({ data: { courierRefundedAt: outcome } })
   })
 
   router.patch('/orders/:id', json({ limit: '4kb', inflate: false }), async (req, res) => {

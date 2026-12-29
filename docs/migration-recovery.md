@@ -98,8 +98,8 @@ Dry-runs (11 Dec, throwaway Postgres 17 databases holding live R14's migrations;
 
 ## Cancel with refund (migration `20261229000100_cancel_refund`)
 
-- **What it does:** schema only, additive. It adds the nullable column `CommerceOrder.cancelRefundPaise` with its CHECK
-  (docs/cancel-and-code-owners-spec.md). It is one BEGIN/COMMIT, so the column exists only if the migration committed.
+- **What it does:** schema only, additive. It adds the nullable columns `CommerceOrder.cancelRefundPaise` and
+  `deliveryRefundedAt` with a CHECK each (docs/cancel-and-code-owners-spec.md). It is one BEGIN/COMMIT, so both exist only if the migration committed.
 - **Repair line:** use steps 1–6 above, with this line in step 2. Copy it from this file; don't retype it.
 
   ```

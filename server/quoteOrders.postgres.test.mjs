@@ -150,6 +150,7 @@ before(async () => {
     res.locals.adminChecks = (res.locals.adminChecks ?? 0) + 1
     if (admin !== 'fixture-admin' && (admin !== 'revoked-fixture-admin' || res.locals.adminChecks > 1)) return res.sendStatus(403)
     res.locals.adminUid = 'fixture-admin'
+    res.locals.requestId ??= randomUUID() // createApp sets it; the admin server below has no createApp
     next()
   }
   const orders = customerOrderRoutes(db, fixtureCustomer, () => now)
@@ -1287,6 +1288,12 @@ test('courier charge: the shop sends the courier fee plus 3 % on its own link, a
     { courierRupees: 100, amountPaise: 1 }]) assert.equal((await send(placed.id, body)).status, 400, JSON.stringify(body))
   assert.deepEqual(await refused(randomUUID(), { courierRupees: 100 }), [404, 'ORDER_NOT_FOUND'])
   assert.equal(razorpay.calls.length, calls)
+  // Delivery paid together with the sweets: no second charge, and Razorpay is not asked.
+  const together = await placeOrder(await newBuyer())
+  await db.commerceOrder.update({ where: { id: together.id }, data: { paymentState: 'PAID', paidAt: new Date(now), deliveryPaise: 7000,
+    totalPaise: { increment: 7000 } } })
+  assert.deepEqual(await refused(together.id, { courierRupees: 100 }), [409, 'DELIVERY_ALREADY_PAID'])
+  assert.equal(razorpay.calls.length, calls)
   // Sweets paid (set here; the paid flow is tested above). ₹100 → ₹103 on a fresh link.
   await db.commerceOrder.update({ where: { id: placed.id }, data: { paymentState: 'PAID', paidAt: new Date(now) } })
   const sweets = await row(placed.id)
@@ -1423,7 +1430,7 @@ test('cancel with a refund: once, with the stock, the courier link, the lists an
   const saved = await row(first.id)
   assert.deepEqual([saved.cancelReason, saved.cancelRefundPaise, saved.cancelledAt.getTime(), saved.refunds.length], ['customer_asked', 14000, now, 1])
   assert.deepEqual([saved.deliveryChargeStatus, saved.deliveryLinkUrl, razorpay.links.get(link).status], ['NONE', null, 'cancelled'])
-  assert.deepEqual((await db.adminAuditEvent.findMany({ where: { reference: first.id, action: 'Order cancelled' } })).map(event => event.detail), ['sent back ₹140 of ₹200'])
+  assert.deepEqual((await db.adminAuditEvent.findMany({ where: { reference: first.id, action: 'Order cancelled' } })).map(event => event.detail), ['sent back ₹140 of ₹200; rule ₹160'])
   assert.equal(await ready(first), false)
   assert.deepEqual(await refused(send(first)), [409, 'ORDER_CANCELLED'])
   assert.deepEqual(await refused(courier(first)), [409, 'ORDER_CANCELLED'])
@@ -1434,6 +1441,10 @@ test('cancel with a refund: once, with the stock, the courier link, the lists an
   const shown = await adminRead('/orders/' + first.id)
   assert.deepEqual([shown.stage, shown.cancel], ['cancelled', { at: new Date(now).toISOString(), reason: 'customer_asked', refundPaise: 14000, keptPaise: 6000, missingPaise: 0 }])
   assert.deepEqual(shown.refunds.map(item => [item.amountPaise, item.state, Object.keys(item).sort().join()]), [[14000, 'PROCESSED', 'amountPaise,createdAt,id,state']])
+  // The admin finds it by the order number people see, in either case; other text that looks like one finds nothing.
+  const number = first.id.slice(0, 8)
+  for (const q of [number, number.toUpperCase()]) assert.ok((await adminRead('/orders?q=' + q)).some(item => item.reference === first.id), q)
+  assert.ok(!(await adminRead('/orders?q=' + number.slice(0, 7))).some(item => item.reference === first.id))
   // The buyer's own cancel route still refuses it.
   assert.equal((await asBuyer(first.buyer, '/orders/' + first.id + '/cancel', { method: 'POST' })).status, 409)
 
@@ -1488,7 +1499,8 @@ test('cancel with a refund: once, with the stock, the courier link, the lists an
 
   // A paid courier charge goes back too when the parcel was not sent.
   const charged = await paidOrder({ deliveryChargePaise: 10300, deliveryChargeStatus: 'PAID', deliveryPaidAt: new Date(now) })
-  assert.equal((await cancel(charged, 14000)).status, 201)
+  assert.equal((await cancel(charged, 16000)).status, 201)
+  assert.equal((await db.adminAuditEvent.findFirstOrThrow({ where: { reference: charged.id, action: 'Order cancelled' } })).detail, 'sent back ₹160 of ₹200')
   assert.equal((await adminRead('/orders/' + charged.id)).courierRefundDue, true)
   // Cancel, then the courier link gets paid: Razorpay could not close the link, or the payment was already under way when
   // it did; before or after the parcel went. The money is recorded and shown for refund, never kept silently.
@@ -1505,6 +1517,21 @@ test('cancel with a refund: once, with the stock, the courier link, the lists an
     assert.equal((await webhook('payment_link.paid', { payment_link: razorpay.links.get(lateLink), payment })).status, 204)
     const late = await adminRead('/orders/' + paidLate.id)
     assert.deepEqual([late.deliveryChargeStatus, late.courierRefundDue, late.cancel.refundPaise, late.cancel.keptPaise], ['PAID', true, 14000, 6000])
+    // Refunded in Razorpay's dashboard: the first press stores the time, a second changes nothing.
+    const mark = id => fetch('http://127.0.0.1:' + adminServer.address().port + '/api/v1/admin/orders/' + id + '/courier-refunded',
+      { method: 'POST', headers: { 'X-Order-Test-Admin': 'fixture-admin' } }).then(async answer => [answer.status, await answer.json()])
+    const refundedAt = new Date(now).toISOString()
+    assert.deepEqual(await mark(paidLate.id), [200, { data: { courierRefundedAt: refundedAt } }])
+    now += 1000
+    assert.deepEqual(await mark(paidLate.id), [200, { data: { courierRefundedAt: refundedAt } }])
+    now -= 1000
+    // Razorpay sends the same event again: still refunded.
+    assert.equal((await webhook('payment_link.paid', { payment_link: razorpay.links.get(lateLink), payment })).status, 204)
+    const marked = await adminRead('/orders/' + paidLate.id)
+    assert.deepEqual([marked.deliveryChargeStatus, marked.courierRefundDue, marked.courierRefundedAt], ['PAID', false, refundedAt])
+    assert.deepEqual((await db.adminAuditEvent.findMany({ where: { action: 'Courier charge refunded', reference: paidLate.id } })).map(event => event.detail), ['₹103, in Razorpay'])
+    const [status, body] = await mark(none.id)
+    assert.deepEqual([status, body.error.code, (await mark(randomUUID()))[0], (await mark('x'))[0]], [409, 'NOT_DUE', 404, 400])
   }
 
   // Two admins at once: one cancel. A cancel against "Mark as sent": the grams come back only if it was not sent first.
