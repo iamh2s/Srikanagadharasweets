@@ -24,22 +24,25 @@ export function ReceivedView({ state, busy, confirm, retry }: { state: State; bu
   const thanks = useRef<HTMLParagraphElement>(null)
   useEffect(() => { if (receipt?.verifiedAt) thanks.current?.focus() }, [receipt?.verifiedAt])
   const call = <a href={storePhoneHref}>{storePhoneText}</a>
+  // The same page checks a new e-mail address (kind "email") and confirms a payment.
+  const address = receipt?.kind === 'email'
   return <section className="module-content-wrap ks-received" data-clarity-mask="True">
     {!state ? <p role="status">Loading…</p>
       : state.gone ? <><h1>This link does not work any more.</h1><p>Please call us: {call}</p></>
         : !receipt ? <>
-          <h1>Your payment</h1>
+          <h1>The page could not load.</h1>
           <p role="alert">{state.error}</p>
           <button type="button" className="button button-primary" onClick={retry}>Try again</button>
         </> : <>
           <h1>{`Hello ${receipt.name}`}</h1>
-          <p>{`We sent you ${rupees(receipt.amountPaise)} for your code ${receipt.code} on ${day.format(new Date(receipt.paidAt))}. Please look in your bank account.`}</p>
+          <p>{receipt.kind === 'email' ? `You have your own code at Sri Kanagadhara Sweets: ${receipt.code}. Is this your e-mail address?`
+            : `We sent you ${rupees(receipt.amountPaise)} for your code ${receipt.code} on ${day.format(new Date(receipt.paidAt))}. Please look in your bank account.`}</p>
           {receipt.verifiedAt
-            ? <p ref={thanks} tabIndex={-1}>{`✓ Thank you, ${receipt.name}. You confirmed ${rupees(receipt.amountPaise)}.`}</p>
+            ? <p ref={thanks} tabIndex={-1}>{receipt.kind === 'email' ? `✓ Thank you, ${receipt.name}. Your e-mail is verified.` : `✓ Thank you, ${receipt.name}. You confirmed ${rupees(receipt.amountPaise)}.`}</p>
             : <>
-              <button type="button" className="button button-primary" disabled={busy} onClick={confirm}>Yes, I got the money</button>
+              <button type="button" className="button button-primary" disabled={busy} onClick={confirm}>{address ? 'Yes, this is my e-mail' : 'Yes, I got the money'}</button>
               {state.error && <p role="alert">{state.error}</p>}
-              <p>Not there yet? Wait one day, or call us: {call}</p>
+              <p>{address ? 'Not you? Do nothing, or call us: ' : 'Not there yet? Wait one day, or call us: '}{call}</p>
             </>}
           <p>We will never ask for a bank or UPI code.</p>
         </>}
@@ -55,7 +58,7 @@ export function takeReceiptKey(place: { hash: string; pathname: string }, entry:
   return key
 }
 
-/** The page behind the link in a payment e-mail. Opening it only reads; the button is what confirms. */
+/** The page behind the link in the shop's e-mails. Opening it only reads; the button is what confirms. */
 export function ReceivedPage() {
   const [id] = useState(() => takeReceiptKey(location, history))
   const [state, setState] = useState<State>(null)
