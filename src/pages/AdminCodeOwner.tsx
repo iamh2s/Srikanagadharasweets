@@ -414,9 +414,13 @@ export function OwnerPanel({ code, version, percentOff, owner, csrfToken, change
       () => mail === 'SENT' ? say(mail) + ' The old code no longer works.' : say(mail))) setSent({ id, mail })
   }
   const verify = async (id: string, typed: string) => {
-    if (await write(() => couponRequest('POST', payoutPath(id) + '/verify', { code: typed }, csrfToken), `Payment for ${code} verified.`)) setSent(null)
+    if (await write(() => couponRequest('POST', payoutPath(id) + '/verify', { code: typed }, csrfToken), `Payment for ${code} verified.`)) forget(id)
   }
-  const takeBack = (id: string) => void write(() => couponRequest('DELETE', payoutPath(id), undefined, csrfToken), `Payment note for ${code} taken back.`)
+  const takeBack = async (id: string) => {
+    if (await write(() => couponRequest('DELETE', payoutPath(id), undefined, csrfToken), `Payment note for ${code} taken back.`)) forget(id)
+  }
+  // The line about the e-mail goes once its payment is verified or taken back.
+  const forget = (id: string) => setSent(current => current?.id === id ? null : current)
   const save = async (change: object) => {
     if (await write(() => couponRequest('PATCH', '/' + code, { ...change, version }, csrfToken), `${code} saved.`)) setChanging(false)
   }
@@ -457,7 +461,7 @@ export function OwnerPanel({ code, version, percentOff, owner, csrfToken, change
       {statement ? <>
         <MonthStatement statement={statement} toPayPaise={owner.toPayPaise} />
         <h4>Payments</h4>
-        <Payouts payouts={statement.payouts} codes={Boolean(owner.email)} busy={busy} takeBack={takeBack} verify={(id, typed) => void verify(id, typed)} resend={id => void resend(id)} />
+        <Payouts payouts={statement.payouts} codes={Boolean(owner.email) && sent?.mail !== 'OFF'} busy={busy} takeBack={id => void takeBack(id)} verify={(id, typed) => void verify(id, typed)} resend={id => void resend(id)} />
       </> : !error && <p role="status">Loading…</p>}
     </div>}
     {error && <p role="alert">{error}</p>}
