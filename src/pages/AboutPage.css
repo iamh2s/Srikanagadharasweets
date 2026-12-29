@@ -63,6 +63,10 @@
   mask-image: linear-gradient(to right, #000 86%, transparent), linear-gradient(to bottom, #000 84%, transparent); mask-composite: intersect;
 }
 
+.ks-about-india { padding: clamp(40px, 6vw, 80px) 0; text-align: center; }
+.ks-about-india p:not(.ks-about-kicker) { max-width: 36rem; margin-inline: auto; }
+.ks-about-india .button { min-height: 44px; margin-top: 8px; gap: 10px; }
+
 /* Close on deep green */
 .ks-about-close { padding: clamp(56px, 8vw, 104px) 0; text-align: center; color: #f3ead6; background: radial-gradient(120% 140% at 80% 10%, #174b32 0%, #0b3324 65%); }
 .ks-about-close .ks-about-kicker { color: #e8c46e; }
