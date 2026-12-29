@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { adminStageFields, customerStageFields, failureCode, missingRefund, orderMoney, orderStage, stageWhere } from './dist/server/infrastructure/orderStage.js'
-import { FREE_CANCEL_MINUTES, suggestedRefund } from './dist/shared/cancelRule.js'
+import { suggestedRefund } from './dist/shared/cancelRule.js'
 import { adminStageLabels, customerStageLabels, orderStages } from './dist/shared/orderStages.js'
 
 const minute = 60_000
@@ -355,10 +355,8 @@ test('S3: no error message a customer can get says "test" or "demo" (codes stay 
   assert.deepEqual(messages.filter(line => /\b(test|demo)\b/i.test(line.split(': ').slice(1).join(': '))), [])
 })
 
-test('the suggested refund keeps 30 percent in whole rupees, and nothing when the shop cancels or in the first hour', () => {
-  const now = Date.parse('2026-12-29T12:00:00Z')
-  const refund = (paidPaise, more = {}) => suggestedRefund({ paidPaise, refundedPaise: 0, by: 'customer', sent: false, now,
-    orderedAt: '2026-12-28T12:00:00Z', ...more })
+test('the suggested refund keeps 20 percent of the sweets in whole rupees, and nothing when the shop cancels', () => {
+  const refund = (paidPaise, more = {}) => suggestedRefund({ paidPaise, deliveryPaise: 0, refundedPaise: 0, by: 'customer', ...more })
   assert.deepEqual(refund(100_000), { feePaise: 20_000, refundPaise: 80_000 })
   assert.deepEqual(refund(47_500), { feePaise: 9_500, refundPaise: 38_000 })
   // Less than a whole rupee of fee is left to the customer: 199.80 becomes 199.
@@ -368,8 +366,8 @@ test('the suggested refund keeps 30 percent in whole rupees, and nothing when th
   assert.deepEqual(refund(0), { feePaise: 0, refundPaise: 0 })
   assert.deepEqual(refund(1), { feePaise: 0, refundPaise: 1 })
 
-  assert.equal(refund(100_000, { by: 'shop', sent: true }).refundPaise, 100_000)
-  assert.equal(FREE_CANCEL_MINUTES, 60)
-  const after = (minutes, more) => refund(100_000, { orderedAt: new Date(now - minutes * 60_000), ...more }).feePaise
-  assert.deepEqual([after(59), after(60), after(61), after(59, { sent: true })], [0, 20_000, 20_000, 20_000])
+  // A delivery charge paid with the sweets goes back in full.
+  assert.deepEqual(refund(57_000, { deliveryPaise: 7_000 }), { feePaise: 10_000, refundPaise: 47_000 })
+  assert.deepEqual(refund(110_000, { deliveryPaise: 10_000 }), { feePaise: 20_000, refundPaise: 90_000 })
+  assert.deepEqual(refund(107_000, { deliveryPaise: 7_000, by: 'shop' }), { feePaise: 0, refundPaise: 107_000 })
 })
