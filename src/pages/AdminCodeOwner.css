@@ -8,8 +8,9 @@
 .ks-code-check { font-weight: 650; }
 .ks-code-verify { display: flex; flex-basis: 100%; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
 .ks-code-owner button, .ks-code-owner .ks-code-link { min-height: 44px; justify-content: center; }
-/* The person's fields in one row, their boxes on one line whatever hint or error each has. */
-.ks-code-who { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); column-gap: 12px; }
+/* The person's six fields in two full rows, their boxes on one line whatever hint or error each has. */
+.ks-code-who { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); column-gap: 12px; }
+.ks-code-bank .ks-code-who { grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr)); }
 .ks-code-who > .ks-field { grid-row: span 4; grid-template-rows: subgrid; margin-bottom: 8px; }
 .ks-code-who input { grid-row: 3; }
 .ks-code-who .ks-field-error { grid-row: 4; }
