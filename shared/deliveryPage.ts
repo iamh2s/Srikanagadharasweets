@@ -5,12 +5,10 @@ import { topics } from './supportTopics.js'
 const answer = (topic: 'faq' | 'shipping', question: string) => topics[topic].entries.find(([asked]) => asked === question)![1]
 
 // The number style of the site, and a no-break space so a pack stays on one line with its price.
-export const packPrice = (weight: string, price: number) => `${weight}\u00a0₹${price.toLocaleString('en-IN')}`
-
 export const deliveryPage = {
   path: '/tamil-nadu-sweets-delivery',
   heading: 'Sweets Delivered All Over Tamil Nadu and India',
-  description: 'Order traditional sweets from our shop in Ambur, sent by courier to every district of Tamil Nadu and all over India. See pack prices and delivery cost.',
+  description: 'Order traditional sweets from our shop in Ambur, sent by courier to every district of Tamil Nadu and all over India. See the delivery cost and how to order.',
   order: answer('faq', 'How do I order?'),
   cost: answer('shipping', 'Delivery by courier only'),
   time: answer('shipping', 'Delivery time'),

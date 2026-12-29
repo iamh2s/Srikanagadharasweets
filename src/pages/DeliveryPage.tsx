@@ -1,25 +1,15 @@
 import { Link } from 'react-router-dom'
 import './InfoPage.css'
 import { deliveryPage } from '../../shared/deliveryPage'
-import StoreLoading from '../components/StoreLoading'
 import { storePhone, storePhoneHref } from '../data/storeContact'
-import { ProductGrid, type ProductGridProps } from './ProductPage'
 
-// products: the live catalogue, empty until it arrives, so no bundled price is ever shown here.
-export function DeliveryPage({ status, ...grid }: ProductGridProps & { status: 'loading' | 'ready' | 'failed' }) {
-  const waiting = status === 'loading' && grid.products.length === 0
+export function DeliveryPage() {
   return (
     <article className="ks-info ks-delivery" id="module-content">
       <header className="ks-info-head"><h1>{deliveryPage.heading}</h1></header>
       <p>{deliveryPage.description}</p>
       <p lang="ta">{deliveryPage.tamil}</p>
-      <section className={'ks-delivery-sweets' + (waiting ? ' is-loading' : '')}>
-        <h2>What we send</h2>
-        {grid.products.length > 0 ? <div className="shop-listing"><ProductGrid {...grid} /></div>
-          : waiting ? <StoreLoading inline />
-          : status === 'failed' && <p>The sweets could not be loaded just now.</p>}
-        <p><Link to="/shop-all">Shop all sweets</Link></p>
-      </section>
+      <p className="ks-info-actions"><Link className="button button-primary" to="/shop-all">Shop more sweets</Link></p>
       <section>
         <h2>How to order</h2>
         <p>{deliveryPage.order}</p>

@@ -462,13 +462,12 @@ test('one landing page tells all of Tamil Nadu how to get the sweets', async () 
   assert.ok(paths.includes(deliveryPath))
   for (const words of [...cities, '7603-945699', 'when online payment is open', '₹50 to ₹90', 'PIN code']) assert.ok(html.includes(words), words)
   assert.match(html, /<p lang="ta">[^<]*[\u0B80-\u0BFF]/)
-  for (const path of paths.filter(path => path.startsWith('/products/'))) assert.ok(html.includes('href="' + path + '"'), path)
-  // The site's number style, and a pack stays on one line with its price.
-  assert.ok(html.includes('250g\u00a0₹160 · 500g\u00a0₹300 · 1kg\u00a0₹600'))
-  assert.ok(html.includes('1kg\u00a0₹1,200'))
-  const order = ['<h1>', 'lang="ta"', 'What we send', 'How to order', 'Delivery cost and time', 'Do you send sweets all over India?</h2>']
+  // The owner wants one button here, not the products.
+  assert.match(html, /<a href="\/shop-all">Shop more sweets<\/a>/)
+  assert.doesNotMatch(html, /What we send/)
+  const order = ['<h1>', 'lang="ta"', 'Shop more sweets', 'How to order', 'Delivery cost and time', 'Do you send sweets all over India?</h2>']
   const found = order.map(words => html.indexOf(words, html.indexOf('<div id="root">')))
-  assert.deepEqual([...found].sort((a, b) => a - b), found, 'sweets come before how to order')
+  assert.deepEqual([...found].sort((a, b) => a - b), found, 'the shop button comes before how to order')
   const questions = [...html.matchAll(/<section><h2>([^<]+\?)<\/h2><p>([^<]+)<\/p><\/section>/g)].map(match => [unescapeHtml(match[1]), unescapeHtml(match[2])])
   assert.ok(questions.length >= 4 && questions.length <= 5, questions.length + ' questions')
   assert.deepEqual(node(graphOf(html), 'FAQPage').mainEntity.map(item => [item.name, item.acceptedAnswer.text]), questions)
@@ -478,37 +477,22 @@ test('one landing page tells all of Tamil Nadu how to get the sweets', async () 
   assert.deepEqual(paths.filter(path => cities.some(city => path.includes(city.toLowerCase()))), [])
 })
 
-test('the live delivery page lists the live sweets, and the footer and shipping page link to it', async t => {
+test('the live delivery page has one shop button and no products, and the footer and shipping page link to it', async t => {
   // The shop's contact details read window when they load.
   globalThis.window = { location: { hostname: 'shop.test' } }
   const [{ DeliveryPage }, { SiteFooter }, { InfoPage }] = await fromSource(t, '/src/pages/DeliveryPage.tsx', '/src/components/SiteFooter.tsx', '/src/pages/InfoPage.tsx')
     .finally(() => { delete globalThis.window })
   const render = element => renderToString(createElement(MemoryRouter, null, element))
-  const product = { id: 1, name: 'Mysore Pak', description: 'Fixture.', category: 'Traditional Sweets', image: '/products/mysore-pak.webp',
-    prices: { '250g': 170, '500g': 320, '1kg': 640 }, soldOut: ['1kg'] }
-  const gone = { ...product, id: 2, name: 'Kaju Katli', soldOut: [], inStock: false }
-  const delivery = (products, status = 'ready') => render(createElement(DeliveryPage, { products, status, weights: {}, wishlist: [],
-    onWeightChange() {}, onAddToCart() {}, onToggleWishlist() {} })).replaceAll('<!-- -->', '')
-  const page = delivery([product, gone])
+  const page = render(createElement(DeliveryPage)).replaceAll('<!-- -->', '')
   assert.match(page, /<h1>Sweets Delivered All Over Tamil Nadu and India<\/h1>/)
-  // The same cards as /shop-all: picture, name, price, weight choice, add to bag and sold out.
-  assert.match(page, /class="shop-listing[\s"]/)
-  assert.equal(page.match(/<article class="module-product /g).length, 2)
-  for (const words of ['href="/products/mysore-pak"', '<img', '₹170', 'Choose weight for Mysore Pak', 'ADD TO BAG', 'Out of stock']) assert.ok(page.includes(words), words)
-  // Intro, Tamil, the sweets, then how to order.
-  const found = ['<h1>', '<p lang="ta">', 'What we send', 'How to order', 'Delivery cost and time'].map(words => page.indexOf(words))
+  // The owner wants one button here, not the products.
+  assert.match(page, /<a class="button button-primary" href="\/shop-all"[^>]*>Shop more sweets<\/a>/)
+  assert.doesNotMatch(page, /module-product|₹\d{3}/)
+  // Intro, Tamil, the button, then how to order.
+  const found = ['<h1>', '<p lang="ta">', 'Shop more sweets', 'How to order', 'Delivery cost and time'].map(words => page.indexOf(words))
   assert.ok(found.every((at, index) => at > (found[index - 1] ?? -1)), found.join())
   assert.match(page, /<a class="button button-primary" href="tel:\+917603945699">Call 7603-945699<\/a>/)
   assert.match(page, /<a class="button button-outline" href="\/contact"[^>]*>Contact the shop<\/a>/)
-  // While the catalogue loads, the shop's loader holds the room; no bundled price is ever shown.
-  const loading = delivery([], 'loading')
-  assert.match(loading, /is-loading/)
-  assert.match(loading, /tl--inline/)
-  assert.doesNotMatch(loading, /₹\d{3}/)
-  // Without the catalogue the page still reads and links to the shop.
-  const failed = delivery([], 'failed')
-  assert.doesNotMatch(failed, /tl--inline|is-loading|module-product/)
-  for (const words of ['could not be loaded', 'href="/shop-all"', 'How to order']) assert.ok(failed.includes(words), words)
   for (const element of [createElement(SiteFooter, { footerRef: { current: null }, onNavigate() {} }), createElement(InfoPage, { page: 'shipping' })]) {
     assert.ok(render(element).includes('href="' + deliveryPath + '"'))
   }

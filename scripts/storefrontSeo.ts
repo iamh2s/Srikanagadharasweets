@@ -7,7 +7,7 @@ import { getSeoPage, publicPages, seoAliases } from '../shared/seo'
 import { defaultSiteOrigin, getHeadFields } from '../shared/seoHead'
 import { legalLine, storeAddress, storeEmail, storeHoursText, storeMapUrl, storePhone, internationalPhone } from '../shared/storeLocation'
 import { topics } from '../shared/supportTopics'
-import { deliveryPage, packPrice } from '../shared/deliveryPage'
+import { deliveryPage } from '../shared/deliveryPage'
 import { cloudinaryMedia, firstHomeSlide, heroImageSources } from '../shared/cloudinaryMedia'
 import { loaderLine } from '../shared/loaderLine'
 
@@ -62,10 +62,7 @@ function renderBody(page: Page) {
   if (page.path === deliveryPage.path) {
     const section = (heading: string, body: string) => `<section><h2>${escape(heading)}</h2>${body}</section>`
     const text = (value: string) => `<p>${escape(value)}</p>`
-    const sweets = catalogProducts.map(item => `<li>${link(productPath(item.name), item.name)} — ${
-      Object.entries(item.prices).map(([weight, price]) => packPrice(weight, price)).join(' · ')}</li>`).join('')
-    details = `<p lang="ta">${escape(deliveryPage.tamil)}</p>` +
-      section('What we send', `<p>Pack sizes and indicative prices. Prices can change: see the page of each sweet.</p><ul>${sweets}</ul>`) +
+    details = `<p lang="ta">${escape(deliveryPage.tamil)}</p><p>${link('/shop-all', 'Shop more sweets')}</p>` +
       section('How to order', text(deliveryPage.order) + `<p>${link('tel:' + internationalPhone, 'Call ' + storePhone)} · ${link('/contact', 'Contact the shop')}</p>`) +
       section('Delivery cost and time', text(deliveryPage.cost) + text(deliveryPage.time) + text(deliveryPage.cities)) +
       deliveryPage.questions.map(([question, answer]) => section(question, text(answer))).join('')
