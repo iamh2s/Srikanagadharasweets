@@ -1481,6 +1481,92 @@ test('a sweet with an amount left: grams across its weights, one winner in a rac
   assert.equal((await order([left('1kg', 20)])).status, 201)
 })
 
+test('a refused order says which sweets are missing, what is left, and only the own order that holds one', async t => {
+  const connectionString = process.env.SKS_ORDER_TEST_DATABASE_URL ?? ''
+  assert.match(new URL(connectionString).pathname, /^\/sks_order_test_[a-z0-9]+$/)
+  const db = new PrismaClient({ adapter: new PrismaPg({ connectionString }) })
+  t.after(async () => {
+    await db.deliveryZone.updateMany({ data: { mode: 'CLOSED', chargePaise: null, minDays: null, maxDays: null } })
+    await db.$disconnect()
+  })
+  await db.customer.createMany({ data: [{ firebaseUid: 'fixture-miss' }, { firebaseUid: 'fixture-miss-b' }] })
+  const category = await db.category.create({ data: { name: 'Missing fixture', slug: 'missing-fixture' } })
+  const sweet = (number, fields) => db.product.create({ data: { name: 'Missing sweet ' + number, slug: 'missing-sweet-' + number, description: 'Missing',
+    categoryId: category.id, variants: { create: [['250g', 250], ['500g', 500], ['1kg', 1000]].map(([weight, weightGrams]) =>
+      ({ sku: `KS-${number}-${weight}`, weightGrams, pricePaise: weightGrams * 40 })) }, ...fields } })
+  const limited = await sweet(95, { stockLeftGrams: 1000 })
+  await sweet(96)
+  const soldOut = await sweet(97)
+  await db.productVariant.update({ where: { sku: 'KS-97-500g' }, data: { outOfStock: true } })
+  await db.deliveryZone.update({ where: { id: 'south' }, data: { mode: 'FIXED', chargePaise: 12000, minDays: 2, maxDays: 4 } })
+  const actor = (req, res, next) => { res.locals.customerUid = req.get('X-Order-Test-Actor'); next() }
+  const catalog = catalogDatabase(':memory:')
+  const server = createApp(undefined, catalog, false, undefined, async () => true, undefined, undefined,
+    customerOrderRoutes(db, actor), undefined, undefined, false, undefined, undefined, true, undefined, undefined, undefined,
+    deliveryZoneStore(db).find).listen(0, '127.0.0.1')
+  t.after(() => { catalog.close(); return new Promise(resolve => server.close(resolve)) })
+  await once(server, 'listening')
+  const api = 'http://127.0.0.1:' + server.address().port + '/api/v1'
+  const date = (await (await fetch(api + '/pincodes/560001')).json()).data.earliestDate
+  const order = async (items, uid = 'fixture-miss') => {
+    const response = await fetch(api + '/orders', { method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Idempotency-Key': randomUUID(), 'X-Order-Test-Actor': uid },
+      body: JSON.stringify({ address: { recipient: 'Missing Guest', contact: '+919000000095', street: 'Example Street', city: 'Example',
+        state: 'Example', pincode: '560001' }, date, slotId: 'dispatch', items: items.map(([sku, quantity]) => ({ sku: 'KS-' + sku, quantity })) }) })
+    return { status: response.status, ...await response.json() }
+  }
+  const refused = async (items, missing, heldByOrder, uid) => {
+    const { status, error } = await order(items, uid)
+    assert.equal(status, 409)
+    assert.deepEqual(error, { code: 'STOCK_UNAVAILABLE', message: 'One or more items are unavailable in the requested quantity.',
+      items: missing.map(([sku, leftGrams]) => ({ sku: 'KS-' + sku, leftGrams })), ...(heldByOrder && { heldByOrder }) })
+  }
+  const before = await db.commerceOrder.count()
+
+  // Not for sale: the weight, the sweet, its category, or no such sweet. Nothing of it can be had, whatever is left.
+  await refused([['97-500g', 1]], [['97-500g', 0]])
+  await refused([['9999-1kg', 1]], [['9999-1kg', 0]])
+  await db.product.update({ where: { id: soldOut.id }, data: { inStock: false } })
+  await refused([['97-250g', 1]], [['97-250g', 0]])
+  await db.category.update({ where: { id: category.id }, data: { active: false } })
+  await refused([['95-250g', 1]], [['95-250g', 0]])
+  await db.category.update({ where: { id: category.id }, data: { active: true } })
+
+  // Two weights of one sweet, each fine alone and together too much: both lines, in the order asked.
+  await refused([['95-500g', 2], ['95-250g', 1]], [['95-500g', 1000], ['95-250g', 1000]])
+  // A mixed bag names only the bad lines, both kinds in one answer.
+  await refused([['97-250g', 1], ['96-1kg', 3], ['95-1kg', 2]], [['97-250g', 0], ['95-1kg', 1000]])
+  assert.equal(await db.commerceOrder.count(), before)
+
+  // Another customer's hold lowers what is left and is never mentioned.
+  const theirs = await order([['95-500g', 1]], 'fixture-miss-b')
+  assert.equal(theirs.status, 201)
+  await refused([['95-1kg', 1]], [['95-1kg', 500]])
+  // The own open order is named, the newest one if there are more; the other customer still sees no id.
+  const own = await order([['95-250g', 1]])
+  assert.equal(own.status, 201)
+  await refused([['95-1kg', 1]], [['95-1kg', 250]], own.data.id)
+  await db.commerceOrder.update({ where: { id: own.data.id }, data: { createdAt: new Date(Date.now() - 1000) } })
+  const newest = await order([['95-250g', 1]])
+  assert.equal(newest.status, 201)
+  await refused([['95-1kg', 1]], [['95-1kg', 0]], newest.data.id)
+  await refused([['95-1kg', 1]], [['95-1kg', 0]], theirs.data.id, 'fixture-miss-b')
+  // It holds none of the missing sweets: not named.
+  await refused([['97-250g', 1]], [['97-250g', 0]])
+  // Fewer grams left than are held: never below 0.
+  await db.product.update({ where: { id: limited.id }, data: { stockLeftGrams: 100 } })
+  await refused([['95-250g', 1]], [['95-250g', 0]], newest.data.id)
+  await db.product.update({ where: { id: limited.id }, data: { stockLeftGrams: 1000 } })
+
+  // A cancelled, an ended or a paid own order is not one that can be paid.
+  const ended = new Date(Date.now() - 1)
+  await db.commerceOrder.update({ where: { id: newest.data.id }, data: { cancelledAt: new Date(), cancelReason: 'customer' } })
+  await db.commerceOrder.update({ where: { id: own.data.id }, data: { createdAt: new Date(Date.now() - 60_000), heldUntil: ended } })
+  await refused([['95-1kg', 1]], [['95-1kg', 250]])
+  await db.commerceOrder.update({ where: { id: newest.data.id }, data: { cancelledAt: null, cancelReason: null, paymentState: 'PAID', paidAt: new Date() } })
+  await refused([['95-1kg', 1]], [['95-1kg', 500]])
+})
+
 test('a QUOTE zone places orders that wait for the shop\'s charge, at most two open per customer', async t => {
   const connectionString = process.env.SKS_ORDER_TEST_DATABASE_URL ?? ''
   assert.match(new URL(connectionString).pathname, /^\/sks_order_test_[a-z0-9]+$/)

@@ -105,6 +105,13 @@ Specified in docs/delivery-charges-spec.md; these routes replace the test zones 
 | `GET /api/v1/admin/delivery-zones` | Admin only, `no-store`. 200 `{"data":[{"id","name","chargePaise","minDays","maxDays","open","version","updatedAt"}]}` with five rows, in band order. |
 | `PATCH /api/v1/admin/delivery-zones/:id` with `{"chargePaise","minDays","maxDays","version"}` (JSON, at most 1 KB) | Admin only, with the same guards as offer writes. 200 with the row and `version` n+1, plus one audit row "Delivery zone changed" naming the zone id. `chargePaise` null closes the zone; otherwise an integer 0–500000. Days are integers, 0 ≤ min ≤ max ≤ 30, and null for `local`. 400 `INVALID_INPUT`, 404 `NOT_FOUND`, 409 `VERSION_CONFLICT`, 409 `ZONE_INCOMPLETE` (opening a non-local zone without days). |
 
+### Which sweets are missing
+
+409 `STOCK_UNAVAILABLE` from `POST /api/v1/orders` keeps its status, code and message, and adds to `error`:
+
+- `items`: `[{"sku":"KS-3-1kg","leftGrams":500}]`, every requested sweet line the shop can't give, in the request's order. `leftGrams` is the whole grams of that product still free for this order after all open holds, never below 0, so two weights of one product show the same number. It is 0 when the sweet, its weight or its category is not for sale.
+- `heldByOrder`: the id of the same customer's newest open unpaid order that holds one of those sweets. Absent otherwise. Nothing is said about other customers' orders.
+
 ### Coupon codes
 
 Specified in docs/coupon-codes-spec.md (R17). An order takes at most one code: a whole percent, 1–90, off the sweets subtotal only. Delivery is never discounted. The server reads the code inside the order transaction and keeps its own copy on the order, so later changes to the code never reach placed orders.
