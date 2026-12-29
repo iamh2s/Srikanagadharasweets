@@ -9,7 +9,7 @@ import { authWrite } from './PostgresCheckoutPayment'
 import './AdminCodeOwner.css'
 
 // Codes for people (docs/cancel-and-code-owners-spec.md, part 2). Money is paid by hand; these screens only note it.
-// A person's name and phone never go into a page address: the WhatsApp links carry no number, only order numbers and sums.
+// A person's name and phone never go into a page address: the WhatsApp links carry no number, and the month message only counts and sums.
 
 /** An admin coupon write. A refusal carries the server's code and message; a delete answers 204 with no body. */
 export async function couponRequest<T = unknown>(method: 'POST' | 'PATCH' | 'DELETE', path: string, body: unknown, csrfToken: string): Promise<T> {
@@ -72,12 +72,14 @@ export function ownerInput({ name, phone, percent, steps }: OwnerFields):
     : { field: `step-from-${bad}`, problem: 'Each step needs more rupees and a bigger percent than the one before.' }
 }
 
-/** Name, phone, share and the gift steps, shared by "add" and "change". `prefix` keeps the ids of two forms apart. */
-function OwnerBoxes({ fields, change, busy, kept }: { fields: OwnerFields; change: (next: OwnerFields) => void; busy: boolean; kept: GiftStep[] }) {
+/** Name, phone, share and the gift steps, shared by "add" and "change". `children` goes first in the row; `undo` names the way back from own steps. */
+function OwnerBoxes({ fields, change, busy, kept, undo, children }: { fields: OwnerFields; change: (next: OwnerFields) => void; busy: boolean; kept: GiftStep[]; undo: string; children?: ReactNode }) {
   const steps = fields.steps
   const setStep = (index: number, part: Partial<{ from: string; percent: string }>) =>
     change({ ...fields, steps: steps!.map((step, i) => i === index ? { ...step, ...part } : step) })
   return <>
+    <div className="ks-code-who">
+    {children}
     <Field label="Person’s name">
       <input name="owner-name" maxLength={80} autoComplete="off" value={fields.name} disabled={busy} onChange={e => change({ ...fields, name: e.target.value })} />
     </Field>
@@ -89,23 +91,25 @@ function OwnerBoxes({ fields, change, busy, kept }: { fields: OwnerFields; chang
       <input name="owner-percent" inputMode="numeric" maxLength={20} autoComplete="off" value={fields.percent} disabled={busy}
         onChange={e => change({ ...fields, percent: digitsOnly(e.target.value, 2) })} />
     </Field>
+    </div>
     <p>Customer’s gift: {(steps ? [] : kept).map(step => `${step.percent}% from ${rupees(step.fromPaise)}`).join(', ')}{steps && 'your own steps below'}.</p>
-    {!steps ? <button type="button" className="ks-admin-edit" disabled={busy} onClick={() => change({ ...fields, steps: stepFields(kept) })}>Change the gift</button>
+    {!steps ? <button type="button" className="ks-admin-edit ks-code-change" disabled={busy} onClick={() => change({ ...fields, steps: stepFields(kept) })}>Change the gift</button>
       : <>
-        {steps.map((step, i) => <div className="ks-code-step" key={i}>
-          <Field label={`Step ${i + 1}: sweets from (₹)`}>
+        <div className="ks-code-steps">{steps.map((step, i) => <fieldset className="ks-code-step" key={i}>
+          <legend>Step {i + 1}</legend>
+          <Field label="From ₹">
             <input name={`step-from-${i}`} inputMode="numeric" maxLength={12} value={step.from} disabled={busy}
               onChange={e => setStep(i, { from: digitsOnly(e.target.value, 6) })} />
           </Field>
-          <Field label={`Step ${i + 1}: gift %`}>
+          <Field label="Gift %">
             <input name={`step-percent-${i}`} inputMode="numeric" maxLength={12} value={step.percent} disabled={busy}
               onChange={e => setStep(i, { percent: digitsOnly(e.target.value, 2) })} />
           </Field>
-        </div>)}
+        </fieldset>)}</div>
         <div className="ks-admin-record-actions">
           {steps.length < 5 && <button type="button" className="ks-admin-edit" disabled={busy} onClick={() => change({ ...fields, steps: [...steps, { from: '', percent: '' }] })}>Add a step</button>}
           {steps.length > 1 && <button type="button" className="ks-admin-edit" disabled={busy} onClick={() => change({ ...fields, steps: steps.slice(0, -1) })}>Remove the last step</button>}
-          <button type="button" className="ks-admin-edit" disabled={busy} onClick={() => change({ ...fields, steps: null })}>Keep the gift as it was</button>
+          <button type="button" className="ks-admin-edit" disabled={busy} onClick={() => change({ ...fields, steps: null })}>{undo}</button>
         </div>
       </>}
   </>
@@ -137,14 +141,15 @@ export function AddOwnerCode({ csrfToken, added }: { csrfToken: string; added: (
       else setError(message)
     } finally { setBusy(false) }
   }
-  return <form className="ks-form ks-admin-zone-fields" onSubmit={event => void submit(event)} noValidate aria-labelledby="owner-add-title">
+  return <form className="ks-form ks-code-form" onSubmit={event => void submit(event)} noValidate aria-labelledby="owner-add-title">
     <h3 id="owner-add-title">Add a code for a person</h3>
     <p className="ks-field-hint">Ask the person first: we keep the name and phone number for the payments. The person should say that they earn money with the code.</p>
-    <Field label="Code">
-      <input name="owner-code" maxLength={20} autoComplete="off" autoCapitalize="characters" spellCheck={false} value={code} disabled={busy}
-        onChange={e => setCode(e.target.value.toUpperCase())} />
-    </Field>
-    <OwnerBoxes fields={fields} change={setFields} busy={busy} kept={GIFT_STEPS} />
+    <OwnerBoxes fields={fields} change={setFields} busy={busy} kept={GIFT_STEPS} undo="Use the normal gift">
+      <Field label="Code">
+        <input name="owner-code" maxLength={20} autoComplete="off" autoCapitalize="characters" spellCheck={false} value={code} disabled={busy}
+          onChange={e => setCode(e.target.value.toUpperCase())} />
+      </Field>
+    </OwnerBoxes>
     <button type="submit" className="ks-admin-primary" disabled={busy} aria-busy={busy}>Add the person’s code</button>
     {error && <p role="alert">{error}</p>}
   </form>
@@ -250,10 +255,10 @@ export function OwnerPanel({ code, version, owner, csrfToken, changed }: PanelPr
     </dl>
     {owner.toPayPaise < 0 && <p>{rupees(-owner.toPayPaise)} comes off the next payment.</p>}
     {owner.paidThisTaxYearPaise > TDS_LIMIT_PAISE && <p className="ks-code-check">Paid {rupees(owner.paidThisTaxYearPaise)} this tax year. Ask your accountant about 2% TDS.</p>}
-    {owner.toPayPaise > 0 && (paying
-      ? <Ask question={`Did you already pay ${rupees(owner.toPayPaise)}? This button sends no money.`} yes="Yes, I paid it" busy={busy} confirm={pay} cancel={() => setPaying(false)} />
-      : <button type="button" className="ks-admin-primary" disabled={busy} onClick={() => setPaying(true)}>I paid {rupees(owner.toPayPaise)}<span className="sr-only"> for {code}</span></button>)}
+    {owner.toPayPaise > 0 && paying
+      && <Ask question={`Did you already pay ${rupees(owner.toPayPaise)}? This button sends no money.`} yes="Yes, I paid it" busy={busy} confirm={pay} cancel={() => setPaying(false)} />}
     <div className="ks-admin-record-actions">
+      {owner.toPayPaise > 0 && !paying && <button type="button" className="ks-admin-primary" disabled={busy} onClick={() => setPaying(true)}>I paid {rupees(owner.toPayPaise)}<span className="sr-only"> for {code}</span></button>}
       <button type="button" className="ks-admin-edit" onClick={() => void copy()}>Copy link<span className="sr-only"> for {code}</span></button>
       <a className="ks-admin-edit ks-code-link" href={whatsAppText(`Your code is ${code}. New customers get a gift on their first order: ${link}`)} target="_blank" rel="noreferrer">
         Share on WhatsApp<span className="sr-only"> (opens in a new tab)</span></a>
@@ -261,11 +266,11 @@ export function OwnerPanel({ code, version, owner, csrfToken, changed }: PanelPr
       <button type="button" className="ks-admin-edit" aria-expanded={fields !== null} disabled={busy} onClick={() => setFields(fields ? null : ownerFields(owner))}>Change the person<span className="sr-only"> of {code}</span></button>
     </div>
     <p className="ks-code-copied" role="status">{copied}</p>
-    {fields && <form className="ks-form ks-admin-zone-fields" onSubmit={event => void save(event)} noValidate aria-label={`Change the person of ${code}`}>
-      <OwnerBoxes fields={fields} change={setFields} busy={busy} kept={owner.steps} />
+    {fields && <form className="ks-form ks-code-form" onSubmit={event => void save(event)} noValidate aria-label={`Change the person of ${code}`}>
+      <OwnerBoxes fields={fields} change={setFields} busy={busy} kept={owner.steps} undo="Keep the gift as it was" />
       <button type="submit" className="ks-admin-primary" disabled={busy}>Save</button>
     </form>}
-    {open && <div>
+    {open && <div className="ks-code-open">
       <Field label="Month"><input type="month" name={`month-${code}`} value={month} onChange={e => setMonth(e.target.value)} /></Field>
       {statement ? <>
         <MonthStatement statement={statement} toPayPaise={owner.toPayPaise} />

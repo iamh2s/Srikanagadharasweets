@@ -7,5 +7,18 @@
 .ks-code-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .ks-code-check { font-weight: 650; }
 .ks-code-owner button, .ks-code-owner .ks-code-link { min-height: 44px; justify-content: center; }
-.ks-code-step { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; }
+/* The person's fields in one row, their boxes on one line whatever hint or error each has. */
+.ks-code-who { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); column-gap: 12px; }
+.ks-code-who > .ks-field { grid-row: span 4; grid-template-rows: subgrid; margin-bottom: 8px; }
+.ks-code-who input { grid-row: 3; }
+.ks-code-who .ks-field-error { grid-row: 4; }
+.ks-code-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.ks-form .ks-code-step { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; align-items: start; margin: 0; padding: 4px 12px 12px; border: 1px solid var(--admin-line); border-radius: 8px; }
+.ks-form .ks-code-step legend { padding-inline: 4px; font-size: 13px; }
+.ks-code-change { justify-self: start; }
+.ks-code-open { display: grid; gap: 16px; }
+.ks-code-open > * { margin: 0; }
+.ks-code-open > .ks-code-link { justify-self: start; }
+.ks-code-open > h4 { margin: 8px 0 -8px; }
+.ks-code-open > .ks-code-list { margin: 0; }
 .ks-code-copied:empty { display: none; }

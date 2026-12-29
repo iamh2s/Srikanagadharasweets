@@ -25,7 +25,7 @@ import { AdminProductRow } from '../components/AdminProductRow'
 import { AnnouncementsAdmin } from './AdminAnnouncements'
 import { AdminCourierCharge, CourierRefund, courierPanelShows } from './AdminCourierCharge'
 import { AdminWhatsAppPanel, type WhatsAppMessages } from './AdminWhatsAppPanel'
-import { AdminCancelRefund } from './AdminCancelRefund'
+import { AdminCancelRefund, ConfirmedLink } from './AdminCancelRefund'
 import { orderNumberIn } from '../data/orderNumber'
 import { CouponsAdmin } from './AdminCoupons'
 import { orderCoupon } from './CouponCheckout'
@@ -1096,6 +1096,8 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
           order={{ reference: order.reference, recipient: order.quote?.customer?.recipient, contact: order.quote?.customer?.contact, deliveryChargeStatus: order.deliveryChargeStatus, deliveryChargePaise: order.deliveryChargePaise, deliveryLinkUrl: order.deliveryLinkUrl }}
           changed={update => setOrders(items => items.map(item => item.reference === order.reference ? { ...item, ...update } : item))} />}
         {orderRoutes && persistent && section === ordersSection && !orderArchived && <AdminWhatsAppPanel order={order} csrfToken={csrfToken} refresh={() => setOrderRefresh(value => value + 1)} />}
+        {orderRoutes && persistent && section === ordersSection && !orderArchived && order.orderStatus === 'Paid' && <ConfirmedLink
+          order={{ ...order, totalPaise: order.amountPaise, recipient: order.quote?.customer?.recipient, contact: order.quote?.customer?.contact }} />}
         {orderRoutes && persistent && section === ordersSection && !orderArchived && order.orderStatus === 'Paid' && order.refunds && <AdminCancelRefund csrfToken={csrfToken}
           order={{ ...order, totalPaise: order.amountPaise, recipient: order.quote?.customer?.recipient, contact: order.quote?.customer?.contact }}
           changed={() => setOrderRefresh(value => value + 1)} />}
