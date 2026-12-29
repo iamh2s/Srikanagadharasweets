@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { adminStageFields, customerStageFields, failureCode, orderStage, stageWhere } from './dist/server/infrastructure/orderStage.js'
+import { FREE_CANCEL_MINUTES, suggestedRefund } from './dist/shared/cancelRule.js'
 import { adminStageLabels, customerStageLabels, orderStages } from './dist/shared/orderStages.js'
 
 const minute = 60_000
@@ -324,4 +325,21 @@ test('S3: no error message a customer can get says "test" or "demo" (codes stay 
   }
   assert.ok(messages.length > 20, 'the scan finds the route messages')
   assert.deepEqual(messages.filter(line => /\b(test|demo)\b/i.test(line.split(': ').slice(1).join(': '))), [])
+})
+
+test('the suggested refund keeps 30 percent in whole rupees, and nothing when the shop cancels or in the first hour', () => {
+  const now = Date.parse('2026-12-29T12:00:00Z')
+  const refund = (paidPaise, more = {}) => suggestedRefund({ paidPaise, refundedPaise: 0, by: 'customer', sent: false, now,
+    orderedAt: '2026-12-28T12:00:00Z', ...more })
+  assert.deepEqual(refund(100_000), { feePaise: 30_000, refundPaise: 70_000 })
+  assert.deepEqual(refund(47_500), { feePaise: 14_200, refundPaise: 33_300 })
+  assert.deepEqual(refund(100_000, { refundedPaise: 10_000 }), { feePaise: 30_000, refundPaise: 60_000 })
+  assert.deepEqual(refund(100_000, { refundedPaise: 90_000 }), { feePaise: 30_000, refundPaise: 0 })
+  assert.deepEqual(refund(0), { feePaise: 0, refundPaise: 0 })
+  assert.deepEqual(refund(1), { feePaise: 0, refundPaise: 1 })
+
+  assert.equal(refund(100_000, { by: 'shop', sent: true }).refundPaise, 100_000)
+  assert.equal(FREE_CANCEL_MINUTES, 60)
+  const after = (minutes, more) => refund(100_000, { orderedAt: new Date(now - minutes * 60_000), ...more }).feePaise
+  assert.deepEqual([after(59), after(60), after(61), after(59, { sent: true })], [0, 30_000, 30_000, 30_000])
 })

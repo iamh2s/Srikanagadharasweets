@@ -1,3 +1,5 @@
+import type { CancelledBy } from './cancelRule.js'
+
 // Order stages: the read shapes of contract C (docs/api-contracts.md, docs/order-status-spec.md §1).
 // The server derives `stage`; the storefront and admin only show it. In precedence order: when more than one fits,
 // the first wins.
@@ -29,6 +31,19 @@ export const adminStageLabels: Record<OrderStage, string> = {
 export type LastPayment = 'failed' | null
 export type CancelReason = 'customer' | 'not_deliverable' | 'customer_asked'
 
+// The money of a paid order that is cancelled or got money back. A refund that failed still counts as on its way to the
+// customer: the shop owes it until "Try again" works. keptPaise is null while the order goes on.
+export type OrderMoney = { paidPaise: number; refundPaise: number; keptPaise: number | null; refundState: 'on_its_way' | 'done' }
+export type AdminRefund = { id: string; amountPaise: number; state: 'UNCONFIRMED' | 'PENDING' | 'PROCESSED' | 'FAILED'; createdAt: string }
+
+// POST /api/v1/admin/refunds. `cancel` also cancels the paid order; only then may amountPaise be 0.
+export type RefundRequest = {
+  orderId: string
+  amountPaise: number
+  reason: 'CUSTOMER_REQUEST' | 'DUPLICATE_CHARGE' | 'ORDER_ISSUE' | 'OTHER'
+  cancel?: CancelledBy
+}
+
 // Added to GET /api/v1/orders and /orders/:id. Customer reads never carry the account uid or email.
 export type CustomerOrderStageFields = {
   stage: OrderStage
@@ -36,6 +51,8 @@ export type CustomerOrderStageFields = {
   // True only in `review` when the payment arrived after the order was cancelled or timed out.
   afterClose: boolean
   cancelledAt: string | null
+  // Missing from an older server; null when no money went back and the order goes on, and on every order not paid.
+  money?: OrderMoney | null
 }
 
 // Added to GET /api/v1/admin/orders and /admin/orders/:id.
@@ -46,7 +63,10 @@ export type AdminOrderStageFields = {
   paidAt: string | null
   sentAt: string | null
   // `at` is null for quote orders cancelled before this change.
-  cancel: { at: string | null; reason: CancelReason } | null
+  // The two amounts are set only on a paid order.
+  cancel: { at: string | null; reason: CancelReason; refundPaise?: number | null; keptPaise?: number | null } | null
+  // Refunds of the order's own payment, oldest first, the failed ones included. Missing from an older server.
+  refunds?: AdminRefund[]
 }
 
 // POST /api/v1/orders/:id/cancel answers this on success, and the same again on a repeat.
