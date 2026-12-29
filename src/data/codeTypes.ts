@@ -3,7 +3,7 @@ export type CodeBank = { holder: string | null, account: string | null, ifsc: st
 /** The bank details as GET /admin/coupons/:code/bank gives them: changedAt says when they were last changed. */
 export type CodeBankLook = CodeBank & { changedAt: string }
 export type CodeOwner = {
-  name: string, phone: string, percent: number, hasBank: boolean, accountEnd: string | null
+  name: string, phone: string, email: string | null, percent: number, hasBank: boolean, accountEnd: string | null
   orders: number, sweetsPaise: number, earnedPaise: number, waitingPaise: number
   paidPaise: number, toPayPaise: number, paidThisTaxYearPaise: number
 }

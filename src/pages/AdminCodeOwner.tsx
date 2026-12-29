@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import type { CodePayout, CodeStatement, OrderShare, ShareFlag } from '../../shared/codeGift'
 import { Field } from '../components/Field'
 import type { CodeBank, CodeBankLook, CodeOwner } from '../data/codeTypes'
-import { reportFieldError } from '../data/formValidation'
+import { reportFieldError, validFormEmail } from '../data/formValidation'
 import { digitsOnly } from '../data/numberInput'
 import { formatOfferPrice as rupees } from '../data/specialOfferClient'
 import { CODE_PROBLEM, couponCode } from './CouponCheckout'
@@ -53,20 +53,22 @@ export function monthMessage({ code, month, orders }: CodeStatement, toPayPaise:
   ].join('\n')
 }
 
-export type OwnerFields = { name: string; phone: string; percentOff: string; percent: string; holder: string; account: string; ifsc: string; upi: string }
+export type OwnerFields = { name: string; phone: string; email: string; percentOff: string; percent: string; holder: string; account: string; ifsc: string; upi: string }
 const NO_BANK = { holder: '', account: '', ifsc: '', upi: '' }
-export const blankOwner: OwnerFields = { name: '', phone: '', percentOff: '10', percent: '5', ...NO_BANK }
+export const blankOwner: OwnerFields = { name: '', phone: '', email: '', percentOff: '10', percent: '5', ...NO_BANK }
 const bankFields = (bank: CodeBank) => ({ holder: bank.holder ?? '', account: bank.account ?? '', ifsc: bank.ifsc ?? '', upi: bank.upi ?? '' })
 export const ownerFields = (owner: CodeOwner, percentOff: number): OwnerFields =>
-  ({ ...blankOwner, name: owner.name, phone: owner.phone.replace(/^\+91/, ''), percentOff: String(percentOff), percent: String(owner.percent) })
+  ({ ...blankOwner, name: owner.name, phone: owner.phone.replace(/^\+91/, ''), email: owner.email ?? '', percentOff: String(percentOff), percent: String(owner.percent) })
 
 const whole = (text: string, most: number) => /^\d{1,2}$/.test(text) && Number(text) >= 1 && Number(text) <= most
 
 /** What to send, or the box to fix and why. bank is null when all its boxes are empty. */
-export function ownerInput({ name, phone, percentOff, percent, ...bank }: OwnerFields):
-  { owner: { name: string; phone: string; percent: number }; percentOff: number; bank: CodeBank | null } | { field: string; problem: string } {
+export function ownerInput({ name, phone, email, percentOff, percent, ...bank }: OwnerFields):
+  { owner: { name: string; phone: string; email: string | null; percent: number }; percentOff: number; bank: CodeBank | null } | { field: string; problem: string } {
   if (!name.trim() || name.trim().length > 80) return { field: 'owner-name', problem: 'Enter the person’s name.' }
   if (!/^\d{10}$/.test(phone)) return { field: 'owner-phone', problem: 'Enter the 10-digit phone number.' }
+  const mail = email.trim()
+  if (mail && !validFormEmail(mail)) return { field: 'owner-email', problem: 'Enter an e-mail address like name@example.com, or leave it empty.' }
   if (!whole(percentOff, 90)) return { field: 'owner-percent-off', problem: 'Enter a whole percent from 1 to 90.' }
   if (!whole(percent, 30)) return { field: 'owner-percent', problem: 'Enter a whole percent from 1 to 30.' }
   const holder = bank.holder.trim(), account = bank.account, ifsc = bank.ifsc.trim().toUpperCase(), upi = bank.upi.trim()
@@ -77,7 +79,7 @@ export function ownerInput({ name, phone, percentOff, percent, ...bank }: OwnerF
   }
   if (upi && !/^[^\s@]+@[^\s@]+$/.test(upi)) return { field: 'owner-upi', problem: 'Enter the UPI ID, like name@bank.' }
   return {
-    owner: { name: name.trim(), phone: '+91' + phone, percent: Number(percent) }, percentOff: Number(percentOff),
+    owner: { name: name.trim(), phone: '+91' + phone, email: mail || null, percent: Number(percent) }, percentOff: Number(percentOff),
     bank: holder || upi ? { holder: holder || null, account: account || null, ifsc: ifsc || null, upi: upi || null } : null,
   }
 }
@@ -90,16 +92,17 @@ export function exampleLine(percentOff: string, percent: string) {
 }
 
 /** One box of the person's form. `only` keeps what may be typed. */
-type Box = { field: keyof OwnerFields; label: string; hint?: string; max: number; only?: (text: string) => string; numbers?: boolean }
+type Box = { field: keyof OwnerFields; label: string; hint?: string; max: number; only?: (text: string) => string; mode?: 'numeric' | 'email' }
 const WHO: Box[] = [
   { field: 'name', label: 'Person’s name', max: 80 },
-  { field: 'phone', label: 'Phone number', hint: '10 digits, without +91', max: 20, only: text => digitsOnly(text, 10), numbers: true },
-  { field: 'percentOff', label: 'Customer gets % off', max: 20, only: text => digitsOnly(text, 2), numbers: true },
-  { field: 'percent', label: 'Person gets % commission', hint: 'Of the sweets the customer pays for', max: 20, only: text => digitsOnly(text, 2), numbers: true },
+  { field: 'phone', label: 'Phone number', hint: '10 digits, without +91', max: 20, only: text => digitsOnly(text, 10), mode: 'numeric' },
+  { field: 'email', label: 'E-mail', hint: 'Can stay empty', max: 254, mode: 'email' },
+  { field: 'percentOff', label: 'Customer gets % off', max: 20, only: text => digitsOnly(text, 2), mode: 'numeric' },
+  { field: 'percent', label: 'Person gets % commission', hint: 'Of the sweets the customer pays for', max: 20, only: text => digitsOnly(text, 2), mode: 'numeric' },
 ]
 const BANK: Box[] = [
   { field: 'holder', label: 'Name in the bank account', max: 80 },
-  { field: 'account', label: 'Account number', max: 30, only: text => digitsOnly(text, 18), numbers: true },
+  { field: 'account', label: 'Account number', max: 30, only: text => digitsOnly(text, 18), mode: 'numeric' },
   { field: 'ifsc', label: 'IFSC code', max: 11, only: text => text.toUpperCase() },
   { field: 'upi', label: 'UPI ID', max: 80 },
 ]
@@ -107,8 +110,8 @@ const boxName = (field: string) => 'owner-' + (field === 'percentOff' ? 'percent
 
 /** The person's boxes and the example, shared by "add" and "change". `children` goes first in the row. */
 function OwnerBoxes({ fields, change, busy, bankBusy = false, children }: { fields: OwnerFields; change: (next: OwnerFields) => void; busy: boolean; bankBusy?: boolean; children?: ReactNode }) {
-  const boxes = (list: Box[], off: boolean) => list.map(({ field, label, hint, max, only, numbers }) => <Field key={field} label={label} hint={hint}>
-    <input name={boxName(field)} inputMode={numbers ? 'numeric' : undefined} maxLength={max} autoComplete="off" spellCheck={false} value={fields[field]} disabled={off}
+  const boxes = (list: Box[], off: boolean) => list.map(({ field, label, hint, max, only, mode }) => <Field key={field} label={label} hint={hint}>
+    <input name={boxName(field)} inputMode={mode} maxLength={max} autoComplete="off" spellCheck={false} value={fields[field]} disabled={off}
       onChange={e => change({ ...fields, [field]: only ? only(e.target.value) : e.target.value })} />
   </Field>)
   return <>
@@ -151,7 +154,7 @@ export function AddOwnerCode({ csrfToken, added }: { csrfToken: string; added: (
   }
   return <form className="ks-form ks-code-form" onSubmit={event => void submit(event)} noValidate aria-labelledby="owner-add-title">
     <h3 id="owner-add-title">Add a code for a person</h3>
-    <p className="ks-field-hint">Ask the person first: we keep the name, phone number and bank details for the payments. The person should say that they earn money with the code.</p>
+    <p className="ks-field-hint">Ask the person first: we keep the name, phone number, e-mail and bank details for the payments. The person should say that they earn money with the code.</p>
     <OwnerBoxes fields={fields} change={setFields} busy={busy}>
       <Field label="Code">
         <input name="owner-code" maxLength={20} autoComplete="off" autoCapitalize="characters" spellCheck={false} value={code} disabled={busy}
@@ -201,9 +204,9 @@ function ChangeOwner({ code, owner, percentOff, busy, save }: { code: string; ow
 
 const BANK_LINES = [['holder', 'Name'], ['account', 'Account number'], ['ifsc', 'IFSC code'], ['upi', 'UPI ID']] as const
 
-/** The UPI payment text the QR code holds. UPI apps expect the @ of the ID as it is. */
-export const upiText = (upi: string, name: string, paise: number, code: string) =>
-  `upi://pay?pa=${encodeURIComponent(upi).replace('%40', '@')}&pn=${encodeURIComponent(name)}&am=${(paise / 100).toFixed(2)}&cu=INR&tn=${encodeURIComponent(code + ' commission')}`
+/** The UPI payment text the QR code holds. UPI apps expect the @ of the ID as it is; the note is the code and the month. */
+export const upiText = (upi: string, name: string, paise: number, code: string, now = new Date()) =>
+  `upi://pay?pa=${encodeURIComponent(upi).replace('%40', '@')}&pn=${encodeURIComponent(name)}&am=${(paise / 100).toFixed(2)}&cu=INR&tn=${encodeURIComponent(code + ' ' + monthName(indiaMonth(now)))}`
 
 /** The dark squares of a QR code as one SVG path. */
 export const qrPath = (rows: boolean[][]) => rows.flatMap((row, y) => row.map((dark, x) => dark ? `M${x} ${y}h1v1h-1z` : '')).join('')
@@ -365,7 +368,7 @@ export function OwnerPanel({ code, version, percentOff, owner, csrfToken, change
   }
 
   return <div className="ks-code-owner">
-    <p><strong>{owner.name}</strong> · {owner.phone} · commission {owner.percent}%</p>
+    <p><strong>{owner.name}</strong> · {owner.phone}{owner.email && ` · ${owner.email}`} · commission {owner.percent}%</p>
     <p>{owner.accountEnd ? 'Bank account ending ' + owner.accountEnd : owner.hasBank ? 'UPI ID added' : 'No bank details yet'}</p>
     <dl className="ks-code-numbers">
       <div><dt>Orders</dt><dd>{owner.orders}</dd></div>

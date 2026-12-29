@@ -1165,7 +1165,9 @@ test('the shop asks what a code takes off, and asks again only when there was no
 test('a person’s code is checked before it is sent; bank details come whole or not at all', async () => {
   const { ownerInput, blankOwner } = await codeOwnerModule()
   const fields = { ...blankOwner, name: ' Ravi ', phone: '9000000000' }
-  assert.deepEqual(ownerInput(fields), { owner: { name: 'Ravi', phone: '+919000000000', percent: 5 }, percentOff: 10, bank: null })
+  assert.deepEqual(ownerInput(fields), { owner: { name: 'Ravi', phone: '+919000000000', email: null, percent: 5 }, percentOff: 10, bank: null })
+  assert.equal(ownerInput({ ...fields, email: ' ravi@example.com ' }).owner.email, 'ravi@example.com')
+  assert.equal(ownerInput({ ...fields, email: 'ravi@' }).field, 'owner-email')
   const wrong = change => ownerInput({ ...fields, ...change }).field
   assert.equal(wrong({ phone: '900' }), 'owner-phone')
   assert.equal(wrong({ percentOff: '91' }), 'owner-percent-off')
@@ -1185,11 +1187,11 @@ test('the admin sees the example, and a person’s card with what to send', asyn
   const html = element => plain(renderToString(element)).replaceAll('<!-- -->', '')
   const add = html(createElement(AddOwnerCode, { csrfToken: 't', added: () => {} }))
   assert.ok(add.includes('Customer gets % off') && add.includes('Person gets % commission') && add.includes('Bank details, for paying the person') && add.includes('the shop keeps ₹855.'), add)
-  const owner = { name: 'Ravi', phone: '+919000000000', percent: 5, hasBank: true, accountEnd: '4321', orders: 12, sweetsPaise: 1080000, earnedPaise: 54000,
+  const owner = { name: 'Ravi', phone: '+919000000000', email: 'ravi@example.com', percent: 5, hasBank: true, accountEnd: '4321', orders: 12, sweetsPaise: 1080000, earnedPaise: 54000,
     waitingPaise: 0, paidPaise: 0, toPayPaise: 54000, paidThisTaxYearPaise: 0 }
   const card = change => html(createElement(OwnerPanel, { code: 'RAVI10', version: 1, percentOff: 10, owner: { ...owner, ...change }, csrfToken: 't', changed: () => {} }))
   const full = card({})
-  assert.ok(full.includes('commission 5%') && full.includes('Bank account ending 4321') && full.includes('Send ₹540'), full)
+  assert.ok(full.includes('ravi@example.com') && full.includes('commission 5%') && full.includes('Bank account ending 4321') && full.includes('Send ₹540'), full)
   assert.doesNotMatch(full, /123456789|share of|Your share/)
   const none = card({ hasBank: false, accountEnd: null, toPayPaise: 0 })
   assert.ok(none.includes('No bank details yet') && !none.includes('Send ₹'), none)
@@ -1197,7 +1199,8 @@ test('the admin sees the example, and a person’s card with what to send', asyn
 
 test('the QR code holds the payment to the person, and a fresh bank change is pointed out', async () => {
   const { upiText, qrPath, changedLine } = await codeOwnerModule()
-  assert.equal(upiText('ravi@okaxis', 'Ravi K & Sons', 54000, 'RAVI10'), 'upi://pay?pa=ravi@okaxis&pn=Ravi%20K%20%26%20Sons&am=540.00&cu=INR&tn=RAVI10%20commission')
+  assert.equal(upiText('ravi@okaxis', 'Ravi K & Sons', 54000, 'RAVI10', new Date('2026-12-31T19:00:00.000Z')),
+    'upi://pay?pa=ravi@okaxis&pn=Ravi%20K%20%26%20Sons&am=540.00&cu=INR&tn=RAVI10%20January%202027') // 00:30 on 1 January in India
   assert.equal(upiText('ravi@okaxis', 'Ravi', 6510, 'RAVI10').split('&am=')[1].split('&')[0], '65.10')
   assert.equal(qrPath([[true, false], [false, true]]), 'M0 0h1v1h-1zM1 1h1v1h-1z')
   const { encode } = await import('uqr')
