@@ -1,8 +1,8 @@
 import { adminPath, isAdminPath } from './adminRoute'
 import { catalogProducts, categories } from './catalog'
 import { catalogSlug } from './catalogSlug'
-import { deliveryPage } from './deliveryPage'
-import { storeHoursText } from './storeLocation'
+import { deliveryPage } from './deliveryPage.js'
+import { storeHoursText } from './storeLocation.js'
 
 export type SeoPage = {
   path: string

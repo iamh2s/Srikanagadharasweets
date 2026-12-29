@@ -70,7 +70,8 @@ function renderBody(page: Page) {
       section('Delivery cost and time', text(deliveryPage.cost) + text(deliveryPage.time) + text(deliveryPage.cities)) +
       deliveryPage.questions.map(([question, answer]) => section(question, text(answer))).join('')
   } else if (['/contact', '/stores', '/'].includes(page.path)) {
-    details = `<address>${escape(storeAddress)}<br>${link('tel:' + internationalPhone, 'Call ' + storePhone)}</address><p>${escape(storeHoursText)}</p>`
+    details = `<address>${escape(storeAddress)}<br>${link('tel:' + internationalPhone, 'Call ' + storePhone)}</address><p>${escape(storeHoursText)}</p>` +
+      (page.path === '/' ? '' : `<p><a href="${escape(storeMapUrl)}" target="_blank" rel="noopener noreferrer">Find us on Google Maps</a></p>`)
   } else if (topic) {
     const sections = topic.entries.map(([heading, text, id]) => `<section${id ? ` id="${id}"` : ''}><h2>${escape(heading)}</h2><p>${escape(text)}</p></section>`)
     const delivery = page.path === '/shipping' ? `<p>${link(deliveryPage.path, deliveryPage.heading)}</p>` : ''

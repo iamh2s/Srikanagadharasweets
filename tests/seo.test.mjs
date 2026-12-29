@@ -370,7 +370,9 @@ test('llms.txt says who and where the shop is, how to order, and lists its pages
   assert.match(text, /^# Sri Kanagadhara Sweets\n/)
   for (const words of ['Kanagadhara Sweets', 'No. 3, Gandhi Road, Krishnapuram', '7603-945699', 'srikanagadharasweets@gmail.com',
     'How to order', 'all over India', '₹50 to ₹90', 'Prices can change']) assert.ok(text.includes(words), words)
-  for (const path of await sitemapPaths()) assert.ok(text.includes('](https://srikanagadharasweets') && text.includes(path + ')'), path)
+  // CI builds with its own address, so the links are checked against the one the build used.
+  const origin = new URL((await artifact('sitemap.xml')).match(/<loc>([^<]+)<\/loc>/)[1]).origin
+  for (const path of await sitemapPaths()) assert.ok(text.includes('](' + origin + path + ')'), path)
   assert.match(text, /\[Mysore Pak\]\([^)]+\/products\/mysore-pak\): 250g, 500g, 1kg\r?\n/)
   // Only the box offer has a fixed price; product prices are on the pages, where the shop's own figures show.
   assert.doesNotMatch(text.slice(text.indexOf('## Sweets')), /₹/)
@@ -525,11 +527,13 @@ test('the opening hours in the JSON-LD and the visible words come from the same 
   }
   assert.ok((await htmlFor('/stores')).includes('content="Find Sri Kanagadhara Sweets') && (await htmlFor('/stores')).includes(storeHoursText))
   assert.ok(topicsModule.topics.faq.entries.find(([question]) => question === 'Where is the shop?')[1].includes(storeHoursText))
+  for (const path of ['/contact', '/stores']) assert.ok((await htmlFor(path)).includes('<a href="' + storeMapUrl + '" target="_blank" rel="noopener noreferrer">Find us on Google Maps</a>'), path)
   const llms = await artifact('llms.txt')
   assert.ok(llms.includes(storeHoursText) && llms.includes(storeMapUrl))
   const render = element => renderToString(createElement(MemoryRouter, null, element))
   for (const element of [createElement(InfoPage, { page: 'contact' }), createElement(ServicePage, { page: 'stores' })]) {
     assert.ok(render(element).includes(storeHoursText))
+    assert.match(render(element), new RegExp('<a href="' + storeMapUrl.replace('?', '\\?') + '" target="_blank" rel="noopener noreferrer"[^>]*min-height:44px[^>]*>Find us on Google Maps</a>'))
   }
   // Nothing still asks the visitor to ring for the hours.
   for (const file of ['shared/seo.ts', 'shared/supportTopics.ts', 'src/pages/InfoPage.tsx', 'src/pages/ServicePage.tsx']) {

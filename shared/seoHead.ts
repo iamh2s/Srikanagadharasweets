@@ -3,7 +3,7 @@ import { postalAddress, internationalPhone, storeEmail, storeHours, storeMapUrl 
 import { catalogProducts, categories } from './catalog'
 import { catalogSlug } from './catalogSlug'
 import { topics } from './supportTopics'
-import { deliveryPage } from './deliveryPage'
+import { deliveryPage } from './deliveryPage.js'
 import { cloudinaryMedia } from './cloudinaryMedia'
 
 export const defaultSiteOrigin = 'https://srikanagadharasweets.shakshagroupllp.in'
