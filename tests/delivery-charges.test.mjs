@@ -1195,6 +1195,19 @@ test('the admin sees the example, and a person’s card with what to send', asyn
   assert.ok(none.includes('No bank details yet') && !none.includes('Send ₹'), none)
 })
 
+test('the QR code holds the payment to the person, and a fresh bank change is pointed out', async () => {
+  const { upiText, qrPath, changedLine } = await codeOwnerModule()
+  assert.equal(upiText('ravi@okaxis', 'Ravi K & Sons', 54000, 'RAVI10'), 'upi://pay?pa=ravi@okaxis&pn=Ravi%20K%20%26%20Sons&am=540.00&cu=INR&tn=RAVI10%20commission')
+  assert.equal(upiText('ravi@okaxis', 'Ravi', 6510, 'RAVI10').split('&am=')[1].split('&')[0], '65.10')
+  assert.equal(qrPath([[true, false], [false, true]]), 'M0 0h1v1h-1zM1 1h1v1h-1z')
+  const { encode } = await import('uqr')
+  const { size, data } = encode(upiText('ravi@okaxis', 'Ravi', 54000, 'RAVI10'), { ecc: 'M', border: 4 })
+  assert.ok(size > 29 && data.length === size && data[0].every(dark => !dark) && qrPath(data).startsWith('M4 4h1v1h-1z'))
+  const now = Date.parse('2026-12-31T10:00:00.000Z')
+  assert.equal(changedLine('2026-12-29T05:00:00.000Z', now), 'Bank details changed on 29 December. Call the person before you pay.')
+  assert.equal(changedLine('2026-12-24T09:00:00.000Z', now), '')
+})
+
 test('the month’s WhatsApp text has counts and sums only, as the privacy page says', async () => {
   const { monthMessage } = await codeOwnerModule()
   const order = (number, state, sharePaise) => ({ number, day: '2026-12-02', state, sweetsPaise: 90000, sharePaise, flags: ['SAME_ADDRESS'] })

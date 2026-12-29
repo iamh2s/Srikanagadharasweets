@@ -21,7 +21,13 @@
 .ks-code-bank-lines dt { grid-column: 1; font-size: 12px; }
 .ks-code-bank-lines dd { grid-column: 1; margin: 0; font-weight: 700; }
 .ks-code-bank-lines dd:last-child { grid-column: 2; grid-row: 1 / span 2; }
-.ks-code-qr { display: grid; place-items: center; width: 160px; height: 160px; border: 2px dashed var(--admin-line); border-radius: 8px; }
+.ks-code-scan { display: grid; gap: 8px; justify-items: start; }
+.ks-code-qr { display: block; max-width: 100%; height: auto; }
+.ks-code-on-phone { display: none; }
+@media (pointer: coarse) and (max-width: 700px), (pointer: coarse) and (max-height: 500px) {
+  .ks-code-scan { display: none; }
+  .ks-code-on-phone { display: block; }
+}
 .ks-code-open { display: grid; gap: 16px; }
 .ks-code-open > * { margin: 0; }
 .ks-code-open > .ks-code-link { justify-self: start; }

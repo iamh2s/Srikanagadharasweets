@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import type { CodePayout, CodeStatement, OrderShare, ShareFlag } from '../../shared/codeGift'
 import { Field } from '../components/Field'
-import type { CodeBank, CodeOwner } from '../data/codeTypes'
+import type { CodeBank, CodeBankLook, CodeOwner } from '../data/codeTypes'
 import { reportFieldError } from '../data/formValidation'
 import { digitsOnly } from '../data/numberInput'
 import { formatOfferPrice as rupees } from '../data/specialOfferClient'
@@ -165,7 +165,7 @@ export function AddOwnerCode({ csrfToken, added }: { csrfToken: string; added: (
 
 /** The person's bank details, read when the box that shows them opens. Null while loading. */
 function useBank(code: string, wanted: boolean) {
-  const [answer, setAnswer] = useState<{ bank?: CodeBank; error?: string } | null>(null)
+  const [answer, setAnswer] = useState<{ bank?: CodeBankLook; error?: string } | null>(null)
   useEffect(() => {
     if (!wanted) return
     const request = new AbortController()
@@ -201,10 +201,45 @@ function ChangeOwner({ code, owner, percentOff, busy, save }: { code: string; ow
 
 const BANK_LINES = [['holder', 'Name'], ['account', 'Account number'], ['ifsc', 'IFSC code'], ['upi', 'UPI ID']] as const
 
+/** The UPI payment text the QR code holds. UPI apps expect the @ of the ID as it is. */
+export const upiText = (upi: string, name: string, paise: number, code: string) =>
+  `upi://pay?pa=${encodeURIComponent(upi).replace('%40', '@')}&pn=${encodeURIComponent(name)}&am=${(paise / 100).toFixed(2)}&cu=INR&tn=${encodeURIComponent(code + ' commission')}`
+
+/** The dark squares of a QR code as one SVG path. */
+export const qrPath = (rows: boolean[][]) => rows.flatMap((row, y) => row.map((dark, x) => dark ? `M${x} ${y}h1v1h-1z` : '')).join('')
+
+/** "Bank details changed on 29 December. Call the person before you pay.", or '' when the change is a week old or more. */
+export function changedLine(changedAt: string, now = Date.now()) {
+  const at = Date.parse(changedAt)
+  return now - at < 7 * 24 * 60 * 60 * 1000
+    ? `Bank details changed on ${new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'long', timeZone: 'Asia/Kolkata' }).format(at)}. Call the person before you pay.` : ''
+}
+
+/** The QR code for one payment. The drawing package loads only now, so no other page carries it. */
+function UpiQr({ text, label }: { text: string; label: string }) {
+  const [qr, setQr] = useState<{ size: number; path: string } | null>(null)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    let live = true
+    import('uqr').then(({ encode }) => {
+      const { size, data } = encode(text, { ecc: 'M', border: 4 })
+      if (live) setQr({ size, path: qrPath(data) })
+    }).catch(() => { if (live) setFailed(true) })
+    return () => { live = false }
+  }, [text])
+  if (failed) return <p role="alert">The QR code could not be drawn. Copy the UPI ID instead.</p>
+  if (!qr) return <p role="status">Drawing the QR code…</p>
+  return <svg className="ks-code-qr" viewBox={`0 0 ${qr.size} ${qr.size}`} width="240" height="240" shapeRendering="crispEdges" role="img" aria-label={label}>
+    <rect width={qr.size} height={qr.size} fill="#fff" />
+    <path d={qr.path} fill="#000" />
+  </svg>
+}
+
 /** What the owner needs to pay by hand, and the button that notes it was paid. Nothing here sends money. */
 function PayBox({ code, owner, busy, paid }: { code: string; owner: CodeOwner; busy: boolean; paid: () => void }) {
   const [asking, setAsking] = useState(false)
   const [copied, setCopied] = useState('')
+  // Asked each time the box opens (the shop writes down every look) and gone when it closes.
   const answer = useBank(code, owner.hasBank)
   const title = useRef<HTMLHeadingElement>(null)
   useEffect(() => { title.current?.focus() }, [])
@@ -212,18 +247,32 @@ function PayBox({ code, owner, busy, paid }: { code: string; owner: CodeOwner; b
     try { await navigator.clipboard.writeText(value); setCopied(label + ' copied.') } catch { setCopied('Could not copy. Select the text instead.') }
   }
   const amount = rupees(owner.toPayPaise)
+  const bank = answer?.bank
+  const name = bank?.holder ?? owner.name
+  const changed = bank ? changedLine(bank.changedAt) : ''
   return <div className="ks-code-pay">
     <h4 ref={title} tabIndex={-1}>{amount} to {owner.name}</h4>
-    <p>Pay from your bank or UPI app. Then press “I paid”.</p>
     {!owner.hasBank ? <p>No bank details yet. Add them with “Change the person”.</p>
       : !answer ? <p role="status">Loading the bank details…</p>
-        : answer.error ? <p role="alert">{answer.error}</p>
-          : <dl className="ks-code-bank-lines">{BANK_LINES.filter(([key]) => answer.bank![key]).map(([key, label]) => <div key={key}>
-            <dt>{label}</dt><dd>{answer.bank![key]}</dd>
-            <dd><button type="button" className="ks-admin-edit" onClick={() => void copy(label, answer.bank![key]!)}>Copy<span className="sr-only"> the {label}</span></button></dd>
-          </div>)}</dl>}
+        : !bank ? <p role="alert">{answer.error}</p>
+          : <>
+            {changed && <p className="ks-code-check">{changed}</p>}
+            {bank.upi ? <>
+              {/* A phone can't scan its own screen, and UPI apps refuse a payment link between persons. */}
+              <div className="ks-code-scan">
+                <p>Scan this with GPay or PhonePe.</p>
+                <UpiQr text={upiText(bank.upi, name, owner.toPayPaise, code)} label={`QR code to pay ${amount} to ${name}`} />
+                <p>Check that your UPI app shows the name {name}. If not, don’t pay.</p>
+                <p>Then type your PIN.</p>
+              </div>
+              <p className="ks-code-on-phone">On this phone: copy the UPI ID and pay {amount} in your UPI app. Check that it shows the name {name}. If not, don’t pay.</p>
+            </> : <p>Pay by bank transfer.</p>}
+            <dl className="ks-code-bank-lines">{BANK_LINES.filter(([key]) => bank[key]).map(([key, label]) => <div key={key}>
+              <dt>{label}</dt><dd>{bank[key]}</dd>
+              <dd><button type="button" className="ks-admin-edit" onClick={() => void copy(label, bank[key]!)}>Copy<span className="sr-only"> the {label}</span></button></dd>
+            </div>)}</dl>
+          </>}
     <p className="ks-code-copied" role="status">{copied}</p>
-    <div className="ks-code-qr" aria-hidden="true">QR code</div>
     {asking
       ? <Ask question={`Did you already pay ${amount}? This button sends no money.`} yes="Yes, I paid it" busy={busy} confirm={() => { setAsking(false); paid() }} cancel={() => setAsking(false)} />
       : <button type="button" className="ks-admin-primary" disabled={busy} onClick={() => setAsking(true)}>I paid {amount}</button>}
