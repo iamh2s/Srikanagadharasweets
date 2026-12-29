@@ -4,7 +4,7 @@ import { reportFieldError } from '../data/formValidation'
 import { digitsOnly } from '../data/numberInput'
 import { CODE_PROBLEM, couponCode } from './CouponCheckout'
 import { AddOwnerCode, OwnerPanel, couponRequest } from './AdminCodeOwner'
-import type { CodeOwner } from '../data/codeTypes'
+import type { CodeOwner } from '../../shared/codeGift'
 
 // R17 (docs/coupon-codes-spec.md): admins add, change, turn off or on, and delete coupon codes. The server checks every rule again.
 

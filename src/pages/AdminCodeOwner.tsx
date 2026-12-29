@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import type { CodePayout, CodeStatement, OrderShare, ShareFlag } from '../../shared/codeGift'
+import type { CodeBank, CodeOwner, CodePayout, CodeStatement, OrderShare, SavedBank, ShareFlag } from '../../shared/codeGift'
 import { Field } from '../components/Field'
-import type { CodeBank, CodeBankLook, CodeOwner } from '../data/codeTypes'
 import { reportFieldError, validFormEmail } from '../data/formValidation'
 import { digitsOnly } from '../data/numberInput'
 import { formatOfferPrice as rupees } from '../data/specialOfferClient'
@@ -26,11 +25,15 @@ export async function couponRequest<T = unknown>(method: 'POST' | 'PATCH' | 'DEL
 
 /** ₹20,000 paid to one person in a tax year is where 2% tax may have to be held back. */
 const TDS_LIMIT_PAISE = 2_000_000
-const FLAG_WORDS: Record<ShareFlag, string> = {
+// A flag without words here is not shown: a repeat customer is nothing to check.
+const FLAG_WORDS: Partial<Record<ShareFlag, string>> = {
   OWNER: 'the person’s own number, no commission',
   SAME_ADDRESS: 'this is the person’s own address',
 }
-export const flagLine = (flags: ShareFlag[]) => flags.length ? 'Please check: ' + flags.map(flag => FLAG_WORDS[flag]).join('; ') + '.' : ''
+export function flagLine(flags: ShareFlag[]) {
+  const words = flags.flatMap(flag => FLAG_WORDS[flag] ?? [])
+  return words.length ? 'Please check: ' + words.join('; ') + '.' : ''
+}
 
 const day = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' })
 export const indiaMonth = (at = new Date()) => at.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }).slice(0, 7)
@@ -167,7 +170,7 @@ export function AddOwnerCode({ csrfToken, added }: { csrfToken: string; added: (
 
 /** The person's bank details, read when the box that shows them opens. Null while loading. */
 function useBank(code: string, wanted: boolean) {
-  const [answer, setAnswer] = useState<{ bank?: CodeBankLook; error?: string } | null>(null)
+  const [answer, setAnswer] = useState<{ bank?: SavedBank; error?: string } | null>(null)
   useEffect(() => {
     if (!wanted) return
     const request = new AbortController()
@@ -211,8 +214,8 @@ export const upiText = (upi: string, name: string, paise: number, code: string, 
 export const qrPath = (rows: boolean[][]) => rows.flatMap((row, y) => row.map((dark, x) => dark ? `M${x} ${y}h1v1h-1z` : '')).join('')
 
 /** "Bank details changed on 29 December. Call the person before you pay.", or '' when the change is a week old or more. */
-export function changedLine(changedAt: string, now = Date.now()) {
-  const at = Date.parse(changedAt)
+export function changedLine(changedAt: string | null, now = Date.now()) {
+  const at = Date.parse(changedAt ?? '')
   return now - at < 7 * 24 * 60 * 60 * 1000
     ? `Bank details changed on ${new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'long', timeZone: 'Asia/Kolkata' }).format(at)}. Call the person before you pay.` : ''
 }
@@ -309,7 +312,7 @@ export function MonthStatement({ statement, toPayPaise }: { statement: CodeState
     {statement.orders.length ? <ul className="ks-code-list">{statement.orders.map(order => <li key={order.number}>
       <span>Order {order.number} · {day.format(new Date(order.day))} · {order.state === 'sent' ? 'sent' : order.state === 'waiting' ? 'not sent yet' : 'cancelled'}
         {' '}· sweets {rupees(order.sweetsPaise)} · commission {rupees(order.sharePaise)}</span>
-      {order.flags.length > 0 && <span className="ks-code-check">{flagLine(order.flags)}</span>}
+      {flagLine(order.flags) && <span className="ks-code-check">{flagLine(order.flags)}</span>}
     </li>)}</ul> : <p>No orders in {monthName(statement.month)}.</p>}
     <a className="ks-admin-edit ks-code-link" href={whatsAppText(monthMessage(statement, toPayPaise))} target="_blank" rel="noreferrer">
       Send the month’s numbers on WhatsApp<span className="sr-only"> (opens in a new tab)</span></a>
@@ -407,6 +410,6 @@ export function OrderShareLine({ share }: { share: OrderShare | null | undefined
   if (!share) return null
   return <div className="ks-code-owner">
     <p>Shop {rupees(share.sweetsPaise - share.sharePaise)} · {share.name} commission {rupees(share.sharePaise)}</p>
-    {share.flags.length > 0 && <p className="ks-code-check">{flagLine(share.flags)}</p>}
+    {flagLine(share.flags) && <p className="ks-code-check">{flagLine(share.flags)}</p>}
   </div>
 }
