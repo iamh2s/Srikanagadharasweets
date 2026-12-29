@@ -2539,9 +2539,10 @@ test('codes for people: the discount, the share, the bank details, the statement
     assert.equal((await ravi()).emailVerifiedAt, null)
   }
   await unpaid()
-  // An address saved without a key gets one with the next save.
-  await db.coupon.update({ where: { code: 'RAVI5' }, data: { ownerEmail: person.email, ownerEmailKey: null } })
+  // A code from before addresses were needed: no address, no payment, and the first address gets its key.
+  await db.coupon.update({ where: { code: 'RAVI5' }, data: { ownerEmail: null, ownerEmailKey: null } })
   await unpaid()
+  assert.equal((await save({ email: undefined }))[1].owner.emailKey, null)
   const key = (await save({}))[1].owner.emailKey
   const known = [200, 'private, no-store', { data: { ...greeting, verifiedAt: new Date(now).toISOString() } }]
   assert.deepEqual(await Promise.all([1, 2].map(() => visit('/confirm', { id: key }))), [known, known])
@@ -2670,7 +2671,7 @@ test('codes for people: the discount, the share, the bank details, the statement
   assert.deepEqual(['Code share paid', 'Code share payment taken back'].map(action => audit.filter(row => row.action === action).map(row => row.detail)),
     [['₹40', '₹40'], ['₹40']])
   assert.deepEqual(audit.filter(row => row.action === 'Payment confirmed with the link').map(row => [row.actor, row.detail]), [['link', '₹40']])
-  assert.deepEqual(audit.filter(row => row.action === 'E-mail confirmed with the link').map(row => [row.actor, row.reference, row.detail]),
+  assert.deepEqual(audit.filter(row => row.action === 'E-mail verified with the link').map(row => [row.actor, row.reference, row.detail]),
     Array(confirmations).fill(['link', 'RAVI5', null]))
   assert.ok(![paid.id, kept.id, firstKey, key, newKey].some(id => JSON.stringify(audit).includes(id)))
   assert.equal(audit.find(row => row.action === 'Coupon added' && row.reference === 'RAVI5').detail,
@@ -2688,6 +2689,7 @@ test('codes for people: the discount, the share, the bank details, the statement
   await refusedBy('Coupon_owner', `UPDATE "Coupon" SET "ownerEmail" = 'a@example.test' WHERE "code" = 'PLAIN10'`)
   await refusedBy('Coupon_owner', `UPDATE "Coupon" SET "bankUpi" = 'fixture@upi' WHERE "code" = 'RAVI5'`)
   await refusedBy('Coupon_owner_email', `UPDATE "Coupon" SET "ownerEmailVerifiedAt" = now() WHERE "code" = 'PLAIN10'`)
+  await refusedBy('Coupon_owner_email', `UPDATE "Coupon" SET "ownerEmailKey" = NULL, "ownerEmailVerifiedAt" = NULL WHERE "code" = 'RAVI5'`)
   await refusedBy('CouponPayout_verified', `UPDATE "CouponPayout" SET "verifiedAt" = now() WHERE "id" = '${paid.id}'`)
   await refusedBy('Coupon_owner', `UPDATE "Coupon" SET "ownerBankAt" = now(), "bankUpi" = 'fixture' WHERE "code" = 'RAVI5'`)
   await refusedBy('CommerceOrder_coupon_share', `UPDATE "CommerceOrder" SET "couponSharePercent" = 31 WHERE "id" = '${main.id}'`)

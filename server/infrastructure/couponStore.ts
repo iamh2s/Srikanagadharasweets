@@ -184,7 +184,7 @@ export function receiptRoutes(db: PrismaClient, origin: string, stores?: LimitSt
     const email = await tx.coupon.updateMany({ where: { ownerEmailKey: id, ownerEmailVerifiedAt: null }, data: { ownerEmailVerifiedAt: new Date(now()) } })
     const row = await find(tx, id)
     if (row && paid.count + email.count) await tx.adminAuditEvent.create({ data: { actor: 'link', requestId, reference: row.code,
-      ...(row.kind === 'payment' ? { action: 'Payment confirmed with the link', detail: '₹' + rupees(row.amountPaise) } : { action: 'E-mail confirmed with the link' }) } })
+      ...(row.kind === 'payment' ? { action: 'Payment confirmed with the link', detail: '₹' + rupees(row.amountPaise) } : { action: 'E-mail verified with the link' }) } })
     return row
   })))
   const handleBody: ErrorRequestHandler = (error, _req, res, next) => {
@@ -262,9 +262,9 @@ export function couponAdminRoutes(db: PrismaClient, adminOnly: RequestHandler, n
     if (owner && !await recheckAdmin(storeOwner, req, res)) return
     const saved = await db.$transaction(async tx => {
       // The version check below refuses the write when this row is no longer the newest.
-      const old = owner && await tx.coupon.findUnique({ where: { code: code.data }, select: { ...bankFields, ownerEmail: true, ownerEmailKey: true } })
+      const old = owner && await tx.coupon.findUnique({ where: { code: code.data }, select: { ...bankFields, ownerEmail: true } })
       const bank = old && owner.bank !== undefined ? bankChange(old, owner.bank, now()) : null
-      const email = old && owner.email !== undefined && (owner.email !== old.ownerEmail || !old.ownerEmailKey) ? newEmail(owner.email) : null
+      const email = old && owner.email !== undefined && owner.email !== old.ownerEmail ? newEmail(owner.email) : null
       const changed = await tx.coupon.updateMany({ where: { code: code.data, version,
         // A normal coupon never becomes a person's code.
         ...(owner && { ownerPercent: { not: null } }) },
