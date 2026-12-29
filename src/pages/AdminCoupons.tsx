@@ -144,9 +144,10 @@ export function CouponsAdmin({ csrfToken }: { csrfToken: string }) {
     return () => request.abort()
   }, [reload])
   // After any change the list reloads and the row that was used is replaced, so focus moves to the panel's status line.
-  const changed = (text: string) => {
+  // quiet: a step inside one row that goes on where it is, so the focus stays there.
+  const changed = (text: string, quiet = false) => {
     setStatus(text)
-    setAnnounce(value => value + 1)
+    if (!quiet) setAnnounce(value => value + 1)
     setReload(value => value + 1)
   }
 

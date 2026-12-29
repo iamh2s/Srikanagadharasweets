@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode, useId } from 'react'
 import type { CodeBank, CodeOwner, CodePayout, CodeStatement, OrderShare, PayoutMail, SavedBank, ShareFlag } from '../../shared/codeGift'
 import { Field } from '../components/Field'
 import { reportFieldError, validFormEmail } from '../data/formValidation'
@@ -292,53 +292,102 @@ export function Ask({ question, yes, no = 'Go back', busy, confirm, cancel }: { 
   </div>
 }
 
-/** What happened to the e-mail with the code, after "I paid" or "Send the code again". */
+// The server's words say "code"; the owner calls the e-mailed number an OTP.
+const OTP_ERRORS: Record<string, string> = {
+  WRONG_CODE: 'This OTP is wrong or too old.',
+  TOO_MANY_ATTEMPTS: 'Too many wrong OTPs for this payment. It stays noted without a confirmation.',
+  MAIL_OFF: 'E-mail OTPs are switched off.',
+}
+
+/** What happened to the e-mail with the OTP, after "Yes, I paid it" or "Send the OTP again". */
 export function mailLine(mail: PayoutMail, name: string, email: string | null) {
-  if (mail === 'SENT') return `We sent a code to ${email ? email[0] + '…' + email.slice(email.indexOf('@')) : 'their e-mail'}. Ask ${name} for it when the money has arrived.`
+  if (mail === 'SENT') return `We sent an OTP to ${email ? email[0] + '…' + email.slice(email.indexOf('@')) : 'their e-mail'}. Ask ${name} for it when the money has arrived.`
   if (mail === 'FAILED') return 'The payment is noted. The e-mail did not go out.'
-  if (mail === 'OFF') return 'No code was sent: the shop’s e-mail is not set up yet.'
-  return `No code was sent: there is no e-mail address for ${name}.`
+  if (mail === 'OFF') return 'No OTP was sent: the shop’s e-mail is not set up yet.'
+  return `No OTP was sent: there is no e-mail address for ${name}.`
 }
 
 const longDay = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' })
 
-/** The box for the code the person was e-mailed. They tell it to the shop when the money has arrived. */
-function CodeBox({ id, busy, verify }: { id: string; busy: boolean; verify: (code: string) => void }) {
+/** A payment the person confirmed. It takes the focus when the OTP has just been typed. */
+function Confirmed({ focus, children }: { focus: boolean; children: ReactNode }) {
+  const line = useRef<HTMLParagraphElement>(null)
+  useEffect(() => { if (focus) line.current?.focus() }, [focus])
+  return <p ref={line} tabIndex={-1} className="ks-code-check">{children}</p>
+}
+
+/** The box for the OTP the person was e-mailed. They tell it to the shop when the money has arrived. */
+function OtpForm({ id, busy, verify, children }: { id: string; busy: boolean; verify: (code: string) => Promise<string | null>; children?: ReactNode }) {
   const [typed, setTyped] = useState('')
-  function submit(event: FormEvent<HTMLFormElement>) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (typed.length !== 6) return reportFieldError(event.currentTarget, 'payout-' + id, 'Enter the 6 digits of the code.')
-    verify(typed)
+    const form = event.currentTarget
+    const error = typed.length !== 6 ? 'Enter the 6 digits of the OTP.' : await verify(typed)
+    if (error) reportFieldError(form, 'payout-' + id, error)
   }
-  return <form className="ks-form ks-code-verify" onSubmit={submit} noValidate>
-    <Field label="Code from the e-mail" hint="The 6 digits after SKS-">
-      <input name={'payout-' + id} inputMode="numeric" maxLength={20} autoComplete="off" value={typed} disabled={busy} onChange={e => setTyped(digitsOnly(e.target.value, 6))} />
+  return <form className="ks-form ks-code-verify" onSubmit={event => void submit(event)} noValidate>
+    <Field label="OTP from the e-mail" hint="6 digits, after SKS-">
+      <input name={'payout-' + id} inputMode="numeric" maxLength={20} autoComplete="off" autoFocus value={typed} onChange={e => setTyped(digitsOnly(e.target.value, 6))} />
     </Field>
     <button type="submit" className="ks-admin-primary" disabled={busy}>Verify</button>
+    {children}
   </form>
 }
 
-// codes: the person has an e-mail address, so a payment can be confirmed with a code.
-type PayoutsProps = { payouts: CodePayout[]; name: string; codes: boolean; busy: boolean; takeBack: (id: string) => void; verify: (id: string, code: string) => void; resend: (id: string) => void }
+export type SentPayment = { id: string; amountPaise: number; mail: PayoutMail; verifiedAt?: string | null }
+type OtpStepProps = { sent: SentPayment; name: string; email: string | null; busy: boolean; verify: (code: string) => Promise<string | null>; resend: () => Promise<string> }
+
+/** The pay box after "Yes, I paid it": the payment is noted by then, and the person's OTP confirms it. */
+export function OtpStep({ sent, name, email, busy, verify, resend }: OtpStepProps) {
+  const [note, setNote] = useState('')
+  const line = useId()
+  const title = useRef<HTMLHeadingElement>(null)
+  const waits = sent.mail === 'SENT' || sent.mail === 'FAILED'
+  // With no box to type in, the focus goes to the heading.
+  useEffect(() => { if (!waits) title.current?.focus() }, [])
+  const amount = rupees(sent.amountPaise)
+  if (sent.verifiedAt) return <div className="ks-code-pay"><Confirmed focus>✓ Paid {amount}. Verified by {name} on {longDay.format(new Date(sent.verifiedAt))}.</Confirmed></div>
+  return <div className="ks-code-pay" role="group" aria-labelledby={line}>
+    <h4 ref={title} tabIndex={-1}>{amount} to {name}</h4>
+    {!waits && <p>The payment is noted.</p>}
+    <p id={line} role="status">{note || mailLine(sent.mail, name, email)}</p>
+    {waits && <OtpForm id={sent.id} busy={busy} verify={verify}>
+      <button type="button" className="ks-admin-edit" disabled={busy} onClick={() => void resend().then(setNote)}>Send the OTP again</button>
+    </OtpForm>}
+  </div>
+}
+
+// codes: the person has an e-mail address, so a payment can be confirmed with an OTP.
+type PayoutsProps = { payouts: CodePayout[]; name: string; codes: boolean; busy: boolean; takeBack: (id: string) => void
+  verify: (id: string, code: string) => Promise<string | null>; resend: (id: string) => Promise<string> }
 
 export function Payouts({ payouts, name, codes, busy, takeBack, verify, resend }: PayoutsProps) {
   const [asking, setAsking] = useState('')
   const [entering, setEntering] = useState('')
+  const [confirmed, setConfirmed] = useState('')
+  const [note, setNote] = useState({ id: '', text: '' })
   if (!payouts.length) return <p>No payments noted yet.</p>
   return <ul className="ks-code-list">{payouts.map(payout => {
     const of = <span className="sr-only"> for the payment of {rupees(payout.amountPaise)}</span>
+    const open = !payout.voidedAt && !payout.verifiedAt
     return <li key={payout.id}>
       <span>{day.format(new Date(payout.paidAt))}: {rupees(payout.amountPaise)}{payout.voidedAt ? ' (taken back)' : ''}</span>
       {/* The person confirmed it, not the bank. Then it can't be taken back. */}
-      {payout.verifiedAt && !payout.voidedAt && <span className="ks-code-check">✓ Payment verified by {name} on {longDay.format(new Date(payout.verifiedAt))}</span>}
-      {!payout.voidedAt && !payout.verifiedAt && <span className="ks-admin-record-actions">
+      {payout.verifiedAt && !payout.voidedAt && <Confirmed focus={confirmed === payout.id}>✓ Paid. Verified by {name} on {longDay.format(new Date(payout.verifiedAt))}</Confirmed>}
+      {open && codes && <span className="ks-code-check">Waiting for the OTP</span>}
+      {open && <span className="ks-admin-record-actions">
         {codes && <>
-          <button type="button" className="ks-admin-edit" aria-expanded={entering === payout.id} disabled={busy} onClick={() => setEntering(entering === payout.id ? '' : payout.id)}>Enter the code{of}</button>
-          <button type="button" className="ks-admin-edit" disabled={busy} onClick={() => resend(payout.id)}>Send the code again{of}</button>
+          <button type="button" className="ks-admin-edit" aria-expanded={entering === payout.id} disabled={busy} onClick={() => setEntering(entering === payout.id ? '' : payout.id)}>Enter the OTP{of}</button>
+          <button type="button" className="ks-admin-edit" disabled={busy} onClick={() => void resend(payout.id).then(text => setNote({ id: payout.id, text }))}>Send the OTP again{of}</button>
         </>}
         {asking !== payout.id && <button type="button" className="ks-admin-edit" disabled={busy} onClick={() => setAsking(payout.id)}>Take back<span className="sr-only"> the payment of {rupees(payout.amountPaise)}</span></button>}
       </span>}
-      {codes && entering === payout.id && !payout.voidedAt && !payout.verifiedAt && <CodeBox id={payout.id} busy={busy} verify={code => verify(payout.id, code)} />}
+      {open && note.id === payout.id && <p className="ks-code-verify" role="status">{note.text}</p>}
+      {open && codes && entering === payout.id && <OtpForm id={payout.id} busy={busy} verify={async code => {
+        const error = await verify(payout.id, code)
+        if (!error) setConfirmed(payout.id)
+        return error
+      }} />}
       {asking === payout.id && <Ask question={`Take back the note of ${rupees(payout.amountPaise)}? No money moves.`} yes="Yes, take it back" busy={busy}
         confirm={() => { setAsking(''); takeBack(payout.id) }} cancel={() => setAsking('')} />}
     </li>
@@ -357,14 +406,18 @@ export function MonthStatement({ statement, toPayPaise }: { statement: CodeState
   </>
 }
 
-type PanelProps = { code: string; version: number; percentOff: number; owner: CodeOwner; csrfToken: string; changed: (text: string) => void }
+// quiet: read the list again without moving the focus to its status line.
+type PanelProps = { code: string; version: number; percentOff: number; owner: CodeOwner; csrfToken: string; changed: (text: string, quiet?: boolean) => void }
+
+// The server's answers that mean what is on screen is old.
+const STALE = ['PAYOUT_CHANGED', 'PAYOUT_VERIFIED', 'PAYOUT_TAKEN_BACK', 'VERSION_CONFLICT', 'NOT_FOUND']
 
 /** What a person's code has brought and what is owed, with the buttons for it. */
 export function OwnerPanel({ code, version, percentOff, owner, csrfToken, changed }: PanelProps) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [paying, setPaying] = useState(false)
-  const [sent, setSent] = useState<{ id: string; mail: PayoutMail } | null>(null)
+  const [sent, setSent] = useState<SentPayment | null>(null)
   const [open, setOpen] = useState(false)
   const [month, setMonth] = useState(indiaMonth)
   const [statement, setStatement] = useState<CodeStatement | null>(null)
@@ -376,7 +429,8 @@ export function OwnerPanel({ code, version, percentOff, owner, csrfToken, change
   useEffect(() => {
     if (!open || !month) return
     const request = new AbortController()
-    setStatement(null)
+    // Read again after a change, the list stays where it is.
+    setStatement(current => current?.month === month ? current : null)
     fetch(`/api/v1/admin/coupons/${code}/statement?month=${month}`, { cache: 'no-store', signal: request.signal }).then(async response => {
       const body = await response.json().catch(() => null)
       if (!response.ok || !body?.data) throw new Error(body?.error?.message ?? 'The month could not be loaded.')
@@ -385,43 +439,55 @@ export function OwnerPanel({ code, version, percentOff, owner, csrfToken, change
     return () => request.abort()
   }, [code, open, month, read])
 
-  async function write(run: () => Promise<unknown>, done: string | (() => string)) {
+  async function write(run: () => Promise<unknown>, done: string) {
     if (busy) return false
     setBusy(true)
     setError('')
-    try { await run(); setRead(value => value + 1); changed(typeof done === 'string' ? done : done()); return true } catch (err) {
+    try { await run(); setRead(value => value + 1); changed(done); return true } catch (err) {
       const { code: reason, message } = err as Error & { code?: string }
       setError(message)
-      if (['PAYOUT_CHANGED', 'PAYOUT_VERIFIED', 'PAYOUT_TAKEN_BACK', 'VERSION_CONFLICT', 'NOT_FOUND'].includes(reason ?? '')) { setRead(value => value + 1); changed(message) }
+      if (STALE.includes(reason ?? '')) { setRead(value => value + 1); changed(message) }
       return false
     } finally { setBusy(false) }
   }
+  // The pay and OTP steps: the numbers are read again, and the focus stays where the owner is working.
+  async function quietly<T>(run: () => Promise<T>): Promise<{ answer?: T; error?: string }> {
+    if (busy) return {}
+    setBusy(true)
+    setError('')
+    try {
+      const answer = await run()
+      setRead(value => value + 1)
+      changed('', true)
+      return { answer }
+    } catch (err) {
+      const { code: reason = '', message } = err as Error & { code?: string }
+      if (STALE.includes(reason)) { setRead(value => value + 1); changed('', true) }
+      return { error: OTP_ERRORS[reason] ?? message }
+    } finally { setBusy(false) }
+  }
   const payoutPath = (id: string) => `/${code}/payouts/${encodeURIComponent(id)}`
-  const say = (mail: PayoutMail) => mailLine(mail, owner.name, owner.email)
   const pay = async () => {
-    setPaying(false)
+    const amountPaise = owner.toPayPaise
     setSent(null)
-    let answer: { id: string; mail: PayoutMail } | undefined
-    const paid = await write(async () => { answer = await couponRequest<{ id: string; mail: PayoutMail }>('POST', `/${code}/payouts`, { amountPaise: owner.toPayPaise }, csrfToken) },
-      () => `Noted: ${rupees(owner.toPayPaise)} paid for ${code}. ${answer ? say(answer.mail) : ''}`)
-    if (!paid || !answer) return
-    setSent(answer)
-    // With a code to wait for, the list opens where it is typed.
-    if (answer.mail === 'SENT' || answer.mail === 'FAILED') setOpen(true)
+    const { answer, error } = await quietly(() => couponRequest<{ id: string; mail: PayoutMail }>('POST', `/${code}/payouts`, { amountPaise }, csrfToken))
+    if (answer) { setPaying(false); setSent({ id: answer.id, mail: answer.mail, amountPaise }) } else if (error) setError(error)
   }
-  async function resend(id: string) {
-    let mail: PayoutMail = 'FAILED'
-    if (await write(async () => { mail = (await couponRequest<{ mail: PayoutMail }>('POST', payoutPath(id) + '/code', undefined, csrfToken)).mail },
-      () => mail === 'SENT' ? say(mail) + ' The old code no longer works.' : say(mail))) setSent({ id, mail })
+  // The line to show where "Send the OTP again" was pressed.
+  const resend = async (id: string) => {
+    const { answer, error } = await quietly(() => couponRequest<{ mail: PayoutMail }>('POST', payoutPath(id) + '/code', undefined, csrfToken))
+    if (!answer) return error ?? ''
+    return mailLine(answer.mail, owner.name, owner.email) + (answer.mail === 'SENT' ? ' The old OTP no longer works.' : '')
   }
+  // Null once verified, or the words to show under the box.
   const verify = async (id: string, typed: string) => {
-    if (await write(() => couponRequest('POST', payoutPath(id) + '/verify', { code: typed }, csrfToken), `Payment for ${code} verified.`)) forget(id)
+    const { answer, error } = await quietly(() => couponRequest<CodePayout>('POST', payoutPath(id) + '/verify', { code: typed }, csrfToken))
+    if (answer) setSent(current => current?.id === id ? { ...current, verifiedAt: answer.verifiedAt } : current)
+    return error ?? null
   }
   const takeBack = async (id: string) => {
-    if (await write(() => couponRequest('DELETE', payoutPath(id), undefined, csrfToken), `Payment note for ${code} taken back.`)) forget(id)
+    if (await write(() => couponRequest('DELETE', payoutPath(id), undefined, csrfToken), `Payment note for ${code} taken back.`)) setSent(current => current?.id === id ? null : current)
   }
-  // The line about the e-mail goes once its payment is verified or taken back.
-  const forget = (id: string) => setSent(current => current?.id === id ? null : current)
   const save = async (change: object) => {
     if (await write(() => couponRequest('PATCH', '/' + code, { ...change, version }, csrfToken), `${code} saved.`)) setChanging(false)
   }
@@ -443,7 +509,7 @@ export function OwnerPanel({ code, version, percentOff, owner, csrfToken, change
     {owner.toPayPaise < 0 && <p>{rupees(-owner.toPayPaise)} comes off the next payment.</p>}
     {owner.paidThisTaxYearPaise > TDS_LIMIT_PAISE && <p className="ks-code-check">Paid {rupees(owner.paidThisTaxYearPaise)} this tax year. Ask your accountant about 2% TDS.</p>}
     <div className="ks-admin-record-actions">
-      {owner.toPayPaise > 0 && <button type="button" className="ks-admin-primary" aria-expanded={paying} disabled={busy} onClick={() => setPaying(value => !value)}>Send {rupees(owner.toPayPaise)}<span className="sr-only"> for {code}: show how to pay</span></button>}
+      {owner.toPayPaise > 0 && <button type="button" className="ks-admin-primary" aria-expanded={paying} disabled={busy} onClick={() => { setSent(null); setPaying(value => !value) }}>Send {rupees(owner.toPayPaise)}<span className="sr-only"> for {code}: show how to pay</span></button>}
       <button type="button" className="ks-admin-edit" onClick={() => void copy()}>Copy link<span className="sr-only"> for {code}</span></button>
       <a className="ks-admin-edit ks-code-link" href={whatsAppText(`Your code is ${code}. Your customers get ${percentOff}% off: ${link}`)} target="_blank" rel="noreferrer">
         Share on WhatsApp<span className="sr-only"> (opens in a new tab)</span></a>
@@ -451,10 +517,7 @@ export function OwnerPanel({ code, version, percentOff, owner, csrfToken, change
       <button type="button" className="ks-admin-edit" aria-expanded={changing} disabled={busy} onClick={() => setChanging(value => !value)}>Change the person<span className="sr-only"> of {code}</span></button>
     </div>
     {paying && owner.toPayPaise > 0 && <PayBox code={code} owner={owner} busy={busy} paid={() => void pay()} />}
-    {sent && <div className="ks-admin-record-actions">
-      <p>{say(sent.mail)}</p>
-      {sent.mail === 'FAILED' && <button type="button" className="ks-admin-edit" disabled={busy} onClick={() => void resend(sent.id)}>Send the code again</button>}
-    </div>}
+    {sent && !paying && <OtpStep key={sent.id} sent={sent} name={owner.name} email={owner.email} busy={busy} verify={typed => verify(sent.id, typed)} resend={() => resend(sent.id)} />}
     <p className="ks-code-copied" role="status">{copied}</p>
     {changing && <ChangeOwner code={code} owner={owner} percentOff={percentOff} busy={busy} save={change => void save(change)} />}
     {open && <div className="ks-code-open">
@@ -462,7 +525,7 @@ export function OwnerPanel({ code, version, percentOff, owner, csrfToken, change
       {statement ? <>
         <MonthStatement statement={statement} toPayPaise={owner.toPayPaise} />
         <h4>Payments</h4>
-        <Payouts payouts={statement.payouts} name={owner.name} codes={Boolean(owner.email) && sent?.mail !== 'OFF'} busy={busy} takeBack={id => void takeBack(id)} verify={(id, typed) => void verify(id, typed)} resend={id => void resend(id)} />
+        <Payouts payouts={statement.payouts} name={owner.name} codes={Boolean(owner.email) && sent?.mail !== 'OFF'} busy={busy} takeBack={id => void takeBack(id)} verify={verify} resend={resend} />
       </> : !error && <p role="status">Loading…</p>}
     </div>}
     {error && <p role="alert">{error}</p>}

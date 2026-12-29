@@ -1212,21 +1212,32 @@ test('the QR code holds the payment to the person, and a fresh bank change is po
   assert.equal(changedLine(null, now), '')
 })
 
-test('a payment asks for the e-mailed code until the person has confirmed it', async () => {
-  const { mailLine, Payouts } = await codeOwnerModule()
-  assert.equal(mailLine('SENT', 'Ravi', 'ravi@example.com'), 'We sent a code to r…@example.com. Ask Ravi for it when the money has arrived.')
-  assert.equal(mailLine('FAILED', 'Ravi', 'ravi@example.com'), 'The payment is noted. The e-mail did not go out.')
-  assert.match(mailLine('NO_ADDRESS', 'Ravi', null), /no e-mail address for Ravi/)
-  assert.match(mailLine('OFF', 'Ravi', null), /not set up/)
+test('after "Yes, I paid it" the pay box asks for the OTP until the person has confirmed', async () => {
+  const { mailLine, OtpStep } = await codeOwnerModule()
+  assert.equal(mailLine('SENT', 'Hari', 'hari@gmail.com'), 'We sent an OTP to h…@gmail.com. Ask Hari for it when the money has arrived.')
+  assert.equal(mailLine('FAILED', 'Hari', 'hari@gmail.com'), 'The payment is noted. The e-mail did not go out.')
+  assert.match(mailLine('NO_ADDRESS', 'Hari', null), /No OTP was sent: there is no e-mail address for Hari/)
+  assert.match(mailLine('OFF', 'Hari', null), /No OTP was sent: .*not set up/)
+  const step = extra => plain(renderToString(createElement(OtpStep, { sent: { id: 'p1', amountPaise: 720, mail: 'SENT', ...extra }, name: 'Hari', email: 'hari@gmail.com', busy: false, verify: async () => null, resend: async () => '' })))
+  const asked = step({})
+  for (const words of ['h…@gmail.com', 'OTP from the e-mail', '>Verify<', 'Send the OTP again']) assert.ok(asked.includes(words), words + ' in ' + asked)
+  assert.ok(step({ mail: 'FAILED' }).includes('The e-mail did not go out.') && step({ mail: 'FAILED' }).includes('Send the OTP again'))
+  for (const mail of ['OFF', 'NO_ADDRESS']) assert.ok(!/<input|<button/.test(step({ mail })), mail)
+  const done = step({ verifiedAt: '2026-12-29T07:00:00.000Z' })
+  assert.ok(done.includes('✓ Paid ₹7.20. Verified by Hari on 29 December 2026.') && !/<input|<button/.test(done), done)
+})
+
+test('later, the payments list says which payment waits for the OTP', async () => {
+  const { Payouts } = await codeOwnerModule()
   const payout = extra => ({ id: 'p1', amountPaise: 54000, paidAt: '2026-12-29T06:00:00.000Z', voidedAt: null, verifiedAt: null, ...extra })
-  const list = (extra, codes = true) => plain(renderToString(createElement(Payouts, { payouts: [payout(extra)], name: 'Ravi', codes, busy: false, takeBack: () => {}, verify: () => {}, resend: () => {} })))
+  const list = (extra, codes = true) => plain(renderToString(createElement(Payouts, { payouts: [payout(extra)], name: 'Hari', codes, busy: false, takeBack: () => {}, verify: async () => null, resend: async () => '' })))
   const open = list({})
-  assert.ok(open.includes('Enter the code') && open.includes('Send the code again') && open.includes('Take back'), open)
+  for (const words of ['Waiting for the OTP', 'Enter the OTP', 'Send the OTP again', 'Take back']) assert.ok(open.includes(words), words + ' in ' + open)
   const done = list({ verifiedAt: '2026-12-29T07:00:00.000Z' })
-  assert.ok(done.includes('✓ Payment verified by Ravi on 29 December 2026') && !done.includes('<button'), done)
+  assert.ok(done.includes('✓ Paid. Verified by Hari on 29 December 2026') && !done.includes('<button'), done)
   assert.ok(!list({ voidedAt: '2026-12-29T07:00:00.000Z' }).includes('<button'))
   const noMail = list({}, false)
-  assert.ok(!noMail.includes('the code') && noMail.includes('Take back'), noMail)
+  assert.ok(!noMail.includes('OTP') && noMail.includes('Take back'), noMail)
 })
 
 test('the month’s WhatsApp text has counts and sums only, as the privacy page says', async () => {
