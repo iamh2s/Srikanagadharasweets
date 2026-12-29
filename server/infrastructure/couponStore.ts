@@ -120,9 +120,10 @@ const describe = (row: Coupon, sums?: Sums) => ({ code: row.code, percentOff: ro
     paidThisTaxYearPaise: sums?.paidThisTaxYearPaise ?? 0 } satisfies CodeOwner })
 // For the audit log: never the person's name, phone, e-mail or bank details.
 const summary = (row: Coupon) => row.percentOff + '%' + (row.ownerPercent === null ? '' : `, share ${row.ownerPercent}%`)
-const payoutFields = { id: true, amountPaise: true, paidAt: true, voidedAt: true } satisfies Prisma.CouponPayoutSelect
+const payoutFields = { id: true, amountPaise: true, paidAt: true, voidedAt: true, verifiedAt: true } satisfies Prisma.CouponPayoutSelect
 const describePayout = (row: Prisma.CouponPayoutGetPayload<{ select: typeof payoutFields }>): CodePayout =>
-  ({ ...row, paidAt: row.paidAt.toISOString(), voidedAt: row.voidedAt?.toISOString() ?? null })
+  ({ ...row, paidAt: row.paidAt.toISOString(), voidedAt: row.voidedAt?.toISOString() ?? null,
+    verifiedAt: row.verifiedAt?.toISOString() ?? null })
 // An order's coupon as the shopper and admin order views show it: null, or the code and percent it was placed with.
 export const orderCoupon = (order: { couponCode: string | null, couponPercent: number | null }) =>
   order.couponCode === null ? null : { code: order.couponCode, percentOff: order.couponPercent }

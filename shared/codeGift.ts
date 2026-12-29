@@ -16,7 +16,10 @@ export type CodeOwner = {
 export type ShareFlag = 'OWNER' | 'SAME_ADDRESS'
 // The admin order's field `couponShare`: the shop keeps sweetsPaise − sharePaise.
 export type OrderShare = { name: string, percent: number, sweetsPaise: number, sharePaise: number, flags: ShareFlag[] }
-export type CodePayout = { id: string, amountPaise: number, paidAt: string, voidedAt: string | null }
+// verifiedAt: the person confirmed with the e-mailed code that the money arrived. Then it can't be taken back.
+export type CodePayout = { id: string, amountPaise: number, paidAt: string, voidedAt: string | null, verifiedAt: string | null }
+// What happened to the e-mail with the code: OFF without a mail sender, NO_ADDRESS without the person's e-mail.
+export type PayoutMail = 'SENT' | 'FAILED' | 'OFF' | 'NO_ADDRESS'
 // GET /api/v1/admin/coupons/:code/statement?month=2026-12. day is when the parcel was sent, or paid while it is not sent.
 export type CodeStatement = {
   code: string, month: string
