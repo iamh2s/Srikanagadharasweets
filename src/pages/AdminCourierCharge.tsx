@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { formatOfferPrice } from '../data/specialOfferClient'
 import './AdminCourierCharge.css'
+import './AdminCancelRefund.css'
 
 export type ChargeStatus = 'NONE' | 'SENT' | 'PAID'
 export type CourierOrder = {
@@ -27,7 +28,9 @@ export const courierPanelShows = (order: { orderStatus?: string; stage?: string;
 
 /** A paid courier charge on a fully refunded order is refunded by hand in Razorpay: this is the reminder, or null. */
 export const courierRefundNote = (order: { courierRefundDue?: boolean; deliveryChargePaise?: number | null }) =>
-  order.courierRefundDue && order.deliveryChargePaise ? `Refund the courier charge too (${formatOfferPrice(order.deliveryChargePaise)}) in Razorpay` : null
+  order.courierRefundDue && order.deliveryChargePaise ? `Refund the courier charge (${formatOfferPrice(order.deliveryChargePaise)}) in Razorpay, then press here.` : null
+
+const refundDay = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' })
 
 /** The reminder to refund a paid courier charge by hand, and the button that says it was done (a second press is harmless). */
 export function CourierRefund({ order, csrfToken, done }: {
@@ -36,11 +39,15 @@ export function CourierRefund({ order, csrfToken, done }: {
 }) {
   const [pending, setPending] = useState(false)
   const [pressed, setPressed] = useState(false)
+  // The second step, like the other money buttons: nothing is saved before it.
+  const [asking, setAsking] = useState(false)
   const [error, setError] = useState('')
+  const question = useRef<HTMLParagraphElement>(null)
   const result = useRef<HTMLParagraphElement>(null)
   const note = courierRefundNote(order)
   // The button goes away with the reminder: focus moves to what took its place.
   useEffect(() => { if (pressed && !note) result.current?.focus() }, [pressed, note])
+  useEffect(() => { if (asking) question.current?.focus() }, [asking])
   async function mark() {
     if (pending) return
     setPending(true); setError('')
@@ -53,10 +60,19 @@ export function CourierRefund({ order, csrfToken, done }: {
     else setError(answer?.error?.message ?? 'Not saved. Try again.')
     setPending(false)
   }
-  if (!note) return order.courierRefundedAt ? <p ref={result} tabIndex={-1} role="status">Courier charge marked as refunded.</p> : null
+  if (!note) return order.courierRefundedAt
+    ? <p ref={result} tabIndex={-1} role="status">Courier charge refunded on {refundDay.format(new Date(order.courierRefundedAt))}.</p> : null
   return <div className="ks-admin-courier">
     <p role="status"><strong>{note}</strong></p>
-    <button type="button" className="ks-admin-edit ks-courier-link" disabled={pending} aria-busy={pending} onClick={() => void mark()}>Refunded in Razorpay</button>
+    {!asking ? <button type="button" className="ks-admin-edit ks-courier-link" onClick={() => setAsking(true)}>Courier charge refunded</button>
+      : <div className="ks-refund-confirm" role="group" aria-labelledby={'courier-' + order.reference}>
+        <p id={'courier-' + order.reference} ref={question} tabIndex={-1}><strong>Did you already refund it in Razorpay? This button sends no money.</strong></p>
+        <div className="ks-courier-actions">
+          <button type="button" className="ks-admin-primary ks-courier-send" disabled={pending} aria-busy={pending} onClick={() => void mark()}>
+            {pending ? 'Saving…' : 'Yes, it is refunded'}</button>
+          <button type="button" className="ks-admin-edit ks-courier-link" disabled={pending} onClick={() => { setAsking(false); setError('') }}>Go back</button>
+        </div>
+      </div>}
     {error && <p role="alert" className="ks-courier-error">{error}</p>}
   </div>
 }

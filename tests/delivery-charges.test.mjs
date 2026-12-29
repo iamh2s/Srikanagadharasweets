@@ -906,7 +906,7 @@ test('the courier panel shows only on paid orders that carry the charge fields',
 
 test('a fully refunded order with a paid courier charge shows the reminder to refund it in Razorpay', async () => {
   const { courierRefundNote } = await vite.ssrLoadModule('/src/pages/AdminCourierCharge.tsx')
-  assert.equal(courierRefundNote({ courierRefundDue: true, deliveryChargePaise: 10300 }), 'Refund the courier charge too (₹103) in Razorpay')
+  assert.equal(courierRefundNote({ courierRefundDue: true, deliveryChargePaise: 10300 }), 'Refund the courier charge (₹103) in Razorpay, then press here.')
   for (const order of [{ courierRefundDue: false, deliveryChargePaise: 10300 }, { deliveryChargePaise: 10300 }, { courierRefundDue: true }]) assert.equal(courierRefundNote(order), null)
   assert.match(readFileSync(new URL('../src/pages/AdminPage.tsx', import.meta.url), 'utf8'), /<CourierRefund order=\{order\}/)
 })
@@ -1114,11 +1114,11 @@ test('the report names the money kept from cancelled orders, and only when there
   assert.match(source, /\(sales\?\.keptPaise \?\? 0\) > 0 && <p>Kept from cancelled orders \{money\(sales!\.keptPaise!\)\}<\/p>/)
 })
 
-test('the courier reminder carries the "Refunded in Razorpay" button, and only while the refund is due', async () => {
+test('the courier reminder carries the "Courier charge refunded" button, and only while the refund is due', async () => {
   const { CourierRefund } = await vite.ssrLoadModule('/src/pages/AdminCourierCharge.tsx')
   const draw = order => renderToString(createElement(CourierRefund, { order: { reference: 'r1', deliveryChargePaise: 10300, ...order }, csrfToken: 't', done() {} }))
-  assert.match(draw({ courierRefundDue: true }), /Refund the courier charge too[\s\S]*<button type="button"[^>]*>Refunded in Razorpay<\/button>/)
+  assert.match(draw({ courierRefundDue: true }), /Refund the courier charge \([\s\S]*<button type="button"[^>]*>Courier charge refunded<\/button>/)
   assert.equal(draw({ courierRefundDue: false }), '')
   const done = draw({ courierRefundDue: false, courierRefundedAt: '2026-12-29T10:00:00.000Z' })
-  assert.ok(done.includes('Courier charge marked as refunded.') && !done.includes('<button'))
+  assert.ok(done.replaceAll('<!-- -->', '').includes('Courier charge refunded on 29 December 2026.') && !done.includes('<button'))
 })
