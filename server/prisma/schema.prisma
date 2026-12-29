@@ -184,6 +184,8 @@ model CommerceOrder {
   // The coupon at order time (docs/coupon-codes-spec.md): a copy, so later changes to the code never touch the order.
   couponCode     String?             @db.VarChar(20)
   couponPercent  Int?                @db.SmallInt
+  // The share of the code's person at order time; null on a normal coupon, 0 on the person's own order.
+  couponSharePercent Int?            @db.SmallInt
   discountPaise  Int                 @default(0)
   // R19: the offer boxes' part of subtotalPaise, which a coupon never discounts (docs/offer-checkout-spec.md §4).
   offerPaise     Int                 @default(0)
@@ -199,6 +201,7 @@ model CommerceOrder {
   @@index([customerId, createdAt, id])
   @@index([dispatchDate, heldUntil])
   @@index([quoteState, heldUntil])
+  @@index([couponCode])
 }
 
 enum DeliveryChargeStatus {
@@ -432,6 +435,27 @@ model Coupon {
   createdAt  DateTime @default(now()) @db.Timestamptz(3)
   updatedAt  DateTime @updatedAt @db.Timestamptz(3)
   updatedBy  String   @db.VarChar(128)
+  // A code for a person (docs/cancel-and-code-owners-spec.md): all four set, or none. percentOff is then the first step's.
+  // The name and phone are for admins only.
+  ownerName    String? @db.VarChar(80)
+  ownerPhone   String? @db.VarChar(16)
+  ownerPercent Int?    @db.SmallInt
+  steps        Json?
+  payouts      CouponPayout[]
+}
+
+// What the shop paid a code's person by hand. A wrong entry is voided, never deleted. The uids are never returned.
+model CouponPayout {
+  id          String    @id @default(uuid()) @db.Uuid
+  code        String    @db.VarChar(20)
+  coupon      Coupon    @relation(fields: [code], references: [code], onDelete: Restrict)
+  amountPaise Int
+  paidAt      DateTime  @db.Timestamptz(3)
+  paidBy      String    @db.VarChar(128)
+  voidedAt    DateTime? @db.Timestamptz(3)
+  voidedBy    String?   @db.VarChar(128)
+
+  @@index([code, paidAt])
 }
 
 // One row per quote version of an order (docs/delivery-quotes-spec.md §3, §12). The migration also creates the

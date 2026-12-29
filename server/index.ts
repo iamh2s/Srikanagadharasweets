@@ -17,6 +17,7 @@ import { turnstile } from './security/turnstile.js'
 import { postgresAdminRoutes } from './infrastructure/postgresAdmin.js'
 import { postgresEnquiries } from './infrastructure/postgresEnquiries.js'
 import { announcementStore } from './infrastructure/announcements.js'
+import { giftRoutes } from './infrastructure/couponStore.js'
 import { deliveryZoneStore } from './infrastructure/deliveryZoneStore.js'
 import { postgresCatalog } from './infrastructure/postgresCatalog.js'
 import { customerOrderRoutes } from './infrastructure/customerOrders.js'
@@ -287,6 +288,7 @@ const persistentManagement = foundation && identity && env.POSTGRES_ADMIN_ENABLE
       }, firebaseAccounts && customerErasureRoutes(foundation.prisma, foundation.redis, firebaseAccounts, identity.adminOnly, rateLimitStore), Date.now,
         Boolean(whatsapp && quoteMessages)),
       enquiries: postgresEnquiries(foundation.prisma, Boolean(whatsapp && quoteMessages)), origin: env.AUTH_ORIGIN,
+      gift: giftRoutes(foundation.prisma, rateLimitStore),
       ...(whatsapp && quoteMessages && { whatsappCodes: formWhatsAppCodes(foundation.redis, whatsapp, otpTemplate, readVerifyLimits()) }) }
   : undefined
 

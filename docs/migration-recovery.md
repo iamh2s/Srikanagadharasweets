@@ -110,3 +110,19 @@ Dry-runs (11 Dec, throwaway Postgres 17 databases holding live R14's migrations;
   - If the column is there, the migration committed: it marks the attempt finished. If not, it marks the attempt rolled
     back, and the next deploy applies the migration again. Either way, it changes nothing unless this migration is
     recorded as failed.
+
+## Codes for people (migration `20261229000200_code_owners`)
+
+- **What it does:** schema only, additive. It adds the table `CouponPayout`, four nullable columns on `Coupon` and
+  `CommerceOrder.couponSharePercent`, with their CHECKs and an index on `CommerceOrder.couponCode`
+  (docs/cancel-and-code-owners-spec.md, part 2). It is one BEGIN/COMMIT, so the table exists only if the migration committed.
+- **Repair line:** use steps 1–6 above, with this line in step 2. Copy it from this file; don't retype it.
+
+  ```
+  echo 'DO $$ BEGIN PERFORM pg_advisory_xact_lock(72707369); IF to_regclass($t$"CouponPayout"$t$) IS NOT NULL THEN UPDATE _prisma_migrations SET finished_at = now(), applied_steps_count = 1 WHERE migration_name = $m$20261229000200_code_owners$m$ AND finished_at IS NULL AND rolled_back_at IS NULL; ELSE UPDATE _prisma_migrations SET rolled_back_at = now() WHERE migration_name = $m$20261229000200_code_owners$m$ AND finished_at IS NULL AND rolled_back_at IS NULL; END IF; END $$;' | npx prisma db execute --stdin
+  ```
+
+  - It takes Prisma's lock (72707369) first.
+  - If the table is there, the migration committed: it marks the attempt finished. If not, it marks the attempt rolled
+    back, and the next deploy applies the migration again. Either way, it changes nothing unless this migration is
+    recorded as failed.
