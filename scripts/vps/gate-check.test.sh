@@ -192,5 +192,18 @@ chk "workflow: the Result job runs after a failure too and only when the gate sa
 chk "workflow: the deploy key and host key secrets sit in one step only" bash -c '[[ "$(grep -c "secrets.VPS_DEPLOY_KEY" <<<"$1")" -eq 1 && "$(grep -c "secrets.VPS_KNOWN_HOSTS" <<<"$1")" -eq 1 ]]' _ "${wfc}"
 chk "workflow: the token is given to no step that holds a secret" bash -c '! awk "/^      - name: Check the key and wait for port 22/{s=1;next} /^      - name:/{s=0} s" <<<"$1" | grep -q "github.token"' _ "${wfc}"
 chk "workflow: a try that finds port 22 closed ends green (exit 0) after writing reachable=no" bash -c 'grep -A3 "reachable=no" <<<"$1" | grep -q "exit 0" && ! grep -A3 "reachable=no" <<<"$1" | grep -q "exit 1"' _ "${wfc}"
+# RR-L1: the "if" of each marker step decides what a later try may do, so each is pinned exactly, and "RESULT: unreachable" must sit before "Send it to the server".
+step_if() { awk -v n="$1" '/^      - name:/ {on = (index($0, "name: \"" n "\"") > 0 || index($0, "name: " n) > 0 && substr($0, length($0) - length(n) + 1) == n)} on && /^        if:/ {sub(/^        if: /, ""); print; exit}' <<<"${wfc}"; }
+step_line() { grep -n -F -e "- name: \"$1\"" -e "- name: $1" <<<"${wfc}" | head -1 | cut -d: -f1; }
+pin() { local name="$1" want="$2" got; got="$(step_if "${name}")"; if [[ "${got}" == "${want}" ]]; then echo "ok   workflow: if of '${name}' is pinned"; else echo "FAIL workflow: if of '${name}' is '${got}', wanted '${want}'"; fails=$((fails + 1)); fi; }
+pin "RESULT: unreachable" "steps.port.outputs.reachable == 'no'"
+pin "RESULT: done" "steps.send.outputs.result == 'done' || steps.earlier.outputs.verdict == 'done'"
+pin "RESULT: superseded" "steps.tip.outputs.go == 'false' || steps.send.outputs.result == 'superseded'"
+pin "Send it to the server" "steps.port.outputs.reachable == 'yes'"
+pin "Check the key and wait for port 22" "steps.tip.outputs.go == 'true' && steps.earlier.outputs.verdict == 'proceed'"
+pin "What did the earlier tries of this run do?" "steps.tip.outputs.go == 'true'"
+pin "Stop, an earlier try did not end well (nothing was sent by this try)" "steps.earlier.outputs.verdict == 'stop'"
+u="$(step_line "RESULT: unreachable")"; s="$(step_line "Send it to the server")"
+chk "workflow: the unreachable marker sits before the Send step" bash -c '[[ -n "$1" && -n "$2" && "$1" -lt "$2" ]]' _ "${u}" "${s}"
 [[ "${fails}" -eq 0 ]] || { echo "gate-check: ${fails} failed"; exit 1; }
 echo "gate-check: all checks passed"
