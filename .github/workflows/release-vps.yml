@@ -140,6 +140,9 @@ jobs:
           # A value pasted through a browser form can carry CR line endings; the allow-list below counts CR as whitespace and would refuse it.
           values="$(printf '%s' "${values}" | tr -d '\r')"
           [[ -n "${values}" ]] || { echo "The repository variable for ${TARGET} (VITE_* lines) is not set."; exit 1; }
+          # Both shops build with the checkout page; the server alone decides whether it is open (GET /api/v1/checkout/status).
+          # A VITE_POSTGRES_CHECKOUT line in the variable still wins, so =0 there switches the page off.
+          grep -q '^VITE_POSTGRES_CHECKOUT=' <<<"${values}" || values+=$'\nVITE_POSTGRES_CHECKOUT=1'
           # Only VITE_NAME=value lines are accepted; Vite exposes these in the public bundle, so they must not be secrets.
           grep -qvE '^VITE_[A-Z0-9_]+=[^[:space:]]*$' <<<"${values}" && { echo "Only VITE_NAME=value lines are allowed."; exit 1; }
           printf '%s\n' "${values}" >.env.production.local
