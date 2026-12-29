@@ -109,6 +109,8 @@ test('aliases point to their preferred URL and private pages stay outside the si
   assert.doesNotMatch(await htmlFor('/contact'), /<title>Our Story/)
   for (const file of ['private.html', '404.html']) {
     assert.match(await artifact(file), /name="robots" content="noindex/)
+    // No canonical address means no tag, not an empty one.
+    assert.doesNotMatch(await artifact(file), /rel="canonical"/, file)
   }
   assert.doesNotMatch(await artifact('sitemap.xml'), /\/(?:account|checkout|admin|about|search|cart)(?:\/|<)/)
 })
@@ -238,9 +240,11 @@ test('the home, stores and contact pages describe the shop, with nothing invente
     assert.deepEqual(store.areaServed.map(area => [area['@type'], area.name]), [['State', 'Tamil Nadu'], ['Country', 'India']])
     assert.equal(store.currenciesAccepted, 'INR')
     assert.match(store.logo, /^https:\/\/.+sri-kanagadhara-logo/)
-    const map = new URL(store.hasMap)
-    assert.equal(map.origin + map.pathname, 'https://www.google.com/maps/search/')
-    assert.match(map.searchParams.get('query'), /^Sri Kanagadhara Sweets, .*Ambur.*635802$/)
+    // The shop's own Google Maps entry, and the hours the owner set in it.
+    assert.equal(store.hasMap, 'https://www.google.com/maps?cid=466911530137772635', path)
+    assert.deepEqual(store.sameAs, [store.hasMap], path)
+    assert.deepEqual(store.openingHoursSpecification.map(({ dayOfWeek, opens, closes }) => [dayOfWeek.join(' '), opens, closes]),
+      [['Monday Tuesday Wednesday Thursday Friday Saturday Sunday', '08:00', '22:00']], path)
     assert.equal(store.parentOrganization.name, 'SHAKSHA GROUP LLP')
   }
   const site = node(graphOf(await htmlFor('/')), 'WebSite')
@@ -248,7 +252,7 @@ test('the home, stores and contact pages describe the shop, with nothing invente
   assert.equal(site.alternateName, 'Kanagadhara Sweets')
   // Nothing we do not have, and no price in a static file: the admin can change prices.
   for (const path of await sitemapPaths()) {
-    assert.doesNotMatch(JSON.stringify(graphOf(await htmlFor(path))), /openingHours|aggregateRating|"review|"geo"|sameAs|foundingDate|"offers"/, path)
+    assert.doesNotMatch(JSON.stringify(graphOf(await htmlFor(path))), /aggregateRating|"review|"geo"|foundingDate|"offers"/, path)
   }
 })
 
@@ -482,5 +486,32 @@ test('the live delivery page lists the live sweets, and the footer and shipping 
   assert.doesNotMatch(render(createElement(DeliveryPage, { products: [] })), /250g/)
   for (const element of [createElement(SiteFooter, { footerRef: { current: null }, onNavigate() {} }), createElement(InfoPage, { page: 'shipping' })]) {
     assert.ok(render(element).includes('href="' + deliveryPath + '"'))
+  }
+})
+
+test('the opening hours in the JSON-LD and the visible words come from the same constant', async t => {
+  globalThis.window = { location: { hostname: 'shop.test' } }
+  const [location, topicsModule, { InfoPage }, { ServicePage }] = await fromSource(t, '/shared/storeLocation.ts', '/shared/supportTopics.ts',
+    '/src/pages/InfoPage.tsx', '/src/pages/ServicePage.tsx').finally(() => { delete globalThis.window })
+  const { storeHours, storeHoursText, storeMapUrl } = location
+  assert.deepEqual(storeHours, { opens: '08:00', closes: '22:00' })
+  assert.equal(storeHoursText, 'Open every day, 8 AM to 10 PM')
+  for (const path of ['/', '/stores', '/contact']) {
+    const html = await htmlFor(path)
+    const [spec] = node(graphOf(html), 'Store').openingHoursSpecification
+    assert.deepEqual({ opens: spec.opens, closes: spec.closes }, storeHours, path)
+    assert.ok(html.split('<div id="root">')[1].includes(storeHoursText), path + ' shows the hours')
+  }
+  assert.ok((await htmlFor('/stores')).includes('content="Find Sri Kanagadhara Sweets') && (await htmlFor('/stores')).includes(storeHoursText))
+  assert.ok(topicsModule.topics.faq.entries.find(([question]) => question === 'Where is the shop?')[1].includes(storeHoursText))
+  const llms = await artifact('llms.txt')
+  assert.ok(llms.includes(storeHoursText) && llms.includes(storeMapUrl))
+  const render = element => renderToString(createElement(MemoryRouter, null, element))
+  for (const element of [createElement(InfoPage, { page: 'contact' }), createElement(ServicePage, { page: 'stores' })]) {
+    assert.ok(render(element).includes(storeHoursText))
+  }
+  // Nothing still asks the visitor to ring for the hours.
+  for (const file of ['shared/seo.ts', 'shared/supportTopics.ts', 'src/pages/InfoPage.tsx', 'src/pages/ServicePage.tsx']) {
+    assert.doesNotMatch(await readFile(new URL('../' + file, import.meta.url), 'utf8'), /visiting hours/i, file)
   }
 })

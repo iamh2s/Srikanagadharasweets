@@ -1,6 +1,6 @@
 /* =====================================================
    SRI KANAGADHARA SWEETS
-   PRODUCT CATALOG — owner's prices of 10 Dec 2026, GST included (Halwa, Sonpapdi, Special Laddoo and Ghee Mysore Pak are still demo)
+   PRODUCT CATALOG — owner's prices of 10 and 29 Dec 2026, GST included
    ===================================================== */
 
 /* =====================================================

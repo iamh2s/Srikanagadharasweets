@@ -2,6 +2,7 @@ import { adminPath, isAdminPath } from './adminRoute'
 import { catalogProducts, categories } from './catalog'
 import { catalogSlug } from './catalogSlug'
 import { deliveryPage } from './deliveryPage'
+import { storeHoursText } from './storeLocation'
 
 export type SeoPage = {
   path: string
@@ -43,7 +44,7 @@ const informationPages = [
   page('/our-story', 'Our Story', 'Meet Sri Kanagadhara Sweets and discover the textures, flavours and gifting traditions behind a shared box of Indian sweets.', '/brand/laddu-maker.webp'),
   page(deliveryPage.path, deliveryPage.heading, deliveryPage.description),
   page('/contact', 'Contact the Ambur Shop', 'Contact Sri Kanagadhara Sweets in Ambur for questions about products, gift boxes, bulk quantities, pre-booking and orders.'),
-  page('/stores', 'Visit Our Shop in Ambur', 'Find Sri Kanagadhara Sweets on Gandhi Road in Krishnapuram, Ambur, Tamil Nadu. Get the address and call the shop to confirm visiting hours.'),
+  page('/stores', 'Visit Our Shop in Ambur', 'Find Sri Kanagadhara Sweets on Gandhi Road in Krishnapuram, Ambur, Tamil Nadu. ' + storeHoursText + '. Get the address and the map.'),
   page('/faq', 'Frequently Asked Questions', 'Find answers about choosing sweets, selecting pack sizes, saving favourites and getting help from Sri Kanagadhara Sweets.'),
   page('/shipping', 'Shipping and Delivery', 'Sri Kanagadhara Sweets delivers all over India. Delivery is by courier only. After you order, we WhatsApp you the courier charge and a payment link.'),
   page('/returns', 'Cancellation and Refunds', 'Cancel free within 1 hour of ordering. See the cancellation fee, how to report damaged or wrong items, and how long refunds take.'),

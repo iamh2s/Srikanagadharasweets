@@ -1,5 +1,5 @@
 import { getSeoPage, publicPages, type SeoPage } from './seo'
-import { postalAddress, internationalPhone, storeAddress, storeEmail } from './storeLocation'
+import { postalAddress, internationalPhone, storeEmail, storeHours, storeMapUrl } from './storeLocation'
 import { catalogProducts, categories } from './catalog'
 import { catalogSlug } from './catalogSlug'
 import { topics } from './supportTopics'
@@ -9,6 +9,7 @@ import { cloudinaryMedia } from './cloudinaryMedia'
 export const defaultSiteOrigin = 'https://srikanagadharasweets.shakshagroupllp.in'
 const businessName = 'Sri Kanagadhara Sweets'
 const shortName = 'Kanagadhara Sweets'
+const weekDays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 const canonicalPaths = new Set(publicPages.map(page => page.path))
 
 // One pack of a live product. The static pages carry none: the admin can change prices and stock.
@@ -21,7 +22,7 @@ function listedProducts(path: string) {
   return category ? catalogProducts.filter(item => item.category === category.name) : []
 }
 
-// Only what we know: no opening hours, rating, founding date, coordinates or social links.
+// Only what we know: no rating, founding date, coordinates or social links.
 function graphFor(page: SeoPage, origin: string, canonical: string, image: string, offers?: LiveOffer[]) {
   const url = (path: string) => new URL(path, origin).href
   const storeId = origin + '/#store'
@@ -32,7 +33,8 @@ function graphFor(page: SeoPage, origin: string, canonical: string, image: strin
       '@type': 'Store', '@id': storeId, name: businessName, alternateName: shortName, url: url('/'), logo, image: logo,
       email: storeEmail, telephone: internationalPhone, address: { '@type': 'PostalAddress', ...postalAddress },
       areaServed: [{ '@type': 'State', name: 'Tamil Nadu' }, { '@type': 'Country', name: 'India' }], currenciesAccepted: 'INR',
-      hasMap: 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(businessName + ', ' + storeAddress),
+      hasMap: storeMapUrl, sameAs: [storeMapUrl],
+      openingHoursSpecification: [{ '@type': 'OpeningHoursSpecification', dayOfWeek: weekDays, ...storeHours }],
       parentOrganization: { '@type': 'Organization', name: 'SHAKSHA GROUP LLP' },
     })
   }

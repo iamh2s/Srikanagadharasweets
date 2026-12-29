@@ -2,7 +2,7 @@ import { hashAnchorId } from '../data/hashAnchor'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router-dom'
 import { ArrowRight, Clock3, Copy, Mail, MapPin, Phone } from 'lucide-react'
-import { legalLine, storeAddress, storeContactEmail, storeEmail, storeEmailLink, storePhone, storePhoneHref } from '../data/storeContact'
+import { legalLine, storeAddress, storeContactEmail, storeEmail, storeEmailLink, storeHoursText, storePhone, storePhoneHref } from '../data/storeContact'
 import './InfoPage.css'
 import { topics, type Topic } from '../../shared/supportTopics'
 import { checkEnquiryContact, enquirySentText, inquiryInboxEnabled, sendInquiry } from '../data/inquiryClient'
@@ -332,7 +332,7 @@ export function InfoPage({ page }: { page: string }) {
             <li><Phone size={20} strokeWidth={1.5} aria-hidden="true" /><span><b>Call the shop</b><a href={storePhoneHref}>{storePhone}</a></span></li>
             <li><Mail size={20} strokeWidth={1.5} aria-hidden="true" /><span><b>Email us</b><a href={`mailto:${storeEmail}`}>{storeEmail}</a>{storeContactEmail !== storeEmail && <a href={storeEmailLink('Shop enquiry')}>{storeContactEmail}</a>}</span></li>
             <li><ArrowRight size={20} strokeWidth={1.5} aria-hidden="true" /><span><b>Placed an order?</b><Link to="/track-order">Track an order</Link></span></li>
-            <li><Clock3 size={20} strokeWidth={1.5} aria-hidden="true" /><span><b>Opening hours</b>Please call the shop to confirm visiting hours.</span></li>
+            <li><Clock3 size={20} strokeWidth={1.5} aria-hidden="true" /><span><b>Opening hours</b>{storeHoursText}</span></li>
           </ul>
         </section>
         </div>
