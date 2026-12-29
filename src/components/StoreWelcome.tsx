@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { firebaseSignInEnabled } from '../data/firebaseConfig'
 import { analyticsAvailable, analyticsNotice, cookieChoice, saveCookieChoice, type CookieChoice } from '../data/cookiePreference'
+import { giftSummary, giftsOn, keptCode } from '../data/giftCode'
+import { useGiftSteps } from './GiftLine'
 import './StoreWelcome.css'
 
 // Scrolling the page never moves a control inside a fixed or sticky box (the header, drawers, this panel).
@@ -22,6 +24,13 @@ function welcomed() {
   try { return Boolean(sessionStorage.getItem('sks-welcomed')) } catch { return false }
 }
 
+function giftWasSeen() {
+  try { return Boolean(sessionStorage.getItem('sks-gift-seen')) } catch { return false }
+}
+
+// Pages where the box would cover the pay step, or where the checkout already says what the gift is.
+const NO_GIFT_PAGES = ['privacy', 'cookies', 'cart', 'checkout', 'payment/status']
+
 export function StoreWelcome({ page }: { page: string }) {
   const [choice, setChoice] = useState(cookieChoice)
   const [dismissed, setDismissed] = useState(welcomed)
@@ -34,6 +43,9 @@ export function StoreWelcome({ page }: { page: string }) {
   // The control that opened Cookie settings, which gets focus back when they close.
   const opener = useRef<HTMLElement | null>(null)
   const accountPage = page.startsWith('account')
+  const code = giftsOn ? keptCode() : ''
+  const giftSteps = useGiftSteps(code)
+  const [giftSeen, setGiftSeen] = useState(giftWasSeen)
   useEffect(() => {
     const open = () => {
       opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -68,6 +80,10 @@ export function StoreWelcome({ page }: { page: string }) {
     setAccountGate('complete')
     try { sessionStorage.setItem('sks-welcomed', '1') } catch { /* Session storage is optional. */ }
   }
+  function closeGift() {
+    setGiftSeen(true)
+    try { sessionStorage.setItem('sks-gift-seen', '1') } catch { /* Session storage is optional. */ }
+  }
   function choose(value: CookieChoice) {
     saveCookieChoice(value)
     setChoice(value)
@@ -77,8 +93,10 @@ export function StoreWelcome({ page }: { page: string }) {
   const invite = accountGate === 'required' && !dismissed && !accountPage
   const waitingForAccount = accountGate === 'checking' && !dismissed && !accountPage
   const verificationInProgress = accountPage && firebaseSignInEnabled && accountGate !== 'complete'
+  // The gift of a shared link shows in this same box, once, even to someone who already chose their cookies.
+  const gift = !settings && !giftSeen && !NO_GIFT_PAGES.includes(page) ? giftSteps : null
   const shown = !waitingForAccount && !verificationInProgress
-    && (settings || !(page === 'privacy' || page === 'cookies' || page === 'payment/status' || (choice && !invite)))
+    && (settings || Boolean(gift) || !(page === 'privacy' || page === 'cookies' || page === 'payment/status' || (choice && !invite)))
   // Settings someone asked for take focus to their heading, so a keyboard or screen reader user lands on them.
   // Not if the shopper moved on while the panel was held back (an account check): only from the opener or nowhere.
   useEffect(() => {
@@ -165,6 +183,13 @@ export function StoreWelcome({ page }: { page: string }) {
   }, [shown])
   if (!shown) return null
   return <aside ref={panel} className="store-welcome" aria-label="Shopping and cookie preferences">
+    {gift && <section className="welcome-gift" aria-labelledby="welcome-gift">
+      <h2 id="welcome-gift">A gift for your first order</h2>
+      <p>On sweets: {giftSummary(gift)}. Your code {code} is filled in at checkout.</p>
+      <div className="welcome-actions">
+        <button type="button" onClick={closeGift}>Got it</button>
+      </div>
+    </section>}
     {/* Cookie settings, asked for from the footer or the cookie policy, come before the account invite. */}
     {invite && !settings && <section aria-labelledby="welcome-account">
       <h2 id="welcome-account">Account verification</h2>

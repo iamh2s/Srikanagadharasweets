@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
+import { forgetCode } from '../data/giftCode'
 import { formatPrice } from '../data/storefront'
 import {
   AFTER_CLOSE_LINE, bagClearedOnce, clearsBag, keepChecking, landingOf, orderLabel, PAYMENT_FAILED_LINE, POLL_EVERY_MS, timeLeft,
@@ -127,6 +128,7 @@ export function OrderLanding({ orderId, details, bagCleared }: { orderId: string
   useEffect(() => {
     if (!order || cleared.current || !clearsBag(order.stage)) return
     cleared.current = true
+    forgetCode() // The gift was for a first order, and this one is confirmed.
     try { if (bagClearedOnce(localStorage, order.id)) { bagCleared?.(); window.dispatchEvent(new Event('sks-order-placed')) } } catch { /* storage blocked: the bag stays */ }
   }, [order, bagCleared])
 

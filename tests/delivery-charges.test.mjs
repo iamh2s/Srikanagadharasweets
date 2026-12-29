@@ -1129,3 +1129,49 @@ test('the courier reminder carries the "Courier charge refunded" button, and onl
   const done = draw({ courierRefundDue: false, courierRefundedAt: '2026-12-29T10:00:00.000Z' })
   assert.ok(done.replaceAll('<!-- -->', '').includes('Courier charge refunded on 29 December 2026.') && !done.includes('<button'))
 })
+
+// Codes for people (docs/cancel-and-code-owners-spec.md, part 2).
+const giftCodeModule = () => vite.ssrLoadModule('/src/data/giftCode.ts')
+const codeOwnerModule = () => vite.ssrLoadModule('/src/pages/AdminCodeOwner.tsx')
+const steps = [{ fromPaise: 50000, percent: 5 }, { fromPaise: 100000, percent: 10 }]
+
+test('a shared link gives its code and leaves the rest of the address', async () => {
+  const { codeInAddress } = await giftCodeModule()
+  assert.deepEqual(codeInAddress('?code=ravi5'), { code: 'RAVI5', search: '' })
+  assert.deepEqual(codeInAddress('?a=1&code=RAVI5'), { code: 'RAVI5', search: '?a=1' })
+  for (const search of ['', '?code=ab', '?code=a%20b', '?code=' + 'A'.repeat(21)]) assert.equal(codeInAddress(search), null, search)
+})
+
+test('the gift line counts only sweets and says what is missing', async () => {
+  const { giftLine, sweetsPaise } = await giftCodeModule()
+  assert.equal(giftLine(steps, 49900), 'Add ₹1 more for 5% off your first order.')
+  assert.equal(giftLine(steps, 80000), 'Your gift: 5% off your first order. Add ₹200 more for 10%.')
+  assert.equal(giftLine(steps, 100000), 'Your gift: 10% off your first order.')
+  assert.equal(sweetsPaise([{ product: { id: 1, prices: { '500g': 450 } }, weight: '500g', quantity: 2 }, { product: { id: -3, prices: { '500g': 750 } }, weight: '500g', quantity: 1 }]), 90000)
+})
+
+test('a code below the first step stays in the box and says how much is missing; a second order empties it', async () => {
+  const { couponRefusal } = await couponCheckout()
+  const refuse = (code, extra) => couponRefusal(Object.assign(new Error('From the shop.'), { code, ...extra }), 'RAVI5')
+  assert.deepEqual(refuse('COUPON_MINIMUM', { fromPaise: 50000, sweetsPaise: 49900 }), { message: 'Add ₹1 more to use this code.', empty: false })
+  assert.deepEqual(refuse('COUPON_FIRST_ORDER'), { message: 'From the shop.', empty: true })
+  assert.deepEqual(refuse('COUPON_TRIES'), { message: 'From the shop.', empty: false })
+})
+
+test('a person’s code is checked before it is sent, and unchanged steps are not sent', async () => {
+  const { ownerInput } = await codeOwnerModule()
+  const fields = { name: ' Ravi ', phone: '9000000000', percent: '5', steps: null }
+  assert.deepEqual(ownerInput(fields), { owner: { name: 'Ravi', phone: '+919000000000', percent: 5 } })
+  assert.equal(ownerInput({ ...fields, phone: '900' }).field, 'owner-phone')
+  assert.equal(ownerInput({ ...fields, percent: '31' }).field, 'owner-percent')
+  assert.equal(ownerInput({ ...fields, steps: [{ from: '500', percent: '5' }, { from: '400', percent: '10' }] }).field, 'step-from-1')
+  assert.deepEqual(ownerInput({ ...fields, steps: [{ from: '500', percent: '5' }] }).owner.steps, [{ fromPaise: 50000, percent: 5 }])
+})
+
+test('the month’s WhatsApp text has order numbers and sums only', async () => {
+  const { monthMessage } = await codeOwnerModule()
+  const order = (number, state, sharePaise) => ({ number, day: '2026-12-02', state, sweetsPaise: 90000, sharePaise, flags: ['SAME_ADDRESS'] })
+  const text = monthMessage({ code: 'RAVI5', month: '2026-12', payouts: [], orders: [order('1A2B3C4D', 'sent', 4500), order('2A2B3C4D', 'waiting', 4500), order('3A2B3C4D', 'cancelled', 0)] }, 4500)
+  assert.ok(text.includes('Order 1A2B3C4D') && text.includes('Orders: 2. Share: ₹90') && text.includes('To pay now: ₹45'), text)
+  assert.ok(!text.includes('3A2B3C4D') && !/address|phone/i.test(text), text)
+})

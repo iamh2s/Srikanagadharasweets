@@ -8,6 +8,8 @@ import { stockLeftLabel } from '../data/stockLeft'
 import './StockLeft.css'
 import { formatOfferPrice } from '../data/specialOfferClient'
 import { formatPrice } from '../data/storefront'
+import { giftsOn, keptCode, sweetsPaise } from '../data/giftCode'
+import { GiftLine } from './GiftLine'
 import type { Product, Weight } from '../pages/ModulePages'
 import './ShoppingOverlays.css'
 
@@ -158,6 +160,7 @@ export function CartDrawer({
             </div>
             <div className="cart-summary">
               <div><span>Subtotal</span><strong>{formatPrice(cartTotal)}</strong></div>
+              {giftsOn && <GiftLine code={keptCode()} sweetsPaise={sweetsPaise(cart)} />}
               <Link className="button button-primary checkout-button" to="/checkout" onClick={standalone ? undefined : onClose}>Review checkout <ArrowRight size={15} /></Link>
               {!standalone && <Link className="text-link" to="/cart" onClick={onClose}>View bag</Link>}
               {storeContactEmail ? (

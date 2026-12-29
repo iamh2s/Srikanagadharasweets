@@ -29,6 +29,8 @@ import { AdminCancelRefund } from './AdminCancelRefund'
 import { orderNumberIn } from '../data/orderNumber'
 import { CouponsAdmin } from './AdminCoupons'
 import { orderCoupon } from './CouponCheckout'
+import { OrderShareLine } from './AdminCodeOwner'
+import type { OrderShare } from '../../shared/codeGift'
 import { AdminOrderMeta, adminStageOptions, stageFilterParam } from './AdminOrderStage'
 import type { AdminOrderStageFields } from '../../shared/orderStages'
 import { arrivalWindow } from '../data/deliveryText'
@@ -77,6 +79,7 @@ type StoreOrder = Partial<AdminOrderStageFields> & {
   courierRefundDue?: boolean; courierRefundedAt?: string | null; deliveryChargePaise?: number | null; deliveryChargeStatus?: 'NONE' | 'SENT' | 'PAID'; deliveryLinkUrl?: string | null
   // R17: the coupon snapshot (docs/coupon-codes-spec.md, asOrder).
   discountPaise?: number; coupon?: { code: string; percentOff: number } | null
+  couponShare?: OrderShare | null
   quote: {
     pincode: string
     slot: { startsAt: string; endsAt: string }
@@ -1085,6 +1088,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
           {order.providerOrderId && <><dt>Razorpay order</dt><dd>{order.providerOrderId}</dd></>}
           {order.providerPaymentId && <><dt>Razorpay payment</dt><dd>{order.providerPaymentId}</dd></>}
         </dl><ul>{order.quote.lines.map(line => <li key={line.sku}>{line.quantity} × {line.name} ({line.weight}) · {formatPrice(line.totalPaise / 100)}</li>)}</ul></>}
+        <OrderShareLine share={order.couponShare} />
         <AdminOrderMeta order={order} part="reference" />
       </div><div className="ks-order-side">
         <AdminOrderMeta order={order} part="status" />

@@ -5,7 +5,7 @@ import { formatPrice } from '../data/storefront'
 import { storePhone, storePhoneHref } from '../data/storeContact'
 import { COURIER_TICK, COURIER_TICK_HINT, paidToCourier } from '../data/courier'
 import { readCheckout } from './TestPayment'
-import { COUPON_REFUSALS, CouponLine, intentKey, type OrderCoupon } from './CouponCheckout'
+import { COUPON_REFUSALS, CouponLine, couponRefusal, intentKey, type OrderCoupon } from './CouponCheckout'
 import { OFFER_UNAVAILABLE, OfferUnavailable, isOfferSku } from './OfferCheckout'
 import { openPayment } from './openPayment'
 import { CancelFeeLine } from './OrderCancelInfo'
@@ -33,7 +33,7 @@ export function PostgresCheckoutPayment({ input, reserve, csrfToken, couponProbl
   /** The WhatsApp box is ticked but the number is not verified: the line that says why Pay is off, or '' when nothing blocks it. */
   whatsAppBlock?: string
   /** A typed code that can't be sent, and where a coupon refusal is shown (by the coupon box). */
-  couponProblem?: string; couponRefused?: (message: string) => void
+  couponProblem?: string; couponRefused?: (message: string, empty?: boolean) => void
   /** The customer started paying for the reserved order. */
   paying?: () => void
 }) {
@@ -72,7 +72,8 @@ export function PostgresCheckoutPayment({ input, reserve, csrfToken, couponProbl
       const { code } = err as { code?: string }
       // A refused code reserved nothing: it shows by the box (a new code gets a new key).
       if (code && COUPON_REFUSALS.includes(code) && couponRefused) {
-        couponRefused(err instanceof Error ? err.message : 'This coupon code doesn’t work for this order.')
+        const refusal = couponRefusal(err, input.couponCode ?? '')
+        couponRefused(refusal.message, refusal.empty)
         return
       }
       setClosed((err as { code?: string }).code === 'DELIVERY_UNAVAILABLE')

@@ -1,0 +1,11 @@
+.ks-code-owner { display: grid; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
+.ks-code-owner p { margin: 0; }
+.ks-code-numbers { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: 8px; margin: 0; }
+.ks-code-numbers dt { font-size: 12px; }
+.ks-code-numbers dd { margin: 0; font-weight: 700; }
+.ks-code-list { display: grid; gap: 8px; margin: 0 0 8px; padding: 0; list-style: none; }
+.ks-code-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.ks-code-check { font-weight: 650; }
+.ks-code-owner button, .ks-code-owner .ks-code-link { min-height: 44px; justify-content: center; }
+.ks-code-step { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; }
+.ks-code-copied:empty { display: none; }

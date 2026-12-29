@@ -2,13 +2,15 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Field } from '../components/Field'
 import { reportFieldError } from '../data/formValidation'
 import { digitsOnly } from '../data/numberInput'
-import { authWrite } from './PostgresCheckoutPayment'
 import { CODE_PROBLEM, couponCode } from './CouponCheckout'
+import { AddOwnerCode, OwnerPanel, couponRequest } from './AdminCodeOwner'
+import type { CodeOwner } from '../../shared/codeGift'
 
 // R17 (docs/coupon-codes-spec.md): admins add, change, turn off or on, and delete coupon codes. The server checks every rule again.
 
-export type Coupon = { code: string; percentOff: number; active: boolean; version: number; updatedAt: string }
+export type Coupon = { code: string; percentOff: number; active: boolean; version: number; updatedAt: string; owner?: CodeOwner | null }
 type CouponFields = { code: string; percent: string }
+export { couponRequest }
 
 const PERCENT_PROBLEM = 'Enter a whole percent from 1 to 90.'
 const percentOff = (text: string) => /^\d{1,2}$/.test(text.trim()) && Number(text) >= 1 && Number(text) <= 90 ? Number(text) : null
@@ -20,17 +22,6 @@ export function couponInput({ code, percent }: CouponFields): { input: { code: s
   const sentPercent = percentOff(percent)
   if (sentPercent === null) return { field: 'percent', problem: PERCENT_PROBLEM }
   return { input: { code: sentCode, percentOff: sentPercent } }
-}
-
-/** An admin coupon write. A refusal carries the server's code and message; a delete answers 204 with no body. */
-export async function couponRequest<T = Coupon>(method: 'POST' | 'PATCH' | 'DELETE', path: string, body: unknown, csrfToken: string): Promise<T> {
-  const response = await fetch('/api/v1/admin/coupons' + path, {
-    method, headers: authWrite(csrfToken), body: body === undefined ? undefined : JSON.stringify(body),
-  }).catch(() => null)
-  const answer = response?.status === 204 ? null : await response?.json().catch(() => null)
-  if (!response?.ok) throw Object.assign(new Error(answer?.error?.message ?? 'The shop’s server couldn’t be reached. Try again in a minute.'),
-    { code: answer?.error?.code as string | undefined })
-  return answer?.data as T
 }
 
 /** The add form: Coupon code and Discount %, as the owner asked. */
@@ -47,7 +38,7 @@ export function AddCoupon({ csrfToken, added }: { csrfToken: string; added: (cou
     setBusy(true)
     setError('')
     try {
-      const coupon = await couponRequest('POST', '', result.input, csrfToken)
+      const coupon = await couponRequest<Coupon>('POST', '', result.input, csrfToken)
       setFields({ code: '', percent: '' })
       added(coupon)
     } catch (err) {
@@ -75,7 +66,7 @@ export function AddCoupon({ csrfToken, added }: { csrfToken: string; added: (cou
 
 /** One code: change its percent, turn it off or on, or delete it after one question. */
 export function CouponRow({ coupon, csrfToken, changed }: { coupon: Coupon; csrfToken: string; changed: (text: string) => void }) {
-  const { code } = coupon
+  const { code, owner } = coupon
   const [percent, setPercent] = useState(String(coupon.percentOff))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -94,6 +85,8 @@ export function CouponRow({ coupon, csrfToken, changed }: { coupon: Coupon; csrf
       setError(message)
       // Someone else changed or deleted it: the list reloads with the newest values; the message stays on the panel.
       if (reason === 'VERSION_CONFLICT' || reason === 'NOT_FOUND') changed(message)
+      // A person's code with an order or a payment stays, so what is owed stays: offer to turn it off.
+      if (reason === 'COUPON_IN_USE') setAsking(false)
     } finally { setBusy(false) }
   }
   function savePercent(event: FormEvent<HTMLFormElement>) {
@@ -109,15 +102,16 @@ export function CouponRow({ coupon, csrfToken, changed }: { coupon: Coupon; csrf
   return <article className="ks-admin-quote" aria-labelledby={`coupon-${code}-title`}>
     <div className="ks-admin-zone-head">
       <h3 id={`coupon-${code}-title`}>{code}</h3>
-      <span className="ks-admin-pill">{coupon.percentOff}% off · {coupon.active ? 'On' : 'Off'}</span>
+      <span className="ks-admin-pill">{owner ? 'Person’s code' : `${coupon.percentOff}% off`} · {coupon.active ? 'On' : 'Off'}</span>
     </div>
-    <form className="ks-form ks-admin-zone-fields" onSubmit={savePercent} noValidate>
+    {/* A person's code has gift steps instead of one percent, so it never gets the percent box. */}
+    {owner ? <OwnerPanel code={code} version={coupon.version} owner={owner} csrfToken={csrfToken} changed={changed} /> : <form className="ks-form ks-admin-zone-fields" onSubmit={savePercent} noValidate>
       <Field label={<>Change %<span className="sr-only"> for {code}</span></>}>
         <input name={`coupon-${code}-percent`} inputMode="numeric" maxLength={20} autoComplete="off" value={percent} disabled={busy}
           onChange={event => setPercent(digitsOnly(event.target.value, 2))} />
       </Field>
       <button type="submit" className="ks-admin-edit" disabled={busy}>Save<span className="sr-only"> the percent for {code}</span></button>
-    </form>
+    </form>}
     <div className="ks-admin-record-actions">
       <button type="button" className="ks-admin-edit" disabled={busy} onClick={() => void toggle()}>{coupon.active ? 'Turn off' : 'Turn on'}<span className="sr-only"> {code}</span></button>
       {!asking && <button type="button" className="ks-admin-edit" disabled={busy} onClick={() => setAsking(true)}>Delete<span className="sr-only"> {code}</span></button>}
@@ -160,6 +154,7 @@ export function CouponsAdmin({ csrfToken }: { csrfToken: string }) {
     <div className="ks-admin-panel-title"><h2 id="coupons-title">Coupons</h2></div>
     <div className="ks-admin-zones">
       <AddCoupon csrfToken={csrfToken} added={coupon => changed(`${coupon.code} added: ${coupon.percentOff}% off sweets.`)} />
+      <AddOwnerCode csrfToken={csrfToken} added={changed} />
       <p className="ks-admin-status" role="status" ref={statusLine} tabIndex={-1}>{status}</p>
       {error && <p role="alert">{error}{' '}<button type="button" className="ks-admin-edit" onClick={() => setReload(value => value + 1)}>Try again</button></p>}
       {!coupons && !error && <p role="status">Loading the coupons…</p>}

@@ -29,3 +29,8 @@
 /* Room for the open panel: the page can scroll past it and focus scrolling stops above it. */
 html[data-store-welcome] { scroll-padding-bottom: var(--store-welcome-space, 0px); }
 html[data-store-welcome] body { padding-bottom: var(--store-welcome-space, 0px); }
+
+/* The gift of a shared link eases in; still when the visitor wants less motion. */
+.welcome-gift { animation: welcome-gift-in .45s ease-out both; }
+@keyframes welcome-gift-in { from { opacity: 0; transform: translateY(.5rem); } }
+@media (prefers-reduced-motion: reduce) { .welcome-gift { animation: none; } }

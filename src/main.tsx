@@ -7,6 +7,10 @@ import App from './App'
 import { StoreErrorBoundary } from './pages/ServicePage'
 import './index.css'
 import { configureAnalytics } from './data/cookiePreference'
+import { takeCodeFromAddress } from './data/giftCode'
+
+// Before the router reads the address: a shared link's ?code= is kept and taken out of it.
+takeCodeFromAddress()
 
 const router = createBrowserRouter([
   { path: '*', element: <StoreErrorBoundary><App /></StoreErrorBoundary> },

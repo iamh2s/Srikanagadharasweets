@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { Field } from '../components/Field'
+import { forgetCode, keptCode } from '../data/giftCode'
 import { formatPrice } from '../data/storefront'
 import { COUPON_OFFER_NOTE } from './OfferCheckout'
 
@@ -25,8 +26,21 @@ export function intentKey(slot: { current: { text: string; key: string } | null 
 export function orderCoupon(order: { coupon?: OrderCoupon; discountPaise?: number }) {
   return { coupon: order.coupon ?? null, discountPaise: order.discountPaise ?? 0 }
 }
-/** The server's refusals that belong to the coupon box: a code that doesn't work, or too many tries. */
-export const COUPON_REFUSALS = ['COUPON_INVALID', 'COUPON_TRIES']
+/** The server's refusals that belong to the coupon box. */
+export const COUPON_REFUSALS = ['COUPON_INVALID', 'COUPON_TRIES', 'COUPON_MINIMUM', 'COUPON_FIRST_ORDER']
+
+/** What the coupon box says for a refusal, and whether to empty it. A code that can't work again is forgotten. */
+export function couponRefusal(err: unknown, typed: string) {
+  const { code, fromPaise, sweetsPaise } = err as { code?: string; fromPaise?: number; sweetsPaise?: number }
+  const own = keptCode() === couponCode(typed)
+  if (own && (code === 'COUPON_INVALID' || code === 'COUPON_FIRST_ORDER')) forgetCode()
+  const missing = code === 'COUPON_MINIMUM' && fromPaise! > sweetsPaise! ? Math.ceil((fromPaise! - sweetsPaise!) / 100) : 0
+  return {
+    message: missing ? `Add ${formatPrice(missing)} more to use this code.`
+      : err instanceof Error ? err.message : 'This coupon code doesn’t work for this order.',
+    empty: code === 'COUPON_FIRST_ORDER',
+  }
+}
 
 /** Why a typed code can't be sent, or '' (an empty box is fine: the code is optional). */
 export const couponProblem = (text: string) => !text.trim() || couponCode(text) ? '' : CODE_PROBLEM
