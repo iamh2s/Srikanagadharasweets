@@ -3,6 +3,7 @@ import { useLocation } from 'react-router-dom'
 import type { Receipt } from '../../shared/codeGift'
 import { formatOfferPrice as rupees } from '../data/specialOfferClient'
 import { storePhoneHref, storePhoneText } from '../data/storeContact'
+import './ReceivedPage.css'
 
 const day = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' })
 
@@ -24,7 +25,7 @@ export function ReceivedView({ state, busy, confirm, retry }: { state: State; bu
   const thanks = useRef<HTMLParagraphElement>(null)
   useEffect(() => { if (receipt?.verifiedAt) thanks.current?.focus() }, [receipt?.verifiedAt])
   const call = <a href={storePhoneHref}>{storePhoneText}</a>
-  return <section className="module-content-wrap">
+  return <section className="module-content-wrap ks-received">
     {!state ? <p role="status">Loading…</p>
       : state.gone ? <><h1>This link does not work any more.</h1><p>Please call us: {call}</p></>
         : !receipt ? <>
