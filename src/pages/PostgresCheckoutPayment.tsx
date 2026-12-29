@@ -25,7 +25,7 @@ export const authWrite = (csrfToken: string, extra?: Record<string, string>) => 
   'Content-Type': 'application/json', 'X-SKS-Auth': '1', 'X-CSRF-Token': csrfToken, ...extra,
 })
 
-export function PostgresCheckoutPayment({ input, reserve, csrfToken, couponProblem = '', couponRefused, courier = false, whatsAppBlock = '' }: {
+export function PostgresCheckoutPayment({ input, reserve, csrfToken, couponProblem = '', couponRefused, courier = false, whatsAppBlock = '', paying }: {
   csrfToken: string; input: OrderInput; reserve: (locked: boolean) => void
   /** The delivery charge is 0: the courier is paid on arrival, so the customer must tick that they understand before reserving or paying. */
   courier?: boolean
@@ -33,6 +33,8 @@ export function PostgresCheckoutPayment({ input, reserve, csrfToken, couponProbl
   whatsAppBlock?: string
   /** A typed code that can't be sent, and where a coupon refusal is shown (by the coupon box). */
   couponProblem?: string; couponRefused?: (message: string) => void
+  /** The customer started paying for the reserved order. */
+  paying?: () => void
 }) {
   const navigate = useNavigate()
   const [order, setOrder] = useState<Order | null>(null)
@@ -85,6 +87,7 @@ export function PostgresCheckoutPayment({ input, reserve, csrfToken, couponProbl
     if (!order || busy) return
     setBusy(true)
     setError('')
+    paying?.()
     try {
       await openPayment({
         orderId: order.id, totalPaise: order.totalPaise, csrfToken,

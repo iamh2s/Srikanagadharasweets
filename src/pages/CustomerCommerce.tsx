@@ -208,24 +208,35 @@ function Checkout(bag: Bag) {
   }} />
 }
 
+// What was typed at checkout, kept while the page stays open, so emptying or changing the bag doesn't lose it. Memory only,
+// never browser storage, and tied to the session's token so another account never sees it. The coupon, the delivery slot and
+// the WhatsApp tick are not kept: consent is given again.
+type Typed = { csrfToken: string; address: Address; area: string; label: AddressLabel | ''; contact: string; email: string; gift: boolean; message: string }
+let typed: Typed | null = null
+export const keepTyped = (next: Typed) => { typed = next }
+export const forgetTyped = () => { typed = null }
+
 export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { profile: CheckoutProfile; placed?: (order: PlacedQuote) => void }) {
-  const [address, setAddress] = useState<Address>({ ...blankAddress, ...profile.details })
-  const [area, setArea] = useState('')
-  const [label, setLabel] = useState<AddressLabel | ''>(isAddressLabel(profile.details.label) ? profile.details.label : '')
-  const [contact, setContact] = useState(profile.details.contact || '')
-  const [email, setEmail] = useState(profile.details.email || '')
+  const kept = typed?.csrfToken === profile.csrfToken ? typed : null
+  const [address, setAddress] = useState<Address>(kept?.address ?? { ...blankAddress, ...profile.details })
+  const [area, setArea] = useState(kept?.area ?? '')
+  const [label, setLabel] = useState<AddressLabel | ''>(kept?.label ?? (isAddressLabel(profile.details.label) ? profile.details.label : ''))
+  const [contact, setContact] = useState(kept?.contact ?? (profile.details.contact || ''))
+  const [email, setEmail] = useState(kept?.email ?? (profile.details.email || ''))
   const [remember, setRemember] = useState(false)
   // Only orders reserved by the PostgreSQL checkout can send the WhatsApp confirmation, and only while the server offers it.
   const offerWhatsApp = postgresCheckoutEnabled && profile.whatsappOrderMessages === true
   const [whatsApp, setWhatsApp] = useState(false)
-  const [gift, setGift] = useState(false)
+  const [gift, setGift] = useState(kept?.gift ?? false)
   // The WhatsApp number a code was checked for; it stops counting when the phone changes or the box is unticked.
   const [verifiedPhone, setVerifiedPhone] = useState('')
   useEffect(() => { if (!whatsApp) setVerifiedPhone('') }, [whatsApp])
   const needsCode = offerWhatsApp && whatsApp && !gift
   const waVerified = verifiedPhone !== '' && verifiedPhone === contact
   const verifyBox = <WhatsAppVerify phone={contact} csrfToken={profile.csrfToken} verified={waVerified} onVerified={() => setVerifiedPhone(contact)} />
-  const [message, setMessage] = useState('')
+  const [message, setMessage] = useState(kept?.message ?? '')
+  useEffect(() => keepTyped({ csrfToken: profile.csrfToken, address, area, label, contact, email, gift, message }),
+    [profile.csrfToken, address, area, label, contact, email, gift, message])
   const [delivery, setDelivery] = useState<DeliveryOptions | null>(null)
   const [closed, setClosed] = useState(false)
   const [slotId, setSlotId] = useState('')
@@ -302,6 +313,7 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
       // A refused code placed nothing: it shows by the box (a new code gets a new key).
       return setCouponError(err instanceof Error ? err.message : 'This coupon code doesn’t work for this order.')
     }
+    forgetTyped()
     placed?.(order)
   }
   const couponBox = postgresCheckoutEnabled && <CouponBox value={coupon} error={couponError} locked={reserved} offerBox={hasOffer(cart)}
@@ -330,7 +342,7 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
       <DeliveryChoice delivery={delivery} slotId={slotId} reserved={reserved} choose={setSlotId} />
       {needsCode && !waVerified && !reserved && verifyBox}
       {postgresCheckoutEnabled ? <PostgresCheckoutPayment key={slotId} csrfToken={profile.csrfToken} reserve={setReserved} courier={paidToCourier(delivery.chargePaise)} whatsAppBlock={needsCode && !waVerified ? VERIFY_LINE : ''}
-        couponProblem={couponIssue} couponRefused={setCouponError}
+        couponProblem={couponIssue} couponRefused={setCouponError} paying={forgetTyped}
         input={orderInput(customer, address.pin, { date: delivery.date, slotId }, cart, offerWhatsApp && whatsApp, coupon)} /> : <TestPayment key={slotId} csrfToken={profile.csrfToken} pincode={address.pin} cart={cart} date={delivery.date} slotId={slotId} customer={customer} />}
       </>}
     </Panel> : <form className="ks-form" onSubmit={review}><Panel title="Contact and delivery">

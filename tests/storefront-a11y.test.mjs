@@ -576,6 +576,20 @@ async function postgresCheckout(run) {
 }
 const bagLine = { product: { id: 7, name: 'Mysore Pak', prices: { '250g': 180 } }, weight: '250g', quantity: 2 }
 
+test('what was typed at checkout comes back for the same session only', () => postgresCheckout(({ CustomerCheckout, keepTyped, forgetTyped }) => {
+  const render = csrfToken => renderToString(createElement(MemoryRouter, null, createElement(CustomerCheckout, {
+    cart: [bagLine], cartTotal: 360, profile: { details: { name: 'Saved Name' }, csrfToken },
+  })))
+  keepTyped({ csrfToken: 'token', address: { name: 'Typed Name', street: '1 Typed Street', city: 'Chennai', state: 'Tamil Nadu', pin: '600001' },
+    area: '', label: '', contact: '9876543210', email: 'typed@example.invalid', gift: false, message: '' })
+  for (const value of ['Typed Name', '1 Typed Street', '9876543210', 'typed@example.invalid']) assert.ok(render('token').includes(`value="${value}"`), value)
+  assert.doesNotMatch(render('other'), /Typed Name|9876543210|typed@example/, 'another session never sees it')
+  assert.match(render('other'), /value="Saved Name"/)
+  forgetTyped()
+  assert.doesNotMatch(render('token'), /Typed Name/)
+  assert.doesNotMatch(readFileSync(new URL('../src/pages/CustomerCommerce.tsx', import.meta.url), 'utf8'), /(local|session)Storage[^\n]*typed/i, 'memory only')
+}))
+
 test('the WhatsApp box shows only while the server offers it, unticked, with its name and hint', () => postgresCheckout(({ CustomerCheckout }) => {
   const checkout = profile => renderToString(createElement(MemoryRouter, null, createElement(CustomerCheckout, {
     cart: [bagLine], cartTotal: 360, profile: { details: {}, csrfToken: 'token', ...profile },
