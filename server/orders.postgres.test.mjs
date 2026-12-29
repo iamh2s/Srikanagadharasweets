@@ -2615,7 +2615,7 @@ test('codes for people: the discount, the share, the bank details, the statement
   assert.ok(!/Fixture|9000000200|34567890|76543210|TEST0|@upi|example/.test(JSON.stringify(audit)))
   assert.deepEqual(['Code share paid', 'Code share payment taken back'].map(action => audit.filter(row => row.action === action).map(row => row.detail)),
     [['₹40', '₹40'], ['₹40']])
-  assert.deepEqual(audit.filter(row => row.action === 'Payment confirmed by the person').map(row => [row.actor, row.detail]), [['person', '₹40']])
+  assert.deepEqual(audit.filter(row => row.action === 'Payment confirmed with the link').map(row => [row.actor, row.detail]), [['link', '₹40']])
   assert.ok(![paid.id, kept.id].some(id => JSON.stringify(audit).includes(id)))
   assert.equal(audit.find(row => row.action === 'Coupon added' && row.reference === 'RAVI5').detail,
     '10%, share 5%')

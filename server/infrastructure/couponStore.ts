@@ -166,7 +166,7 @@ export function receiptRoutes(db: PrismaClient, origin: string, stores?: LimitSt
   router.post('/confirm', answer((id, requestId) => db.$transaction(async tx => {
     const { count } = await tx.couponPayout.updateMany({ where: { id, voidedAt: null, verifiedAt: null }, data: { verifiedAt: new Date(now()) } })
     const row = await find(tx, id)
-    if (row && count) await tx.adminAuditEvent.create({ data: { actor: 'person', requestId, action: 'Payment confirmed by the person',
+    if (row && count) await tx.adminAuditEvent.create({ data: { actor: 'link', requestId, action: 'Payment confirmed with the link',
       reference: row.code, detail: '₹' + rupees(row.amountPaise) } })
     return row
   })))
