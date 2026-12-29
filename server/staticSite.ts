@@ -1,6 +1,7 @@
 import express from 'express'
-import { readdirSync, statSync } from 'node:fs'
+import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, resolve, sep } from 'node:path'
+import { liveSeo, type LiveCatalog } from './liveSeo.js'
 
 // The built shop served on the API's origin, with the same headers and routes as vercel.json.
 const headers = {
@@ -20,7 +21,7 @@ const rewrites: [RegExp, string][] = [
   [/^\/festival\/[^/]+\/?$/, 'festival-preorders/index.html'],
 ]
 
-export function staticSite(directory: string) {
+export function staticSite(directory: string, catalog?: LiveCatalog) {
   const root = resolve(directory)
   // Stop at startup, not at the first visitor, when the build is missing.
   for (const file of ['index.html', 'private.html', '404.html', 'festival-preorders/index.html']) statSync(join(root, file))
@@ -30,6 +31,8 @@ export function staticSite(directory: string) {
     .filter(file => file.endsWith('/index.html'))
     .map(file => '/' + file.slice(0, -'/index.html'.length)))
   const assets = join(root, 'assets') + sep
+  const read = (file: string) => readFileSync(join(root, file), 'utf8')
+  const live = catalog && liveSeo(catalog, { index: read('index.html'), private: read('private.html'), sitemap: read('sitemap.xml'), pages })
   // With root, send checks dotfiles only below the build, so a deploy path like /srv/.builds/shop still works.
   const send = (res: express.Response, file: string, status = 200) => res.status(status).sendFile(file, { root })
 
@@ -39,6 +42,16 @@ export function staticSite(directory: string) {
       res.set(headers).set('Cache-Control', 'no-cache')
       if (['q', 'sort', 'wishlist'].some(key => key in req.query)) res.set('X-Robots-Tag', 'noindex, follow')
       next()
+    })
+    // Before the files: a built page of a removed sweet is still on the disk.
+    .use(async (req, res, next) => {
+      if (!live) return next()
+      if (req.path === '/sitemap.xml') {
+        const sitemap = await live.sitemap()
+        return sitemap ? res.type('application/xml').send(sitemap) : next()
+      }
+      const page = await live.page(req.path)
+      return page === 404 ? send(res, '404.html', 404) : page ? res.type('html').send(page) : next()
     })
     .use(express.static(root, {
       redirect: false,

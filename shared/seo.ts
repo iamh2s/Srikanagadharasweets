@@ -1,6 +1,6 @@
-import { adminPath, isAdminPath } from './adminRoute'
-import { catalogProducts, categories } from './catalog'
-import { catalogSlug } from './catalogSlug'
+import { adminPath, isAdminPath } from './adminRoute.js'
+import { catalogProducts, categories } from './catalog.js'
+import { catalogSlug } from './catalogSlug.js'
 import { deliveryPage } from './deliveryPage.js'
 import { storeHoursText } from './storeLocation.js'
 
