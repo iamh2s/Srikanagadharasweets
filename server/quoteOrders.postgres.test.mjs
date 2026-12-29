@@ -1290,7 +1290,7 @@ test('courier charge: the shop sends the courier fee plus 3 % on its own link, a
   assert.equal(razorpay.calls.length, calls)
   // Delivery paid together with the sweets: no second charge, and Razorpay is not asked.
   const together = await placeOrder(await newBuyer())
-  await db.commerceOrder.update({ where: { id: together.id }, data: { paymentState: 'PAID', paidAt: new Date(now), deliveryPaise: 7000,
+  await db.commerceOrder.update({ where: { id: together.id }, data: { paymentState: 'PAID', paidAt: new Date(now), quoteState: null, deliveryPaise: 7000,
     totalPaise: { increment: 7000 } } })
   assert.deepEqual(await refused(together.id, { courierRupees: 100 }), [409, 'DELIVERY_ALREADY_PAID'])
   assert.equal(razorpay.calls.length, calls)
