@@ -1209,6 +1209,10 @@ test('the QR code holds the payment to the person, and a fresh bank change is po
   const now = Date.parse('2026-12-31T10:00:00.000Z')
   assert.equal(changedLine('2026-12-29T05:00:00.000Z', now), 'Bank details changed on 29 December. Call the person before you pay.')
   assert.equal(changedLine('2026-12-24T09:00:00.000Z', now), '')
+  assert.equal(changedLine(null, now), '')
+  const { flagLine } = await codeOwnerModule()
+  assert.equal(flagLine(['SAME_ADDRESS']), 'Please check: this is the person’s own address.')
+  assert.equal(flagLine(['SAME_CONTACT']), '')
 })
 
 test('the month’s WhatsApp text has counts and sums only, as the privacy page says', async () => {
