@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useLocation } from 'react-router-dom'
 import { loaderLine } from '../../shared/loaderLine'
+import { logoImage } from '../data/logo'
 import './StoreLoading.css'
 
 const animationKey = (animation: Animation) => {
@@ -39,7 +40,7 @@ export default function StoreLoading({ line = 'Please wait', inline = false, lea
     if (startup?.getAnimations && root.current) carryOnAnimations(startup.getAnimations({ subtree: true }), root.current.getAnimations({ subtree: true }))
   }, [])
   return <div ref={root} className={`tl${inline ? ' tl--inline' : ''}${leaving ? ' tl--leaving' : ''}`} role="status" aria-live="polite">
-    <div className="tl__logo"><img src="/brand/sri-kanagadhara-logo.webp?w=600" alt="" width={120} height={120} /></div>
+    <div className="tl__logo"><img {...logoImage} alt="" width={120} height={120} /></div>
     <p className="tl__message">{line}</p>
     {slow && line !== 'Please wait' && <p className="tl__slow">Please wait…</p>}
   </div>

@@ -564,11 +564,12 @@ async function postgresCheckout(run) {
     server: { middlewareMode: true, hmr: false, watch: null },
     appType: 'custom',
   })
-  // The checkout reads the host name when it loads.
-  globalThis.window = { location: { hostname: 'localhost' } }
+  // The checkout reads the host name when it loads, and listens for sign-out.
+  const heard = {}
+  globalThis.window = { location: { hostname: 'localhost' }, addEventListener: (type, handler) => { heard[type] = handler } }
   try {
     const commerce = await server.ssrLoadModule('/src/pages/CustomerCommerce.tsx').finally(() => { delete globalThis.window })
-    return await run(commerce)
+    return await run(commerce, heard)
   } finally {
     delete process.env.VITE_POSTGRES_CHECKOUT
     await server.close()
@@ -576,7 +577,7 @@ async function postgresCheckout(run) {
 }
 const bagLine = { product: { id: 7, name: 'Mysore Pak', prices: { '250g': 180 } }, weight: '250g', quantity: 2 }
 
-test('what was typed at checkout comes back for the same session only', () => postgresCheckout(({ CustomerCheckout, keepTyped, forgetTyped }) => {
+test('what was typed at checkout comes back for the same session only', () => postgresCheckout(({ CustomerCheckout, keepTyped, forgetTyped }, heard) => {
   const render = csrfToken => renderToString(createElement(MemoryRouter, null, createElement(CustomerCheckout, {
     cart: [bagLine], cartTotal: 360, profile: { details: { name: 'Saved Name' }, csrfToken },
   })))
@@ -587,6 +588,9 @@ test('what was typed at checkout comes back for the same session only', () => po
   assert.match(render('other'), /value="Saved Name"/)
   forgetTyped()
   assert.doesNotMatch(render('token'), /Typed Name/)
+  keepTyped({ csrfToken: 'token', address: { name: 'Typed Name', street: '', city: '', state: '', pin: '' }, area: '', label: '', contact: '', email: '', gift: false, message: '' })
+  heard['sks-session-ended']()
+  assert.doesNotMatch(render('token'), /Typed Name/, 'signing out drops it')
   assert.doesNotMatch(readFileSync(new URL('../src/pages/CustomerCommerce.tsx', import.meta.url), 'utf8'), /(local|session)Storage[^\n]*typed/i, 'memory only')
 }))
 

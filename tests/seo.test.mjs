@@ -388,9 +388,10 @@ test('the startup loader names the page while the script loads', async () => {
 
 test('brand images load resized and compressed, while the og:image stays an absolute URL', async () => {
   const html = await artifact('index.html')
-  const resized = /https:\/\/res\.cloudinary\.com\/[^/"]+\/image\/upload\/c_limit,w_600\/q_auto\/f_auto\/v\d+\/[^"]*sri-kanagadhara-logo[^"]*/
-  assert.match(html, new RegExp('<link rel="icon" type="image/webp" href="' + resized.source))
-  assert.match(html, new RegExp('<img src="' + resized.source + '" alt="" width="120"'))
+  const resized = width => 'https://res\\.cloudinary\\.com/[^/"]+/image/upload/c_limit,w_' + width + '/q_auto/f_auto/v\\d+/[^" ]*sri-kanagadhara-logo[^" ]*'
+  assert.match(html, new RegExp('<link rel="icon" type="image/webp" href="' + resized(96)))
+  // Phones take the 360 px copy of the logo; wide screens the 600 px one.
+  assert.match(html, new RegExp('<img src="' + resized(600) + '" srcset="' + resized(360) + ' 360w, ' + resized(600) + ' 600w" sizes="[^"]+" alt="" width="120"'))
   assert.doesNotMatch(html, /\?w=\d/, 'every ?w= path was rewritten')
   assert.match(html, /<meta property="og:image" content="https:\/\/[^"]+"/)
 })

@@ -206,8 +206,10 @@
   to { transform: scale(1.15); }
 }
 
+/* Starts at 1%, not 0: the browser does not count an invisible picture as shown, which delayed the page's main
+   picture (LCP) by about half a second. To the eye it is the same fade. */
 @keyframes portal-carousel-enter {
-  from { opacity: 0; }
+  from { opacity: .01; }
   to { opacity: 1; }
 }
 
