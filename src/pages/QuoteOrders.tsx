@@ -3,6 +3,7 @@ import { MissingSweets, stockProblem, type StockProblem } from '../components/Mi
 import { Link } from 'react-router-dom'
 import { formatPrice } from '../data/storefront'
 import { CouponLine, type OrderCoupon } from './CouponCheckout'
+import { CancelFeeLine } from './OrderCancelInfo'
 import { OFFER_UNAVAILABLE, OfferUnavailable } from './OfferCheckout'
 
 // R16 (docs/delivery-quotes-spec.md §9): a "Shop confirms" zone's checkout and the buyer's view of a quote order.
@@ -81,6 +82,7 @@ export type QuoteFields = {
   quote?: { deliveryPaise: number; totalPaise: number; payUrl: string; expireBy: string; sendText: string } | null
   dispatch?: { at: string; courier: string | null; tracking: string | null } | null
   endedCharge?: EndedCharge
+  cancelledAt?: string | null
 }
 /** A payment captured on an ended order (auditor U-2): null when nothing was charged; undefined from a server that doesn't say. */
 export type EndedCharge = { amountPaise: number; refunded: boolean } | null | undefined
@@ -104,8 +106,8 @@ export function CancelConfirm({ id, busy, confirm, keep }: { id: string; busy: b
   const question = useRef<HTMLParagraphElement>(null)
   useEffect(() => { question.current?.focus() }, [])
   return <div className="cc-stack cc-confirm" role="group" aria-labelledby={'cancel-' + id}>
-    <p id={'cancel-' + id} ref={question} tabIndex={-1}>Cancel order {orderNumber(id)}?</p>
-    <button type="button" className="button button-primary" disabled={busy} aria-busy={busy} onClick={confirm}>Cancel this order</button>
+    <p id={'cancel-' + id} ref={question} tabIndex={-1}>Remove order {orderNumber(id)}? No money was paid.</p>
+    <button type="button" className="button button-primary" disabled={busy} aria-busy={busy} onClick={confirm}>Remove this order</button>
     <button type="button" className="button" disabled={busy} onClick={keep}>Keep the order</button>
   </div>
 }
@@ -119,7 +121,7 @@ export function QuoteOrderStatus({ order, cancel }: { order: QuoteFields; cancel
   // "Keep the order" puts focus back on the button that asked.
   const [kept, setKept] = useState(0)
   useEffect(() => { if (kept) opener.current?.focus() }, [kept])
-  if (order.dispatch) return <section className="cc-stack"><h3>On its way</h3>
+  if (order.dispatch && !order.cancelledAt) return <section className="cc-stack"><h3>On its way</h3>
     {order.dispatch.courier && <p>Courier {order.dispatch.courier}</p>}
     {order.dispatch.tracking && <p style={{ overflowWrap: 'anywhere' }}>Tracking number {order.dispatch.tracking}</p>}
   </section>
@@ -133,7 +135,7 @@ export function QuoteOrderStatus({ order, cancel }: { order: QuoteFields; cancel
     if (busy) return
     setBusy(true)
     setError('')
-    try { await cancel() } catch (err) { setError(err instanceof Error ? err.message : 'The order could not be cancelled. Try again.') }
+    try { await cancel() } catch (err) { setError(err instanceof Error ? err.message : 'The order could not be removed. Try again.') }
     finally { setBusy(false) }
   }
   return <section className="cc-stack">
@@ -145,10 +147,11 @@ export function QuoteOrderStatus({ order, cancel }: { order: QuoteFields; cancel
       <div className="cc-total"><span>Delivery</span><strong>{rupees(order.quote.deliveryPaise)}</strong></div>
       <div className="cc-total"><span>Total</span><strong>{rupees(order.quote.totalPaise)}</strong></div>
       <p>We will send it {order.quote.sendText}.</p>
+      <CancelFeeLine />
       <a className="button button-primary" href={payUrl}>Pay {rupees(order.quote.totalPaise)}</a>
       <p>Valid until {quoteTime(order.quote.expireBy)}</p>
     </>}
-    {unpaid && !asking && <button type="button" className="cc-link" ref={opener} onClick={() => setAsking(true)}>Cancel order</button>}
+    {unpaid && !asking && <button type="button" className="cc-link" ref={opener} onClick={() => setAsking(true)}>Remove this unpaid order</button>}
     {unpaid && asking && <CancelConfirm id={order.id} busy={busy} confirm={() => void press()} keep={() => { setAsking(false); setKept(value => value + 1) }} />}
     {error && <p role="alert">{error}</p>}
   </section>

@@ -36,6 +36,17 @@ test('only enquiries an admin created can be edited; customer enquiries keep the
   for (const id of ['E1', 'E2', 'E3']) assert.match(html, new RegExp(`name="inquiry-status-${id}"`), `status control for ${id}`)
 })
 
+test('a message with an order number offers "Open this order"', async () => {
+  const { orderNumberIn } = await vite.ssrLoadModule('/src/data/orderNumber.ts')
+  for (const text of ['Please cancel my order ABCDEF12.', 'Order reference: abcdef12\nwrong sweets', 'order no. abcdef12-3456-4789-8abc-def012345678']) assert.equal(orderNumberIn(text), 'ABCDEF12', text)
+  for (const text of ['I want to order sweets', 'order 9876543210', 'ABCDEF12']) assert.equal(orderNumberIn(text), null, text)
+  const items = [{ ...enquiry('E1', 'contact'), message: 'Please cancel my order ABCDEF12.' }, enquiry('E2', 'contact')]
+  const html = renderToString(createElement(admin.Queue, {
+    items, stages: ['New'], update: () => {}, remove: () => {}, restore: () => {}, pending: false, archived: false, openOrder: () => {},
+  }))
+  assert.equal(html.match(/>Open this order<\/button>/g)?.length, 1)
+})
+
 test('the enquiry editor keeps +91 fixed for Indian numbers and leaves an older foreign number as stored', () => {
   const editor = phone => renderToString(createElement(admin.EnquiryEditor, {
     item: phone === undefined ? null : { ...enquiry('E1', 'admin'), phone }, csrfToken: 'token', save: () => {}, close: () => {},

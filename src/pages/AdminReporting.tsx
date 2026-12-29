@@ -4,6 +4,8 @@ import './AdminReporting.css'
 
 export type Sales = {
   revenuePaise: number; deliveryPaise: number; orderCount: number; averagePaise: number
+  // What the shop kept from the paid orders it cancelled: not a sale. Missing from an older server.
+  keptPaise?: number
   trend: { day: string; paise: number; orders: number }[]
   products: { id: string; label: string; count: number; paise: number }[]
   cities: { label: string; count: number }[]
@@ -72,6 +74,7 @@ export function AdminAnalytics({ persistent = false }: { persistent?: boolean })
       {[['Gross revenue', money(sales.revenuePaise)], ['Verified orders', sales.orderCount], ['Average order value', money(sales.averagePaise)], ['Recorded delivery fees', money(sales.deliveryPaise)]]
         .map(([label, value], index) => <div key={label} data-shade={shades[index]}><dt>{label}</dt><dd>{value}</dd></div>)}
     </dl>}
+    {(sales?.keptPaise ?? 0) > 0 && <p>Kept from cancelled orders {money(sales!.keptPaise!)}</p>}
     {report && <div className="ks-admin-report-grid">
       <section className="ar-wide"><h3>Daily revenue</h3>{daily && sales?.trend.length
         ? <RevenueChart key={days} days={days > 90 ? inWeeks(daily) : daily} unit={days > 90 ? 'week' : 'day'} />

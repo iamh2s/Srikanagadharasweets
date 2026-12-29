@@ -18,9 +18,9 @@ export const previewText = (preview: ReturnType<typeof chargePreview>) => previe
   ? `Customer pays ${formatOfferPrice(preview.amountPaise)} (courier ${formatOfferPrice(preview.courierPaise)} + 3% payment fee)`
   : 'Enter a whole rupee amount from ₹1 to ₹5,000.'
 
-/** The server refuses a courier charge (409) until the sweets are paid, so the panel shows only on paid orders that carry the charge fields. */
-export const courierPanelShows = (order: { orderStatus?: string; deliveryChargeStatus?: string }) =>
-  order.orderStatus === 'Paid' && order.deliveryChargeStatus !== undefined
+/** The server refuses a courier charge (409) until the sweets are paid and once the order is cancelled; a charge already paid still shows. */
+export const courierPanelShows = (order: { orderStatus?: string; stage?: string; deliveryChargeStatus?: string }) =>
+  order.orderStatus === 'Paid' && order.deliveryChargeStatus !== undefined && (order.stage !== 'cancelled' || order.deliveryChargeStatus === 'PAID')
 
 /** A paid courier charge on a fully refunded order is refunded by hand in Razorpay: this is the reminder, or null. */
 export const courierRefundNote = (order: { courierRefundDue?: boolean; deliveryChargePaise?: number | null }) =>

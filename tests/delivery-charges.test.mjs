@@ -234,7 +234,7 @@ test('the buyer’s quote order shows waiting, the pay link only when it is http
   for (const words of ['Sweets', '₹450', 'Delivery', '₹60', 'Total', '₹510', 'We will send it today, within 30 minutes', 'Valid until 13 Dec, 12:00 pm']) assert.ok(quoted.includes(words), words)
   assert.match(quoted, /<a[^>]*href="https:\/\/rzp\.io\/l\/abc"[^>]*>Pay ₹510<\/a>/)
   assert.doesNotMatch(quoted, /target="_blank"/, 'the link opens in the same tab')
-  assert.match(quoted, /<button[^>]*>Cancel order<\/button>/)
+  assert.match(quoted, /<button[^>]*>Remove this unpaid order<\/button>/)
   const unsafe = show({ ...base, status: 'AWAITING_PAYMENT', quoteState: 'QUOTED', quoteDeadline: null, quote: { ...quote, payUrl: 'javascript:alert(1)' } })
   assert.doesNotMatch(unsafe, /javascript:|Pay ₹/, 'a link that is not https is never rendered')
   const lines = {
@@ -246,7 +246,7 @@ test('the buyer’s quote order shows waiting, the pay link only when it is http
   for (const [reason, line] of Object.entries(lines)) {
     const html = show({ ...base, status: reason === 'LINK_EXPIRED' || reason === 'NOT_CONFIRMED' ? 'EXPIRED' : 'CANCELLED', quoteState: 'EXPIRED', quoteEndReason: reason, endedCharge: null })
     assert.ok(html.includes(line), reason)
-    assert.doesNotMatch(html, /Cancel order|Pay ₹/)
+    assert.doesNotMatch(html, /Remove this|Pay ₹/)
   }
   const sent = show({ ...base, status: 'PAID', quoteState: 'QUOTED', dispatch: { at: '2026-12-14T05:00:00.000Z', courier: 'DTDC', tracking: 'X123' } })
   assert.ok(sent.includes('On its way'))
@@ -441,17 +441,17 @@ test('the admin quote card and order view show the coupon when the server sends 
   assert.equal(panel.quotePreview(waitingOrder({ subtotalPaise: 31000 }), 6000), 37000)
 })
 
-test('My orders asks before cancelling: one question, "Cancel this order" and "Keep the order" (auditor U-1)', async () => {
+test('My orders asks before cancelling: one question, "Remove this order" and "Keep the order" (auditor U-1)', async () => {
   const quotes = await quoteModule()
   const order = { id: 'abcdef12-3456-4789-8abc-def012345678', status: 'AWAITING_QUOTE', subtotalPaise: 45000, quoteState: 'AWAITING_QUOTE',
     quoteDeadline: '2026-12-13T10:10:00.000Z', quote: null, quoteEndReason: null, dispatch: null }
   const first = plain(renderToString(createElement(MemoryRouter, null, createElement(quotes.QuoteOrderStatus, { order, cancel: async () => {} }))))
-  assert.match(first, /<button type="button"[^>]*>Cancel order<\/button>/)
-  assert.doesNotMatch(first, /Cancel this order/, 'one tap never ends the order')
+  assert.match(first, /<button type="button"[^>]*>Remove this unpaid order<\/button>/)
+  assert.doesNotMatch(first, />Remove this order</, 'one tap never ends the order')
   const ask = plain(renderToString(createElement(quotes.CancelConfirm, { id: order.id, busy: false, confirm: () => {}, keep: () => {} })))
   assert.match(ask, /role="group"/)
-  assert.match(ask, /<p[^>]*tabindex="-1"[^>]*>Cancel order ABCDEF12\?<\/p>/i)
-  assert.match(ask, /<button type="button"[^>]*>Cancel this order<\/button>/)
+  assert.match(ask, /<p[^>]*tabindex="-1"[^>]*>Remove order ABCDEF12\? No money was paid\.<\/p>/i)
+  assert.match(ask, /<button type="button"[^>]*>Remove this order<\/button>/)
   assert.match(ask, /<button type="button"[^>]*>Keep the order<\/button>/)
 })
 
@@ -635,19 +635,19 @@ test('Order confirmed shows for a confirmed or sent order only, with the referen
     assert.match(html, /3F2B8C1E/, 'the order number')
     assert.match(html, /₹252/)
     assert.match(html, /href="\/account\/orders\/3f2b8c1e-aaaa-bbbb-cccc-1234567890ab"/)
-    assert.doesNotMatch(html, /Pay now|Cancel order/)
+    assert.doesNotMatch(html, /Pay now|Remove this/)
   }
   // The server says pending while the browser reported a success: the page is not "confirmed".
   const notYet = await landing({ stage: 'pending' })
   assert.doesNotMatch(notYet, /Order confirmed/)
 })
 
-test('a pending order says payment was not completed with Pay now and Cancel order, and adds the fixed line after a failed payment', async () => {
+test('a pending order says payment was not completed with Pay now and Remove this unpaid order, and adds the fixed line after a failed payment', async () => {
   const html = await landing({ stage: 'pending' })
   assert.match(html, /<h2[^>]*>Payment not completed<\/h2>/)
   assert.match(html, /12 min 30 s/)
   assert.match(html, />Pay now<\/button>/)
-  assert.match(html, />Cancel order<\/button>/)
+  assert.match(html, />Remove this unpaid order<\/button>/)
   assert.doesNotMatch(html, /did not go through/)
   const failed = await landing({ stage: 'pending', lastPayment: 'failed' })
   assert.ok(failed.includes('Your payment did not go through. If your bank shows a debit, contact the shop with this reference.'))
@@ -676,7 +676,7 @@ test('processing and review say "We are checking your payment", never failed, an
     const html = await landing({ stage })
     assert.match(html, /<h2[^>]*>We are checking your payment<\/h2>/, stage)
     assert.match(html, /role="status"/)
-    assert.doesNotMatch(html, /not completed|did not go through|Pay now|Cancel order|not confirmed/i, stage)
+    assert.doesNotMatch(html, /not completed|did not go through|Pay now|Remove this|not confirmed/i, stage)
     assert.doesNotMatch(html, /after the order closed/)
     assert.doesNotMatch(html, />Refresh/, 'no refresh button while it is still checking')
   }
@@ -756,7 +756,7 @@ test('every stage has its admin label, a cancelled order shows who and when, and
   for (const [stage, label] of Object.entries(adminStageLabels)) assert.match(await adminMeta({ stage }), new RegExp('ks-admin-pill[^>]*>' + label + '<'), stage)
   const cancelled = await adminMeta({ stage: 'cancelled', paidAt: null, cancel: { at: '2026-12-20T05:00:00Z', reason: 'customer' } })
   assert.match(cancelled, /Cancelled<\/dt><dd>20 Dec 2026, 10:30 am IST \(by the customer\)/)
-  assert.match(await adminMeta({ stage: 'cancelled', paidAt: null, cancel: { at: null, reason: 'not_deliverable' } }), /Cancelled<\/dt><dd>time not recorded \(not deliverable\)/)
+  assert.match(await adminMeta({ stage: 'cancelled', paidAt: null, cancel: { at: null, reason: 'not_deliverable' } }), /Cancelled<\/dt><dd>time not recorded \(by the shop\)/)
   assert.match(await adminMeta({ stage: 'cancelled', paidAt: null, cancel: { at: null, reason: 'customer_asked' } }), /customer asked/)
   assert.match(await adminMeta({ paidAt: null }), /Paid<\/dt><dd>Not paid/)
   const old = await adminMeta({ stage: undefined, account: undefined, paidAt: undefined, sentAt: undefined, orderStatus: 'Paid' })
@@ -893,6 +893,9 @@ test('the courier panel shows only on paid orders that carry the charge fields',
   for (const order of [{ orderStatus: 'Unpaid', deliveryChargeStatus: 'NONE' }, { orderStatus: 'Payment review', deliveryChargeStatus: 'NONE' }, { deliveryChargeStatus: 'NONE' }, { orderStatus: 'Paid' }]) {
     assert.equal(courierPanelShows(order), false, JSON.stringify(order))
   }
+  // A cancelled order takes no new courier charge; one already paid still shows.
+  for (const status of ['NONE', 'SENT']) assert.equal(courierPanelShows({ orderStatus: 'Paid', stage: 'cancelled', deliveryChargeStatus: status }), false, status)
+  assert.equal(courierPanelShows({ orderStatus: 'Paid', stage: 'cancelled', deliveryChargeStatus: 'PAID' }), true)
   const admin = readFileSync(new URL('../src/pages/AdminPage.tsx', import.meta.url), 'utf8')
   assert.match(admin, /courierPanelShows\(order\) && <AdminCourierCharge /)
 })
@@ -1015,4 +1018,93 @@ test('the checkout form offers no sample details: a buyer types their own addres
   const html = renderToString(createElement(MemoryRouter, null, createElement(checkout.CustomerCheckout, { cart: [], cartTotal: 0, profile: { details: {}, csrfToken: 'fixture' } })))
   assert.match(html, /name="pincode"/)
   assert.doesNotMatch(html, /sample|Example Street|9000000000/i)
+})
+
+// Cancel and refund (docs/cancel-and-code-owners-spec.md). The percent and the days come from shared/cancelRule.ts.
+const cancelModule = () => vite.ssrLoadModule('/src/pages/AdminCancelRefund.tsx')
+const ruleModule = () => vite.ssrLoadModule('/shared/cancelRule.ts')
+const paidOrder = extra => ({ reference: 'abcdef12-3456-4789-8abc-def012345678', totalPaise: 100000, createdAt: '2026-12-01T10:00:00.000Z',
+  recipient: 'Priya Kumar', contact: '+91 98765 43210', sentAt: null, cancel: null, refunds: [], ...extra })
+const refund = (amountPaise, state) => ({ id: 'r' + amountPaise + state, amountPaise, state, createdAt: '2026-12-02T10:00:00.000Z' })
+
+test('the refund box is filled by the shared rule, and the second step names the order and the amount', async () => {
+  const panel = await cancelModule()
+  const { CANCEL_FEE_PERCENT } = await ruleModule()
+  const later = Date.parse('2026-12-02T10:00:00.000Z')
+  const fee = Math.floor(100000 * CANCEL_FEE_PERCENT / 10000) * 100
+  assert.equal(panel.suggestedPaise('customer', paidOrder(), later), 100000 - fee)
+  assert.equal(panel.suggestedPaise('shop', paidOrder(), later), 100000)
+  assert.equal(panel.suggestedPaise('money', paidOrder(), later), null)
+  // Money already sent back comes off; a failed refund sent nothing.
+  assert.equal(panel.suggestedPaise('shop', paidOrder({ refunds: [refund(10000, 'PROCESSED'), refund(5000, 'FAILED')] }), later), 90000)
+  assert.equal(panel.parseRupees('800'), 80000)
+  assert.equal(panel.parseRupees('99.5'), 9950)
+  for (const bad of ['', '.', '1.234', 'abc']) assert.equal(panel.parseRupees(bad), null, bad)
+  assert.equal(panel.amountProblem('customer', 0, 100000), '')
+  assert.ok(panel.amountProblem('money', 0, 100000))
+  assert.ok(panel.amountProblem('shop', 100001, 100000))
+  assert.equal(panel.confirmText('customer', paidOrder().reference, 80000), 'Cancel order ABCDEF12 and send ₹800 back to the customer? You can’t undo this.')
+  assert.match(panel.confirmText('shop', paidOrder().reference, 0), /send no money back/)
+  assert.deepEqual(panel.refundRequest('id', 'shop', 0), { orderId: 'id', amountPaise: 0, reason: 'ORDER_ISSUE', cancel: 'shop' })
+  assert.deepEqual(panel.refundRequest('id', 'money', 500), { orderId: 'id', amountPaise: 500, reason: 'ORDER_ISSUE' })
+})
+
+test('the panel: closed, open with three choices, cancelled, and money that did not go back', async () => {
+  const panel = await cancelModule()
+  const show = (order, extra) => plain(renderToString(createElement(panel.AdminCancelRefund, { order, csrfToken: 't', changed() {}, ...extra })))
+  const closed = show(paidOrder())
+  assert.match(closed, />Cancel or send money back<\/button>/)
+  assert.doesNotMatch(closed, /type="radio"/, 'one tap never cancels')
+  const open = show(paidOrder(), { startOpen: true })
+  assert.equal(open.match(/type="radio"/g).length, 3)
+  for (const words of ['Customer paid ₹1,000. Already sent back ₹0.', 'You keep ₹', 'First check that the request came from the phone number on the order.']) assert.ok(open.includes(words), words)
+  const cancel = { at: '2026-12-29T05:00:00.000Z', reason: 'customer_asked', refundPaise: 80000, keptPaise: 20000, missingPaise: 0 }
+  const done = show(paidOrder({ cancel, refunds: [refund(80000, 'PENDING')] }))
+  assert.ok(done.includes('Cancelled on 29 December 2026. ₹800 is on its way back. You keep ₹200.'))
+  assert.match(done, />Check again<\/button>/)
+  assert.match(done, /href="https:\/\/wa\.me\/919876543210\?text=[^"]*"[^>]*>Tell the customer on WhatsApp/)
+  assert.doesNotMatch(done, /type="radio"|Try again/)
+  // The automatic messages send it from the WhatsApp panel, so no second button here.
+  assert.doesNotMatch(show(paidOrder({ cancel, whatsappMessages: { allowed: { order_cancelled: true }, status: {} } })), /wa\.me/)
+  const failed = show(paidOrder({ cancel: { ...cancel, missingPaise: 80000 }, refunds: [refund(80000, 'FAILED')] }))
+  assert.match(failed, /role="alert"[^>]*><strong>The money did not go back\.<\/strong> ₹800 is still owed/)
+  assert.match(failed, />Try again<\/button>/)
+  assert.doesNotMatch(failed, /on its way back/)
+  const chat = decodeURIComponent(panel.cancelledChat(paidOrder(), 20000, 80000).split('text=')[1])
+  assert.equal(chat, 'Hello Priya, your Sri Kanagadhara Sweets order ABCDEF12 is cancelled. You paid ₹1,000. Cancellation fee ₹200. We send ₹800 back to the account or card you paid with, within 10 business days.')
+})
+
+test('the buyer reads how to cancel a paid order, and what happened to the money of a cancelled one', async () => {
+  const { OrderCancelInfo } = await vite.ssrLoadModule('/src/pages/OrderCancelInfo.tsx')
+  const { CANCEL_FEE_PERCENT } = await ruleModule()
+  const show = order => plain(renderToString(createElement(MemoryRouter, null, createElement(OrderCancelInfo, { order: { id: paidOrder().reference, ...order } }))))
+  const notSent = show({ stage: 'confirmed', money: null })
+  assert.ok(notSent.includes(`we keep ${CANCEL_FEE_PERCENT}% of the price of the sweets as a fee and send the rest back`))
+  assert.match(notSent, /href="tel:[^"]+"[^>]*>Call the shop/)
+  assert.match(notSent, /href="\/returns"[^>]*>Send a message/)
+  assert.ok(show({ stage: 'sent' }).includes('This order is on its way, so it can’t be cancelled.'))
+  const money = { paidPaise: 100000, refundPaise: 80000, keptPaise: 20000, refundState: 'on_its_way' }
+  const cancelled = show({ stage: 'cancelled', money, cancelledAt: '2026-12-29T05:00:00.000Z' })
+  for (const words of ['Cancelled on 29 December 2026.', 'You paid ₹1,000.', 'Cancellation fee ₹200.', 'We send ₹800 back within 10 business days']) assert.ok(cancelled.includes(words), words)
+  assert.doesNotMatch(cancelled, /Need to cancel/)
+  assert.ok(show({ stage: 'cancelled', money: { ...money, refundState: 'done' } }).includes('We have sent ₹800 back to you.'))
+  for (const stage of ['pending', 'timed_out', undefined]) assert.doesNotMatch(show({ stage }), /cancel/i, String(stage))
+  const view = await landing({ stage: 'cancelled', money })
+  assert.match(view, /Cancellation fee ₹200\./)
+  assert.doesNotMatch(view, /Order not confirmed/)
+})
+
+test('the fee is said next to every Pay button, so nobody learns it after paying', async () => {
+  const { CancelFeeLine } = await vite.ssrLoadModule('/src/pages/OrderCancelInfo.tsx')
+  const { CANCEL_FEE_PERCENT } = await ruleModule()
+  const line = plain(renderToString(createElement(MemoryRouter, null, createElement(CancelFeeLine))))
+  assert.ok(line.includes('If you cancel after paying, we keep ' + CANCEL_FEE_PERCENT + '% of the price of the sweets.'), line)
+  assert.match(line, /href="\/returns"/)
+  assert.ok((await landing({ stage: 'pending' })).includes('If you cancel after paying'))
+  for (const file of ['PostgresCheckoutPayment', 'QuoteOrders']) assert.match(readFileSync(new URL('../src/pages/' + file + '.tsx', import.meta.url), 'utf8'), /<CancelFeeLine \/>/, file)
+})
+
+test('the report names the money kept from cancelled orders, and only when there is some', () => {
+  const source = readFileSync(new URL('../src/pages/AdminReporting.tsx', import.meta.url), 'utf8')
+  assert.match(source, /\(sales\?\.keptPaise \?\? 0\) > 0 && <p>Kept from cancelled orders \{money\(sales!\.keptPaise!\)\}<\/p>/)
 })

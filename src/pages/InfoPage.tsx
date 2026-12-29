@@ -1,6 +1,6 @@
 import { hashAnchorId } from '../data/hashAnchor'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { ArrowRight, Clock3, Copy, Mail, MapPin, Phone } from 'lucide-react'
 import { legalLine, storeAddress, storeContactEmail, storeEmail, storeEmailLink, storeHoursText, storePhone, storePhoneHref } from '../data/storeContact'
 import { MapLink } from '../components/MapLink'
@@ -21,9 +21,11 @@ import { INDIA_ONLY_TEXT, VERIFY_LINE, checkEnquiryCode, startEnquiryCode } from
 const startLocation: LocationValues = { country: 'India', state: '', city: '', pincode: '' }
 
 // A required message box with its character count as the hint.
-function MessageField({ label, name, max, missing }: { label: string; name: string; max: number; missing?: string }) {
-  const [length, setLength] = useState(0)
+function MessageField({ label, name, max, missing, initial = '' }: { label: string; name: string; max: number; missing?: string; initial?: string }) {
+  const [length, setLength] = useState(initial.length)
   const box = useRef<HTMLTextAreaElement>(null)
+  // Written once as the box's value, not its default, so the form's reset after sending still empties it.
+  useEffect(() => { if (initial && box.current) box.current.value = initial }, [initial])
   // The count goes back to 0 when the form is cleared after sending.
   useEffect(() => {
     const form = box.current?.form, clear = () => setLength(0)
@@ -176,7 +178,7 @@ function EnquiryForm({ topic }: { topic: Topic }) {
 }
 
 // The short "Send us a message" form in the Contact us section: name, phone and message.
-function ContactForm() {
+function ContactForm({ order }: { order: string }) {
   const [draft, setDraft] = useState<{ subject: string; body: string } | null>(null)
   const [status, setStatus] = useState('')
   const [sending, setSending] = useState(false)
@@ -253,7 +255,7 @@ function ContactForm() {
         </fieldset>
         <fieldset>
           <legend>Your message</legend>
-          <MessageField label="Message" name="message" max={1500} />
+          <MessageField label="Message" name="message" max={1500} initial={order ? `Please cancel my order ${order}.` : ''} />
         </fieldset>
         {inquiryInboxEnabled && <div className="ks-info-captcha">{captcha.widget}</div>}
         <button type="submit" className="button button-primary" disabled={sending || !captcha.ready} aria-busy={sending}>
@@ -282,6 +284,10 @@ const formTopics: Record<string, string> = { 'bulk-enquiry': 'bulk-enquiry', 'fe
 export function InfoPage({ page }: { page: string }) {
   const formTopic = formTopics[page]
   const root = useRef<HTMLElement>(null)
+  // "Send a message" on a paid order brings its number here (OrderCancelInfo); it goes into the message, never the address.
+  const { state } = useLocation()
+  const passed = (state as { order?: unknown } | null)?.order
+  const order = typeof passed === 'string' && /^[0-9A-F]{8}$/.test(passed) ? passed : ''
 
   // Open at the route's section: scroll it under the header, then move focus to its heading.
   useEffect(() => {
@@ -293,7 +299,7 @@ export function InfoPage({ page }: { page: string }) {
         anchor.focus({ preventScroll: true })
         return anchor.scrollIntoView({ block: 'start', behavior: 'instant' })
       }
-      const target = root.current?.querySelector<HTMLElement>(page === 'contact' ? '#info-contact-title' : `#info-${page}-title`)
+      const target = root.current?.querySelector<HTMLElement>(order ? '#info-form-title' : page === 'contact' ? '#info-contact-title' : `#info-${page}-title`)
       if (!target) return
       target.focus({ preventScroll: true })
       // Contact is the first section: open at the top, with the page heading and section links, when its heading fits there.
@@ -301,7 +307,7 @@ export function InfoPage({ page }: { page: string }) {
       else (target.closest('section') ?? target).scrollIntoView({ block: 'start', behavior: 'instant' })
     }) })
     return () => window.cancelAnimationFrame(frame)
-  }, [page])
+  }, [page, order])
 
   const topic = topics[page]
   const chips = [['contact', 'Contact'], ...Object.entries(topics).map(([route, topic]) => [route, topic.title])]
@@ -339,11 +345,11 @@ export function InfoPage({ page }: { page: string }) {
         </div>
 
         <section className="ks-info-form" aria-labelledby="info-form-title" data-clarity-mask="True">
-          <h2 id="info-form-title">{formTopic ? 'Write to us' : 'Send us a message'}</h2>
+          <h2 id="info-form-title" tabIndex={-1}>{formTopic ? 'Write to us' : 'Send us a message'}</h2>
           {formTopic ? <>
             <p className="ks-info-form-topic">About: <b>{topics[formTopic].title}</b></p>
             <EnquiryForm key={formTopic} topic={topics[formTopic]} />
-          </> : <ContactForm />}
+          </> : <ContactForm order={order} />}
         </section>
       </div>
     </article>

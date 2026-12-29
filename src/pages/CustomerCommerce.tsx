@@ -23,6 +23,8 @@ import StoreLoading from '../components/StoreLoading'
 import { reportFieldError, validFormEmail } from '../data/formValidation'
 import { checkoutIsOpen, oldOrderPageTarget, orderLabel } from '../data/orderStage'
 import { OrderLanding } from './OrderLanding'
+import { OrderCancelInfo } from './OrderCancelInfo'
+import type { OrderMoney } from '../../shared/orderStages'
 import { profileSaveMessage } from '../data/serverMessage'
 import { COUPON_REFUSALS, CouponBox, couponProblem, intentKey } from './CouponCheckout'
 import { ChoiceLine, hasOffer, isOfferSku, offerQuantityProblem, orderSku } from './OfferCheckout'
@@ -444,7 +446,7 @@ type AccountOrder = QuoteFields & {
   id: string; status: string; totalPaise: number; createdAt: string
   // The server's own stage (contract C); an older server has none and the status text shows as before.
   stage?: string; lastPayment?: 'failed' | null; afterClose?: boolean; heldUntil?: string
-  subtotalPaise?: number; deliveryPaise?: number; dispatchDate?: string; deliverySlot?: string
+  subtotalPaise?: number; deliveryPaise?: number; dispatchDate?: string; deliverySlot?: string; money?: OrderMoney | null
   deliveryAddress?: { recipient?: string; contact?: string; email?: string; street?: string; city?: string; state?: string; pincode?: string }
   items: { sku: string; productName: string; weightGrams?: number | null; weightLabel?: string; quantity: number; lineTotalPaise: number }[]
 }
@@ -470,10 +472,12 @@ export function AccountOrderDetails({ order, changed }: { order: AccountOrder; c
     {order.coupon && <p>Coupon {order.coupon.code} ({order.coupon.percentOff}% off sweets) −{formatPrice((order.discountPaise ?? 0) / 100)}</p>}
     {order.quoteState && <QuoteOrderStatus order={order} cancel={async () => { await cancelQuoteOrder(order.id); changed?.() }} />}
     {!order.quoteState && order.dispatch && <QuoteOrderStatus order={order} cancel={async () => {}} />}
-    {order.deliveryPaise !== undefined && chargeKnown && (paidToCourier(order.deliveryPaise) ? <p>{COURIER_NOTE}</p> : <p>Delivery charge {formatPrice(order.deliveryPaise / 100)}</p>)}
+    <OrderCancelInfo order={order} />
+    {/* A cancelled order has no charge to come and no day to send it. */}
+    {!order.cancelledAt && order.deliveryPaise !== undefined && chargeKnown && (paidToCourier(order.deliveryPaise) ? <p>{COURIER_NOTE}</p> : <p>Delivery charge {formatPrice(order.deliveryPaise / 100)}</p>)}
     {/* A courier order has no time slot: its dispatch date only, never the slot id "dispatch". */}
-    {order.dispatchDate && <p>Dispatch date {order.deliverySlot === 'dispatch' ? deliveryDate(order.dispatchDate.slice(0, 10)) : orderDate.format(new Date(order.dispatchDate))}</p>}
-    {order.deliverySlot && order.deliverySlot !== 'dispatch' && <p>Delivery slot {order.deliverySlot}</p>}
+    {!order.cancelledAt && order.dispatchDate && <p>Dispatch date {order.deliverySlot === 'dispatch' ? deliveryDate(order.dispatchDate.slice(0, 10)) : orderDate.format(new Date(order.dispatchDate))}</p>}
+    {!order.cancelledAt && order.deliverySlot && order.deliverySlot !== 'dispatch' && <p>Delivery slot {order.deliverySlot}</p>}
     {address && <section>
       <h3>Delivery details</h3>
       <p>{[address.recipient, address.street, address.city, address.state, address.pincode].filter(Boolean).join(', ')}</p>

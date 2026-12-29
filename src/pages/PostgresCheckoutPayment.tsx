@@ -8,6 +8,7 @@ import { readCheckout } from './TestPayment'
 import { COUPON_REFUSALS, CouponLine, intentKey, type OrderCoupon } from './CouponCheckout'
 import { OFFER_UNAVAILABLE, OfferUnavailable, isOfferSku } from './OfferCheckout'
 import { openPayment } from './openPayment'
+import { CancelFeeLine } from './OrderCancelInfo'
 import { MissingSweets, stockProblem, type StockProblem } from '../components/MissingSweets'
 
 export const postgresCheckoutEnabled = import.meta.env.VITE_POSTGRES_CHECKOUT === '1'
@@ -116,6 +117,7 @@ export function PostgresCheckoutPayment({ input, reserve, csrfToken, couponProbl
         <div className="cc-total"><span>Delivery</span><strong>{paidToCourier(order.deliveryPaise) ? 'Not included (WhatsApp link)' : formatPrice(order.deliveryPaise / 100)}</strong></div>
         <div className="cc-total"><span>Total</span><strong>{formatPrice(order.totalPaise / 100)}</strong></div>
         <p>{offerOnly ? 'Order' : 'Stock'} held until {new Date(order.heldUntil).toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit' })} IST.</p>
+        <CancelFeeLine />
         <button className="button button-primary" type="button" disabled={busy || blocked || order.status !== 'AWAITING_PAYMENT'} onClick={() => void pay()}>
           {busy ? 'Processing…' : 'Pay with Razorpay'}
         </button>

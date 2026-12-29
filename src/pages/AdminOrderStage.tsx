@@ -10,7 +10,7 @@ export type AdminOrderMetaOrder = Partial<AdminOrderStageFields> & {
 
 const when = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' })
 const istTime = (iso: string) => when.format(new Date(iso)) + ' IST'
-const cancelReasons = { customer: 'by the customer', not_deliverable: 'not deliverable', customer_asked: 'customer asked' } as const
+const cancelReasons = { customer: 'by the customer', not_deliverable: 'by the shop', customer_asked: 'customer asked' } as const
 
 export const adminOrderLabel = (order: Pick<AdminOrderMetaOrder, 'stage' | 'orderStatus'>) =>
   landingOf(order.stage) !== 'unknown' ? adminStageLabels[order.stage as OrderStage] : order.orderStatus ?? 'Payment verified'

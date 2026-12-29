@@ -1,0 +1,9 @@
+/* Cancel and refund on an order card. The box, field and buttons are the courier charge's (AdminCourierCharge.css). */
+.ks-admin-refund p { margin: 0; overflow-wrap: anywhere; }
+.ks-refund-choices { display: grid; min-width: 0; margin: 0; padding: 0; border: 0; }
+.ks-refund-choices legend { padding: 0 0 4px; font-size: 13px; font-weight: 700; }
+.ks-refund-choices label { display: flex; align-items: center; gap: 10px; min-height: 44px; font-weight: 650; cursor: pointer; }
+.ks-refund-choices input { flex: none; width: 20px; height: 20px; margin: 0; }
+.ks-refund-confirm, .ks-refund-missing { display: grid; justify-items: start; gap: 10px; padding: 12px; border-radius: 14px; background: var(--gd-amber-bg); color: var(--gd-amber-ink); }
+.ks-refund-missing { background: var(--gd-down-bg); color: var(--gd-down); }
+.ks-refund-confirm .ks-courier-actions { justify-self: stretch; }

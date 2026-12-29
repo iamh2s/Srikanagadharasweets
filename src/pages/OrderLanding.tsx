@@ -6,11 +6,12 @@ import {
 } from '../data/orderStage'
 import { ServerMessage } from '../data/serverMessage'
 import { openPayment } from './openPayment'
+import { CancelFeeLine, OrderCancelInfo, type CancelInfoOrder } from './OrderCancelInfo'
 import { COURIER_NOTE, COURIER_WHATSAPP, paidToCourier } from '../data/courier'
 import { authWrite } from './PostgresCheckoutPayment'
 import { readCheckout } from './TestPayment'
 
-export type LandingOrder = {
+export type LandingOrder = Pick<CancelInfoOrder, 'money' | 'cancelledAt'> & {
   deliveryPaise?: number
   id: string; stage?: string; status?: string; lastPayment?: 'failed' | null; afterClose?: boolean; totalPaise: number; heldUntil?: string
   deliveryAddress?: { recipient?: string; contact?: string; email?: string }
@@ -58,8 +59,9 @@ export function OrderLandingView({ order, now, stalled, busy, error, pay, cancel
         {order.lastPayment === 'failed' && <p role="status">{PAYMENT_FAILED_LINE}</p>}
         {problem}
         <div className="cc-stack">
+          <CancelFeeLine />
           <button type="button" className="button button-primary" disabled={busy} onClick={pay}>Pay now</button>
-          <button type="button" className="cc-link" disabled={busy} onClick={cancel}>Cancel order</button>
+          <button type="button" className="cc-link" disabled={busy} onClick={cancel}>Remove this unpaid order</button>
         </div>
       </Panel>
     }
@@ -70,7 +72,7 @@ export function OrderLandingView({ order, now, stalled, busy, error, pay, cancel
     </Panel>
     case 'cancelled': return <Panel title="Order cancelled">
       {reference}
-      <p>Order not confirmed. This order was cancelled.</p>
+      {order.money ? <OrderCancelInfo order={order} /> : <p>Order not confirmed. This order was cancelled.</p>}
       <ShopAgain />
     </Panel>
     case 'waiting': return <Panel title="Waiting for the delivery charge">

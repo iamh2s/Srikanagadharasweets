@@ -1,7 +1,7 @@
 import { adminPath } from '../data/adminRoute'
 import { AdminFilters } from './AdminFilters'
 import { lazy, Suspense, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
-import { Link, useLocation } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { ArrowRight, Boxes, ChartNoAxesColumnIncreasing, ClipboardList, Database as DatabaseIcon, History, IndianRupee, LayoutDashboard, Mail, Package, Percent, TicketPercent, Pencil, Search, Trash2, UserRoundCog, UserRoundX, X } from 'lucide-react'
 import { categories, formatPrice } from '../data/storefront'
 import { reportFieldError } from '../data/formValidation'
@@ -25,6 +25,8 @@ import { AdminProductRow } from '../components/AdminProductRow'
 import { AnnouncementsAdmin } from './AdminAnnouncements'
 import { AdminCourierCharge, courierPanelShows, courierRefundNote } from './AdminCourierCharge'
 import { AdminWhatsAppPanel, type WhatsAppMessages } from './AdminWhatsAppPanel'
+import { AdminCancelRefund } from './AdminCancelRefund'
+import { orderNumberIn } from '../data/orderNumber'
 import { CouponsAdmin } from './AdminCoupons'
 import { orderCoupon } from './CouponCheckout'
 import { AdminOrderMeta, adminStageOptions, stageFilterParam } from './AdminOrderStage'
@@ -597,10 +599,10 @@ function SpecialOffersAdmin({ csrfToken }: { csrfToken: string }) {
   </section>
 }
 
-export function Queue({ items, stages, update, remove, restore, pending, archived, edit, extra, notice }: {
+export function Queue({ items, stages, update, remove, restore, pending, archived, edit, extra, notice, openOrder }: {
   items: Inquiry[]; stages: readonly string[]; update: (id: string, stage: string) => void
   remove: (id: string) => void; restore: (id: string) => void; pending: boolean; archived: boolean
-  edit?: (item: Inquiry) => void; extra?: ReactNode; notice?: ReactNode
+  edit?: (item: Inquiry) => void; extra?: ReactNode; notice?: ReactNode; openOrder?: (orderNumber: string) => void
 }) {
   const [filter, setFilter] = useState('')
   const [query, setQuery] = useState('')
@@ -619,6 +621,8 @@ export function Queue({ items, stages, update, remove, restore, pending, archive
         <h3>{item.subject}</h3><p>{[item.name, item.email, item.phone].filter(Boolean).join(' · ')}</p><p style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{item.message}</p>
         {item.location && <p>{[item.location.city, item.location.state, item.location.pincode, item.location.country].filter(Boolean).join(', ')}</p>}
         <small>{item.id}</small>
+        {openOrder && orderNumberIn(item.message) && <button className="ks-admin-edit" type="button"
+          onClick={() => openOrder(orderNumberIn(item.message)!)}>Open this order</button>}
       </div>
       <div className="ks-admin-record-actions">
         {archived ? <button className="ks-admin-edit" type="button" disabled={pending}
@@ -815,6 +819,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
   persistent: boolean; administratorManagement: boolean; operating: OperatingStatus
 }) {
   const path = useLocation().pathname.replace(/\/+$/, '')
+  const navigate = useNavigate()
   // Delivery quotes and Payment review need the PostgreSQL order routes (R16 §13); their badges count what waits there.
   const orderRoutes = persistent && postgresCheckoutEnabled
   const [quoteCounts, setQuoteCounts] = useState<{ waiting: number; toRefund: number } | null>(null)
@@ -1086,6 +1091,9 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
           order={{ reference: order.reference, recipient: order.quote?.customer?.recipient, contact: order.quote?.customer?.contact, deliveryChargeStatus: order.deliveryChargeStatus, deliveryChargePaise: order.deliveryChargePaise, deliveryLinkUrl: order.deliveryLinkUrl }}
           changed={update => setOrders(items => items.map(item => item.reference === order.reference ? { ...item, ...update } : item))} />}
         {orderRoutes && persistent && section === ordersSection && !orderArchived && <AdminWhatsAppPanel order={order} csrfToken={csrfToken} refresh={() => setOrderRefresh(value => value + 1)} />}
+        {orderRoutes && persistent && section === ordersSection && !orderArchived && order.orderStatus === 'Paid' && order.refunds && <AdminCancelRefund csrfToken={csrfToken}
+          order={{ ...order, totalPaise: order.amountPaise, recipient: order.quote?.customer?.recipient, contact: order.quote?.customer?.contact }}
+          changed={() => setOrderRefresh(value => value + 1)} />}
         {courierRefundNote(order) && <p role="status"><strong>{courierRefundNote(order)}</strong></p>}
         {order.adminNote && <p><strong>Internal note</strong> {order.adminNote}</p>}
         <div className="ks-admin-record-actions">
@@ -1200,7 +1208,10 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
           <button type="button" className="ks-admin-edit ks-admin-remove" disabled={removing || Boolean(inquiryPending) || enquiryArchived || inquiryStatus !== 'ready' || !inquiries.length}
             onClick={() => void removeRecords('inquiries')}>Archive all enquiries</button>
         </div></div>
-        <Queue notice={inquiryStatus === 'failed' ? <p className="ks-admin-note" role="status">Enquiries are unavailable.</p> : inquiryStatus === 'loading' ? <p className="ks-admin-note" role="status">Loading enquiries…</p> : undefined}
+        <Queue openOrder={persistent && orderRoutes ? number => {
+          setOrderCursor(null); setOrderArchived(false); setOrderFrom(''); setOrderTo(''); setOrderPayment(''); setOrderStage(''); setOrderQuery(number)
+          navigate(adminPath + '/orders')
+        } : undefined} notice={inquiryStatus === 'failed' ? <p className="ks-admin-note" role="status">Enquiries are unavailable.</p> : inquiryStatus === 'loading' ? <p className="ks-admin-note" role="status">Loading enquiries…</p> : undefined}
           extra={persistent ? <label className="ks-admin-checkbox"><input type="checkbox" checked={enquiryArchived} disabled={removing || Boolean(inquiryPending)}
             onChange={event => { setEnquiryCursor(null); setEnquiryArchived(event.target.checked) }} /> Archived enquiries</label> : undefined} items={inquiryStatus === 'ready' ? inquiries : []} stages={inquiryStages} update={updateInquiry}
           remove={id => void removeRecords('inquiries', id)} restore={id => void restoreRecord('inquiries', id)}
