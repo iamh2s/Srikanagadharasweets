@@ -1214,13 +1214,13 @@ test('the QR code holds the payment to the person, and a fresh bank change is po
 
 test('after "Yes, I paid it" the pay box asks for the OTP until the person has confirmed', async () => {
   const { mailLine, OtpStep } = await codeOwnerModule()
-  assert.equal(mailLine('SENT', 'Hari', 'hari@gmail.com'), 'We sent an OTP to h…@gmail.com. Ask Hari for it when the money has arrived.')
+  assert.equal(mailLine('SENT', 'Hari', 'hari@gmail.com'), 'We sent an OTP to h…\u2060@gmail.com. Ask Hari for it when the money has arrived.')
   assert.equal(mailLine('FAILED', 'Hari', 'hari@gmail.com'), 'The payment is noted. The e-mail did not go out.')
   assert.match(mailLine('NO_ADDRESS', 'Hari', null), /No OTP was sent: there is no e-mail address for Hari/)
   assert.match(mailLine('OFF', 'Hari', null), /No OTP was sent: .*not set up/)
   const step = extra => plain(renderToString(createElement(OtpStep, { sent: { id: 'p1', amountPaise: 720, mail: 'SENT', ...extra }, name: 'Hari', email: 'hari@gmail.com', busy: false, verify: async () => null, resend: async () => '' })))
   const asked = step({})
-  for (const words of ['h…@gmail.com', 'OTP from the e-mail', '>Verify<', 'Send the OTP again']) assert.ok(asked.includes(words), words + ' in ' + asked)
+  for (const words of ['h…\u2060@gmail.com', 'OTP from the e-mail', '>Verify<', 'Send the OTP again']) assert.ok(asked.includes(words), words + ' in ' + asked)
   assert.ok(step({ mail: 'FAILED' }).includes('The e-mail did not go out.') && step({ mail: 'FAILED' }).includes('Send the OTP again'))
   for (const mail of ['OFF', 'NO_ADDRESS']) assert.ok(!/<input|<button/.test(step({ mail })), mail)
   const done = step({ verifiedAt: '2026-12-29T07:00:00.000Z' })

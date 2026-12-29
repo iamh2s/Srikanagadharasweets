@@ -301,7 +301,7 @@ const OTP_ERRORS: Record<string, string> = {
 
 /** What happened to the e-mail with the OTP, after "Yes, I paid it" or "Send the OTP again". */
 export function mailLine(mail: PayoutMail, name: string, email: string | null) {
-  if (mail === 'SENT') return `We sent an OTP to ${email ? email[0] + '…' + email.slice(email.indexOf('@')) : 'their e-mail'}. Ask ${name} for it when the money has arrived.`
+  if (mail === 'SENT') return `We sent an OTP to ${email ? email[0] + '…\u2060' + email.slice(email.indexOf('@')) : 'their e-mail'}. Ask ${name} for it when the money has arrived.`
   if (mail === 'FAILED') return 'The payment is noted. The e-mail did not go out.'
   if (mail === 'OFF') return 'No OTP was sent: the shop’s e-mail is not set up yet.'
   return `No OTP was sent: there is no e-mail address for ${name}.`
