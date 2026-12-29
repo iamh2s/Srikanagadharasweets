@@ -38,13 +38,15 @@ const monthName = (month: string) => new Intl.DateTimeFormat('en-IN', { month: '
 export const codeLink = (code: string, origin: string) => `${origin}/?code=${encodeURIComponent(code)}`
 const whatsAppText = (text: string) => 'https://wa.me/?text=' + encodeURIComponent(text)
 
-/** The month's numbers for the person: order numbers and sums only, never a customer's details. */
+/** The month's numbers for the person: counts and sums only (the privacy page promises it), no order and no customer. */
 export function monthMessage({ code, month, orders }: CodeStatement, toPayPaise: number) {
   const counted = orders.filter(order => order.state !== 'cancelled')
+  const sum = (list: typeof orders, part: 'sweetsPaise' | 'sharePaise') => rupees(list.reduce((total, order) => total + order[part], 0))
+  const waiting = counted.filter(order => order.state === 'waiting')
   return [
     `Code ${code}, ${monthName(month)}`,
-    ...counted.map(order => `Order ${order.number}: sweets ${rupees(order.sweetsPaise)}, your share ${rupees(order.sharePaise)}${order.state === 'waiting' ? ' (not sent yet)' : ''}`),
-    `Orders: ${counted.length}. Share: ${rupees(counted.reduce((sum, order) => sum + order.sharePaise, 0))}`,
+    `Orders: ${counted.length}. Sweets: ${sum(counted, 'sweetsPaise')}. Your share: ${sum(counted, 'sharePaise')}`,
+    ...waiting.length ? [`Not sent yet: ${waiting.length}, share ${sum(waiting, 'sharePaise')}`] : [],
     toPayPaise < 0 ? `${rupees(-toPayPaise)} comes off the next payment.` : `To pay now: ${rupees(toPayPaise)}`,
   ].join('\n')
 }

@@ -10,8 +10,12 @@ const CODE = /^[A-Za-z0-9]{3,20}$/
 
 export function keptCode(now = Date.now()) {
   try {
-    const { code, at } = JSON.parse(localStorage.getItem(KEY) ?? '{}')
-    return typeof code === 'string' && CODE.test(code) && now - at < KEEP_MS ? code.toUpperCase() : ''
+    const stored = localStorage.getItem(KEY)
+    if (!stored) return ''
+    const { code, at } = JSON.parse(stored)
+    if (typeof code === 'string' && CODE.test(code) && now - at < KEEP_MS) return code.toUpperCase()
+    localStorage.removeItem(KEY) // Too old or unreadable: the cookie page says it is removed.
+    return ''
   } catch { return '' }
 }
 

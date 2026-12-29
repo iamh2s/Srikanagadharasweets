@@ -1168,10 +1168,10 @@ test('a person’s code is checked before it is sent, and unchanged steps are no
   assert.deepEqual(ownerInput({ ...fields, steps: [{ from: '500', percent: '5' }] }).owner.steps, [{ fromPaise: 50000, percent: 5 }])
 })
 
-test('the month’s WhatsApp text has order numbers and sums only', async () => {
+test('the month’s WhatsApp text has counts and sums only, as the privacy page says', async () => {
   const { monthMessage } = await codeOwnerModule()
   const order = (number, state, sharePaise) => ({ number, day: '2026-12-02', state, sweetsPaise: 90000, sharePaise, flags: ['SAME_ADDRESS'] })
   const text = monthMessage({ code: 'RAVI5', month: '2026-12', payouts: [], orders: [order('1A2B3C4D', 'sent', 4500), order('2A2B3C4D', 'waiting', 4500), order('3A2B3C4D', 'cancelled', 0)] }, 4500)
-  assert.ok(text.includes('Order 1A2B3C4D') && text.includes('Orders: 2. Share: ₹90') && text.includes('To pay now: ₹45'), text)
-  assert.ok(!text.includes('3A2B3C4D') && !/address|phone/i.test(text), text)
+  assert.ok(text.includes('Orders: 2. Sweets: ₹1,800. Your share: ₹90') && text.includes('Not sent yet: 1, share ₹45') && text.includes('To pay now: ₹45'), text)
+  assert.ok(!/[0-9A-F]{8}|address|phone/i.test(text), text)
 })
