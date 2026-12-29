@@ -33,8 +33,10 @@ export function OrderCancelInfo({ order }: { order: CancelInfoOrder }) {
       <p><strong>Need to cancel?</strong> Please call us or send us a message.</p>
       <p>If we approve it, we keep {CANCEL_FEE_PERCENT}% of the price of the sweets as a fee and send the rest back.{' '}
         <Link className="cc-link cc-tap" to="/returns">Cancellation rules</Link></p>
-      <a className="button button-primary" href={storePhoneHref}>Call the shop</a>
-      <Link className="button button-outline" to="/returns" state={{ order: order.id.slice(0, 8).toUpperCase() }}>Send a message</Link>
+      <div className="cc-buttons">
+        <a className="button button-primary" href={storePhoneHref}>Call the shop</a>
+        <Link className="button button-outline" to="/returns" state={{ order: order.id.slice(0, 8).toUpperCase() }}>Send a message</Link>
+      </div>
     </div>}
   </>
 }

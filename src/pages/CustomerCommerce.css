@@ -537,3 +537,7 @@
 /* Closed checkout has two buttons and a link: keep them apart, and let them wrap on a narrow phone. */
 .customer-commerce .cc-closed { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
 .customer-commerce .cc-closed .button { margin: 0; }
+
+/* "Call the shop" and "Send a message": a gap between them and one height, side by side or stacked. */
+.customer-commerce .cc-buttons { display: flex; flex-wrap: wrap; gap: 12px; }
+.customer-commerce .cc-buttons .button { min-height: 47px; margin: 0; }

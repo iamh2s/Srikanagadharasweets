@@ -22,7 +22,7 @@ import { AddressBlock, SaveAs, composeStreet, isAddressLabel, streetTooLong, typ
 import StoreLoading from '../components/StoreLoading'
 import { reportFieldError, validFormEmail } from '../data/formValidation'
 import { checkoutIsOpen, oldOrderPageTarget, orderLabel } from '../data/orderStage'
-import { OrderLanding } from './OrderLanding'
+import { OrderLanding, orderNumber } from './OrderLanding'
 import { OrderCancelInfo } from './OrderCancelInfo'
 import type { OrderMoney } from '../../shared/orderStages'
 import { profileSaveMessage } from '../data/serverMessage'
@@ -522,7 +522,7 @@ function AccountOrders({ orderId }: { orderId?: string }) {
     {loading && <p role="status">Loading orders…</p>}
     {!loading && !failure && !orders.length && <p>No orders are linked to this Google account yet.</p>}
     {failure !== 401 && orders.length > 0 && <ul className="cc-list">{orders.map(order => <li key={order.id}>
-      {orderId ? <strong>{order.id}</strong> : <Link className="cc-link" to={'/account/orders/' + order.id}>{order.id}</Link>}
+      {orderId ? <strong>Order {orderNumber(order.id)}</strong> : <Link className="cc-link" to={'/account/orders/' + order.id}>Order {orderNumber(order.id)}</Link>}
       <p>{orderDate.format(new Date(order.createdAt))} · {formatPrice(order.totalPaise / 100)} · {orderLabel(order)}</p>
       {orderId && <AccountOrderDetails order={order} changed={() => setRetry(value => value + 1)} />}
     </li>)}</ul>}

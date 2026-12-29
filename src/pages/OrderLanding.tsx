@@ -34,7 +34,7 @@ export function OrderLandingView({ order, now, stalled, busy, error, pay, cancel
   order: LandingOrder; now: number; stalled: boolean; busy: boolean; error: string
   pay: () => void; cancel: () => void; refresh: () => void; details?: ReactNode
 }) {
-  const reference = <p className="cc-reference">Reference {orderNumber(order.id)}</p>
+  const reference = <p className="cc-reference">Order {orderNumber(order.id)}</p>
   const problem = error && <p role="alert">{error}</p>
   switch (landingOf(order.stage)) {
     case 'confirmed': return <Panel title="Order confirmed">
