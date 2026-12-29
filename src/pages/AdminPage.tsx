@@ -23,7 +23,7 @@ import { SuperAdminManagement } from './SuperAdminManagement'
 import { CustomerErasureAdmin } from './AdminCustomerErasure'
 import { AdminProductRow } from '../components/AdminProductRow'
 import { AnnouncementsAdmin } from './AdminAnnouncements'
-import { AdminCourierCharge, courierPanelShows, courierRefundNote } from './AdminCourierCharge'
+import { AdminCourierCharge, CourierRefund, courierPanelShows } from './AdminCourierCharge'
 import { AdminWhatsAppPanel, type WhatsAppMessages } from './AdminWhatsAppPanel'
 import { AdminCancelRefund } from './AdminCancelRefund'
 import { orderNumberIn } from '../data/orderNumber'
@@ -74,7 +74,7 @@ type StoreOrder = Partial<AdminOrderStageFields> & {
   whatsapp?: OrderWhatsApp
   whatsappMessages?: WhatsAppMessages
   // The courier charge sent to the buyer on WhatsApp with a payment link.
-  courierRefundDue?: boolean; deliveryChargePaise?: number | null; deliveryChargeStatus?: 'NONE' | 'SENT' | 'PAID'; deliveryLinkUrl?: string | null
+  courierRefundDue?: boolean; courierRefundedAt?: string | null; deliveryChargePaise?: number | null; deliveryChargeStatus?: 'NONE' | 'SENT' | 'PAID'; deliveryLinkUrl?: string | null
   // R17: the coupon snapshot (docs/coupon-codes-spec.md, asOrder).
   discountPaise?: number; coupon?: { code: string; percentOff: number } | null
   quote: {
@@ -1095,7 +1095,8 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
         {orderRoutes && persistent && section === ordersSection && !orderArchived && order.orderStatus === 'Paid' && order.refunds && <AdminCancelRefund csrfToken={csrfToken}
           order={{ ...order, totalPaise: order.amountPaise, recipient: order.quote?.customer?.recipient, contact: order.quote?.customer?.contact }}
           changed={() => setOrderRefresh(value => value + 1)} />}
-        {courierRefundNote(order) && <p role="status"><strong>{courierRefundNote(order)}</strong></p>}
+        <CourierRefund order={order} csrfToken={csrfToken}
+          done={courierRefundedAt => setOrders(items => items.map(item => item.reference === order.reference ? { ...item, courierRefundDue: false, courierRefundedAt } : item))} />
         {order.adminNote && <p><strong>Internal note</strong> {order.adminNote}</p>}
         <div className="ks-admin-record-actions">
         {persistent && section === ordersSection && !orderArchived && <button className="ks-admin-edit" type="button"

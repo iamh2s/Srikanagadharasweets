@@ -1,4 +1,4 @@
-import { useId, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { formatOfferPrice } from '../data/specialOfferClient'
 import './AdminCourierCharge.css'
 
@@ -28,6 +28,38 @@ export const courierPanelShows = (order: { orderStatus?: string; stage?: string;
 /** A paid courier charge on a fully refunded order is refunded by hand in Razorpay: this is the reminder, or null. */
 export const courierRefundNote = (order: { courierRefundDue?: boolean; deliveryChargePaise?: number | null }) =>
   order.courierRefundDue && order.deliveryChargePaise ? `Refund the courier charge too (${formatOfferPrice(order.deliveryChargePaise)}) in Razorpay` : null
+
+/** The reminder to refund a paid courier charge by hand, and the button that says it was done (a second press is harmless). */
+export function CourierRefund({ order, csrfToken, done }: {
+  order: { reference: string; courierRefundDue?: boolean; courierRefundedAt?: string | null; deliveryChargePaise?: number | null }
+  csrfToken: string; done: (courierRefundedAt: string) => void
+}) {
+  const [pending, setPending] = useState(false)
+  const [pressed, setPressed] = useState(false)
+  const [error, setError] = useState('')
+  const result = useRef<HTMLParagraphElement>(null)
+  const note = courierRefundNote(order)
+  // The button goes away with the reminder: focus moves to what took its place.
+  useEffect(() => { if (pressed && !note) result.current?.focus() }, [pressed, note])
+  async function mark() {
+    if (pending) return
+    setPending(true); setError('')
+    const response = await fetch(`/api/v1/admin/orders/${order.reference}/courier-refunded`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-SKS-Auth': '1', 'X-CSRF-Token': csrfToken },
+    }).catch(() => null)
+    const answer = await response?.json().catch(() => null)
+    const at = answer?.data?.courierRefundedAt
+    if (response?.ok && typeof at === 'string') { setPressed(true); done(at) }
+    else setError(answer?.error?.message ?? 'Not saved. Try again.')
+    setPending(false)
+  }
+  if (!note) return order.courierRefundedAt ? <p ref={result} tabIndex={-1} role="status">Courier charge marked as refunded.</p> : null
+  return <div className="ks-admin-courier">
+    <p role="status"><strong>{note}</strong></p>
+    <button type="button" className="ks-admin-edit ks-courier-link" disabled={pending} aria-busy={pending} onClick={() => void mark()}>Refunded in Razorpay</button>
+    {error && <p role="alert" className="ks-courier-error">{error}</p>}
+  </div>
+}
 
 /** What the order list keeps after a send: the buyer's amount (as the server's list shows it after a reload), the status and the link. */
 export const chargeUpdate = (data: { amountPaise: number; status: ChargeStatus; shortUrl: string }) =>

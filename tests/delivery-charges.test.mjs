@@ -908,7 +908,7 @@ test('a fully refunded order with a paid courier charge shows the reminder to re
   const { courierRefundNote } = await vite.ssrLoadModule('/src/pages/AdminCourierCharge.tsx')
   assert.equal(courierRefundNote({ courierRefundDue: true, deliveryChargePaise: 10300 }), 'Refund the courier charge too (₹103) in Razorpay')
   for (const order of [{ courierRefundDue: false, deliveryChargePaise: 10300 }, { deliveryChargePaise: 10300 }, { courierRefundDue: true }]) assert.equal(courierRefundNote(order), null)
-  assert.match(readFileSync(new URL('../src/pages/AdminPage.tsx', import.meta.url), 'utf8'), /courierRefundNote\(order\) && </)
+  assert.match(readFileSync(new URL('../src/pages/AdminPage.tsx', import.meta.url), 'utf8'), /<CourierRefund order=\{order\}/)
 })
 
 test('the WhatsApp link goes to the buyer’s digits with the message encoded, using the server’s amount and link', async () => {
@@ -1112,4 +1112,13 @@ test('the fee is said next to every Pay button, so nobody learns it after paying
 test('the report names the money kept from cancelled orders, and only when there is some', () => {
   const source = readFileSync(new URL('../src/pages/AdminReporting.tsx', import.meta.url), 'utf8')
   assert.match(source, /\(sales\?\.keptPaise \?\? 0\) > 0 && <p>Kept from cancelled orders \{money\(sales!\.keptPaise!\)\}<\/p>/)
+})
+
+test('the courier reminder carries the "Refunded in Razorpay" button, and only while the refund is due', async () => {
+  const { CourierRefund } = await vite.ssrLoadModule('/src/pages/AdminCourierCharge.tsx')
+  const draw = order => renderToString(createElement(CourierRefund, { order: { reference: 'r1', deliveryChargePaise: 10300, ...order }, csrfToken: 't', done() {} }))
+  assert.match(draw({ courierRefundDue: true }), /Refund the courier charge too[\s\S]*<button type="button"[^>]*>Refunded in Razorpay<\/button>/)
+  assert.equal(draw({ courierRefundDue: false }), '')
+  const done = draw({ courierRefundDue: false, courierRefundedAt: '2026-12-29T10:00:00.000Z' })
+  assert.ok(done.includes('Courier charge marked as refunded.') && !done.includes('<button'))
 })
