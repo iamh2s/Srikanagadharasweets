@@ -42,6 +42,7 @@ export async function saveStockLeft(productId: number, grams: number | null, csr
 /** How much of a sweet is left: always available, a set amount, or out. It runs down by itself as orders use it; this sets the start. */
 export function ProductStock({ product, csrfToken, saved: tell }: { product: Pick<Product, 'id' | 'stockLeftGrams'>; csrfToken: string; saved?: (grams: number | null) => void }) {
   const amountId = useId()
+  const hintId = useId()
   const [left, setLeft] = useState<number | null>(product.stockLeftGrams ?? null)
   const [choice, setChoice] = useState<Choice>(choiceOf(left))
   const [amount, setAmount] = useState(left && choiceOf(left) === 'manual' ? String(Number((left / 1000).toFixed(3))) : '')
@@ -67,8 +68,9 @@ export function ProductStock({ product, csrfToken, saved: tell }: { product: Pic
     const next = Math.max(unit === 'kg' ? 0.1 : 10, (Number(amount) || 0) + direction * step)
     setAmount(String(unit === 'kg' ? Number(next.toFixed(3)) : Math.round(next))); setDone(false); setError('')
   }
-  return <fieldset className="ks-admin-stock" aria-busy={pending || undefined}>
+  return <fieldset className="ks-admin-stock" aria-busy={pending || undefined} aria-describedby={hintId}>
     <legend>Stock</legend>
+    <p id={hintId} className="ks-field-hint">Customers see this. Choose it only when it is true.</p>
     <div className="ks-admin-chips" data-tone={toneOf(choice)} style={{ '--i': chips.findIndex(chip => chip.choice === choice) } as CSSProperties}>
       <span className="ks-stock-thumb" aria-hidden="true" />
       {chips.map(({ choice: value, label, grams }) =>

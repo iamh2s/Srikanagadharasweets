@@ -1870,3 +1870,22 @@ test('a full bag line says so and its plus button does nothing more', () => {
   assert.match(html, /<span class="ks-stock-left">Only 1 kg left, all of it is in your bag\.<\/span>/)
   assert.match(html, /<button[^>]*aria-label="Add one Mysore Pak"[^>]*aria-disabled="true"/)
 })
+
+test('a sent message or concern leaves the customer a copy, gone when the form changes (E-Commerce Rules)', async () => {
+  globalThis.window = { location: { hash: '' }, addEventListener() {}, removeEventListener() {} }
+  const { SentCopy, sentCopyText } = await vite.ssrLoadModule('/src/pages/InfoPage.tsx').finally(() => { delete globalThis.window })
+  const text = sentCopyText('SKS-12', 'Order reference: AB12\r\nThe box was open.', new Date('2026-12-29T10:12:00.000Z'))
+  assert.match(text, /^Sent on 29 December 2026[^\n]*3:42[^\n]*IST\nReference: SKS-12\n\nOrder reference: AB12\r\nThe box was open\.$/)
+  const html = renderToString(createElement(SentCopy, { text }))
+  assert.match(html, /<textarea[^>]*readOnly[^>]*>[^<]*The box was open\./i)
+  assert.match(html, /<button type="button"[^>]*>[\s\S]*Copy<\/button>/)
+  const page = readFileSync(new URL('../src/pages/InfoPage.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n')
+  // Both forms: set only after the server's answer, cleared before each send and on any change. Nothing is stored.
+  assert.equal(page.match(/const sent = await sendInquiry\([\s\S]{0,400}?setSentCopy\(sentCopyText\(sent\.reference, /g)?.length, 2)
+  assert.equal(page.match(/setSentCopy\(''\)/g)?.length, 4)
+  assert.equal(page.match(/\{sentCopy && <SentCopy text=\{sentCopy\} \/>\}/g)?.length, 2)
+  assert.doesNotMatch(page, /localStorage|sessionStorage/)
+  const source = file => readFileSync(new URL('../src/' + file, import.meta.url), 'utf8')
+  assert.match(source('pages/AdminPage.tsx'), /hint="Use your lowest price of the last 30 days\. Customers see it crossed out\."/)
+  assert.match(source('components/ProductStock.tsx'), /Customers see this\. Choose it only when it is true\./)
+})

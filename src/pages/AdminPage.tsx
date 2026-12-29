@@ -520,7 +520,7 @@ function SpecialOfferEditor({ offer, csrfToken, close, save, remove }: {
       <Field label="Offer details and what's included"><textarea name="details" rows={5} required maxLength={5000} defaultValue={offer?.details} /></Field>
       <fieldset><legend>Pricing and discount</legend>
         <div className="ks-form-pair">
-          <Field label="Original combo price (₹)"><input name="basePrice" inputMode="decimal" pattern="[0-9]+(\.[0-9]{1,2})?" maxLength={20} autoComplete="off" data-error="Enter a price like 750 or 750.50" onChange={keepClean(text => decimalOnly(text, 2, 9))}
+          <Field label="Original combo price (₹)" hint="Use your lowest price of the last 30 days. Customers see it crossed out."><input name="basePrice" inputMode="decimal" pattern="[0-9]+(\.[0-9]{1,2})?" maxLength={20} autoComplete="off" data-error="Enter a price like 750 or 750.50" onChange={keepClean(text => decimalOnly(text, 2, 9))}
             defaultValue={offer?.basePricePaise == null ? '' : (offer.basePricePaise / 100).toFixed(2)} /></Field>
           <Field label="Discount (%)"><input name="discountPercent" inputMode="numeric" pattern="[0-9]{1,2}" maxLength={20} autoComplete="off" data-error="Enter a whole number from 0 to 90" onChange={keepClean(text => digitsOnly(text, 2))} required defaultValue={offer?.discountPercent ?? 0} /></Field>
         </div>

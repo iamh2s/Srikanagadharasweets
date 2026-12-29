@@ -20,6 +20,32 @@ import { INDIA_ONLY_TEXT, VERIFY_LINE, checkEnquiryCode, startEnquiryCode } from
 // Both forms start in India, so the phone field opens with the fixed +91.
 const startLocation: LocationValues = { country: 'India', state: '', city: '', pincode: '' }
 
+const sentAt = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'long', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' })
+
+// The customer's own copy of what was just sent (E-Commerce Rules, rule 4(5)). Only what they typed; on screen, never stored.
+export const sentCopyText = (reference: string, message: string, at: Date) =>
+  [`Sent on ${sentAt.format(at)} IST`, `Reference: ${reference}`, '', message].join('\n')
+
+export function SentCopy({ text }: { text: string }) {
+  const [status, setStatus] = useState('')
+  const box = useRef<HTMLTextAreaElement>(null)
+  async function copy() {
+    try {
+      await navigator.clipboard.writeText(text)
+      setStatus('Copied.')
+    } catch {
+      box.current?.focus()
+      box.current?.select()
+      setStatus('Selected. Use your device’s copy command.')
+    }
+  }
+  return <section className="ks-support-draft" aria-label="Copy of what you sent">
+    <Field label="Your copy"><textarea ref={box} readOnly rows={6} value={text} /></Field>
+    <button type="button" className="text-link" onClick={copy}><Copy size={16} aria-hidden="true" /> Copy</button>
+    <span role="status">{status}</span>
+  </section>
+}
+
 // A required message box with its character count as the hint.
 function MessageField({ label, name, max, missing, initial = '' }: { label: string; name: string; max: number; missing?: string; initial?: string }) {
   const [length, setLength] = useState(initial.length)
@@ -60,6 +86,7 @@ function EnquiryForm({ topic }: { topic: Topic }) {
 
   const [draft, setDraft] = useState('')
   const [copyStatus, setCopyStatus] = useState('')
+  const [sentCopy, setSentCopy] = useState('')
   const [sending, setSending] = useState(false)
   const [place, setPlace] = useState(startLocation)
   const [wa, setWa] = useState(false)
@@ -106,11 +133,13 @@ function EnquiryForm({ topic }: { topic: Topic }) {
       if (sending || !captcha.ready) return
       setSending(true)
       setCopyStatus('')
+      setSentCopy('')
       try {
         requestKey.current ??= crypto.randomUUID()
         const sent = await sendInquiry({ name, email, phone: phone || undefined,
           subject: topic.title, message: body, location, whatsappOptIn, whatsappVerification: whatsappOptIn ? code.id : undefined }, requestKey.current, captcha.token)
         setCopyStatus(enquirySentText(sent.reference, sent.whatsappQueued))
+        setSentCopy(sentCopyText(sent.reference, body, new Date()))
         requestKey.current = null
         form.reset()
         setPlace(startLocation)
@@ -137,7 +166,7 @@ function EnquiryForm({ topic }: { topic: Topic }) {
   }
 
   return (
-    <div data-clarity-mask="True"><form className="ks-support-form ks-form" onSubmit={openDraft} onChange={() => { setDraft(''); setCopyStatus(''); requestKey.current = null }}>
+    <div data-clarity-mask="True"><form className="ks-support-form ks-form" onSubmit={openDraft} onChange={() => { setDraft(''); setCopyStatus(''); setSentCopy(''); requestKey.current = null }}>
       <RequiredNote />
       <fieldset disabled={sending}>
         <fieldset>
@@ -168,6 +197,7 @@ function EnquiryForm({ topic }: { topic: Topic }) {
       </fieldset>
       {inquiryInboxEnabled && <p role="status" ref={statusLine} tabIndex={-1} className={copyStatus.startsWith('Thank you!') ? 'ks-form-status' : undefined}>{copyStatus}</p>}
     </form>
+    {sentCopy && <SentCopy text={sentCopy} />}
     {draft && <section className="ks-support-draft" aria-label="Prepared enquiry">
       <p role="status">Draft ready. Your enquiry has not been sent.</p>
       <Field label="Your draft"><textarea name="support-draft" ref={draftField} readOnly rows={6} value={draft} /></Field>
@@ -181,6 +211,7 @@ function EnquiryForm({ topic }: { topic: Topic }) {
 function ContactForm({ order }: { order: string }) {
   const [draft, setDraft] = useState<{ subject: string; body: string } | null>(null)
   const [status, setStatus] = useState('')
+  const [sentCopy, setSentCopy] = useState('')
   const [sending, setSending] = useState(false)
   const [place, setPlace] = useState(startLocation)
   const [wa, setWa] = useState(false)
@@ -209,11 +240,13 @@ function ContactForm({ order }: { order: string }) {
       if (sending || !captcha.ready) return
       setSending(true)
       setStatus('')
+      setSentCopy('')
       try {
         requestKey.current ??= crypto.randomUUID()
         const sent = await sendInquiry({ type: 'contact', name: value('name'), phone: phone || undefined,
           message: value('message'), whatsappOptIn, whatsappVerification: whatsappOptIn ? code.id : undefined }, requestKey.current, captcha.token)
         setStatus(enquirySentText(sent.reference, sent.whatsappQueued))
+        setSentCopy(sentCopyText(sent.reference, value('message'), new Date()))
         requestKey.current = null
         form.reset()
         setPlace(startLocation)
@@ -244,7 +277,7 @@ function ContactForm({ order }: { order: string }) {
   }
 
   return <div className="ks-info-message" data-clarity-mask="True">
-    <form className="ks-support-form ks-form" onSubmit={prepare} onChange={() => { setDraft(null); setStatus(''); requestKey.current = null }}>
+    <form className="ks-support-form ks-form" onSubmit={prepare} onChange={() => { setDraft(null); setStatus(''); setSentCopy(''); requestKey.current = null }}>
       <RequiredNote />
       <fieldset disabled={sending}>
         <fieldset>
@@ -265,6 +298,7 @@ function ContactForm({ order }: { order: string }) {
       </fieldset>
     </form>
     <p className={status.startsWith('Thank you!') ? 'ks-info-status ks-form-status' : 'ks-info-status'} role="status" ref={statusLine} tabIndex={-1}>{status}</p>
+    {sentCopy && <SentCopy text={sentCopy} />}
     {draft && <section className="ks-support-draft" aria-label="Message draft">
       <Field label="Message draft"><textarea readOnly ref={preview} value={draft.subject + '\n\n' + draft.body} rows={4} /></Field>
       <div className="ks-info-actions">
