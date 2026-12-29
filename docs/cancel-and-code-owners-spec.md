@@ -111,44 +111,40 @@ Rule 4(8) of the Consumer Protection (E-Commerce) Rules, 2020 allows a cancellat
 
 ## Part 2: codes for people
 
-### Shared rule: new `shared/codeGift.ts`
+Simplified by the owner on 29 December: no steps, no smallest amount, no first-order rule. A person's code is a normal coupon with a share for the person, and the owner keeps the person's bank details to pay by hand.
 
-Default steps: 5% from ₹500, 10% from ₹1000, 15% from ₹2000. `giftProgress(steps, sweetsPaise)` returns the percent, the next percent and the missing amount. Server and browser use the same function. The share is counted only in the database, so there is one place for it. Only sweets count, never offer boxes.
+### Shared types: `shared/codeGift.ts`
 
-`sharePaise = floor(max(0, sweets paid after the discount − money sent back) × share% / 100)`.
+The share is counted only in the database, so there is one place for it. Only sweets count, never offer boxes.
 
-| Sweets | Buyer saves | Buyer pays | Share 5% | Shop |
-|---|---|---|---|---|
-| ₹499 | code refused, "Add ₹1 more" | | | |
-| ₹500 | ₹25 | ₹475 | ₹23.75 | ₹451.25 |
-| ₹1000 | ₹100 | ₹900 | ₹45 | ₹855 |
-| ₹2000 | ₹300 | ₹1700 | ₹85 | ₹1615 |
+`sharePaise = floor(max(0, sweets paid after the discount − money sent back) × share% / 100)`. With a discount of 10% and a share of 5%, sweets for ₹1000 cost the buyer ₹900; the person gets ₹45 and the shop ₹855.
 
-### Data: one migration
+### Data: two migrations
 
-- `Coupon`: `ownerName VARCHAR(80)`, `ownerPhone VARCHAR(16)` (`+91…`, the format of an order's contact), `ownerPercent SMALLINT` 1 to 30, `steps JSONB`. All null for a normal coupon, or all set. `percentOff` holds the first step's percent, so an older server never gives more.
+- `Coupon`: `ownerName VARCHAR(80)`, `ownerPhone VARCHAR(16)` (`+91…`, the format of an order's contact), `ownerPercent SMALLINT` 1 to 30. All null for a normal coupon, or all set. `steps` from the first migration stays unused.
+- `Coupon`: `bankHolder`, `bankAccount`, `bankIfsc` (all or none) and `bankUpi`, only on a person's code; `ownerBankAt`, when they last changed; `ownerEmail`, optional
+- `CouponPayout.verifiedAt`, for the confirmation by e-mail of the next version
 - `CommerceOrder.couponSharePercent SMALLINT NULL`: a copy at order time, 0 to 30, only with a `couponCode`. Index on `couponCode`.
 - `CouponPayout`: `id`, `code` (foreign key, RESTRICT), `amountPaise > 0`, `paidAt`, `paidBy`, `voidedAt`, `voidedBy`.
 
 ### Server
 
 **Order** (`customerOrders.ts`, where the coupon row is read):
-- a code with steps: percent from `giftProgress` on the sweets part; below the first step 409 `COUPON_MINIMUM` with `{ fromPaise, sweetsPaise }`
-- new customer: no paid or in-review order that is not cancelled, for this account or for `deliveryAddress.contact`; otherwise 409 `COUPON_FIRST_ORDER`
 - the order copies the percent and the share; the share is 0 when the contact or the account's phone is the code owner's own phone
-- every refused order with a code counts for `couponTries`, as before, so nobody can test many phone numbers for "has ordered before"
 - `orderAmounts()` and the payment path stay as they are
 
 **Money** (`couponStore.ts`), always counted from the orders, never stored:
 - earned: paid, sent and not cancelled; waiting: paid, not sent, not cancelled; to pay: earned minus payouts that are not voided
-- `GET /coupons` adds `owner: null | { name, phone, percent, steps, orders, sweetsPaise, earnedPaise, waitingPaise, paidPaise, toPayPaise, paidThisTaxYearPaise }`
+- `GET /coupons` adds `owner: null | { name, phone, email, percent, hasBank, accountEnd, orders, sweetsPaise, earnedPaise, waitingPaise, paidPaise, toPayPaise, paidThisTaxYearPaise }`
 - `GET /coupons/:code/statement?month=2026-12`: every order of that month (by the day it was sent, India time) with number, day, sweets paid, share, state and flags (own number, same contact, same address), plus the payouts; an order not sent yet is listed by the day it was paid
 - an archived order still counts, so tidying the order list never changes what the shop owes
 - `POST /coupons/:code/payouts { amountPaise }`: locks the coupon row, counts again, 409 `PAYOUT_CHANGED` when "to pay" is not that amount. So a double press or two admins can't pay twice.
 - `DELETE /coupons/:code/payouts/:id` voids a wrong press and keeps the row
 - a code with orders or payouts can't be deleted (409 `COUPON_IN_USE`), only turned off
 
-**Public** `GET /api/v1/gift/:code`: `{ steps }` for an active code of a person. Everything else is the same 404: unknown, off, or a normal coupon. Never a name or a share. Limited per visitor.
+**Store owner only**: a code with a person, a change of the person, `GET /coupons/:code/bank` and both payout writes. Every admin keeps the list (last 4 digits of the account only), normal coupons, on/off and delete. The audit log says "Bank details viewed", "changed" (old and new last 4 digits of the account) or "removed", never a full number, a name, an e-mail or a UPI ID.
+
+**Public** `GET /api/v1/gift/:code`: `{ percentOff }` for an active code of a person. Everything else is the same 404: unknown, off, or a normal coupon. Never a name or a share. Limited per visitor.
 
 ### Browser
 
@@ -170,7 +166,8 @@ Part 1:
 - browser at 320 and 1280: admin panel, customer's order page, message form with the number filled in, keyboard, focus after each step
 
 Part 2:
-- ₹499, ₹500, ₹999, ₹1000, ₹1999 and ₹2000; second order; same phone on a new account; code off; a normal coupon as before; the owner's own order
+- a small order, a second order, code off, a normal coupon as before, the person's own order
+- bank details: complete account or UPI ID, kept, changed and removed; refused for other admins; never in the list, the audit log or the statement
 - share only after "sent"; smaller after a part refund; gone after a cancel, also after the payout (then "to pay" is below zero and comes off the next payment)
 - two admins press "I paid" at once; void; delete refused; share changed later
 - the public address never shows a name, a share or a normal coupon

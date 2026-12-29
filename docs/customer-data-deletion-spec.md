@@ -49,7 +49,7 @@ replaced. "Keep" means unchanged.
 | `CommerceNotification` | No phone (read from the order at send time), states, error codes | **Keep** sent and failed rows. **Cancel** unsent ones (§5 step 6). |
 | `CommerceOrder.deliveryAddress` of **another buyer's gift order** whose delivery contact or email matches (§4) | The receiver's name, contact, address | **Pseudonymize** the ticked orders the same way (§5). The buyer's account and their other orders are untouched. |
 | `CustomerEnquiry` | Name, email, phone, subject, message, location | **Erase** (delete) the ticked rows whose `email` or `phone` matches (§4), whether `contact` or `admin` source, archived or not. Enquiries are not accounting records. |
-| `Coupon.ownerName`, `ownerPhone` | Name and phone of a code's person | Not searched by this tool. The name and phone of a code's person are changed by hand in the code. |
+| `Coupon.ownerName`, `ownerPhone`, `ownerEmail`, `bankHolder`, `bankAccount`, `bankIfsc`, `bankUpi` | Name, phone, e-mail and bank details of a code's person | Not searched by this tool: they belong to the person with the code, not to a customer. The store owner changes the name and phone by hand in the code, and removes the e-mail and bank details there. |
 | `AdminAuditEvent` | Admin uids, actions, refs; no customer contact data today | **Keep**. The new rows hold no personal data (§6). |
 | `Administrator`, `AdminInvitation`, `AdminPasskey` | Admin accounts | **Never touched**. A request that matches one is refused (§7). |
 

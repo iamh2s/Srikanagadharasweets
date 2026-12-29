@@ -20,7 +20,6 @@ import { createApp } from './dist/server/app.js'
 import { catalogDatabase } from './dist/server/catalogDatabase.js'
 import { customerOrderRoutes } from './dist/server/infrastructure/customerOrders.js'
 import { giftRoutes } from './dist/server/infrastructure/couponStore.js'
-import { GIFT_STEPS } from './dist/shared/codeGift.js'
 import { deliveryZoneStore } from './dist/server/infrastructure/deliveryZoneStore.js'
 import { commercePaymentRoutes, createCommercePaymentService } from './dist/server/infrastructure/commercePayments.js'
 
@@ -2329,12 +2328,15 @@ test('the customer cancel (S2): own pending direct orders only, stock back at on
   assert.deepEqual(await row(captureWins).then(order => [order.paymentState, order.cancelledAt]), ['PAID', null])
 })
 
-// docs/cancel-and-code-owners-spec.md, part 2: a new customer saves by step, the person earns a share once the parcel is sent.
-test('codes for people: the steps, first orders only, the share, the statement, the payments and the public gift address', async t => {
+// docs/cancel-and-code-owners-spec.md, part 2: the customer saves the discount, the person earns a share once the parcel is sent.
+test('codes for people: the discount, the share, the bank details, the statement, the payments and the public gift address', async t => {
   const connectionString = process.env.SKS_ORDER_TEST_DATABASE_URL ?? ''
   assert.match(new URL(connectionString).pathname, /^\/sks_order_test_[a-z0-9]+$/)
   const db = new PrismaClient({ adapter: new PrismaPg({ connectionString }) })
   await db.deliveryZone.update({ where: { id: 'local' }, data: { mode: 'FIXED', chargePaise: 5000 } })
+  // One owner per database, never deleted: an earlier test may have made it.
+  const storeOwner = await db.administrator.findFirst({ where: { isOwner: true } })
+    ?? await db.administrator.create({ data: { firebaseUid: 'fixture-gift-owner', isOwner: true } })
   const customers = []
   let product
   t.after(async () => {
@@ -2344,7 +2346,7 @@ test('codes for people: the steps, first orders only, the share, the statement, 
     await db.commerceOrder.deleteMany({ where: { customerId: { in: customers } } })
     await db.customer.deleteMany({ where: { id: { in: customers } } })
     await db.couponPayout.deleteMany({ where: { code: 'RAVI5' } })
-    await db.coupon.deleteMany({ where: { code: { in: ['RAVI5', 'PLAIN10', 'ONCE5'] } } })
+    await db.coupon.deleteMany({ where: { code: { in: ['RAVI5', 'PLAIN10', 'ONCE5', 'STAFF5'] } } })
     if (product) {
       await db.productVariant.deleteMany({ where: { productId: product.id } })
       await db.product.delete({ where: { id: product.id } })
@@ -2359,8 +2361,9 @@ test('codes for people: the steps, first orders only, the share, the statement, 
   const now = Date.parse('2026-11-25T05:00:00Z')
   const fixtureCustomer = (req, res, next) => { res.locals.customerUid = req.get('X-Order-Test-Actor'); next() }
   const fixtureAdmin = (req, res, next) => {
-    if (req.get('X-Order-Test-Admin') !== 'fixture-admin') return res.sendStatus(403)
-    res.locals.adminUid = 'fixture-admin'
+    const actor = req.get('X-Order-Test-Admin')
+    if (actor !== 'fixture-admin' && actor !== storeOwner.firebaseUid) return res.sendStatus(403)
+    res.locals.adminUid = actor
     next()
   }
   const catalog = catalogDatabase(':memory:')
@@ -2371,12 +2374,13 @@ test('codes for people: the steps, first orders only, the share, the statement, 
   t.after(() => { catalog.close(); return new Promise(resolve => server.close(resolve)) })
   await once(server, 'listening')
   const api = 'http://127.0.0.1:' + server.address().port + '/api/v1'
-  const admin = async (method, path, body) => {
-    const response = await fetch(api + '/admin' + path, { method, headers: { 'X-Order-Test-Admin': 'fixture-admin', 'Content-Type': 'application/json' },
+  const as = actor => async (method, path, body) => {
+    const response = await fetch(api + '/admin' + path, { method, headers: { 'X-Order-Test-Admin': actor, 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body) })
     const answer = response.status === 204 ? null : await response.json()
     return [response.status, response.ok ? answer?.data ?? null : answer.error.code]
   }
+  const [admin, staff] = [as(storeOwner.firebaseUid), as('fixture-admin')]
   const ravi = async () => (await admin('GET', '/coupons'))[1].find(coupon => coupon.code === 'RAVI5').owner
   const numbers = async () => { const { orders, sweetsPaise, earnedPaise, waitingPaise, paidPaise, toPayPaise } = await ravi()
     return [orders, sweetsPaise, earnedPaise, waitingPaise, paidPaise, toPayPaise] }
@@ -2401,42 +2405,55 @@ test('codes for people: the steps, first orders only, the share, the statement, 
   const pay = id => change(id, { paymentState: 'PAID', paidAt: new Date(now) })
   const share = async id => (await db.commerceOrder.findUniqueOrThrow({ where: { id } })).couponSharePercent
 
-  // Adding: the default steps, or own ones. Wrong details write nothing.
+  // Adding: a discount for the customer, a share for the person, and where to pay the person. Wrong details write nothing.
   const person = { name: 'Fixture Ravi', phone: '+919000000200', percent: 5 }
-  const [addedStatus, added] = await admin('POST', '/coupons', { code: 'ravi5', owner: person })
-  assert.deepEqual([addedStatus, added.code, added.percentOff, added.owner], [201, 'RAVI5', 5, { ...person, steps: GIFT_STEPS, orders: 0, sweetsPaise: 0,
-    earnedPaise: 0, waitingPaise: 0, paidPaise: 0, toPayPaise: 0, paidThisTaxYearPaise: 0 }])
-  const step = (rupees, percent) => ({ fromPaise: rupees * 100, percent })
+  const none = { holder: null, account: null, ifsc: null, upi: null }
+  const account = { ...none, holder: 'Fixture Ravi K', account: '001234567890', ifsc: 'TEST0ABC123' }
+  const [addedStatus, added] = await admin('POST', '/coupons', { code: 'ravi5', percentOff: 10, owner: { ...person, email: ' Fixture.Ravi@Example.test ', bank: { ...account, ifsc: 'test0abc123' } } })
+  const zero = { orders: 0, sweetsPaise: 0, earnedPaise: 0, waitingPaise: 0, paidPaise: 0, toPayPaise: 0, paidThisTaxYearPaise: 0 }
+  assert.deepEqual([addedStatus, added.code, added.percentOff, added.owner],
+    [201, 'RAVI5', 10, { ...person, email: 'fixture.ravi@example.test', hasBank: true, accountEnd: '7890', ...zero }])
   for (const owner of [{ ...person, percent: 0 }, { ...person, percent: 31 }, { ...person, name: ' ' }, { ...person, phone: '9000000200' },
-    { ...person, steps: [] }, { ...person, steps: [step(500, 10), step(1000, 5)] }, { ...person, steps: [step(500, 5), step(500, 10)] },
-    { ...person, steps: [{ fromPaise: 50050, percent: 5 }] }, { ...person, extra: true }, { name: person.name }]) {
-    assert.deepEqual(await admin('POST', '/coupons', { code: 'BAD5', owner }), [400, 'INVALID_INPUT'], JSON.stringify(owner))
+    { ...person, steps: [] }, { ...person, extra: true }, { name: person.name }, { ...person, email: 'fixture' }, { ...person, email: 'a@b@example.test' }, { ...person, email: 'a'.repeat(242) + '@example.test' },
+    ...[none, { ...account, ifsc: null }, { ...account, holder: ' ' }, { ...none, account: '001234567890', upi: 'fixture@upi' }, { ...account, account: '12345678' },
+      { ...account, account: '1'.repeat(19) }, { ...account, account: 1234567890 }, { ...account, ifsc: 'TEST1ABC123' }, { ...none, upi: 'fixture' },
+      { ...none, upi: 'fixture@upi.example' }, { upi: 'fixture@upi' }, { ...account, extra: true }].map(bank => ({ ...person, bank }))]) {
+    assert.deepEqual(await admin('POST', '/coupons', { code: 'BAD5', percentOff: 5, owner }), [400, 'INVALID_INPUT'], JSON.stringify(owner))
   }
-  assert.deepEqual(await admin('POST', '/coupons', { code: 'BAD5', percentOff: 5, owner: person }), [400, 'INVALID_INPUT'])
-  assert.deepEqual((await admin('POST', '/coupons', { code: 'PLAIN10', percentOff: 10 }))[1].owner, null)
+  assert.deepEqual(await admin('POST', '/coupons', { code: 'BAD5', owner: person }), [400, 'INVALID_INPUT'])
 
-  // The public address: the steps of a person's code that is on. Unknown, wrong, normal and off codes answer alike.
+  // The person, the bank details and the payments are the store owner's; every admin keeps normal coupons, the list and on/off.
+  assert.deepEqual((await staff('POST', '/coupons', { code: 'PLAIN10', percentOff: 10 }))[1].owner, null)
+  for (const [method, path, body] of [['POST', '/coupons', { code: 'STAFF5', percentOff: 5, owner: person }], ['PATCH', '/coupons/RAVI5', { owner: person, version: 1 }],
+    ['GET', '/coupons/RAVI5/bank'], ['POST', '/coupons/RAVI5/payouts', { amountPaise: 1 }], ['DELETE', '/coupons/RAVI5/payouts/' + randomUUID()]]) {
+    assert.deepEqual(await staff(method, path, body), [403, 'OWNER_REQUIRED'], method + path)
+  }
+  const changedAt = new Date(now).toISOString()
+  assert.deepEqual(await admin('GET', '/coupons/ravi5/bank'), [200, { ...account, changedAt }])
+  assert.deepEqual(await admin('GET', '/coupons/PLAIN10/bank'), [404, 'NOT_FOUND'])
+  const listed = JSON.stringify(await staff('GET', '/coupons'))
+  assert.ok(listed.includes('"accountEnd":"7890"') && !/001234567890|TEST0ABC123|Ravi K/.test(listed))
+
+  // The public address: the discount of a person's code that is on. Unknown, wrong, normal and off codes answer alike.
   const gift = async code => { const response = await fetch(api + '/gift/' + code)
     const { requestId, ...body } = await response.json()
     return [response.status, response.headers.get('cache-control'), response.headers.get('content-type'), body] }
-  assert.deepEqual(await gift('ravi5'), [200, 'private, no-store', 'application/json; charset=utf-8', { data: { steps: GIFT_STEPS } }])
+  assert.deepEqual(await gift('ravi5'), [200, 'private, no-store', 'application/json; charset=utf-8', { data: { percentOff: 10 } }])
   const nothing = await gift('NOPE5')
   assert.equal(nothing[0], 404)
   for (const code of ['PLAIN10', 'A', 'RAVI-5', 'x'.repeat(40), '%25']) assert.deepEqual(await gift(code), nothing, code)
-  await admin('PATCH', '/coupons/RAVI5', { active: false, version: 1 })
+  assert.equal((await staff('PATCH', '/coupons/RAVI5', { active: false, version: 1 }))[0], 200)
   assert.deepEqual(await gift('RAVI5'), nothing)
   assert.deepEqual((await order(await buyer(), [0, 1]))[1].code, 'COUPON_INVALID')
   assert.equal((await admin('PATCH', '/coupons/RAVI5', { active: true, version: 2 }))[0], 200)
 
-  // The steps, on the sweets before the discount. Unpaid orders don't use up the first order.
-  const steps = await buyer()
-  const [low, refusal] = await order(steps, [1, 0])
-  assert.deepEqual([low, refusal], [409, { code: 'COUPON_MINIMUM', message: 'Add more sweets to use this gift.', fromPaise: 50000, sweetsPaise: 49900 }])
-  for (const [items, percent, discount] of [[[0, 1], 5, 2500], [[1, 1], 5, 4995], [[0, 2], 10, 10000], [[1, 3], 10, 19990], [[0, 4], 15, 30000]]) {
-    const { id, coupon, discountPaise } = await placed(steps, items)
-    assert.deepEqual([coupon, discountPaise, await share(id)], [{ code: 'RAVI5', percentOff: percent }, discount, 5], JSON.stringify(items))
+  // No smallest amount, and every order counts: the discount and the share are copied to each one.
+  const often = await buyer()
+  for (const [items, discount] of [[[1, 0], 4990], [[0, 1], 5000], [[0, 4], 20000]]) {
+    const { id, coupon, discountPaise } = await placed(often, items)
+    assert.deepEqual([coupon, discountPaise, await share(id)], [{ code: 'RAVI5', percentOff: 10 }, discount, 5], JSON.stringify(items))
   }
-  assert.equal(await share((await placed(steps, [0, 1], 'PLAIN10')).id), null)
+  assert.equal(await share((await placed(often, [0, 1], 'PLAIN10')).id), null)
 
   // ₹1000 of sweets: the buyer pays ₹900, the share is ₹45: waiting once paid, earned once sent.
   const first = await buyer()
@@ -2452,12 +2469,8 @@ test('codes for people: the steps, first orders only, the share, the statement, 
   const seen = await (await fetch(api + '/orders/' + main.id, { headers: { 'X-Order-Test-Actor': first.uid } })).text()
   assert.ok(seen.includes('RAVI5') && !/Fixture Ravi|9000000200|share/i.test(seen))
 
-  // Not a new customer: the same account, or the same number on another account. Without the code the order goes through.
-  const sameNumber = await buyer({ contact: first.contact })
-  for (const again of [{ ...first, contact: '+919000000299' }, sameNumber]) {
-    assert.deepEqual((await order(again, [0, 1])).map(part => part.code ?? part), [409, 'COUPON_FIRST_ORDER'])
-  }
-  assert.equal((await placed(sameNumber, [0, 1], null)).coupon, null)
+  // The same customer uses the code again after a paid order.
+  assert.equal(await share((await placed(first, [0, 1])).id), 5)
 
   // The person's own order earns nothing: own number as the contact, or own number on the account.
   const own = await placed(await buyer({ contact: person.phone }), [0, 1])
@@ -2465,14 +2478,13 @@ test('codes for people: the steps, first orders only, the share, the statement, 
   assert.deepEqual([await share(own.id), await share(ownAccount.id)], [0, 0])
   await pay(own.id)
   assert.deepEqual((await admin('GET', '/orders/' + own.id))[1].couponShare.flags, ['OWNER'])
-  assert.deepEqual(await numbers(), [2, 137500, 4500, 0, 0, 4500])
+  assert.deepEqual(await numbers(), [2, 135000, 4500, 0, 0, 4500])
 
   // An address already used with this code, or by the person, is flagged on both orders, however it is typed.
   const near = await placed(await buyer({ street: first.street.toLowerCase().replace(',', '') }), [0, 1])
   await pay(near.id)
   const flags = async () => Promise.all([near, main].map(async ({ id }) => (await admin('GET', '/orders/' + id))[1].couponShare.flags))
   assert.deepEqual(await flags(), [['SAME_ADDRESS'], ['SAME_ADDRESS']])
-  // Two unpaid orders placed together can both get paid: the same number then shows too.
   await change(near.id, { deliveryAddress: { ...near.deliveryAddress, contact: first.contact } })
   assert.deepEqual(await flags(), [['SAME_CONTACT', 'SAME_ADDRESS'], ['SAME_CONTACT', 'SAME_ADDRESS']])
   await change(near.id, { cancelledAt: new Date(now), cancelReason: 'customer' })
@@ -2494,7 +2506,7 @@ test('codes for people: the steps, first orders only, the share, the statement, 
   assert.deepEqual(race.map(([status]) => status).sort(), [201, 409])
   const paid = race.find(([status]) => status === 201)[1]
   assert.deepEqual([paid.amountPaise, paid.voidedAt], [4000, null])
-  assert.deepEqual([await numbers(), (await ravi()).paidThisTaxYearPaise], [[2, 127500, 4000, 0, 4000, 0], 4000])
+  assert.deepEqual([await numbers(), (await ravi()).paidThisTaxYearPaise], [[2, 125000, 4000, 0, 4000, 0], 4000])
   for (let press = 0; press < 2; press++) {
     assert.deepEqual(await admin('DELETE', '/coupons/RAVI5/payouts/' + paid.id), [200, { ...paid, voidedAt: new Date(now).toISOString() }])
   }
@@ -2502,10 +2514,23 @@ test('codes for people: the steps, first orders only, the share, the statement, 
   assert.equal((await ravi()).toPayPaise, 4000)
   assert.equal((await admin('POST', '/coupons/RAVI5/payouts', { amountPaise: 4000 }))[0], 201)
 
-  // A new share counts for later orders only. A discount never fits a person's code, nor a person a normal coupon.
-  assert.equal((await admin('PATCH', '/coupons/RAVI5', { owner: { ...person, percent: 10 }, version: 3 }))[1].owner.percent, 10)
-  assert.deepEqual([(await ravi()).earnedPaise, (await ravi()).steps], [4000, GIFT_STEPS])
-  assert.deepEqual(await admin('PATCH', '/coupons/RAVI5', { percentOff: 50, version: 4 }), [400, 'INVALID_INPUT'])
+  // A new discount or share counts for later orders only. Without bank they stay, null removes them. A normal coupon stays one.
+  const patched = async (body, version) => { const [status, data] = await admin('PATCH', '/coupons/RAVI5', { ...body, version }); assert.equal(status, 200)
+    return [data.percentOff, data.owner.percent, data.owner.hasBank, data.owner.accountEnd] }
+  const other = { ...account, account: '009876543210' }
+  assert.deepEqual(await patched({ percentOff: 20, owner: { ...person, percent: 10 } }, 3), [20, 10, true, '7890'])
+  assert.equal((await ravi()).email, 'fixture.ravi@example.test')
+  // The same details again are no change; a new account notes both ends.
+  assert.deepEqual(await patched({ owner: { ...person, percent: 10, email: null, bank: account } }, 4), [20, 10, true, '7890'])
+  assert.equal((await ravi()).email, null)
+  assert.deepEqual(await patched({ owner: { ...person, percent: 10, bank: other } }, 5), [20, 10, true, '3210'])
+  assert.deepEqual(await patched({ owner: { ...person, percent: 10, bank: { ...other, upi: 'fixture.ravi@upi' } } }, 6), [20, 10, true, '3210'])
+  assert.deepEqual(await patched({ owner: { ...person, percent: 10, bank: { ...none, upi: 'fixture.ravi@upi' } } }, 7), [20, 10, true, null])
+  assert.deepEqual(await patched({ owner: { ...person, percent: 10, bank: null } }, 8), [20, 10, false, null])
+  assert.deepEqual(await patched({ owner: { ...person, percent: 10, bank: null } }, 9), [20, 10, false, null])
+  assert.deepEqual(await admin('GET', '/coupons/RAVI5/bank'), [200, { ...none, changedAt: null }])
+  assert.deepEqual(await patched({ percentOff: 10 }, 10), [10, 10, false, null])
+  assert.equal((await ravi()).earnedPaise, 4000)
   assert.deepEqual(await admin('PATCH', '/coupons/PLAIN10', { owner: person, version: 1 }), [400, 'INVALID_INPUT'])
   assert.deepEqual(await admin('PATCH', '/coupons/RAVI5', { owner: person, version: 3 }), [409, 'VERSION_CONFLICT'])
 
@@ -2515,41 +2540,49 @@ test('codes for people: the steps, first orders only, the share, the statement, 
   const number = id => id.slice(0, 8).toUpperCase()
   const [, november] = await admin('GET', '/coupons/RAVI5/statement?month=2026-11')
   const byNumber = Object.fromEntries(november.orders.map(row => [row.number, [row.day, row.state, row.sweetsPaise, row.sharePaise]]))
-  assert.deepEqual(byNumber, { [number(main.id)]: ['2026-11-25', 'sent', 80000, 4000], [number(own.id)]: ['2026-11-25', 'waiting', 47500, 0],
-    [number(near.id)]: ['2026-11-25', 'cancelled', 47500, 0] })
+  assert.deepEqual(byNumber, { [number(main.id)]: ['2026-11-25', 'sent', 80000, 4000], [number(own.id)]: ['2026-11-25', 'waiting', 45000, 0],
+    [number(near.id)]: ['2026-11-25', 'cancelled', 45000, 0] })
   assert.deepEqual(november.payouts.map(row => [row.amountPaise, row.voidedAt !== null]).sort(), [[4000, false], [4000, true]])
   assert.ok(!/Ravi |Gift Guest|[+]9190000|Street/.test(JSON.stringify(november)))
   const [, december] = await admin('GET', '/coupons/RAVI5/statement?month=2026-12')
-  assert.deepEqual(december.orders.map(row => [row.number, row.day, row.sharePaise]), [[number(later.id), '2026-12-01', 4750]])
+  assert.deepEqual(december.orders.map(row => [row.number, row.day, row.sharePaise]), [[number(later.id), '2026-12-01', 4500]])
   for (const query of ['', '?month=2026-13', '?month=2026-1', '?month=2026-11&all=1']) {
     assert.deepEqual(await admin('GET', '/coupons/RAVI5/statement' + query), [400, 'INVALID_INPUT'], query)
   }
   assert.deepEqual(await admin('GET', '/coupons/PLAIN10/statement?month=2026-11'), [404, 'NOT_FOUND'])
 
-  // Archiving a sent order keeps its share. A cancel after the payment takes it off the next one, and frees the first order.
+  // Archiving a sent order keeps its share. A cancel after the payment takes it off the next one.
   await change(main.id, { adminArchivedAt: new Date(now) })
-  assert.equal((await ravi()).toPayPaise, 4750)
+  assert.equal((await ravi()).toPayPaise, 4500)
   await change(main.id, { cancelledAt: new Date(now), cancelReason: 'customer' })
   await change(later.id, { cancelledAt: new Date(now), cancelReason: 'customer' })
   assert.equal((await ravi()).toPayPaise, -4000)
   assert.deepEqual(await admin('POST', '/coupons/RAVI5/payouts', { amountPaise: 4000 }), [409, 'PAYOUT_CHANGED'])
-  assert.equal((await order(first, [0, 1]))[0], 201)
 
   // A code with orders or payments stays; an unused one goes. The audit log never names the person.
   assert.deepEqual(await admin('DELETE', '/coupons/RAVI5'), [409, 'COUPON_IN_USE'])
-  assert.equal((await admin('POST', '/coupons', { code: 'ONCE5', owner: { ...person, steps: [step(300, 7)] } }))[1].percentOff, 7)
-  assert.deepEqual(await admin('DELETE', '/coupons/ONCE5'), [204, null])
-  const audit = await db.adminAuditEvent.findMany({ where: { reference: { in: ['RAVI5', 'ONCE5'] } } })
-  assert.ok(!/Fixture|9000000200/.test(JSON.stringify(audit)))
+  assert.equal((await admin('POST', '/coupons', { code: 'ONCE5', percentOff: 7, owner: person }))[1].owner.hasBank, false)
+  assert.deepEqual(await staff('DELETE', '/coupons/ONCE5'), [204, null])
+  const audit = await db.adminAuditEvent.findMany({ where: { reference: { in: ['RAVI5', 'ONCE5'] } }, orderBy: { occurredAt: 'asc' } })
+  assert.ok(!/Fixture|9000000200|34567890|76543210|TEST0|@upi|example/.test(JSON.stringify(audit)))
   assert.deepEqual(['Code share paid', 'Code share payment taken back'].map(action => audit.filter(row => row.action === action).map(row => row.detail)),
     [['₹40', '₹40'], ['₹40']])
   assert.equal(audit.find(row => row.action === 'Coupon added' && row.reference === 'RAVI5').detail,
-    'share 5%, gift 5% from ₹500, 10% from ₹1,000, 15% from ₹2,000')
+    '10%, share 5%')
+  assert.deepEqual(['Bank details changed', 'Bank details removed', 'Bank details viewed'].map(action => audit.filter(row => row.action === action).map(row => [row.reference, row.detail])),
+    [[['RAVI5', 'none → ••7890'], ['RAVI5', '••7890 → ••3210'], ['RAVI5', null], ['RAVI5', '••3210 → none']], [['RAVI5', null]], [['RAVI5', null], ['RAVI5', null]]])
 
-  // The tables refuse half a person, a share without a code, and a payment that isn't one.
+  // The tables refuse half a person, half an account, bank details without a person, a share without a code, and a payment that isn't one.
   const refusedBy = (constraint, sql) => assert.rejects(db.$executeRawUnsafe(sql), error => String(error).includes(constraint), sql)
   await refusedBy('Coupon_owner', `UPDATE "Coupon" SET "ownerPercent" = 5 WHERE "code" = 'PLAIN10'`)
   await refusedBy('Coupon_owner', `UPDATE "Coupon" SET "ownerPercent" = 31 WHERE "code" = 'RAVI5'`)
+  await refusedBy('Coupon_owner', `UPDATE "Coupon" SET "ownerName" = NULL WHERE "code" = 'RAVI5'`)
+  await refusedBy('Coupon_owner', `UPDATE "Coupon" SET "bankAccount" = '001234567890' WHERE "code" = 'RAVI5'`)
+  await refusedBy('Coupon_owner', `UPDATE "Coupon" SET "bankUpi" = 'fixture@upi' WHERE "code" = 'PLAIN10'`)
+  await refusedBy('Coupon_owner', `UPDATE "Coupon" SET "ownerEmail" = 'a@example.test' WHERE "code" = 'PLAIN10'`)
+  await refusedBy('Coupon_owner', `UPDATE "Coupon" SET "bankUpi" = 'fixture@upi' WHERE "code" = 'RAVI5'`)
+  await refusedBy('CouponPayout_verified', `UPDATE "CouponPayout" SET "verifiedAt" = now() WHERE "id" = '${paid.id}'`)
+  await refusedBy('Coupon_owner', `UPDATE "Coupon" SET "ownerBankAt" = now(), "bankUpi" = 'fixture' WHERE "code" = 'RAVI5'`)
   await refusedBy('CommerceOrder_coupon_share', `UPDATE "CommerceOrder" SET "couponSharePercent" = 31 WHERE "id" = '${main.id}'`)
   await refusedBy('CouponPayout_void', `UPDATE "CouponPayout" SET "voidedBy" = NULL WHERE "id" = '${paid.id}'`)
   await refusedBy('CouponPayout_amount_positive', `UPDATE "CouponPayout" SET "amountPaise" = 0 WHERE "id" = '${paid.id}'`)
