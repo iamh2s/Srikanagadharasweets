@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import type { CodeBank, CodeOwner, CodePayout, CodeStatement, OrderShare, SavedBank, ShareFlag } from '../../shared/codeGift'
+import type { CodeBank, CodeOwner, CodePayout, CodeStatement, OrderShare, PayoutMail, SavedBank, ShareFlag } from '../../shared/codeGift'
 import { Field } from '../components/Field'
 import { reportFieldError, validFormEmail } from '../data/formValidation'
 import { digitsOnly } from '../data/numberInput'
@@ -25,15 +25,11 @@ export async function couponRequest<T = unknown>(method: 'POST' | 'PATCH' | 'DEL
 
 /** ₹20,000 paid to one person in a tax year is where 2% tax may have to be held back. */
 const TDS_LIMIT_PAISE = 2_000_000
-// A flag without words here is not shown: a repeat customer is nothing to check.
-const FLAG_WORDS: Partial<Record<ShareFlag, string>> = {
+const FLAG_WORDS: Record<ShareFlag, string> = {
   OWNER: 'the person’s own number, no commission',
   SAME_ADDRESS: 'this is the person’s own address',
 }
-export function flagLine(flags: ShareFlag[]) {
-  const words = flags.flatMap(flag => FLAG_WORDS[flag] ?? [])
-  return words.length ? 'Please check: ' + words.join('; ') + '.' : ''
-}
+export const flagLine = (flags: ShareFlag[]) => flags.length ? 'Please check: ' + flags.map(flag => FLAG_WORDS[flag]).join('; ') + '.' : ''
 
 const day = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' })
 export const indiaMonth = (at = new Date()) => at.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }).slice(0, 7)
@@ -295,16 +291,57 @@ export function Ask({ question, yes, no = 'Go back', busy, confirm, cancel }: { 
   </div>
 }
 
-export function Payouts({ payouts, busy, takeBack }: { payouts: CodePayout[]; busy: boolean; takeBack: (id: string) => void }) {
+/** What happened to the e-mail with the code, after "I paid" or "Send the code again". */
+export function mailLine(mail: PayoutMail, name: string, email: string | null) {
+  if (mail === 'SENT') return `We sent a code to ${email ? email[0] + '…' + email.slice(email.indexOf('@')) : 'their e-mail'}. Ask ${name} for it when the money has arrived.`
+  if (mail === 'FAILED') return 'The payment is noted. The e-mail did not go out.'
+  if (mail === 'OFF') return 'No code was sent: the shop’s e-mail is not set up yet.'
+  return `No code was sent: there is no e-mail address for ${name}.`
+}
+
+const longDay = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' })
+
+/** The box for the code the person was e-mailed. They tell it to the shop when the money has arrived. */
+function CodeBox({ id, busy, verify }: { id: string; busy: boolean; verify: (code: string) => void }) {
+  const [typed, setTyped] = useState('')
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (typed.length !== 6) return reportFieldError(event.currentTarget, 'payout-' + id, 'Enter the 6 digits of the code.')
+    verify(typed)
+  }
+  return <form className="ks-form ks-code-verify" onSubmit={submit} noValidate>
+    <Field label="Code from the e-mail" hint="The 6 digits after SKS-">
+      <input name={'payout-' + id} inputMode="numeric" maxLength={20} autoComplete="off" value={typed} disabled={busy} onChange={e => setTyped(digitsOnly(e.target.value, 6))} />
+    </Field>
+    <button type="submit" className="ks-admin-primary" disabled={busy}>Verify</button>
+  </form>
+}
+
+// codes: the person has an e-mail address, so a payment can be confirmed with a code.
+type PayoutsProps = { payouts: CodePayout[]; codes: boolean; busy: boolean; takeBack: (id: string) => void; verify: (id: string, code: string) => void; resend: (id: string) => void }
+
+export function Payouts({ payouts, codes, busy, takeBack, verify, resend }: PayoutsProps) {
   const [asking, setAsking] = useState('')
+  const [entering, setEntering] = useState('')
   if (!payouts.length) return <p>No payments noted yet.</p>
-  return <ul className="ks-code-list">{payouts.map(payout => <li key={payout.id}>
-    <span>{day.format(new Date(payout.paidAt))}: {rupees(payout.amountPaise)}{payout.voidedAt ? ' (taken back)' : ''}</span>
-    {!payout.voidedAt && asking !== payout.id && <button type="button" className="ks-admin-edit" disabled={busy} onClick={() => setAsking(payout.id)}>
-      Take back<span className="sr-only"> the payment of {rupees(payout.amountPaise)}</span></button>}
-    {asking === payout.id && <Ask question={`Take back the note of ${rupees(payout.amountPaise)}? No money moves.`} yes="Yes, take it back" busy={busy}
-      confirm={() => { setAsking(''); takeBack(payout.id) }} cancel={() => setAsking('')} />}
-  </li>)}</ul>
+  return <ul className="ks-code-list">{payouts.map(payout => {
+    const of = <span className="sr-only"> for the payment of {rupees(payout.amountPaise)}</span>
+    return <li key={payout.id}>
+      <span>{day.format(new Date(payout.paidAt))}: {rupees(payout.amountPaise)}{payout.voidedAt ? ' (taken back)' : ''}</span>
+      {/* A payment the person confirmed can't be taken back. */}
+      {payout.verifiedAt && !payout.voidedAt && <span className="ks-code-check">✓ Payment verified on {longDay.format(new Date(payout.verifiedAt))}</span>}
+      {!payout.voidedAt && !payout.verifiedAt && <span className="ks-admin-record-actions">
+        {codes && <>
+          <button type="button" className="ks-admin-edit" aria-expanded={entering === payout.id} disabled={busy} onClick={() => setEntering(entering === payout.id ? '' : payout.id)}>Enter the code{of}</button>
+          <button type="button" className="ks-admin-edit" disabled={busy} onClick={() => resend(payout.id)}>Send the code again{of}</button>
+        </>}
+        {asking !== payout.id && <button type="button" className="ks-admin-edit" disabled={busy} onClick={() => setAsking(payout.id)}>Take back<span className="sr-only"> the payment of {rupees(payout.amountPaise)}</span></button>}
+      </span>}
+      {codes && entering === payout.id && !payout.voidedAt && !payout.verifiedAt && <CodeBox id={payout.id} busy={busy} verify={code => verify(payout.id, code)} />}
+      {asking === payout.id && <Ask question={`Take back the note of ${rupees(payout.amountPaise)}? No money moves.`} yes="Yes, take it back" busy={busy}
+        confirm={() => { setAsking(''); takeBack(payout.id) }} cancel={() => setAsking('')} />}
+    </li>
+  })}</ul>
 }
 
 export function MonthStatement({ statement, toPayPaise }: { statement: CodeStatement; toPayPaise: number }) {
@@ -312,7 +349,7 @@ export function MonthStatement({ statement, toPayPaise }: { statement: CodeState
     {statement.orders.length ? <ul className="ks-code-list">{statement.orders.map(order => <li key={order.number}>
       <span>Order {order.number} · {day.format(new Date(order.day))} · {order.state === 'sent' ? 'sent' : order.state === 'waiting' ? 'not sent yet' : 'cancelled'}
         {' '}· sweets {rupees(order.sweetsPaise)} · commission {rupees(order.sharePaise)}</span>
-      {flagLine(order.flags) && <span className="ks-code-check">{flagLine(order.flags)}</span>}
+      {order.flags.length > 0 && <span className="ks-code-check">{flagLine(order.flags)}</span>}
     </li>)}</ul> : <p>No orders in {monthName(statement.month)}.</p>}
     <a className="ks-admin-edit ks-code-link" href={whatsAppText(monthMessage(statement, toPayPaise))} target="_blank" rel="noreferrer">
       Send the month’s numbers on WhatsApp<span className="sr-only"> (opens in a new tab)</span></a>
@@ -326,6 +363,7 @@ export function OwnerPanel({ code, version, percentOff, owner, csrfToken, change
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [paying, setPaying] = useState(false)
+  const [sent, setSent] = useState<{ id: string; mail: PayoutMail } | null>(null)
   const [open, setOpen] = useState(false)
   const [month, setMonth] = useState(indiaMonth)
   const [statement, setStatement] = useState<CodeStatement | null>(null)
@@ -346,22 +384,39 @@ export function OwnerPanel({ code, version, percentOff, owner, csrfToken, change
     return () => request.abort()
   }, [code, open, month, read])
 
-  async function write(run: () => Promise<unknown>, done: string) {
+  async function write(run: () => Promise<unknown>, done: string | (() => string)) {
     if (busy) return false
     setBusy(true)
     setError('')
-    try { await run(); setRead(value => value + 1); changed(done); return true } catch (err) {
+    try { await run(); setRead(value => value + 1); changed(typeof done === 'string' ? done : done()); return true } catch (err) {
       const { code: reason, message } = err as Error & { code?: string }
       setError(message)
-      if (reason === 'PAYOUT_CHANGED' || reason === 'VERSION_CONFLICT' || reason === 'NOT_FOUND') { setRead(value => value + 1); changed(message) }
+      if (['PAYOUT_CHANGED', 'PAYOUT_VERIFIED', 'PAYOUT_TAKEN_BACK', 'VERSION_CONFLICT', 'NOT_FOUND'].includes(reason ?? '')) { setRead(value => value + 1); changed(message) }
       return false
     } finally { setBusy(false) }
   }
-  const pay = () => {
+  const payoutPath = (id: string) => `/${code}/payouts/${encodeURIComponent(id)}`
+  const say = (mail: PayoutMail) => mailLine(mail, owner.name, owner.email)
+  const pay = async () => {
     setPaying(false)
-    void write(() => couponRequest('POST', `/${code}/payouts`, { amountPaise: owner.toPayPaise }, csrfToken), `Noted: ${rupees(owner.toPayPaise)} paid for ${code}.`)
+    setSent(null)
+    let answer: { id: string; mail: PayoutMail } | undefined
+    const paid = await write(async () => { answer = await couponRequest<{ id: string; mail: PayoutMail }>('POST', `/${code}/payouts`, { amountPaise: owner.toPayPaise }, csrfToken) },
+      () => `Noted: ${rupees(owner.toPayPaise)} paid for ${code}. ${answer ? say(answer.mail) : ''}`)
+    if (!paid || !answer) return
+    setSent(answer)
+    // With a code to wait for, the list opens where it is typed.
+    if (answer.mail === 'SENT' || answer.mail === 'FAILED') setOpen(true)
   }
-  const takeBack = (id: string) => void write(() => couponRequest('DELETE', `/${code}/payouts/${encodeURIComponent(id)}`, undefined, csrfToken), `Payment note for ${code} taken back.`)
+  async function resend(id: string) {
+    let mail: PayoutMail = 'FAILED'
+    if (await write(async () => { mail = (await couponRequest<{ mail: PayoutMail }>('POST', payoutPath(id) + '/code', undefined, csrfToken)).mail },
+      () => mail === 'SENT' ? say(mail) + ' The old code no longer works.' : say(mail))) setSent({ id, mail })
+  }
+  const verify = async (id: string, typed: string) => {
+    if (await write(() => couponRequest('POST', payoutPath(id) + '/verify', { code: typed }, csrfToken), `Payment for ${code} verified.`)) setSent(null)
+  }
+  const takeBack = (id: string) => void write(() => couponRequest('DELETE', payoutPath(id), undefined, csrfToken), `Payment note for ${code} taken back.`)
   const save = async (change: object) => {
     if (await write(() => couponRequest('PATCH', '/' + code, { ...change, version }, csrfToken), `${code} saved.`)) setChanging(false)
   }
@@ -390,7 +445,11 @@ export function OwnerPanel({ code, version, percentOff, owner, csrfToken, change
       <button type="button" className="ks-admin-edit" aria-expanded={open} onClick={() => setOpen(value => !value)}>Orders and payments<span className="sr-only"> of {code}</span></button>
       <button type="button" className="ks-admin-edit" aria-expanded={changing} disabled={busy} onClick={() => setChanging(value => !value)}>Change the person<span className="sr-only"> of {code}</span></button>
     </div>
-    {paying && owner.toPayPaise > 0 && <PayBox code={code} owner={owner} busy={busy} paid={pay} />}
+    {paying && owner.toPayPaise > 0 && <PayBox code={code} owner={owner} busy={busy} paid={() => void pay()} />}
+    {sent && <div className="ks-admin-record-actions">
+      <p>{say(sent.mail)}</p>
+      {sent.mail === 'FAILED' && <button type="button" className="ks-admin-edit" disabled={busy} onClick={() => void resend(sent.id)}>Send the code again</button>}
+    </div>}
     <p className="ks-code-copied" role="status">{copied}</p>
     {changing && <ChangeOwner code={code} owner={owner} percentOff={percentOff} busy={busy} save={change => void save(change)} />}
     {open && <div className="ks-code-open">
@@ -398,7 +457,7 @@ export function OwnerPanel({ code, version, percentOff, owner, csrfToken, change
       {statement ? <>
         <MonthStatement statement={statement} toPayPaise={owner.toPayPaise} />
         <h4>Payments</h4>
-        <Payouts payouts={statement.payouts} busy={busy} takeBack={takeBack} />
+        <Payouts payouts={statement.payouts} codes={Boolean(owner.email)} busy={busy} takeBack={takeBack} verify={(id, typed) => void verify(id, typed)} resend={id => void resend(id)} />
       </> : !error && <p role="status">Loading…</p>}
     </div>}
     {error && <p role="alert">{error}</p>}
@@ -410,6 +469,6 @@ export function OrderShareLine({ share }: { share: OrderShare | null | undefined
   if (!share) return null
   return <div className="ks-code-owner">
     <p>Shop {rupees(share.sweetsPaise - share.sharePaise)} · {share.name} commission {rupees(share.sharePaise)}</p>
-    {flagLine(share.flags) && <p className="ks-code-check">{flagLine(share.flags)}</p>}
+    {share.flags.length > 0 && <p className="ks-code-check">{flagLine(share.flags)}</p>}
   </div>
 }

@@ -6,9 +6,10 @@
 .ks-code-list { display: grid; gap: 8px; margin: 0 0 8px; padding: 0; list-style: none; }
 .ks-code-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .ks-code-check { font-weight: 650; }
+.ks-code-verify { display: flex; flex-basis: 100%; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
 .ks-code-owner button, .ks-code-owner .ks-code-link { min-height: 44px; justify-content: center; }
 /* The person's fields in one row, their boxes on one line whatever hint or error each has. */
-.ks-code-who { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); column-gap: 12px; }
+.ks-code-who { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); column-gap: 12px; }
 .ks-code-who > .ks-field { grid-row: span 4; grid-template-rows: subgrid; margin-bottom: 8px; }
 .ks-code-who input { grid-row: 3; }
 .ks-code-who .ks-field-error { grid-row: 4; }
