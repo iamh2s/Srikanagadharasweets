@@ -179,6 +179,8 @@ model CommerceOrder {
   deliveryLinkUrl      String?              @db.VarChar(255)
   deliveryChargeStatus DeliveryChargeStatus @default(NONE)
   deliveryPaidAt       DateTime?            @db.Timestamptz(3)
+  // An admin noted that this charge was refunded in Razorpay's dashboard.
+  deliveryRefundedAt   DateTime?            @db.Timestamptz(3)
   // The coupon at order time (docs/coupon-codes-spec.md): a copy, so later changes to the code never touch the order.
   couponCode     String?             @db.VarChar(20)
   couponPercent  Int?                @db.SmallInt

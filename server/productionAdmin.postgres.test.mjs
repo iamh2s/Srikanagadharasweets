@@ -1167,6 +1167,8 @@ test('the admin report sums paid, kept orders by IST day, with the earlier perio
   // Part refunded (a failed refund does not count) and refunded in full.
   await order('2031-06-12T06:00:00Z', { totalPaise: 40000 }, { sweets: 1, refunds: [[5000, 'PENDING'], [10000, 'FAILED']] })
   await order('2031-06-12T07:00:00Z', { totalPaise: 20000 }, { sweets: 4, refunds: [[20000, 'PROCESSED']] })
+  // The sweets and the courier charge both refunded: counts nowhere either.
+  await order('2031-06-12T07:00:00Z', { totalPaise: 20000, deliveryChargePaise: 6000, deliveryChargeStatus: 'PAID', deliveryRefundedAt: new Date() }, { sweets: 4, refunds: [[20000, 'PROCESSED']] })
   // Unpaid, archived and cancelled orders count nowhere.
   await order('2031-06-13T06:00:00Z', { paymentState: 'UNPAID' }, { sweets: 9 })
   await order('2031-06-13T06:00:00Z', { adminArchivedAt: new Date() }, { sweets: 9 })
@@ -1187,7 +1189,7 @@ test('the admin report sums paid, kept orders by IST day, with the earlier perio
     cities: [{ label: 'Ambur, Tamil Nadu', count: 2 }, { label: 'Vellore, Tamil Nadu', count: 1 }],
   })
   assert.deepEqual(byUnits.previous, { revenuePaise: 12000, orderCount: 1 })
-  assert.deepEqual(byUnits.waiting, { toDispatch: waitingBefore.toDispatch + 3, deliveryCharge: waitingBefore.deliveryCharge + 2 })
+  assert.deepEqual(byUnits.waiting, { toDispatch: waitingBefore.toDispatch + 3, deliveryCharge: waitingBefore.deliveryCharge + 1 })
   assert.deepEqual((await report('?days=7&rank=revenue')).sales.products.map(product => product.label), ['Fixture Sweet', 'Fixture Box'])
   // Only sums and names: no customer, phone, street or PIN in the answer.
   for (const text of ['Test Guest', '9000099999', 'Example Street', '635802', made.customer]) assert.ok(!JSON.stringify(byUnits).includes(text), text)

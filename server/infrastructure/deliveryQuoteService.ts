@@ -645,14 +645,15 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
     const amountPaise = Math.ceil(courierRupees * 103 / 100) * 100
     try {
       return await db.$transaction(async tx => {
-        const [order] = await tx.$queryRaw<{ paymentState: string, cancelledAt: Date | null, deliveryChargeStatus: string, deliveryLinkId: string | null }[]>`
-          SELECT "paymentState"::text AS "paymentState", "cancelledAt", "deliveryChargeStatus"::text AS "deliveryChargeStatus", "deliveryLinkId"
+        const [order] = await tx.$queryRaw<{ paymentState: string, cancelledAt: Date | null, deliveryPaise: number, deliveryChargeStatus: string, deliveryLinkId: string | null }[]>`
+          SELECT "paymentState"::text AS "paymentState", "cancelledAt", "deliveryPaise", "deliveryChargeStatus"::text AS "deliveryChargeStatus", "deliveryLinkId"
           FROM "CommerceOrder" WHERE "id" = ${orderId}::uuid FOR UPDATE`
         if (!order) return refusal('ORDER_NOT_FOUND', 404)
         if (order.paymentState !== 'PAID') return refusal('NOT_PAID')
         if (order.cancelledAt) return refusal('ORDER_CANCELLED')
         if (await refundedInFull(tx, orderId)) return refusal('ORDER_REFUNDED')
-        if (order.deliveryChargeStatus === 'PAID') return refusal('DELIVERY_ALREADY_PAID')
+        // Paid on a courier link, or already part of the order's own payment.
+        if (order.deliveryChargeStatus === 'PAID' || order.deliveryPaise > 0) return refusal('DELIVERY_ALREADY_PAID')
         const deadline = Date.now() + 10_000
         if (order.deliveryLinkId) {
           // A link that can't be cancelled is read back: paid means done, expired or cancelled means a new one may go out.

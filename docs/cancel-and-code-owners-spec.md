@@ -20,16 +20,16 @@ Owner, 29 December 2026. Two parts that ship one after the other. Part 1 is need
 
 ### One rule for the numbers: new `shared/cancelRule.ts`
 
-`CANCEL_FEE_PERCENT = 20`, `REFUND_BUSINESS_DAYS = 10`, `FREE_CANCEL_MINUTES = 60`. The admin panel and the policy pages both read them, so they can't disagree.
+`CANCEL_FEE_PERCENT = 20`, `REFUND_BUSINESS_DAYS = 10`. The admin panel and the policy pages both read them, so they can't disagree.
 
-`suggestedRefund({ paidPaise, refundedPaise, by, orderedAt, sent, now })`:
-- the fee is `floor(paidPaise × 20 / 10000) × 100`: whole rupees, rounded down in the customer's favour
-- no fee when the shop cancels, or when the customer asks within `FREE_CANCEL_MINUTES` and the parcel is not sent
+`suggestedRefund({ paidPaise, deliveryPaise, refundedPaise, by })`:
+- the fee is `floor((paidPaise − deliveryPaise) × 20 / 10000) × 100`: from the sweets only, in whole rupees, rounded down in the customer's favour. A delivery charge in the same payment goes back in full
+- no fee when the shop cancels
 - the refund is `max(0, paidPaise − fee − refundedPaise)`
 
-Examples: ₹1000 gives fee ₹200 and refund ₹800. ₹475 gives fee ₹95 and refund ₹380. ₹1000 with ₹100 already sent back gives refund ₹700.
+Examples: ₹1000 gives fee ₹200 and refund ₹800. ₹475 gives fee ₹95 and refund ₹380. ₹1000 with ₹100 already sent back gives refund ₹700. ₹500 sweets with ₹70 delivery gives fee ₹100 and refund ₹470.
 
-`FREE_CANCEL_MINUTES` keeps today's published promise. The owner decides before the release whether it stays; 0 turns it off.
+The owner took out the free first hour on 29 December: a customer's cancel always has the fee.
 
 ### Data: one migration
 
@@ -45,13 +45,13 @@ With `cancel`, in the same transaction as the refund row:
 - `amountPaise` may be 0; then there is no refund row and no Razorpay call
 - set `cancelledAt`, `cancelReason` and `cancelRefundPaise`
 - parcel not sent: put the grams back on every sweet that has an amount left; parcel sent: leave the stock alone. Accepted limit: if the amount was typed in after the order, the grams are added to it too, and the admin corrects the amount
-- `recordAction('Order cancelled', orderId, 'sent back ₹800 of ₹1,000')`
+- `recordAction('Order cancelled', orderId, 'sent back ₹500 of ₹1,000; rule ₹800')`: the rule's amount only when the admin chose another one
 
 `cancel` together with `providerPaymentId` (an extra capture) is 400. The same cancel again (same side, same amount), whatever its `Idempotency-Key`, returns the stored answer, writes nothing and never calls Razorpay; another amount or side is 409 `ALREADY_CANCELLED`. The same key for a different request is 409 `REFUND_CHANGED`. A lost Razorpay answer works as today: the refund stays saved and "Check again" finds it.
 
 A failed refund is still owed. The admin order shows it as `cancel.missingPaise`, and it blocks the customer's data deletion. "Try again" is a normal refund of exactly that amount, without `cancel`.
 
-The courier charge is a payment of its own, never part of these amounts. `courierRefundDue` asks the shop to refund it in Razorpay when the parcel was not sent, or when it was paid after the cancel.
+The courier charge is a payment of its own, never part of these amounts. `courierRefundDue` asks the shop to refund it in Razorpay when the parcel was not sent, or when it was paid after the cancel. After the refund the admin presses **Refunded in Razorpay**, which stores the time (`deliveryRefundedAt`) and takes the reminder off.
 
 The WhatsApp message "order cancelled" goes only when more than ₹0 goes back, because its text names the amount.
 
@@ -98,16 +98,16 @@ Text: "Hello Priya, your Sri Kanagadhara Sweets order 1A2B3C4D is cancelled. You
 
 ### Policy words (`shared/supportTopics.ts`, `shared/deliveryPage.ts:21`, `shared/seo.ts:50`)
 
-The owner sees them as pictures before the release. Two sentences wait for the owner's decision.
+The owner sees them as pictures before the release. The owner decided both open sentences on 29 December.
 
-- **Cancel an order:** You can't cancel an order on the website yourself. Call us on {phone} or send us a message with your order number. We check each request and tell you our answer. When we approve it, we keep 20% of the amount you paid as a cancellation fee and send 80% back. *Decision 1:* If you ask within 1 hour of ordering and we have not sent the parcel, there is no fee. After the parcel is sent, an order can't be cancelled.
-- **If we cancel your order:** We send back everything you paid, the courier charge included. *Decision 2:* We also pay you 20% of the amount you paid.
+- **Cancel an order:** You can't cancel an order on the website yourself. Call us on {phone} or send us a message with your order number. We check each request and tell you our answer. When we approve it, we keep 20% of the amount you paid for the sweets as a cancellation fee and send the rest back. After the parcel is sent, an order can't be cancelled.
+- **If we cancel your order:** We send back everything you paid, the courier charge included.
 - **Courier charge:** When an order is cancelled before we send the parcel, you get the whole courier charge back.
 - **When the money arrives:** Within 10 business days after we approve it, to the bank account, UPI or card you paid with.
 - **Damaged, wrong or missing items:** as today, a replacement or the full amount. The fee is never kept for our own mistakes.
 - **Privacy:** With your order we keep your cancel request, our decision and the refund.
 
-Decision 2 comes from rule 4(8) of the Consumer Protection (E-Commerce) Rules, 2020: a cancellation fee is allowed only if the shop bears a similar charge when the shop itself cancels.
+Rule 4(8) of the Consumer Protection (E-Commerce) Rules, 2020 allows a cancellation fee only if the shop bears a similar charge when the shop itself cancels. This was explained to the owner, who chose on 29 December to send everything back in that case and to pay nothing extra.
 
 ## Part 2: codes for people
 
@@ -162,8 +162,9 @@ Default steps: 5% from ₹500, 10% from ₹1000, 15% from ₹2000. `giftProgress
 ## Checks
 
 Part 1:
-- `shared/cancelRule`: the three examples, 0 and 1 paise, first hour at 59, 60 and 61 minutes, shop cancels, parcel sent
+- `shared/cancelRule`: the four examples, 0 and 1 paise, shop cancels with and without a delivery charge
 - `server/orders.postgres.test.mjs` and `server/productionAdmin.postgres.test.mjs`: cancel with 80%, with a changed amount, with 0; twice with the same key; two admins at once; cancel against "Mark as sent" at the same time; more than was paid; an unpaid order; stock back or not; courier link closed; Razorpay answer lost, then found; sales figures; stage filter
+- courier charge: refused when the order already paid for delivery; paid after the cancel; "Refunded in Razorpay" pressed twice
 - WhatsApp: no confirmation after a cancel, the cancelled message goes with the amount sent back
 - browser at 320 and 1280: admin panel, customer's order page, message form with the number filled in, keyboard, focus after each step
 

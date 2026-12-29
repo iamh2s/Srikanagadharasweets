@@ -1,6 +1,7 @@
 import { json, Router, type ErrorRequestHandler, type RequestHandler, type Response } from 'express'
 import { z } from 'zod'
 import type { CommerceRefund, Prisma, PrismaClient } from '../generated/prisma/client.js'
+import { suggestedRefund, type CancelledBy } from '../../shared/cancelRule.js'
 import type { CancelReason } from '../../shared/orderStages.js'
 import { receiptMatch, requestRazorpay } from '../razorpayTest.js'
 import { recordAction } from './adminCatalog.js'
@@ -19,7 +20,7 @@ const requestBody = z.strictObject({
   cancel: z.enum(['customer', 'shop']).optional(),
 }).refine(input => input.cancel ? !input.providerPaymentId : input.amountPaise > 0)
 const cancelReasons = { customer: 'customer_asked', shop: 'not_deliverable' } as const satisfies Record<string, CancelReason>
-type LockedOrder = { paymentState: string, totalPaise: number, cancelledAt: Date | null, cancelReason: string | null, dispatchedAt: Date | null }
+type LockedOrder = { paymentState: string, totalPaise: number, deliveryPaise: number, cancelledAt: Date | null, cancelReason: string | null, dispatchedAt: Date | null }
 const refundResult = z.object({
   id: z.string().regex(/^rfnd_[A-Za-z0-9]{1,64}$/),
   payment_id: z.string().regex(/^pay_[A-Za-z0-9]{1,64}$/),
@@ -96,8 +97,8 @@ export function commerceRefundRoutes(db: PrismaClient, adminOnly: RequestHandler
 
   // In the refund's own transaction, with the order row locked. refundPaise is everything that goes back in total.
   async function cancelPaid(tx: Prisma.TransactionClient, res: Response, orderId: string, order: LockedOrder,
-    cancelReason: CancelReason, refundPaise: number, at: Date) {
-    await tx.commerceOrder.update({ where: { id: orderId }, data: { cancelledAt: at, cancelReason, cancelRefundPaise: refundPaise } })
+    by: CancelledBy, refundPaise: number, at: Date) {
+    await tx.commerceOrder.update({ where: { id: orderId }, data: { cancelledAt: at, cancelReason: cancelReasons[by], cancelRefundPaise: refundPaise } })
     if (!order.dispatchedAt) {
       // shortcut: a sweet whose amount was typed in after this order gets the grams too; the admin can correct the amount.
       const lines = await tx.commerceOrderLine.findMany({ where: { orderId }, select: { variantId: true, weightGrams: true, quantity: true } })
@@ -105,7 +106,10 @@ export function commerceRefundRoutes(db: PrismaClient, adminOnly: RequestHandler
         await tx.product.update({ where: { id: row.id }, data: { stockLeftGrams: { increment: row.need } } })
       }
     }
-    await recordAction(tx, res, 'Order cancelled', orderId, `sent back ₹${rupees(refundPaise)} of ₹${rupees(order.totalPaise)}`)
+    // The admin may choose another amount than the owner's rule; the audit row then names both.
+    const rule = suggestedRefund({ paidPaise: order.totalPaise, deliveryPaise: order.deliveryPaise, refundedPaise: 0, by }).refundPaise
+    await recordAction(tx, res, 'Order cancelled', orderId,
+      `sent back ₹${rupees(refundPaise)} of ₹${rupees(order.totalPaise)}${refundPaise === rule ? '' : `; rule ₹${rupees(rule)}`}`)
   }
 
   routes.get('/', async (_req, res) => {
@@ -138,7 +142,7 @@ export function commerceRefundRoutes(db: PrismaClient, adminOnly: RequestHandler
     const at = new Date(now())
     const result = await db.$transaction(async tx => {
       // The order first, then its payment: the order captures use, and the refund row's foreign key needs the order too.
-      const [order] = await tx.$queryRaw<LockedOrder[]>`SELECT "paymentState"::text AS "paymentState", "totalPaise", "cancelledAt",
+      const [order] = await tx.$queryRaw<LockedOrder[]>`SELECT "paymentState"::text AS "paymentState", "totalPaise", "deliveryPaise", "cancelledAt",
         "cancelReason", "dispatchedAt" FROM "CommerceOrder" WHERE "id" = ${orderId}::uuid FOR UPDATE`
       if (!order) return { error: 'PAYMENT_UNAVAILABLE' } as const
       if (cancel && order.paymentState !== 'PAID') return { error: 'NOT_PAID' } as const
@@ -180,7 +184,7 @@ export function commerceRefundRoutes(db: PrismaClient, adminOnly: RequestHandler
       }))._sum.amountPaise ?? 0
       if (amountPaise > limitPaise - reserved) return { error: 'REFUND_LIMIT' } as const
       if (!amountPaise) {
-        await cancelPaid(tx, res, orderId, order, cancelReasons[cancel!], reserved, at)
+        await cancelPaid(tx, res, orderId, order, cancel!, reserved, at)
         return { refund: null, created: true, providerId } as const
       }
       const inserted = await tx.commerceRefund.createMany({
@@ -189,7 +193,7 @@ export function commerceRefundRoutes(db: PrismaClient, adminOnly: RequestHandler
         skipDuplicates: true,
       })
       if (!inserted.count) return { error: 'REFUND_CHANGED' } as const
-      if (cancel) await cancelPaid(tx, res, orderId, order, cancelReasons[cancel], reserved + amountPaise, at)
+      if (cancel) await cancelPaid(tx, res, orderId, order, cancel, reserved + amountPaise, at)
       const refund = await tx.commerceRefund.findUniqueOrThrow({ where: { idempotencyKey: key.data } })
       return { refund, created: true, providerId } as const
     }, { isolationLevel: 'ReadCommitted' })
