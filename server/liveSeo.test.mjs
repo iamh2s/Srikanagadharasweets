@@ -172,6 +172,7 @@ test('while the database does not answer, every path is served as it was built',
       const page = await get(path)
       assert.equal(page.status, 200, path)
       assert.equal(page.body, body, path)
+      assert.equal(page.headers['referrer-policy'], path === '/received' ? 'no-referrer' : 'strict-origin-when-cross-origin', path)
     }
   }
   fake.fail = () => { throw new Error('down') }
