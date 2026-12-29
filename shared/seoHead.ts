@@ -3,6 +3,7 @@ import { postalAddress, internationalPhone, storeAddress, storeEmail } from './s
 import { catalogProducts, categories } from './catalog'
 import { catalogSlug } from './catalogSlug'
 import { topics } from './supportTopics'
+import { deliveryPage } from './deliveryPage'
 import { cloudinaryMedia } from './cloudinaryMedia'
 
 export const defaultSiteOrigin = 'https://srikanagadharasweets.shakshagroupllp.in'
@@ -62,9 +63,10 @@ function graphFor(page: SeoPage, origin: string, canonical: string, image: strin
     graph.push({ '@type': 'ItemList', itemListElement: listed.map((item, index) =>
       ({ '@type': 'ListItem', position: index + 1, name: item.name, url: url('/products/' + catalogSlug(item.name)) })) })
   }
-  if (page.path === '/faq') {
-    // The visible questions and answers, word for word.
-    graph.push({ '@type': 'FAQPage', mainEntity: topics.faq.entries.map(([name, text]) =>
+  // The visible questions and answers, word for word.
+  const questions: readonly (readonly [string, string, string?])[] = page.path === '/faq' ? topics.faq.entries : page.path === deliveryPage.path ? deliveryPage.questions : []
+  if (questions.length) {
+    graph.push({ '@type': 'FAQPage', mainEntity: questions.map(([name, text]) =>
       ({ '@type': 'Question', name, acceptedAnswer: { '@type': 'Answer', text } })) })
   }
   return graph

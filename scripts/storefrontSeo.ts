@@ -7,6 +7,7 @@ import { getSeoPage, publicPages, seoAliases } from '../shared/seo'
 import { defaultSiteOrigin, getHeadFields } from '../shared/seoHead'
 import { legalLine, storeAddress, storeEmail, storePhone, internationalPhone } from '../shared/storeLocation'
 import { topics } from '../shared/supportTopics'
+import { deliveryPage, packPrice } from '../shared/deliveryPage'
 import { cloudinaryMedia, firstHomeSlide, heroImageSources } from '../shared/cloudinaryMedia'
 import { loaderLine } from '../shared/loaderLine'
 
@@ -58,11 +59,22 @@ function renderBody(page: Page) {
   const category = categories.find(item => categoryPath(item) === page.path)
   const topic = topics[page.path.slice(1)]
   let details = ''
-  if (['/contact', '/stores', '/'].includes(page.path)) {
+  if (page.path === deliveryPage.path) {
+    const section = (heading: string, body: string) => `<section><h2>${escape(heading)}</h2>${body}</section>`
+    const text = (value: string) => `<p>${escape(value)}</p>`
+    const sweets = catalogProducts.map(item => `<li>${link(productPath(item.name), item.name)} — ${
+      Object.entries(item.prices).map(([weight, price]) => packPrice(weight, price)).join(' · ')}</li>`).join('')
+    details = section('How to order', text(deliveryPage.order) + `<p>${link('tel:' + internationalPhone, 'Call ' + storePhone)} · ${link('/contact', 'Contact the shop')}</p>`) +
+      section('What we send', `<p>Pack sizes and indicative prices. Prices can change: see the page of each sweet.</p><ul>${sweets}</ul>`) +
+      section('Delivery cost and time', text(deliveryPage.cost) + text(deliveryPage.time) + text(deliveryPage.cities)) +
+      deliveryPage.questions.map(([question, answer]) => section(question, text(answer))).join('') +
+      `<p lang="ta">${escape(deliveryPage.tamil)}</p>`
+  } else if (['/contact', '/stores', '/'].includes(page.path)) {
     details = `<address>${escape(storeAddress)}<br>${link('tel:' + internationalPhone, 'Call ' + storePhone)}</address>`
   } else if (topic) {
     const sections = topic.entries.map(([heading, text, id]) => `<section${id ? ` id="${id}"` : ''}><h2>${escape(heading)}</h2><p>${escape(text)}</p></section>`)
-    details = `<p>${escape(topic.intro)}</p>${sections.join('')}<p>${link('/contact', 'Contact the shop')}</p>`
+    const delivery = page.path === '/shipping' ? `<p>${link(deliveryPage.path, deliveryPage.heading)}</p>` : ''
+    details = `<p>${escape(topic.intro)}</p>${delivery}${sections.join('')}<p>${link('/contact', 'Contact the shop')}</p>`
   } else if (product) {
     const packs = Object.entries(product.prices).map(([weight, price]) =>
       `<li>${escape(weight)} — ₹${price}</li>`).join('')

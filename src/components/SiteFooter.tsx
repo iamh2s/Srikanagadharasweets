@@ -29,6 +29,7 @@ export function SiteFooter({ footerRef, onNavigate }: SiteFooterProps) {
           <Link to="/special-offers">Special offers</Link>
           <Link to="/festival-preorders">Festival pre-orders</Link>
           <Link to="/bulk-enquiry">Bulk and corporate orders</Link>
+          <Link to="/tamil-nadu-sweets-delivery">Delivery across Tamil Nadu</Link>
         </div>
         <div className="footer-links">
           <h3>Here to help</h3>

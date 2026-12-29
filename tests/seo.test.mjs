@@ -6,6 +6,9 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
+import { createElement } from 'react'
+import { renderToString } from 'react-dom/server'
+import { MemoryRouter } from 'react-router-dom'
 
 const artifact = path => readFile(new URL('../dist/' + path, import.meta.url), 'utf8')
 const htmlFor = path => artifact(path.replace(/^\//, '') + (path === '/' ? '' : '/') + 'index.html')
@@ -16,7 +19,7 @@ const unescapeHtml = text => text.replaceAll('&lt;', '<').replaceAll('&gt;', '>'
 const sitemapPaths = async () => [...(await artifact('sitemap.xml')).matchAll(/<loc>([^<]+)<\/loc>/g)].map(match => new URL(match[1]).pathname)
 // The source modules, for what only happens in the browser (live titles and offers).
 async function fromSource(t, ...files) {
-  const vite = await createServer({ configFile: false, optimizeDeps: { noDiscovery: true, include: [] }, server: { middlewareMode: true, hmr: false, watch: null }, appType: 'custom' })
+  const vite = await createServer({ configFile: false, esbuild: { jsx: 'automatic' }, ssr: { resolve: { externalConditions: ['node', 'module-sync'] } }, optimizeDeps: { noDiscovery: true, include: [] }, server: { middlewareMode: true, hmr: false, watch: null }, appType: 'custom' })
   t.after(() => vite.close())
   return Promise.all(files.map(file => vite.ssrLoadModule(file)))
 }
@@ -328,12 +331,15 @@ test('a live product offers its pack prices, with the availability the shop real
   assert.equal(node(getHeadFields(page, 'https://shop.example', true).schema['@graph'], 'Product').offers, undefined)
 })
 
-test('the home, product and category descriptions say where the sweets are made and sent', async () => {
+test('the home, product and category descriptions say where the sweets are sent from', async () => {
   const categories = ['/sweets', '/gift-boxes']
+  assert.doesNotMatch(await artifact('llms.txt'), /made in/i)
   for (const path of await sitemapPaths()) {
+    // Nothing says where the sweets are made until the owner does.
+    assert.doesNotMatch(await htmlFor(path), /made in our/i, path)
     if (path !== '/' && !/^\/(products|sweets)\//.test(path) && !categories.includes(path)) continue
     const description = unescapeHtml((await htmlFor(path)).match(/<meta name="description" content="([^"]+)"/)[1])
-    assert.match(description, /made in our Ambur shop/i, path)
+    assert.match(description, /from our shop in Ambur/i, path)
     assert.match(description, /by courier all over Tamil Nadu and India/, path)
   }
 })
@@ -436,4 +442,45 @@ test('the shop Gmail is the only real gmail.com address in the source, the entry
   assert.ok(found.has(shop), 'the shop address is on the site')
   const others = [...found].filter(([address]) => !allowed.has(address)).map(([, path]) => path)
   assert.deepEqual(others, [], 'another gmail.com address appears in these files')
+})
+
+const deliveryPath = '/tamil-nadu-sweets-delivery'
+const cities = ['Chennai', 'Coimbatore', 'Madurai', 'Tiruchirappalli', 'Salem', 'Tiruppur', 'Erode', 'Vellore', 'Tirunelveli', 'Thoothukudi', 'Thanjavur', 'Hosur']
+
+test('one landing page tells all of Tamil Nadu how to get the sweets', async () => {
+  const html = await htmlFor(deliveryPath)
+  assert.match(html, /<h1>Sweets Delivered All Over Tamil Nadu<\/h1>/)
+  const paths = await sitemapPaths()
+  assert.ok(paths.includes(deliveryPath))
+  for (const words of [...cities, '7603-945699', 'when online payment is open', '₹50 to ₹90', 'PIN code']) assert.ok(html.includes(words), words)
+  assert.match(html, /<p lang="ta">[^<]*[\u0B80-\u0BFF]/)
+  for (const path of paths.filter(path => path.startsWith('/products/'))) assert.ok(html.includes('href="' + path + '"'), path)
+  assert.ok(html.includes('250g ₹160 · 500g ₹300 · 1kg ₹600'))
+  const questions = [...html.matchAll(/<section><h2>([^<]+\?)<\/h2><p>([^<]+)<\/p><\/section>/g)].map(match => [unescapeHtml(match[1]), unescapeHtml(match[2])])
+  assert.ok(questions.length >= 4 && questions.length <= 5, questions.length + ' questions')
+  assert.deepEqual(node(graphOf(html), 'FAQPage').mainEntity.map(item => [item.name, item.acceptedAnswer.text]), questions)
+  assert.deepEqual(node(graphOf(html), 'BreadcrumbList').itemListElement.map(item => item.name), ['Home', 'Sweets Delivered All Over Tamil Nadu'])
+  for (const from of ['/', '/shipping']) assert.ok((await htmlFor(from)).includes('href="' + deliveryPath + '"'), from)
+  // One page only: a copy for each city would be a doorway page, which search engines treat as spam.
+  assert.deepEqual(paths.filter(path => cities.some(city => path.includes(city.toLowerCase()))), [])
+})
+
+test('the live delivery page lists the live sweets, and the footer and shipping page link to it', async t => {
+  // The shop's contact details read window when they load.
+  globalThis.window = { location: { hostname: 'shop.test' } }
+  const [{ DeliveryPage }, { SiteFooter }, { InfoPage }] = await fromSource(t, '/src/pages/DeliveryPage.tsx', '/src/components/SiteFooter.tsx', '/src/pages/InfoPage.tsx')
+    .finally(() => { delete globalThis.window })
+  const render = element => renderToString(createElement(MemoryRouter, null, element))
+  const product = { id: 1, name: 'Mysore Pak', description: 'Fixture.', category: 'Traditional Sweets', image: '/products/mysore-pak.webp',
+    prices: { '250g': 170, '500g': 320, '1kg': 640 }, soldOut: ['1kg'] }
+  const page = render(createElement(DeliveryPage, { products: [product] })).replaceAll('<!-- -->', '')
+  assert.match(page, /<h1>Sweets Delivered All Over Tamil Nadu<\/h1>/)
+  assert.match(page, /href="\/products\/mysore-pak"/)
+  assert.ok(page.includes('250g ₹170 · 500g ₹320 · 1kg ₹640 (sold out)'))
+  assert.match(page, /<p lang="ta">/)
+  // Before the live catalogue arrives, no bundled price is shown.
+  assert.doesNotMatch(render(createElement(DeliveryPage, { products: [] })), /250g/)
+  for (const element of [createElement(SiteFooter, { footerRef: { current: null }, onNavigate() {} }), createElement(InfoPage, { page: 'shipping' })]) {
+    assert.ok(render(element).includes('href="' + deliveryPath + '"'))
+  }
 })
