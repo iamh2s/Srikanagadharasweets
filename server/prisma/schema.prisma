@@ -168,6 +168,8 @@ model CommerceOrder {
   // A cancel from now on (docs/order-status-spec.md): when, and customer, not_deliverable or customer_asked.
   cancelledAt    DateTime?           @db.Timestamptz(3)
   cancelReason   String?             @db.VarChar(16)
+  // A paid order cancelled by an admin: everything that goes back, part refunds from before the cancel included.
+  cancelRefundPaise Int?
   dispatchedAt   DateTime?           @db.Timestamptz(3)
   courierName    String?             @db.VarChar(60)
   trackingNumber String?             @db.VarChar(60)

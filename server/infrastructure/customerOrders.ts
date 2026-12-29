@@ -9,7 +9,7 @@ import { zoneFor, type DeliveryZoneRow } from '../deliveryZones.js'
 import { chargeSelect, endedCharge, ORDER_TAIL, orderAmounts, QUOTE_HOLD, QUOTE_LIMIT, storedSend } from '../deliveryQuotes.js'
 import type { testPaymentStore } from '../razorpayTest.js'
 import { orderCoupon } from './couponStore.js'
-import { customerStageFields, quoteView } from './orderStage.js'
+import { customerStageFields, orderMoney, ownRefunds, quoteView } from './orderStage.js'
 import { offerPrice } from './foundationSpecialOffers.js'
 import { enqueueMessage, QUOTE_OPT_IN_LABEL, WHATSAPP_OPT_IN_LABEL } from './whatsapp.js'
 
@@ -33,7 +33,7 @@ const orderInput = z.strictObject({
   couponCode: z.string().regex(/^[A-Za-z0-9]{3,20}$/).transform(code => code.toUpperCase()).optional(),
 })
 const reference = z.uuid()
-const orderLines = { lines: { orderBy: { variantId: 'asc' } }, offerLines: { orderBy: { offerId: 'asc' } }, quotes: { where: { state: 'ACTIVE' }, take: 1 }, captures: chargeSelect,
+const orderLines = { lines: { orderBy: { variantId: 'asc' } }, offerLines: { orderBy: { offerId: 'asc' } }, quotes: { where: { state: 'ACTIVE' }, take: 1 }, captures: chargeSelect, refunds: ownRefunds,
   payment: { select: { reportedAt: true, failedAt: true, reviewReason: true } } } satisfies Prisma.CommerceOrderInclude
 type Order = Prisma.CommerceOrderGetPayload<{ include: typeof orderLines }>
 const hold = 15 * 60_000
@@ -46,7 +46,7 @@ function publicOrder(order: Order, now: number) {
   // The status, the live link and the quote deadline (docs/delivery-quotes-spec.md §9, §11).
   const { active, linkExpired, waiting, status } = quoteView(order, now)
   return {
-    id: order.id, status, ...customerStageFields(order, now), currency: 'INR', createdAt: order.createdAt, paidAt: order.paidAt,
+    id: order.id, status, ...customerStageFields(order, now), money: orderMoney(order), currency: 'INR', createdAt: order.createdAt, paidAt: order.paidAt,
     heldUntil: order.heldUntil, expiresAt: order.expiresAt, dispatchDate: order.dispatchDate.toISOString().slice(0, 10),
     deliverySlot: order.deliverySlot, deliveryAddress: order.deliveryAddress, deliveryZone: order.deliveryZone,
     // The expected arrival window for a dispatched order; null for local delivery and orders placed before zones existed.

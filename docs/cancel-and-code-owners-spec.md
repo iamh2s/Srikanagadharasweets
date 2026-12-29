@@ -33,21 +33,27 @@ Examples: ₹1000 gives fee ₹300 and refund ₹700. ₹475 gives fee ₹142 an
 
 ### Data: one migration
 
-`CommerceOrder.cancelRefundPaise INT NULL`: what the admin approved. CHECK: null, or `cancelledAt` is set and it is from 0 to `totalPaise`. The existing `cancelReason` values are enough: `customer_asked` (the customer asked) and `not_deliverable` (the shop cancels; its label becomes "Cancelled by the shop").
+`CommerceOrder.cancelRefundPaise INT NULL`: the total that goes back as the admin approved it, part refunds from before the cancel included. CHECK: null, or `cancelledAt` is set and it is from 0 to `totalPaise`. The existing `cancelReason` values are enough: `customer_asked` (the customer asked) and `not_deliverable` (the shop cancels; its label becomes "Cancelled by the shop").
 
 ### Server
 
 `POST /api/v1/admin/refunds` (`server/infrastructure/commerceRefunds.ts`) gets one optional field, `cancel: 'customer' | 'shop'`. Without it nothing changes: a refund of a part while the order goes on.
 
 With `cancel`, in the same transaction as the refund row:
-- lock the order row first, then the payment row, the order that captures use
+- lock the order row first, then the payment row, the order that captures use; every refund does this, with or without `cancel`
 - refuse with 409: `NOT_PAID`, `ALREADY_CANCELLED`, and the existing `PAYMENT_UNAVAILABLE` and `REFUND_LIMIT`
 - `amountPaise` may be 0; then there is no refund row and no Razorpay call
 - set `cancelledAt`, `cancelReason` and `cancelRefundPaise`
-- parcel not sent: put the grams back on every sweet that has an amount left; parcel sent: leave the stock alone
+- parcel not sent: put the grams back on every sweet that has an amount left; parcel sent: leave the stock alone. Accepted limit: if the amount was typed in after the order, the grams are added to it too, and the admin corrects the amount
 - `recordAction('Order cancelled', orderId, 'sent back ₹700 of ₹1,000')`
 
-`cancel` together with `providerPaymentId` (an extra capture) is 400. The same `Idempotency-Key` returns the first answer. A lost Razorpay answer works as today: the refund stays saved and "Check again" finds it.
+`cancel` together with `providerPaymentId` (an extra capture) is 400. The same cancel again (same side, same amount), whatever its `Idempotency-Key`, returns the stored answer, writes nothing and never calls Razorpay; another amount or side is 409 `ALREADY_CANCELLED`. The same key for a different request is 409 `REFUND_CHANGED`. A lost Razorpay answer works as today: the refund stays saved and "Check again" finds it.
+
+A failed refund is still owed. The admin order shows it as `cancel.missingPaise`, and it blocks the customer's data deletion. "Try again" is a normal refund of exactly that amount, without `cancel`.
+
+The courier charge is a payment of its own, never part of these amounts. `courierRefundDue` asks the shop to refund it in Razorpay when the parcel was not sent, or when it was paid after the cancel.
+
+The WhatsApp message "order cancelled" goes only when more than ₹0 goes back, because its text names the amount.
 
 **A cancelled paid order is no sale any more.** Every place that reads `PAID` must decide:
 

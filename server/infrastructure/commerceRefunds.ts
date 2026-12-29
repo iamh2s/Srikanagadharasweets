@@ -1,17 +1,25 @@
 import { json, Router, type ErrorRequestHandler, type RequestHandler, type Response } from 'express'
 import { z } from 'zod'
-import type { CommerceRefund, PrismaClient } from '../generated/prisma/client.js'
+import type { CommerceRefund, Prisma, PrismaClient } from '../generated/prisma/client.js'
+import type { CancelReason } from '../../shared/orderStages.js'
 import { receiptMatch, requestRazorpay } from '../razorpayTest.js'
+import { recordAction } from './adminCatalog.js'
+import { productStock } from './deliveryQuoteService.js'
 import { isDependencyUnavailable } from './dependencyUnavailable.js'
+import { rupees } from './whatsapp.js'
 
 const identifier = z.uuid()
 const requestBody = z.strictObject({
   orderId: identifier,
-  amountPaise: z.number().int().min(1).max(2_147_483_647),
+  amountPaise: z.number().int().min(0).max(2_147_483_647),
   reason: z.enum(['CUSTOMER_REQUEST', 'DUPLICATE_CHARGE', 'ORDER_ISSUE', 'OTHER']),
   // An extra capture to refund on its own (docs/delivery-quotes-spec.md §4, §12); absent, R15's refund of the order's payment.
   providerPaymentId: z.string().regex(/^pay_[A-Za-z0-9]{1,64}$/).optional(),
-})
+  // Also cancels the paid order (docs/cancel-and-code-owners-spec.md): who asked for it. Only then may nothing go back.
+  cancel: z.enum(['customer', 'shop']).optional(),
+}).refine(input => input.cancel ? !input.providerPaymentId : input.amountPaise > 0)
+const cancelReasons = { customer: 'customer_asked', shop: 'not_deliverable' } as const satisfies Record<string, CancelReason>
+type LockedOrder = { paymentState: string, totalPaise: number, cancelledAt: Date | null, cancelReason: string | null, dispatchedAt: Date | null }
 const refundResult = z.object({
   id: z.string().regex(/^rfnd_[A-Za-z0-9]{1,64}$/),
   payment_id: z.string().regex(/^pay_[A-Za-z0-9]{1,64}$/),
@@ -86,6 +94,20 @@ export function commerceRefundRoutes(db: PrismaClient, adminOnly: RequestHandler
     }
   }
 
+  // In the refund's own transaction, with the order row locked. refundPaise is everything that goes back in total.
+  async function cancelPaid(tx: Prisma.TransactionClient, res: Response, orderId: string, order: LockedOrder,
+    cancelReason: CancelReason, refundPaise: number, at: Date) {
+    await tx.commerceOrder.update({ where: { id: orderId }, data: { cancelledAt: at, cancelReason, cancelRefundPaise: refundPaise } })
+    if (!order.dispatchedAt) {
+      // shortcut: a sweet whose amount was typed in after this order gets the grams too; the admin can correct the amount.
+      const lines = await tx.commerceOrderLine.findMany({ where: { orderId }, select: { variantId: true, weightGrams: true, quantity: true } })
+      for (const row of await productStock(tx, lines, true)) {
+        await tx.product.update({ where: { id: row.id }, data: { stockLeftGrams: { increment: row.need } } })
+      }
+    }
+    await recordAction(tx, res, 'Order cancelled', orderId, `sent back ₹${rupees(refundPaise)} of ₹${rupees(order.totalPaise)}`)
+  }
+
   routes.get('/', async (_req, res) => {
     const rows = await db.commercePayment.findMany({
       where: { state: 'CAPTURED' }, orderBy: [{ verifiedAt: 'desc' }, { orderId: 'desc' }], take: 30,
@@ -111,9 +133,15 @@ export function commerceRefundRoutes(db: PrismaClient, adminOnly: RequestHandler
     if (!input.success || !key.success || typeof actor !== 'string' || !actor) {
       return fail(res, 400, 'INVALID_INPUT', 'Provide a valid order, refund amount, reason and request key.')
     }
-    const { orderId, amountPaise, reason } = input.data
+    const { orderId, amountPaise, reason, cancel } = input.data
     const capturePaymentId = input.data.providerPaymentId ?? null
+    const at = new Date(now())
     const result = await db.$transaction(async tx => {
+      // The order first, then its payment: the order captures use, and the refund row's foreign key needs the order too.
+      const [order] = await tx.$queryRaw<LockedOrder[]>`SELECT "paymentState"::text AS "paymentState", "totalPaise", "cancelledAt",
+        "cancelReason", "dispatchedAt" FROM "CommerceOrder" WHERE "id" = ${orderId}::uuid FOR UPDATE`
+      if (!order) return { error: 'PAYMENT_UNAVAILABLE' } as const
+      if (cancel && order.paymentState !== 'PAID') return { error: 'NOT_PAID' } as const
       let providerId: string
       let limitPaise: number
       if (capturePaymentId) {
@@ -135,31 +163,46 @@ export function commerceRefundRoutes(db: PrismaClient, adminOnly: RequestHandler
         limitPaise = payment.order.totalPaise
       }
       const existing = await tx.commerceRefund.findUnique({ where: { idempotencyKey: key.data } })
+      // The refund a cancel made carries the cancel's own time; none means it sent nothing back.
+      const cancelRefund = order.cancelledAt
+        && await tx.commerceRefund.findFirst({ where: { orderId, providerPaymentId: null, createdAt: order.cancelledAt } })
+      const sameCancel = !cancel || order.cancelReason === cancelReasons[cancel]
       if (existing) return existing.orderId === orderId && existing.amountPaise === amountPaise && existing.reason === reason
-        && existing.providerPaymentId === capturePaymentId
+        && existing.providerPaymentId === capturePaymentId && sameCancel && Boolean(cancel) === (existing.id === cancelRefund?.id)
         ? { refund: existing, created: false, providerId } as const
         : { error: 'REFUND_CHANGED' } as const
-      const reserved = await tx.commerceRefund.aggregate({
+      // The same cancel again, whatever the key, gets the stored answer; another amount or another side does not.
+      if (cancel && order.cancelledAt) return sameCancel && amountPaise === (cancelRefund?.amountPaise ?? 0)
+        ? { refund: cancelRefund, created: false, providerId } as const
+        : { error: 'ALREADY_CANCELLED' } as const
+      const reserved = (await tx.commerceRefund.aggregate({
         where: { orderId, providerPaymentId: capturePaymentId, state: { not: 'FAILED' } }, _sum: { amountPaise: true },
-      })
-      if (amountPaise > limitPaise - (reserved._sum.amountPaise ?? 0)) {
-        return { error: 'REFUND_LIMIT' } as const
+      }))._sum.amountPaise ?? 0
+      if (amountPaise > limitPaise - reserved) return { error: 'REFUND_LIMIT' } as const
+      if (!amountPaise) {
+        await cancelPaid(tx, res, orderId, order, cancelReasons[cancel!], reserved, at)
+        return { refund: null, created: true, providerId } as const
       }
       const inserted = await tx.commerceRefund.createMany({
-        data: { orderId, idempotencyKey: key.data, amountPaise, reason, requestedBy: actor, createdAt: new Date(now()),
+        data: { orderId, idempotencyKey: key.data, amountPaise, reason, requestedBy: actor, createdAt: at,
           providerPaymentId: capturePaymentId },
         skipDuplicates: true,
       })
       if (!inserted.count) return { error: 'REFUND_CHANGED' } as const
+      if (cancel) await cancelPaid(tx, res, orderId, order, cancelReasons[cancel], reserved + amountPaise, at)
       const refund = await tx.commerceRefund.findUniqueOrThrow({ where: { idempotencyKey: key.data } })
       return { refund, created: true, providerId } as const
     }, { isolationLevel: 'ReadCommitted' })
     if (result.error) {
       const messages = { PAYMENT_UNAVAILABLE: 'Only captured orders can be refunded.', REFUND_CHANGED: 'This request key is already in use.',
-        REFUND_LIMIT: 'Refund exceeds the remaining refundable amount.' }
+        REFUND_LIMIT: 'Refund exceeds the remaining refundable amount.', NOT_PAID: 'Only a paid order can be cancelled with a refund.',
+        ALREADY_CANCELLED: 'This order is already cancelled.' }
       return fail(res, 409, result.error, messages[result.error])
     }
     if (result.created && !capturePaymentId) await afterRefund(orderId, res)
+    if (!result.refund) return res.status(result.created ? 201 : 200).json({ data: null })
+    // A repeated cancel only reads; "Check again" is what asks Razorpay.
+    if (!result.created && cancel) return res.status(result.refund.state === 'UNCONFIRMED' ? 202 : 200).json({ data: refundData(result.refund) })
     // A same-key retry of a request Razorpay never confirmed sends it again (lookup first, so never twice).
     if (!result.created && result.refund.providerRefundId) return res.json({ data: refundData(result.refund) })
     try {

@@ -15,7 +15,7 @@ import { deliveryZoneAdminRoutes, deliveryZoneStore } from './deliveryZoneStore.
 import { deliveryZoneNames, type DeliveryZoneId } from '../deliveryZones.js'
 import { chargeSelect, endedCharge } from '../deliveryQuotes.js'
 import { ADMIN_MESSAGES, courierChannel, payButtonSuffix, SEND_WINDOW_HOURS, UPDATE_OPT_IN_LABELS, unqueuedWhatsApp, type AdminMessage } from './whatsapp.js'
-import { adminStageFields, stageWhere } from './orderStage.js'
+import { adminStageFields, missingRefund, orderMoney, ownRefunds, stageWhere } from './orderStage.js'
 import { orderStages } from '../../shared/orderStages.js'
 
 const day = z.iso.date()
@@ -30,7 +30,7 @@ const orderData = {
   quotes: { where: { state: 'ACTIVE' }, take: 1 },
   notifications: { select: { channel: true, state: true, lastError: true } },
   captures: chargeSelect,
-  refunds: { where: { providerPaymentId: null, state: { not: 'FAILED' } }, select: { amountPaise: true } },
+  refunds: ownRefunds,
 } satisfies Prisma.CommerceOrderInclude
 const addressInput = z.object({
   recipient: z.string().optional(), contact: z.string().optional(), email: z.string().optional(),
@@ -56,8 +56,14 @@ async function salesReport(db: PrismaClient, from: Date, to: Date, previousFrom:
   const totals = (start: Date, end: Date) => db.$queryRaw<Totals[]>`${counted(start, end)}
     SELECT COALESCE(sum("paise"), 0)::float8 AS "revenuePaise", COALESCE(sum("delivery"), 0)::float8 AS "deliveryPaise",
       count(*)::int AS "orderCount" FROM "sold"`
-  const [[now], [before], trend, products, cities, [waiting]] = await Promise.all([
+  const [[now], [before], [cancelled], trend, products, cities, [waiting]] = await Promise.all([
     totals(from, to), totals(previousFrom, from),
+    // What the shop kept from the paid orders of this period that it cancelled: no sale, but still money (orderMoney's rule).
+    db.$queryRaw<{ keptPaise: number }[]>`
+      SELECT COALESCE(sum(o."totalPaise" - GREATEST(COALESCE(o."cancelRefundPaise", 0), COALESCE((SELECT sum(r."amountPaise")
+        FROM "CommerceRefund" r WHERE r."orderId" = o."id" AND r."providerPaymentId" IS NULL AND r."state" <> 'FAILED'), 0))), 0)::float8 AS "keptPaise"
+      FROM "CommerceOrder" o WHERE o."paymentState" = 'PAID' AND o."adminArchivedAt" IS NULL AND o."cancelledAt" IS NOT NULL
+        AND o."createdAt" >= ${from} AND o."createdAt" < ${to}`,
     db.$queryRaw<{ day: string, paise: number, orders: number }[]>`${counted(from, to)}
       SELECT to_char("createdAt" AT TIME ZONE 'Asia/Kolkata', 'YYYY-MM-DD') AS "day", sum("paise")::float8 AS "paise", count(*)::int AS "orders"
       FROM "sold" GROUP BY 1 ORDER BY 1`,
@@ -81,7 +87,7 @@ async function salesReport(db: PrismaClient, from: Date, to: Date, previousFrom:
         count(*) FILTER (WHERE "dispatchedAt" IS NULL AND "deliveryChargeStatus" = 'NONE')::int AS "deliveryCharge" FROM "sold"`,
   ])
   return {
-    sales: { ...now, averagePaise: now.orderCount ? Math.round(now.revenuePaise / now.orderCount) : 0, trend, products, cities },
+    sales: { ...now, ...cancelled, averagePaise: now.orderCount ? Math.round(now.revenuePaise / now.orderCount) : 0, trend, products, cities },
     previous: { revenuePaise: before.revenuePaise, orderCount: before.orderCount },
     waiting,
   }
@@ -97,7 +103,8 @@ const messageStatus = (state?: string) => state === undefined ? undefined : stat
 function whatsAppMessages(row: OrderRow, enabled: boolean) {
   const rows = new Map(row.notifications.map(notification => [notification.channel, notification.state]))
   const automatic = rows.get('WHATSAPP')
-  const refundedInFull = row.refunds.reduce((sum, refund) => sum + refund.amountPaise, 0) >= row.totalPaise
+  const back = orderMoney(row)?.refundPaise ?? 0
+  const over = Boolean(row.cancelledAt) || back >= row.totalPaise
   const status: Partial<Record<AdminMessage, 'queued' | 'sent' | 'failed'>> = {
     // No row yet on a paid, opted-in order: the automatic confirmation may still come (or gave up), as the old field shows.
     order_confirmed: messageStatus(automatic ?? (row.paymentState === 'PAID' && row.whatsappOptInAt ? unqueuedWhatsApp(row).state : undefined)),
@@ -108,9 +115,10 @@ function whatsAppMessages(row: OrderRow, enabled: boolean) {
     && (message === 'order_confirmed' || UPDATE_OPT_IN_LABELS.has(row.whatsappOptInLabel ?? ''))
   const fits: Record<AdminMessage, boolean> = {
     // The confirmation keeps the sender's rule: only within 24 h of payment (SEND_WINDOW_HOURS).
-    order_confirmed: row.paymentState === 'PAID' && Boolean(row.paidAt) && row.paidAt!.getTime() > Date.now() - SEND_WINDOW_HOURS * 3_600_000,
-    order_cancelled: row.paymentState === 'PAID' && refundedInFull,
-    delivery_charge: row.deliveryChargeStatus === 'SENT' && Boolean(row.deliveryLinkId && payButtonSuffix(row.deliveryLinkUrl)) && !refundedInFull,
+    order_confirmed: row.paymentState === 'PAID' && !row.cancelledAt && Boolean(row.paidAt) && row.paidAt!.getTime() > Date.now() - SEND_WINDOW_HOURS * 3_600_000,
+    // Its text names the money sent back, so it needs some.
+    order_cancelled: row.paymentState === 'PAID' && over && back > 0,
+    delivery_charge: row.deliveryChargeStatus === 'SENT' && Boolean(row.deliveryLinkId && payButtonSuffix(row.deliveryLinkUrl)) && !over,
   }
   const done = (message: AdminMessage) => status[message] === 'queued' || status[message] === 'sent'
   const allowed = Object.fromEntries(ADMIN_MESSAGES.map(message =>
@@ -124,15 +132,21 @@ function asOrder(row: OrderRow, at: number, whatsappEnabled = false) {
   const [start, end] = row.deliverySlot === 'morning' ? ['09:00', '12:00']
     : row.deliverySlot === 'afternoon' ? ['14:00', '18:00'] : ['', '']
   const address = addressInput.safeParse(row.deliveryAddress).data ?? {}
+  const money = orderMoney(row)
+  const stage = adminStageFields(row, at)
   return {
-    reference: row.id, ...adminStageFields(row, at), amountPaise: row.totalPaise, discountPaise: row.discountPaise, coupon: orderCoupon(row), createdAt: row.createdAt,
+    reference: row.id, ...stage, cancel: stage.cancel && { ...stage.cancel, refundPaise: money?.refundPaise ?? null, keptPaise: money?.keptPaise ?? null,
+      missingPaise: money && missingRefund(row) },
+    refunds: row.refunds, amountPaise: row.totalPaise, discountPaise: row.discountPaise, coupon: orderCoupon(row), createdAt: row.createdAt,
     providerOrderId: row.payment?.providerOrderId, providerPaymentId: row.payment?.providerPaymentId,
     adminNote: row.adminNote, paymentState: row.paymentState, gatewayState: row.payment?.state ?? null,
     // The courier charge after payment: what the buyer pays (fee included), its link for WhatsApp, and whether it is paid.
     deliveryChargePaise: row.deliveryChargePaise, deliveryChargeStatus: row.deliveryChargeStatus, deliveryLinkUrl: row.deliveryLinkUrl,
     deliveryPaidAt: row.deliveryPaidAt,
-    // A paid courier charge on an order refunded in full: the shop refunds that charge too, in Razorpay.
-    courierRefundDue: row.deliveryChargeStatus === 'PAID' && row.refunds.reduce((sum, refund) => sum + refund.amountPaise, 0) >= row.totalPaise,
+    // A paid courier charge on an order refunded in full, cancelled before it was sent, or cancelled before
+    // this charge was paid: the shop refunds that charge too, in Razorpay.
+    courierRefundDue: row.deliveryChargeStatus === 'PAID' && ((money?.refundPaise ?? 0) >= row.totalPaise ||
+      Boolean(row.cancelledAt && (!row.dispatchedAt || (row.deliveryPaidAt && row.deliveryPaidAt >= row.cancelledAt)))),
     // R16: null on FIXED orders; dispatch is set once by "Mark as sent" (docs/delivery-quotes-spec.md §6, §10).
     quoteState: row.quoteState, endedCharge: endedCharge(row.paymentState, row.captures), dispatch: row.dispatchedAt ? { at: row.dispatchedAt, courier: row.courierName, tracking: row.trackingNumber } : null,
     // null means only "not opted in". Opted in with no row reads QUEUED (Waiting) only while a message can still come.

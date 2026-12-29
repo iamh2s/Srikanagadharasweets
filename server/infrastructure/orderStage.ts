@@ -1,6 +1,6 @@
 import type { Prisma } from '../generated/prisma/client.js'
 import { PAY_GRACE } from '../deliveryQuotes.js'
-import type { AdminOrderStageFields, CancelReason, CustomerOrderStageFields, OrderStage } from '../../shared/orderStages.js'
+import type { AdminOrderStageFields, AdminRefund, CancelReason, CustomerOrderStageFields, OrderMoney, OrderStage } from '../../shared/orderStages.js'
 
 // What the stage needs from an order row: the live quote rows (state ACTIVE), the payment row and, for admin reads, the account.
 export type StageRow = {
@@ -38,9 +38,10 @@ export function quoteView<Quote extends { expireBy: Date }>(
 }
 
 // One stage per order, from stored data and the server clock only (docs/order-status-spec.md §1), in the precedence
-// order: sent, confirmed, review, processing, cancelled, timed_out, awaiting_quote, pending.
+// order: sent, confirmed, review, processing, cancelled, timed_out, awaiting_quote, pending. A paid order that an admin
+// cancelled is cancelled, sent or not.
 export function orderStage(order: StageRow, now: number): OrderStage {
-  if (order.paymentState === 'PAID') return order.dispatchedAt ? 'sent' : 'confirmed'
+  if (order.paymentState === 'PAID') return order.cancelledAt ? 'cancelled' : order.dispatchedAt ? 'sent' : 'confirmed'
   if (order.paymentState === 'PAYMENT_REVIEW') return 'review'
   const { status } = quoteView(order, now)
   const closed = order.cancelledAt || status === 'CANCELLED' ? 'cancelled' : status === 'AWAITING_QUOTE' ? 'awaiting_quote'
@@ -60,9 +61,29 @@ export function customerStageFields(order: StageRow, now: number)
     stage,
     lastPayment: stage === 'pending' && order.payment?.failedAt ? 'failed' : null,
     afterClose: stage === 'review' && (order.paymentState === 'UNPAID' || closedReasons.has(order.payment?.reviewReason ?? '')),
-    cancelledAt: order.cancelReason === 'customer' ? order.cancelledAt : null,
+    cancelledAt: order.cancelledAt,
   }
 }
+
+type MoneyRow = Pick<StageRow, 'paymentState' | 'cancelledAt'> & { totalPaise: number, cancelRefundPaise: number | null,
+  refunds: Pick<AdminRefund, 'amountPaise' | 'state'>[] }
+const refundSum = (refunds: MoneyRow['refunds'], ...states: AdminRefund['state'][]) =>
+  refunds.reduce((sum, refund) => sum + (states.includes(refund.state) ? refund.amountPaise : 0), 0)
+const requestedRefunds = (order: Pick<MoneyRow, 'refunds'>) => refundSum(order.refunds, 'UNCONFIRMED', 'PENDING', 'PROCESSED')
+// The part of an approved cancel refund that no refund carries any more, because it failed.
+export const missingRefund = (order: Pick<MoneyRow, 'refunds' | 'cancelRefundPaise'>) =>
+  Math.max(0, (order.cancelRefundPaise ?? 0) - requestedRefunds(order))
+// What went back of the order's own payment. After a cancel the approved amount counts even while its refund has failed:
+// the shop still owes it.
+export function orderMoney(order: MoneyRow): OrderMoney | null {
+  const requested = requestedRefunds(order)
+  if (order.paymentState !== 'PAID' || (!order.cancelledAt && !requested)) return null
+  const refundPaise = Math.max(order.cancelRefundPaise ?? 0, requested)
+  return { paidPaise: order.totalPaise, refundPaise, keptPaise: order.cancelledAt ? order.totalPaise - refundPaise : null,
+    refundState: refundSum(order.refunds, 'PROCESSED') >= refundPaise ? 'done' : 'on_its_way' }
+}
+export const ownRefunds = { where: { providerPaymentId: null }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+  select: { id: true, amountPaise: true, state: true, createdAt: true } } satisfies Prisma.CommerceOrder$refundsArgs
 
 // Quote cancels from before the cancel columns: the shop's "customer asked" was stored as the customer's own cancel.
 const oldCancelReason = (stored: string | null): CancelReason => stored === 'NOT_DELIVERABLE' ? 'not_deliverable' : 'customer'
@@ -105,11 +126,11 @@ export function stageWhere(stage: OrderStage, now: number): Prisma.CommerceOrder
   const late: Prisma.CommerceOrderWhereInput = { AND: [ended, { captures: { some: {} } }] }
   const open: Prisma.CommerceOrderWhereInput = { AND: [{ paymentState: 'UNPAID' }, { NOT: [reported, late] }] }
   switch (stage) {
-    case 'sent': return { paymentState: 'PAID', dispatchedAt: { not: null } }
-    case 'confirmed': return { paymentState: 'PAID', dispatchedAt: null }
+    case 'sent': return { paymentState: 'PAID', cancelledAt: null, dispatchedAt: { not: null } }
+    case 'confirmed': return { paymentState: 'PAID', cancelledAt: null, dispatchedAt: null }
     case 'review': return { OR: [{ paymentState: 'PAYMENT_REVIEW' }, late] }
     case 'processing': return { AND: [{ paymentState: 'UNPAID' }, reported, { NOT: late }] }
-    case 'cancelled': return { AND: [open, cancelled] }
+    case 'cancelled': return { OR: [{ paymentState: 'PAID', cancelledAt: { not: null } }, { AND: [open, cancelled] }] }
     case 'awaiting_quote': return { AND: [open, waiting] }
     case 'pending': return { AND: [open, payable] }
     case 'timed_out': return { AND: [open, { NOT: [cancelled, waiting, payable] }] }

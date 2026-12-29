@@ -645,11 +645,12 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
     const amountPaise = Math.ceil(courierRupees * 103 / 100) * 100
     try {
       return await db.$transaction(async tx => {
-        const [order] = await tx.$queryRaw<{ paymentState: string, deliveryChargeStatus: string, deliveryLinkId: string | null }[]>`
-          SELECT "paymentState"::text AS "paymentState", "deliveryChargeStatus"::text AS "deliveryChargeStatus", "deliveryLinkId"
+        const [order] = await tx.$queryRaw<{ paymentState: string, cancelledAt: Date | null, deliveryChargeStatus: string, deliveryLinkId: string | null }[]>`
+          SELECT "paymentState"::text AS "paymentState", "cancelledAt", "deliveryChargeStatus"::text AS "deliveryChargeStatus", "deliveryLinkId"
           FROM "CommerceOrder" WHERE "id" = ${orderId}::uuid FOR UPDATE`
         if (!order) return refusal('ORDER_NOT_FOUND', 404)
         if (order.paymentState !== 'PAID') return refusal('NOT_PAID')
+        if (order.cancelledAt) return refusal('ORDER_CANCELLED')
         if (await refundedInFull(tx, orderId)) return refusal('ORDER_REFUNDED')
         if (order.deliveryChargeStatus === 'PAID') return refusal('DELIVERY_ALREADY_PAID')
         const deadline = Date.now() + 10_000
@@ -689,21 +690,22 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
       console.warn(JSON.stringify({ event: 'delivery_charge_mismatch', orderId: order.id }))
       return 'done' as const
     }
-    await db.commerceOrder.updateMany({ where: { id: order.id, deliveryLinkId: id, deliveryChargeStatus: 'SENT' },
+    // NONE too: a payment that reached Razorpay just before we closed the link still counts, and is shown for refund.
+    await db.commerceOrder.updateMany({ where: { id: order.id, deliveryLinkId: id, deliveryChargeStatus: { not: 'PAID' } },
       data: { deliveryChargeStatus: 'PAID', deliveryPaidAt: new Date(now()) } })
     return 'done' as const
   }
 
-  // After a refund of the order's own payment: once it is refunded in full, an open courier link is cancelled, so nobody
+  // After a refund of the order's own payment: once it is refunded in full or cancelled, an open courier link is cancelled, so nobody
   // pays for a delivery that won't happen. Best effort: a failure is logged, and the link still expires after 7 days.
   // The link id and charge stay on the order, so a payment that raced the cancel still reads as paid.
   async function closeCourierLink(orderId: string, actor: Actor) {
     try {
       await db.$transaction(async tx => {
-        const [order] = await tx.$queryRaw<{ deliveryChargeStatus: string, deliveryLinkId: string | null }[]>`
-          SELECT "deliveryChargeStatus"::text AS "deliveryChargeStatus", "deliveryLinkId"
+        const [order] = await tx.$queryRaw<{ cancelledAt: Date | null, deliveryChargeStatus: string, deliveryLinkId: string | null }[]>`
+          SELECT "cancelledAt", "deliveryChargeStatus"::text AS "deliveryChargeStatus", "deliveryLinkId"
           FROM "CommerceOrder" WHERE "id" = ${orderId}::uuid FOR UPDATE`
-        if (order?.deliveryChargeStatus !== 'SENT' || !order.deliveryLinkId || !await refundedInFull(tx, orderId)) return
+        if (order?.deliveryChargeStatus !== 'SENT' || !order.deliveryLinkId || !(order.cancelledAt || await refundedInFull(tx, orderId))) return
         const linkId = order.deliveryLinkId
         const deadline = Date.now() + 10_000
         const link = await links.cancel(linkId, deadline).catch(() => links.fetch(linkId, deadline))
@@ -714,7 +716,7 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
         }
         if (link.status !== 'cancelled' && link.status !== 'expired') throw new Error('The courier link is still open.')
         await tx.commerceOrder.update({ where: { id: orderId }, data: { deliveryChargeStatus: 'NONE', deliveryLinkUrl: null } })
-        await audit(tx, actor, 'Courier link cancelled', orderId, 'order refunded in full')
+        await audit(tx, actor, 'Courier link cancelled', orderId, order.cancelledAt ? 'order cancelled' : 'order refunded in full')
       }, { maxWait: 5_000, timeout: 20_000 })
     } catch (error) {
       console.warn(JSON.stringify({ event: 'courier_link_not_cancelled', orderId, status: providerStatus(error) ?? null }))

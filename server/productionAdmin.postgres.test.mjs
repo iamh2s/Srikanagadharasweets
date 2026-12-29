@@ -1134,7 +1134,7 @@ test('the admin report sums paid, kept orders by IST day, with the earlier perio
   // An empty shop: zeros, and nothing listed.
   const waitingBefore = (await report('?days=7')).waiting
   const empty = await report('?days=7')
-  assert.deepEqual([empty.sales, empty.previous], [{ revenuePaise: 0, deliveryPaise: 0, orderCount: 0, averagePaise: 0, trend: [],
+  assert.deepEqual([empty.sales, empty.previous], [{ revenuePaise: 0, deliveryPaise: 0, orderCount: 0, averagePaise: 0, keptPaise: 0, trend: [],
     products: [], cities: [] }, { revenuePaise: 0, orderCount: 0 }])
   assert.equal(empty.salesAreTest, true)
   assert.equal((await live('?days=7')).salesAreTest, false)
@@ -1170,13 +1170,17 @@ test('the admin report sums paid, kept orders by IST day, with the earlier perio
   // Unpaid, archived and cancelled orders count nowhere.
   await order('2031-06-13T06:00:00Z', { paymentState: 'UNPAID' }, { sweets: 9 })
   await order('2031-06-13T06:00:00Z', { adminArchivedAt: new Date() }, { sweets: 9 })
-  await order('2031-06-13T06:00:00Z', { cancelledAt: new Date(), cancelReason: 'customer' }, { sweets: 9 })
+  await order('2031-06-13T06:00:00Z', { cancelledAt: new Date(), cancelReason: 'customer', cancelRefundPaise: 50000 }, { sweets: 9 })
+  // Cancelled orders are no sale, only the money kept counts: 30 % here, though the refund failed, and 10 % after more went back.
+  const cancelled = { totalPaise: 100000, cancelledAt: new Date(), cancelReason: 'customer_asked', cancelRefundPaise: 70000 }
+  await order('2031-06-13T06:00:00Z', cancelled, { sweets: 9, refunds: [[70000, 'FAILED']] })
+  await order('2031-06-13T06:00:00Z', cancelled, { sweets: 9, refunds: [[70000, 'PROCESSED'], [20000, 'PENDING']] })
   // The 7 days before the period, already sent.
   await order('2031-06-05T06:00:00Z', { totalPaise: 12000, dispatchedAt: new Date() }, { sweets: 1 })
 
   const byUnits = await report('?days=7&rank=units')
   assert.deepEqual(byUnits.sales, {
-    revenuePaise: 121000, deliveryPaise: 11000, orderCount: 3, averagePaise: 40333,
+    revenuePaise: 121000, deliveryPaise: 11000, orderCount: 3, averagePaise: 40333, keptPaise: 40000,
     trend: [{ day: '2031-06-10', paise: 50000, orders: 1 }, { day: '2031-06-11', paise: 36000, orders: 1 }, { day: '2031-06-12', paise: 35000, orders: 1 }],
     products: [{ id: 'OFFER-' + made.offer, label: 'Fixture Box', count: 5, paise: 30000 },
       { id: 'KS-98' + tag, label: 'Fixture Sweet', count: 3, paise: 67500 }],

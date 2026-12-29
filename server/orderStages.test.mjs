@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { adminStageFields, customerStageFields, failureCode, orderStage, stageWhere } from './dist/server/infrastructure/orderStage.js'
+import { adminStageFields, customerStageFields, failureCode, missingRefund, orderMoney, orderStage, stageWhere } from './dist/server/infrastructure/orderStage.js'
 import { FREE_CANCEL_MINUTES, suggestedRefund } from './dist/shared/cancelRule.js'
 import { adminStageLabels, customerStageLabels, orderStages } from './dist/shared/orderStages.js'
 
@@ -38,6 +38,32 @@ test('paid orders are confirmed, then sent; payment review is review', () => {
   assert.equal(orderStage(order({ paymentState: 'PAID', paidAt: new Date(start + minute) }), start + 2 * minute), 'confirmed')
   assert.equal(orderStage(order({ paymentState: 'PAID', dispatchedAt: new Date(start + 60 * minute) }), start + 2 * 60 * minute), 'sent')
   assert.equal(orderStage(order({ paymentState: 'PAYMENT_REVIEW' }), start), 'review')
+})
+
+test('a paid order an admin cancelled is cancelled, sent or not, and the customer sees when', () => {
+  const cancelledAt = new Date(start + 5 * minute)
+  for (const dispatchedAt of [null, new Date(start + 2 * minute)]) {
+    const row = order({ paymentState: 'PAID', dispatchedAt, cancelledAt, cancelReason: 'customer_asked' })
+    assert.deepEqual(customerStageFields(row, start + 6 * minute), { stage: 'cancelled', lastPayment: null, afterClose: false, cancelledAt })
+  }
+})
+
+test('order money: part refunds, what is kept after a cancel, and a failed refund the shop still owes', () => {
+  const money = (refunds, fields) => orderMoney({ paymentState: 'PAID', totalPaise: 100_000, cancelledAt: null, cancelRefundPaise: null,
+    refunds: refunds.map(([amountPaise, state]) => ({ amountPaise, state })), ...fields })
+  const cancelled = { cancelledAt: new Date(start), cancelRefundPaise: 70_000 }
+  assert.equal(money([]), null)
+  assert.equal(money([[10_000, 'FAILED']]), null)
+  assert.equal(money([], { paymentState: 'UNPAID', cancelledAt: new Date(start) }), null)
+  assert.deepEqual(money([[10_000, 'PENDING']]), { paidPaise: 100_000, refundPaise: 10_000, keptPaise: null, refundState: 'on_its_way' })
+  assert.deepEqual(money([[10_000, 'PROCESSED'], [60_000, 'PENDING']], cancelled), { paidPaise: 100_000, refundPaise: 70_000, keptPaise: 30_000, refundState: 'on_its_way' })
+  assert.deepEqual(money([[10_000, 'PROCESSED'], [60_000, 'FAILED']], cancelled), { paidPaise: 100_000, refundPaise: 70_000, keptPaise: 30_000, refundState: 'on_its_way' })
+  assert.deepEqual(money([[70_000, 'PROCESSED']], cancelled), { paidPaise: 100_000, refundPaise: 70_000, keptPaise: 30_000, refundState: 'done' })
+  const missing = (...refunds) => missingRefund({ cancelRefundPaise: 70_000, refunds: refunds.map(([amountPaise, state]) => ({ amountPaise, state })) })
+  assert.deepEqual([missing([10_000, 'PROCESSED'], [60_000, 'FAILED']), missing([60_000, 'FAILED'], [70_000, 'PENDING']), missing([90_000, 'PROCESSED'])], [60_000, 0, 0])
+  // The shop sends more later.
+  assert.equal(money([[70_000, 'PROCESSED'], [30_000, 'PROCESSED']], cancelled).keptPaise, 0)
+  assert.deepEqual(money([], { ...cancelled, cancelRefundPaise: 0 }), { paidPaise: 100_000, refundPaise: 0, keptPaise: 100_000, refundState: 'done' })
 })
 
 test('quote orders: awaiting the charge, pending while a link is live, then timed out or cancelled', () => {
@@ -141,6 +167,8 @@ test('the admin stage filter picks exactly the orders orderStage names, at every
   const rows = [
     order(), order({ payment: payment({ failedAt: new Date(start + minute) }) }), order({ payment: payment({ reportedAt: new Date(start + minute) }) }),
     order({ paymentState: 'PAID', paidAt: new Date(start) }), order({ paymentState: 'PAID', dispatchedAt: new Date(start) }),
+    order({ paymentState: 'PAID', cancelledAt: new Date(start), cancelReason: 'customer_asked' }),
+    order({ paymentState: 'PAID', dispatchedAt: new Date(start), cancelledAt: new Date(start), cancelReason: 'not_deliverable' }),
     order({ paymentState: 'PAYMENT_REVIEW', payment: payment({ reviewReason: 'HOLD_EXPIRED' }) }),
     order({ quoteState: 'AWAITING_QUOTE', heldUntil: held, expiresAt: new Date(held.getTime() + 60 * minute) }),
     order({ quoteState: 'QUOTED', heldUntil: held, expiresAt: new Date(held.getTime() + 60 * minute), quotes: [quote(held.getTime() - payGrace)] }),
@@ -179,7 +207,7 @@ test('customer order reads carry the stage and nothing about the account (allowl
     createdAt: new Date(start), dispatchDate: new Date('2027-01-06'), deliverySlot: 'morning', deliveryZone: null,
     deliveryAddress: { recipient: 'Fixture Person', contact: '+91 90000 00001', street: '1 Fixture Street', city: 'Chennai', pincode: '600001' },
     deliveryMinDays: null, deliveryMaxDays: null, subtotalPaise: 32000, deliveryPaise: 5000, totalPaise: 37000, discountPaise: 0,
-    couponCode: null, couponPercent: null, lines: [], offerLines: [], captures: [], courierName: null, trackingNumber: null,
+    couponCode: null, couponPercent: null, lines: [], offerLines: [], captures: [], refunds: [], courierName: null, trackingNumber: null,
   }
   const where = []
   const prisma = { commerceOrder: { findFirst: async args => { where.push(args.where); return stored } } }
@@ -252,7 +280,7 @@ test('a customer cancel ends a direct order at once; the shop’s cancels keep t
   assert.equal(orderStage({ ...cancelled, payment: payment({ reportedAt: new Date(start + 6 * minute) }) }, start + 7 * minute), 'processing')
   const asked = order({ quoteState: 'CANCELLED', quoteEndReason: 'CUSTOMER_CANCELLED', cancelledAt: at, cancelReason: 'customer_asked' })
   assert.deepEqual(adminStageFields(asked, start + 6 * minute).cancel, { at, reason: 'customer_asked' })
-  assert.equal(customerStageFields(asked, start + 6 * minute).cancelledAt, null)
+  assert.equal(customerStageFields(asked, start + 6 * minute).cancelledAt, at)
   const refused = order({ quoteState: 'CANCELLED', quoteEndReason: 'NOT_DELIVERABLE', cancelledAt: at, cancelReason: 'not_deliverable' })
   assert.deepEqual(adminStageFields(refused, start + 6 * minute).cancel, { at, reason: 'not_deliverable' })
 })

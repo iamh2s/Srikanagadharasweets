@@ -23,6 +23,7 @@ export const quoteMessages: Record<string, string> = {
   NOT_PAID: "This order isn't paid yet, so it can't be marked as sent.",
   ALREADY_SENT: 'This order is already marked as sent.',
   DELIVERY_ALREADY_PAID: 'The customer has already paid the delivery charge. Nothing was sent.',
+  ORDER_CANCELLED: 'This order is cancelled.',
   ORDER_REFUNDED: 'This order has been refunded in full, so no delivery charge can be sent.',
   QUOTE_CAP: 'This order has had 20 delivery charges. Cancel it and ask the customer to order again.',
   NOTIFY_LIMIT: 'The link has been sent 3 times. Copy it and send it to the customer yourself.',
@@ -102,7 +103,7 @@ export function deliveryQuoteAdminRoutes(db: PrismaClient, quotes: DeliveryQuote
     const instant = new Date(now())
     const waitingWhere: Prisma.CommerceOrderWhereInput = { quoteState: { in: ['AWAITING_QUOTE', 'QUOTED'] }, paymentState: 'UNPAID',
       heldUntil: { gt: instant } }
-    const readyWhere: Prisma.CommerceOrderWhereInput = { paymentState: 'PAID', dispatchedAt: null }
+    const readyWhere: Prisma.CommerceOrderWhereInput = { paymentState: 'PAID', dispatchedAt: null, cancelledAt: null }
     const [waiting, ready, counts, refunds] = await Promise.all([
       db.commerceOrder.findMany({ where: waitingWhere, orderBy: [{ heldUntil: 'asc' }, { id: 'asc' }], take: 100, select: listed }),
       db.commerceOrder.findMany({ where: readyWhere, orderBy: [{ paidAt: 'asc' }, { id: 'asc' }], take: 100, select: listed }),
@@ -177,10 +178,11 @@ export function deliveryQuoteAdminRoutes(db: PrismaClient, quotes: DeliveryQuote
     if (!await recheckAdmin(adminOnly, req, res)) return
     const { courier, tracking } = input.data
     const result = await db.$transaction(async tx => {
-      const [order] = await tx.$queryRaw<{ paymentState: string, dispatchedAt: Date | null }[]>`SELECT "paymentState"::text AS "paymentState",
-        "dispatchedAt" FROM "CommerceOrder" WHERE "id" = ${id.data}::uuid FOR UPDATE`
+      const [order] = await tx.$queryRaw<{ paymentState: string, dispatchedAt: Date | null, cancelledAt: Date | null }[]>`SELECT
+        "paymentState"::text AS "paymentState", "dispatchedAt", "cancelledAt" FROM "CommerceOrder" WHERE "id" = ${id.data}::uuid FOR UPDATE`
       if (!order) return 'ORDER_NOT_FOUND'
       if (order.paymentState !== 'PAID') return 'NOT_PAID'
+      if (order.cancelledAt) return 'ORDER_CANCELLED'
       if (order.dispatchedAt) return 'ALREADY_SENT'
       const at = new Date(now())
       await tx.commerceOrder.update({ where: { id: id.data }, data: { dispatchedAt: at, courierName: courier, trackingNumber: tracking } })

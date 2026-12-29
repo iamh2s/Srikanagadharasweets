@@ -96,7 +96,7 @@ function arrivalWindow(dispatch: Date, minDays: number, maxDays: number) {
   return (sameYear ? from.toLocaleDateString('en-IN', { day: 'numeric', month: 'long', timeZone: 'UTC' }) : longDate(from)) + ' – ' + longDate(to)
 }
 
-const rupees = (paise: number) => (paise / 100).toLocaleString('en-IN', { minimumFractionDigits: paise % 100 ? 2 : 0, maximumFractionDigits: 2 })
+export const rupees = (paise: number) => (paise / 100).toLocaleString('en-IN', { minimumFractionDigits: paise % 100 ? 2 : 0, maximumFractionDigits: 2 })
 
 // The template's {{1}}..{{5}}: buyer's first name, order id, amount in rupees, delivery date and slot as the checkout shows them.
 export function orderParameters(order: MessageOrder) {
@@ -235,7 +235,8 @@ const maxAttempts = 8
 export const SEND_WINDOW_HOURS = 24
 
 // The admin's state for an opted-in order that has no message row: waiting while the sender may still queue one.
-export function unqueuedWhatsApp(order: { paymentState: string, paidAt: Date | null, expiresAt: Date }, now = Date.now()) {
+export function unqueuedWhatsApp(order: { paymentState: string, paidAt: Date | null, expiresAt: Date, cancelledAt: Date | null }, now = Date.now()) {
+  if (order.cancelledAt) return { state: 'FAILED' as const, lastError: 'NOT_ELIGIBLE' as const }
   if (order.paymentState === 'PAID') {
     return order.paidAt && order.paidAt.getTime() > now - SEND_WINDOW_HOURS * 3_600_000
       ? { state: 'QUEUED' as const, lastError: null } : { state: 'FAILED' as const, lastError: 'GAVE_UP' as const }
@@ -260,7 +261,7 @@ type Recheck = { id: string, totalPaise: number, dispatchDate: Date, deliverySlo
   buyerName: string | null, eligible: boolean, inWindow: boolean }
 type QuoteRecheck = { id: string, subtotalPaise: number, discountPaise: number, paymentState: string, quoteState: string | null, quoteEndReason: string | null,
   heldUntil: Date, dispatchedAt: Date | null, courierName: string | null, trackingNumber: string | null, deliveryAddress: unknown,
-  whatsappOptInLabel: string | null, buyerName: string | null, captured: boolean, totalPaise: number, refundedPaise: number,
+  whatsappOptInLabel: string | null, buyerName: string | null, cancelledAt: Date | null, captured: boolean, totalPaise: number, refundedPaise: number,
   deliveryChargeStatus: string, deliveryChargePaise: number | null, deliveryLinkId: string | null, deliveryLinkUrl: string | null }
 
 // `messages` adds the quote-order rows (§7); without it the sender claims R8's confirmations only, as before.
@@ -271,7 +272,7 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
   function enqueue() {
     return db.$executeRaw`INSERT INTO "CommerceNotification" ("id", "orderId", "channel", "state", "attempts", "nextAttemptAt", "createdAt")
       SELECT gen_random_uuid(), o."id", 'WHATSAPP', 'QUEUED', 0, now(), now() FROM "CommerceOrder" o
-      WHERE o."paymentState" = 'PAID' AND o."whatsappOptInAt" IS NOT NULL AND o."paidAt" > now() - ${SEND_WINDOW_HOURS}::int * interval '1 hour'
+      WHERE o."paymentState" = 'PAID' AND o."cancelledAt" IS NULL AND o."whatsappOptInAt" IS NOT NULL AND o."paidAt" > now() - ${SEND_WINDOW_HOURS}::int * interval '1 hour'
         AND NOT EXISTS (SELECT 1 FROM "CommerceNotification" n WHERE n."orderId" = o."id" AND n."channel" = 'WHATSAPP')
       ON CONFLICT ("orderId", "channel") DO NOTHING`
   }
@@ -309,7 +310,7 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
     const [order] = await db.$queryRaw<Recheck[]>`
       SELECT o."id", o."totalPaise", o."dispatchDate", o."deliverySlot", o."deliveryAddress", c."name" AS "buyerName",
         o."deliveryMinDays", o."deliveryMaxDays",
-        (o."paymentState" = 'PAID' AND o."whatsappOptInAt" IS NOT NULL) AS "eligible", (o."paidAt" > now() - ${SEND_WINDOW_HOURS}::int * interval '1 hour') AS "inWindow"
+        (o."paymentState" = 'PAID' AND o."cancelledAt" IS NULL AND o."whatsappOptInAt" IS NOT NULL) AS "eligible", (o."paidAt" > now() - ${SEND_WINDOW_HOURS}::int * interval '1 hour') AS "inWindow"
       FROM "CommerceOrder" o JOIN "Customer" c ON c."id" = o."customerId" WHERE o."id" = ${row.orderId}::uuid`
     if (erased(order)) return { kind: 'fail', code: 'ERASED' }
     if (!order?.eligible) return { kind: 'fail', code: 'NOT_ELIGIBLE' }
@@ -324,10 +325,10 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
     const fail = (code: FailureCode): Outcome => ({ kind: 'fail', code })
     const [order] = await db.$queryRaw<QuoteRecheck[]>`
       SELECT o."id", o."subtotalPaise", o."discountPaise", o."paymentState"::text AS "paymentState", o."quoteState", o."quoteEndReason", o."heldUntil",
-        o."dispatchedAt", o."courierName", o."trackingNumber", o."deliveryAddress", o."whatsappOptInLabel", c."name" AS "buyerName",
+        o."dispatchedAt", o."courierName", o."trackingNumber", o."deliveryAddress", o."whatsappOptInLabel", c."name" AS "buyerName", o."cancelledAt",
         EXISTS (SELECT 1 FROM "CommerceCapture" k WHERE k."orderId" = o."id") AS "captured", o."totalPaise",
-        (SELECT COALESCE(SUM(r."amountPaise"), 0) FROM "CommerceRefund" r
-          WHERE r."orderId" = o."id" AND r."providerPaymentId" IS NULL AND r."state" <> 'FAILED')::int AS "refundedPaise",
+        GREATEST(COALESCE(o."cancelRefundPaise", 0), (SELECT COALESCE(SUM(r."amountPaise"), 0) FROM "CommerceRefund" r
+          WHERE r."orderId" = o."id" AND r."providerPaymentId" IS NULL AND r."state" <> 'FAILED'))::int AS "refundedPaise",
         o."deliveryChargeStatus"::text AS "deliveryChargeStatus", o."deliveryChargePaise", o."deliveryLinkId", o."deliveryLinkUrl"
       FROM "CommerceOrder" o JOIN "Customer" c ON c."id" = o."customerId" WHERE o."id" = ${row.orderId}::uuid`
     // The shop's own alert has no customer contact in it; every other channel ends for an erased order.
@@ -349,12 +350,12 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
     if (typeof contact !== 'string' || !mobile.test(contact)) return fail('INVALID_NUMBER')
     // An admin's message (owner, 21 Dec): sent only while the order still fits it.
     if (row.channel === 'WA_CANCELLED') {
-      if (order.paymentState !== 'PAID' || order.refundedPaise < order.totalPaise) return fail('NOT_ELIGIBLE')
+      if (order.paymentState !== 'PAID' || !order.refundedPaise || (!order.cancelledAt && order.refundedPaise < order.totalPaise)) return fail('NOT_ELIGIBLE')
       return post(contact, messages.cancelled, cancelledParameters(order), { header: HEADER_IMAGES.cancelled })
     }
     if (row.channel.startsWith('WA_DC_')) {
       const button = payButtonSuffix(order.deliveryLinkUrl)
-      if (order.deliveryChargeStatus !== 'SENT' || !order.deliveryLinkId || !button || order.deliveryChargePaise === null
+      if (order.cancelledAt || order.deliveryChargeStatus !== 'SENT' || !order.deliveryLinkId || !button || order.deliveryChargePaise === null
         || courierChannel(order.deliveryLinkId) !== row.channel || order.refundedPaise >= order.totalPaise) return fail('NOT_ELIGIBLE')
       return post(contact, messages.deliveryCharge, deliveryChargeParameters({ ...order, deliveryChargePaise: order.deliveryChargePaise }),
         { header: HEADER_IMAGES.deliveryCharge, button })
@@ -367,7 +368,7 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
       return post(contact, messages.quote, quoteParameters(order, { ...quote, shortUrl: quote.shortUrl }))
     }
     if (row.channel === 'WA_DISPATCH') {
-      if (order.paymentState !== 'PAID' || !order.dispatchedAt) return fail('NOT_ELIGIBLE')
+      if (order.paymentState !== 'PAID' || order.cancelledAt || !order.dispatchedAt) return fail('NOT_ELIGIBLE')
       if (order.dispatchedAt.getTime() <= instant - sendWindow) return fail('GAVE_UP')
       return post(contact, messages.dispatch, dispatchParameters(order))
     }

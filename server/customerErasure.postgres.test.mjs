@@ -136,17 +136,19 @@ async function harness({ ledger = redis, firebase = fakeAuth(), starting, follow
     VALUES (gen_random_uuid(), $1, 'Priya Raman', '12 Car Street', 'Madurai', 'Tamil Nadu', '625001')`, [customerId])
   // held: days from now to heldUntil; the order was made three days ago.
   h.order = async (customerId, { total = 100_000, address = {}, paymentState = 'UNPAID', quoteState = null, held = -1, dispatched = false,
-    adminNote = null, tracking = null, courier = null, optIn = null } = {}) => {
+    adminNote = null, tracking = null, courier = null, optIn = null, cancelBack = null } = {}) => {
     const deliveryAddress = { recipient: 'Priya Raman', contact: '+919876543210', email: 'priya.r@gmail.com', street: '12 Car Street',
       city: 'Madurai', state: 'Tamil Nadu', pincode: '625001', country: 'IN', ...address }
     const { rows: [row] } = await client.query(`INSERT INTO "CommerceOrder" ("id", "customerId", "idempotencyKey", "intentHash", "dispatchDate", "deliverySlot",
         "deliveryAddress", "subtotalPaise", "deliveryPaise", "totalPaise", "heldUntil", "expiresAt", "createdAt", "paymentState", "paidAt", "quoteState",
-        "quoteEndReason", "dispatchedAt", "courierName", "trackingNumber", "adminNote", "whatsappOptInAt", "whatsappOptInLabel")
+        "quoteEndReason", "dispatchedAt", "courierName", "trackingNumber", "adminNote", "whatsappOptInAt", "whatsappOptInLabel",
+        "cancelledAt", "cancelReason", "cancelRefundPaise")
       VALUES (gen_random_uuid(), $1, gen_random_uuid(), repeat('a', 64), current_date, 'morning', $2, $3, 0, $3, now() + $4::int * interval '1 day',
         now() + $4::int * interval '1 day' + interval '1 hour', now() - interval '3 days', $5::"OrderPaymentState", CASE WHEN $5 = 'PAID' THEN now() - interval '2 days' END,
         $6::text, CASE WHEN $6::text = 'CANCELLED' THEN 'CUSTOMER_CANCELLED' END, CASE WHEN $7 THEN now() - interval '1 day' END, $8, $9, $10,
-        CASE WHEN $11::text IS NOT NULL THEN now() - interval '3 days' END, $11::text)
-      RETURNING "id"`, [customerId, JSON.stringify(deliveryAddress), total, held, paymentState, quoteState, dispatched, courier, tracking, adminNote, optIn])
+        CASE WHEN $11::text IS NOT NULL THEN now() - interval '3 days' END, $11::text,
+        CASE WHEN $12::int IS NOT NULL THEN now() END, CASE WHEN $12::int IS NOT NULL THEN 'customer_asked' END, $12::int)
+      RETURNING "id"`, [customerId, JSON.stringify(deliveryAddress), total, held, paymentState, quoteState, dispatched, courier, tracking, adminNote, optIn, cancelBack])
     return row.id
   }
   h.enquiry = async ({ email = 'priya.r@gmail.com', phone = null } = {}) => {
@@ -369,6 +371,9 @@ test('6. open orders, payments in review and admin accounts block; the cases jus
     ['PAYMENT_IN_REVIEW', { refund: 'UNCONFIRMED' }], ['PAYMENT_IN_REVIEW', { refund: 'PENDING' }], ['PAYMENT_IN_REVIEW', { capture: 'UNVERIFIED' }],
     ['PAYMENT_IN_REVIEW', { capture: 'DUPLICATE_CAPTURE' }], ['PAYMENT_IN_REVIEW', { capture: 'QUOTE_SUPERSEDED', refunded: ['FAILED'] }],
     ['PAYMENT_IN_REVIEW', { capture: 'MULTIPLE_CAPTURES', refunded: ['PROCESSED'], part: true }],
+    // A cancelled paid order is closed once its money went back; a failed refund is still owed.
+    [null, { paymentState: 'PAID', cancelBack: 50_000, refund: 'PROCESSED' }], [null, { paymentState: 'PAID', cancelBack: 0 }],
+    ['PAYMENT_IN_REVIEW', { paymentState: 'PAID', cancelBack: 50_000, refund: 'FAILED' }],
     [null, { quoteState: 'CANCELLED' }], [null, { quoteState: 'QUOTED', held: -1 }], [null, { paymentState: 'PAID', dispatched: true }],
     [null, { paymentState: 'PAID', dispatched: true, capture: 'APPLIED' }],
     [null, { paymentState: 'PAID', dispatched: true, capture: 'DUPLICATE_CAPTURE', refunded: ['PROCESSED', 'FAILED'] }],

@@ -63,8 +63,8 @@ export type AdminOrderStageFields = {
   paidAt: string | null
   sentAt: string | null
   // `at` is null for quote orders cancelled before this change.
-  // The two amounts are set only on a paid order.
-  cancel: { at: string | null; reason: CancelReason; refundPaise?: number | null; keptPaise?: number | null } | null
+  // The amounts are set only on a paid order. missingPaise above 0: a refund failed and this much has not been sent again.
+  cancel: { at: string | null; reason: CancelReason; refundPaise?: number | null; keptPaise?: number | null; missingPaise?: number | null } | null
   // Refunds of the order's own payment, oldest first, the failed ones included. Missing from an older server.
   refunds?: AdminRefund[]
 }

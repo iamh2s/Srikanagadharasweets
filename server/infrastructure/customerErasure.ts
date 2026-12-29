@@ -7,6 +7,7 @@ import { Prisma, type PrismaClient } from '../generated/prisma/client.js'
 import { recentAdminAuth } from '../security/identity.js'
 import { adminFailure, recheckAdmin, recordAction } from './adminCatalog.js'
 import type { createFoundation } from './foundation.js'
+import { missingRefund } from './orderStage.js'
 import { canonicalGmail } from './superAdminManagement.js'
 
 // Customer data deletion (docs/customer-data-deletion-spec.md). Nothing here logs, stores or hashes the identifier.
@@ -81,14 +82,18 @@ async function orderFlags(db: Db, customerIds: string[], orderIds: string[], now
   const rows = await db.commerceOrder.findMany({
     where: { OR: [{ customerId: { in: customerIds } }, { id: { in: orderIds } }] }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     select: { id: true, customerId: true, totalPaise: true, paymentState: true, quoteState: true, heldUntil: true, dispatchedAt: true,
+      cancelledAt: true, cancelRefundPaise: true,
       refunds: { select: { state: true, providerPaymentId: true, amountPaise: true } },
       captures: { select: { providerPaymentId: true, reason: true, amountPaise: true } } },
   })
   return rows.map((order): OrderFlags => ({
     id: order.id, customerId: order.customerId, large: order.totalPaise >= largePaise,
-    open: order.quoteState === 'AWAITING_QUOTE' || (order.paymentState === 'PAID' && !order.dispatchedAt) ||
+    open: order.quoteState === 'AWAITING_QUOTE' || (order.paymentState === 'PAID' && !order.dispatchedAt && !order.cancelledAt) ||
       (order.paymentState === 'UNPAID' && (order.quoteState === null || order.quoteState === 'QUOTED') && order.heldUntil.getTime() > now),
-    review: order.paymentState === 'PAYMENT_REVIEW' || order.refunds.some(refund => refund.state === 'UNCONFIRMED' || refund.state === 'PENDING') ||
+    // The last part: a cancel whose approved money has not all gone back (its refund failed).
+    review: order.paymentState === 'PAYMENT_REVIEW' ||
+      missingRefund({ ...order, refunds: order.refunds.filter(refund => refund.providerPaymentId === null) }) > 0 ||
+      order.refunds.some(refund => refund.state === 'UNCONFIRMED' || refund.state === 'PENDING') ||
       order.captures.some(capture => capture.reason === 'UNVERIFIED' || (extraCaptures.has(capture.reason) && capture.amountPaise - order.refunds
         .filter(refund => refund.providerPaymentId === capture.providerPaymentId && refund.state !== 'FAILED')
         .reduce((sum, refund) => sum + refund.amountPaise, 0) > 0)),
