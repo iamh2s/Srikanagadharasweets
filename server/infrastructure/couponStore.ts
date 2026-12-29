@@ -1,9 +1,10 @@
-import { Router, json, type ErrorRequestHandler, type RequestHandler, type Response } from 'express'
+import { Router, json, type ErrorRequestHandler, type Request, type RequestHandler, type Response } from 'express'
 import { z } from 'zod'
-import { type CodeBank, type CodeOwner, type CodePayout, type CodeStatement, type OrderShare, type SavedBank, type ShareFlag } from '../../shared/codeGift.js'
+import { type CodeBank, type CodeOwner, type CodePayout, type CodeStatement, type OrderShare, type PayoutMail, type SavedBank, type ShareFlag } from '../../shared/codeGift.js'
 import { Prisma, type PrismaClient } from '../generated/prisma/client.js'
 import { formLimit, type LimitStores } from '../security/writeLimits.js'
 import { adminFailure, noStore, recheckAdmin, recordAction } from './adminCatalog.js'
+import type { payoutCodes } from './payoutCodes.js'
 import { ownerOnly } from './superAdminManagement.js'
 import { rupees } from './whatsapp.js'
 
@@ -26,7 +27,7 @@ const codeBank = z.strictObject({ holder: z.string().trim().min(1).max(80).nulla
 })
 // Without `email` or `bank` the stored ones stay; null removes them.
 const codeOwner = z.strictObject({ name: z.string().trim().min(1).max(80), phone: z.string().regex(/^\+91[6-9]\d{9}$/),
-  email: z.string().trim().toLowerCase().max(254).regex(/^[^\s@]+@[^\s@]+\.[^\s@]+$/).nullable().optional(),
+  email: z.string().trim().toLowerCase().max(254).regex(/^[^\s@,;:<>()[\]"\\]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/).nullable().optional(),
   percent: z.number().int().min(1).max(30), bank: codeBank.nullable().optional() })
 const ownerFields = ({ name, phone, email, percent }: z.infer<typeof codeOwner>) =>
   ({ ownerName: name, ownerPhone: phone, ownerEmail: email, ownerPercent: percent })
@@ -48,6 +49,7 @@ const couponChange = z.strictObject({
   percentOff: percentOff.optional(), owner: codeOwner.optional(), active: z.boolean().optional(), version: z.number().int().min(1).max(2_147_483_646),
 }).refine(change => change.percentOff !== undefined || change.owner !== undefined || change.active !== undefined)
 const payoutInput = z.strictObject({ amountPaise: z.number().int().min(1).max(2_147_483_647) })
+const typedCode = z.strictObject({ code: z.string().trim().toUpperCase().regex(/^(?:SKS-?)?\d{6}$/).transform(code => code.slice(-6)) })
 const statementQuery = z.strictObject({ month: z.string().regex(/^20\d{2}-(?:0[1-9]|1[0-2])$/) })
 
 // The share of each paid order with a person's code, always counted from the order and its refunds, never stored. "paise" is
@@ -145,7 +147,7 @@ export function giftRoutes(db: Pick<PrismaClient, 'coupon'>, stores?: LimitStore
 const isUnique = (error: unknown) => error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002'
 
 // Mounted inside postgresAdminRoutes, after its noStore and adminOnly (session, origin, X-SKS-Auth and CSRF checks).
-export function couponAdminRoutes(db: PrismaClient, adminOnly: RequestHandler, now = Date.now) {
+export function couponAdminRoutes(db: PrismaClient, adminOnly: RequestHandler, now = Date.now, codes?: ReturnType<typeof payoutCodes>) {
   const router = Router()
   const body = json({ limit: '2kb', inflate: false })
   // A person's money: only the store owner adds or changes the person, sees the bank details or notes a payment.
@@ -290,10 +292,66 @@ export function couponAdminRoutes(db: PrismaClient, adminOnly: RequestHandler, n
     })
     if (payout === 'NOT_FOUND') return adminFailure(res, 404, 'NOT_FOUND', 'Coupon unavailable.')
     if (payout === 'PAYOUT_CHANGED') return adminFailure(res, 409, 'PAYOUT_CHANGED', 'The amount to pay has changed. Reload it first.')
-    res.status(201).json({ data: describePayout(payout) })
+    // The payment is noted by now; whatever happens to the mail, it stays.
+    const mail = await sendCode(res, code.data, payout).catch(() => ({ mail: 'FAILED' as const }))
+    res.status(201).json({ data: { ...describePayout(payout), mail: 'mail' in mail ? mail.mail : 'FAILED' } })
   })
 
-  // Takes back a wrong press. The row stays, and a repeat changes nothing.
+  async function sendCode(res: Response, code: string, payout: { id: string, amountPaise: number }) {
+    if (!codes) return { mail: 'OFF' } as const
+    const { ownerEmail } = await db.coupon.findUniqueOrThrow({ where: { code }, select: { ownerEmail: true } })
+    const sent = await codes.send(payout, code, ownerEmail, res.locals.requestId)
+    if ('mail' in sent && sent.mail === 'SENT') await recordAction(db, res, 'Payment code sent', code)
+    return sent
+  }
+  const tooManyTries = (res: Response) => adminFailure(res, 429, 'TOO_MANY_ATTEMPTS', 'Too many wrong codes for this payment. It stays noted without a confirmation.')
+  // The payment a code belongs to, or the answer why it takes none.
+  async function openPayout(req: Request, res: Response) {
+    const code = couponCode.safeParse(req.params.code)
+    const id = z.uuid().safeParse(req.params.id)
+    if (!code.success || !id.success) return void adminFailure(res, 400, 'INVALID_INPUT', 'Use a valid payment.')
+    if (!await recheckAdmin(adminOnly, req, res)) return
+    const payout = await db.couponPayout.findFirst({ where: { id: id.data, code: code.data }, select: payoutFields })
+    if (!payout) return void adminFailure(res, 404, 'NOT_FOUND', 'Payment unavailable.')
+    if (payout.voidedAt) return void adminFailure(res, 409, 'PAYOUT_TAKEN_BACK', 'This payment was taken back.')
+    return { payout, code: code.data }
+  }
+
+  // A new code by e-mail; the old one stops working.
+  router.post('/coupons/:code/payouts/:id/code', storeOwner, async (req, res) => {
+    const open = await openPayout(req, res)
+    if (!open) return
+    if (open.payout.verifiedAt) return adminFailure(res, 409, 'PAYOUT_VERIFIED', 'This payment is already confirmed.')
+    const sent = await sendCode(res, open.code, open.payout)
+    if ('mail' in sent) return res.json({ data: { mail: sent.mail satisfies PayoutMail } })
+    if (sent.refused === 'TOO_MANY_ATTEMPTS') return tooManyTries(res)
+    adminFailure(res, 429, 'TOO_MANY_CODES', 'Too many e-mails today. Please try again tomorrow.')
+  })
+
+  // The code the person told the shop. A repeat after the right one returns the same payment.
+  router.post('/coupons/:code/payouts/:id/verify', body, storeOwner, async (req, res) => {
+    const input = typedCode.safeParse(req.body)
+    if (!input.success) return adminFailure(res, 400, 'INVALID_INPUT', 'Type the code from the e-mail, like SKS-123456.')
+    const open = await openPayout(req, res)
+    if (!open) return
+    const { payout, code } = open
+    if (payout.verifiedAt) return res.json({ data: describePayout(payout) })
+    if (!codes) return adminFailure(res, 409, 'MAIL_OFF', 'E-mail codes are switched off.')
+    const answer = await codes.check(payout.id, input.data.code)
+    if (answer === 'TOO_MANY_ATTEMPTS') return tooManyTries(res)
+    if (answer === 'WRONG') return adminFailure(res, 422, 'WRONG_CODE', 'This code is wrong or too old.')
+    const saved = await db.$transaction(async tx => {
+      const { count } = await tx.couponPayout.updateMany({ where: { id: payout.id, voidedAt: null, verifiedAt: null }, data: { verifiedAt: new Date(now()) } })
+      if (count) await recordAction(tx, res, 'Payment confirmed by the person', code, '₹' + rupees(payout.amountPaise))
+      return tx.couponPayout.findUniqueOrThrow({ where: { id: payout.id }, select: payoutFields })
+    })
+    if (!saved.verifiedAt) return adminFailure(res, 409, 'PAYOUT_TAKEN_BACK', 'This payment was taken back.')
+    // The code is of no more use; it also ends by itself.
+    await codes.done(payout.id).catch(() => undefined)
+    res.json({ data: describePayout(saved) })
+  })
+
+  // Takes back a wrong press, unless the person confirmed the payment. The row stays, and a repeat changes nothing.
   router.delete('/coupons/:code/payouts/:id', storeOwner, async (req, res) => {
     const code = couponCode.safeParse(req.params.code)
     const id = z.uuid().safeParse(req.params.id)
@@ -301,13 +359,14 @@ export function couponAdminRoutes(db: PrismaClient, adminOnly: RequestHandler, n
     if (!await recheckAdmin(adminOnly, req, res)) return
     const payout = await db.$transaction(async tx => {
       const where = { id: id.data, code: code.data }
-      const { count } = await tx.couponPayout.updateMany({ where: { ...where, voidedAt: null },
+      const { count } = await tx.couponPayout.updateMany({ where: { ...where, voidedAt: null, verifiedAt: null },
         data: { voidedAt: new Date(now()), voidedBy: res.locals.adminUid as string } })
       const row = await tx.couponPayout.findFirst({ where, select: payoutFields })
       if (row && count) await recordAction(tx, res, 'Code share payment taken back', code.data, '₹' + rupees(row.amountPaise))
       return row
     })
     if (!payout) return adminFailure(res, 404, 'NOT_FOUND', 'Payment unavailable.')
+    if (payout.verifiedAt) return adminFailure(res, 409, 'PAYOUT_VERIFIED', 'The person confirmed this payment, so it can\'t be taken back.')
     res.json({ data: describePayout(payout) })
   })
 

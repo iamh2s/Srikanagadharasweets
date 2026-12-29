@@ -461,7 +461,7 @@ model CouponPayout {
   paidBy      String    @db.VarChar(128)
   voidedAt    DateTime? @db.Timestamptz(3)
   voidedBy    String?   @db.VarChar(128)
-  verifiedAt  DateTime? @db.Timestamptz(3) // Unused for now: the person confirmed that the money arrived.
+  verifiedAt  DateTime? @db.Timestamptz(3) // The person confirmed that the money arrived; then never voided.
 
   @@index([code, paidAt])
 }

@@ -12,6 +12,7 @@ import { createServer } from 'node:net'
 import { createFoundation } from './dist/server/infrastructure/foundation.js'
 import { createHash, createHmac, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
+import express from 'express'
 import { createClient } from 'redis'
 import { adminMappingStatus, firebaseIdentity } from './dist/server/infrastructure/firebaseIdentity.js'
 import { PrismaPg } from '@prisma/adapter-pg'
@@ -19,7 +20,8 @@ import { PrismaClient } from './dist/server/generated/prisma/client.js'
 import { createApp } from './dist/server/app.js'
 import { catalogDatabase } from './dist/server/catalogDatabase.js'
 import { customerOrderRoutes } from './dist/server/infrastructure/customerOrders.js'
-import { giftRoutes } from './dist/server/infrastructure/couponStore.js'
+import { couponAdminRoutes, giftRoutes } from './dist/server/infrastructure/couponStore.js'
+import { payoutCodes, shopMailer } from './dist/server/infrastructure/payoutCodes.js'
 import { deliveryZoneStore } from './dist/server/infrastructure/deliveryZoneStore.js'
 import { commercePaymentRoutes, createCommercePaymentService } from './dist/server/infrastructure/commercePayments.js'
 
@@ -2337,6 +2339,18 @@ test('codes for people: the discount, the share, the bank details, the statement
   // One owner per database, never deleted: an earlier test may have made it.
   const storeOwner = await db.administrator.findFirst({ where: { isOwner: true } })
     ?? await db.administrator.create({ data: { firebaseUid: 'fixture-gift-owner', isOwner: true } })
+  const redisUrl = new URL(process.env.SKS_RATE_LIMIT_TEST_REDIS_URL ?? '')
+  assert.equal(redisUrl.hostname, '127.0.0.1')
+  const redis = createClient({ url: redisUrl.href })
+  await redis.connect()
+  await redis.del('sks:payout-mail-day')
+  t.after(() => redis.close())
+  const mails = []
+  let mailFails = false
+  const codes = payoutCodes(redis, { key: Buffer.alloc(32, 7), send: async (to, subject, text) => {
+    if (mailFails) throw new Error('550 no such mailbox ' + to)
+    mails.push({ to, subject, text })
+  } })
   const customers = []
   let product
   t.after(async () => {
@@ -2369,7 +2383,7 @@ test('codes for people: the discount, the share, the bank details, the statement
   const catalog = catalogDatabase(':memory:')
   const server = createApp(1000, catalog, false, undefined, async () => true, undefined, undefined, customerOrderRoutes(db, fixtureCustomer, () => now),
     undefined, undefined, false, undefined, undefined, true, undefined,
-    { admin: postgresAdminRoutes(db, catalog.specialOffers(), fixtureAdmin, undefined, undefined, undefined, undefined, () => now),
+    { admin: postgresAdminRoutes(db, catalog.specialOffers(), fixtureAdmin, undefined, undefined, undefined, undefined, () => now, undefined, codes),
       enquiries: postgresEnquiries(db), origin: 'https://store.example.invalid', gift: giftRoutes(db) }).listen(0, '127.0.0.1')
   t.after(() => { catalog.close(); return new Promise(resolve => server.close(resolve)) })
   await once(server, 'listening')
@@ -2508,14 +2522,79 @@ test('codes for people: the discount, the share, the bank details, the statement
   const race = await Promise.all([1, 2].map(() => admin('POST', '/coupons/RAVI5/payouts', { amountPaise: 4000 })))
   assert.deepEqual(race.map(([status]) => status).sort(), [201, 409])
   const paid = race.find(([status]) => status === 201)[1]
-  assert.deepEqual([paid.amountPaise, paid.voidedAt], [4000, null])
+  assert.deepEqual([paid.amountPaise, paid.voidedAt, paid.verifiedAt, paid.mail], [4000, null, null, 'SENT'])
+  delete paid.mail
   assert.deepEqual([await numbers(), (await ravi()).paidThisTaxYearPaise], [[2, 125000, 4000, 0, 4000, 0], 4000])
   for (let press = 0; press < 2; press++) {
     assert.deepEqual(await admin('DELETE', '/coupons/RAVI5/payouts/' + paid.id), [200, { ...paid, voidedAt: new Date(now).toISOString() }])
   }
   assert.deepEqual(await admin('DELETE', '/coupons/PLAIN10/payouts/' + paid.id), [404, 'NOT_FOUND'])
   assert.equal((await ravi()).toPayPaise, 4000)
-  assert.equal((await admin('POST', '/coupons/RAVI5/payouts', { amountPaise: 4000 }))[0], 201)
+  const [again, kept] = await admin('POST', '/coupons/RAVI5/payouts', { amountPaise: 4000 })
+  assert.deepEqual([again, kept.mail], [201, 'SENT'])
+
+  // The code from the e-mail confirms that the money arrived. A new code ends the old one; wrong and expired get one answer.
+  const mailed = () => mails.at(-1).text.match(/SKS-(\d{6})/)[1]
+  const payout = id => '/coupons/RAVI5/payouts/' + id
+  const verify = (id, code) => admin('POST', payout(id) + '/verify', { code })
+  assert.deepEqual([mails.length, mails[1].to, mails[1].subject], [2, 'fixture.ravi@example.test', 'Payment for your code RAVI5'])
+  assert.ok(mails[1].text.includes('has paid you ₹40 for the code RAVI5') && !/http|www/.test(mails[1].text))
+  const old = mailed()
+  const wrong = String((Number(old) + 1) % 1_000_000).padStart(6, '0')
+  assert.deepEqual(await verify(kept.id, wrong), [422, 'WRONG_CODE'])
+  assert.deepEqual(await admin('POST', payout(kept.id) + '/code'), [200, { mail: 'SENT' }])
+  if (mailed() !== old) assert.deepEqual(await verify(kept.id, old), [422, 'WRONG_CODE'])
+  assert.ok(await redis.ttl('sks:payout-code:' + kept.id) > 6 * 86400)
+  assert.ok(!(await redis.get('sks:payout-code:' + kept.id)).includes(mailed()))
+  await redis.del('sks:payout-code:' + kept.id)
+  assert.deepEqual(await verify(kept.id, mailed()), [422, 'WRONG_CODE'])
+  assert.deepEqual(await admin('POST', payout(kept.id) + '/code'), [200, { mail: 'SENT' }])
+  for (const code of ['12345', 'SKS-1234567', '', 482913]) assert.deepEqual(await verify(kept.id, code), [400, 'INVALID_INPUT'])
+  const confirmed = { id: kept.id, amountPaise: 4000, paidAt: kept.paidAt, voidedAt: null, verifiedAt: new Date(now).toISOString() }
+  for (let press = 0; press < 2; press++) assert.deepEqual(await verify(kept.id, ' sks-' + mailed()), [200, confirmed])
+  // Confirmed, it stays; taken back, it takes no code.
+  assert.deepEqual(await admin('DELETE', payout(kept.id)), [409, 'PAYOUT_VERIFIED'])
+  assert.deepEqual(await admin('POST', payout(kept.id) + '/code'), [409, 'PAYOUT_VERIFIED'])
+  assert.deepEqual([await admin('POST', payout(paid.id) + '/code'), await verify(paid.id, '123456')], [[409, 'PAYOUT_TAKEN_BACK'], [409, 'PAYOUT_TAKEN_BACK']])
+  for (const [path, body] of [['/code'], ['/verify', { code: '123456' }]]) assert.deepEqual(await staff('POST', payout(kept.id) + path, body), [403, 'OWNER_REQUIRED'])
+  assert.deepEqual(await admin('POST', '/coupons/PLAIN10/payouts/' + kept.id + '/code'), [404, 'NOT_FOUND'])
+
+  // Another payment: a failed mail leaves no code and logs no address; 3 mails a day; 5 tries in all, also with a new code.
+  const extra = await db.couponPayout.create({ data: { code: 'RAVI5', amountPaise: 100, paidAt: new Date(now), paidBy: 'fixture-admin' } })
+  const warned = t.mock.method(console, 'warn', () => {})
+  mailFails = true
+  assert.deepEqual(await admin('POST', payout(extra.id) + '/code'), [200, { mail: 'FAILED' }])
+  mailFails = false
+  assert.deepEqual([warned.mock.callCount(), Object.keys(JSON.parse(warned.mock.calls[0].arguments[0])).sort()], [1, ['event', 'requestId']])
+  warned.mock.restore()
+  assert.equal(await redis.get('sks:payout-code:' + extra.id), null)
+  await redis.set('sks:payout-mail-day', '20', { EX: 60 })
+  assert.deepEqual(await admin('POST', payout(extra.id) + '/code'), [429, 'TOO_MANY_CODES'])
+  await redis.del('sks:payout-mail-day')
+  await db.coupon.update({ where: { code: 'RAVI5' }, data: { ownerEmail: null } })
+  assert.deepEqual(await admin('POST', payout(extra.id) + '/code'), [200, { mail: 'NO_ADDRESS' }])
+  await db.coupon.update({ where: { code: 'RAVI5' }, data: { ownerEmail: 'fixture.ravi@example.test' } })
+  for (let mail = 0; mail < 2; mail++) assert.deepEqual(await admin('POST', payout(extra.id) + '/code'), [200, { mail: 'SENT' }])
+  assert.deepEqual(await admin('POST', payout(extra.id) + '/code'), [429, 'TOO_MANY_CODES'])
+  const bad = String((Number(mailed()) + 1) % 1_000_000).padStart(6, '0')
+  for (let miss = 0; miss < 5; miss++) assert.deepEqual(await verify(extra.id, bad), [422, 'WRONG_CODE'])
+  assert.deepEqual(await verify(extra.id, mailed()), [429, 'TOO_MANY_ATTEMPTS'])
+  assert.deepEqual(await admin('POST', payout(extra.id) + '/code'), [429, 'TOO_MANY_ATTEMPTS'])
+  await db.couponPayout.delete({ where: { id: extra.id } })
+
+  // Without the shop's mail settings a payment is noted as before, and there is no code.
+  assert.deepEqual([shopMailer({}), shopMailer({ SHOP_MAIL_USER: 'shop@example.test' })], [undefined, undefined])
+  const key = pass => shopMailer({ SHOP_MAIL_USER: 'shop@example.test', SHOP_MAIL_APP_PASSWORD: pass }).key.toString('hex')
+  assert.ok(key('fixture one') === key('fixture one') && key('fixture one') !== key('fixture two'))
+  const plain = express().use(fixtureAdmin, couponAdminRoutes(db, fixtureAdmin, () => now)).listen(0, '127.0.0.1')
+  t.after(() => new Promise(resolve => plain.close(resolve)))
+  await once(plain, 'listening')
+  const off = await db.couponPayout.create({ data: { code: 'RAVI5', amountPaise: 100, paidAt: new Date(now), paidBy: 'fixture-admin' } })
+  const without = async (path, body) => { const response = await fetch('http://127.0.0.1:' + plain.address().port + payout(off.id) + path, { method: 'POST',
+    headers: { 'X-Order-Test-Admin': storeOwner.firebaseUid, 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+    const answer = await response.json(); return [response.status, answer.data ?? answer.error.code] }
+  assert.deepEqual([await without('/code'), await without('/verify', { code: '123456' })], [[200, { mail: 'OFF' }], [409, 'MAIL_OFF']])
+  await db.couponPayout.delete({ where: { id: off.id } })
 
   // A new discount or share counts for later orders only. Without bank they stay, null removes them. A normal coupon stays one.
   const patched = async (body, version) => { const [status, data] = await admin('PATCH', '/coupons/RAVI5', { ...body, version }); assert.equal(status, 200)
@@ -2570,6 +2649,9 @@ test('codes for people: the discount, the share, the bank details, the statement
   assert.ok(!/Fixture|9000000200|34567890|76543210|TEST0|@upi|example/.test(JSON.stringify(audit)))
   assert.deepEqual(['Code share paid', 'Code share payment taken back'].map(action => audit.filter(row => row.action === action).map(row => row.detail)),
     [['₹40', '₹40'], ['₹40']])
+  assert.deepEqual(['Payment code sent', 'Payment confirmed by the person'].map(action => audit.filter(row => row.action === action).map(row => row.detail)),
+    [Array(6).fill(null), ['₹40']])
+  assert.ok(!mails.some(mail => JSON.stringify(audit.map(row => row.detail)).includes(mail.text.match(/SKS-(\d{6})/)[1])))
   assert.equal(audit.find(row => row.action === 'Coupon added' && row.reference === 'RAVI5').detail,
     '10%, share 5%')
   assert.deepEqual(['Bank details changed', 'Bank details removed', 'Bank details viewed'].map(action => audit.filter(row => row.action === action).map(row => [row.reference, row.detail])),

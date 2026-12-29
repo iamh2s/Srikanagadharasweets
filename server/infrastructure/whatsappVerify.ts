@@ -34,7 +34,7 @@ export const FORM_CODES_PER_PHONE_DAY = 5
 const formKey = (id: string) => createHash('sha256').update('sks:wa-form-id:' + id).digest('hex')
 // Every cap is read first and all are counted only when none is full, so a refused code uses up no other budget.
 // ARGV: the limits, then the windows in milliseconds. Returns {1}, or {0, the full cap's position, its PTTL}.
-const count = `for i=1,#KEYS do
+export const countCaps = `for i=1,#KEYS do
   if tonumber(redis.call('GET',KEYS[i]) or '0')>=tonumber(ARGV[i]) then return {0,i,redis.call('PTTL',KEYS[i])} end
 end
 for i=1,#KEYS do
@@ -89,7 +89,7 @@ export const sendFailure = (res: Response, failure: Failure) => res.status(failu
 function codeSteps(redis: Redis, config: WhatsAppConfig, template: string, request: typeof fetch) {
   return {
     async send(scope: Scope, id: string, phone: string, caps: (readonly [string, number, number])[], requestId: unknown): Promise<Failure | undefined> {
-      const [open, full, ttl] = await redis.eval(count, { keys: caps.map(([name]) => 'sks:wa-cap:' + name),
+      const [open, full, ttl] = await redis.eval(countCaps, { keys: caps.map(([name]) => 'sks:wa-cap:' + name),
         arguments: [...caps.map(([, limit]) => String(limit)), ...caps.map(([, , windowMs]) => String(windowMs))] }) as [number, number?, number?]
       if (!open) {
         console.warn(JSON.stringify({ event: 'whatsapp_code_capped', requestId, cap: caps[full! - 1][0].split(':')[0] }))
