@@ -1,5 +1,5 @@
 // The owner's cancel rule (29 Dec 2026, docs/cancel-and-code-owners-spec.md). The admin panel and the policy pages both read it.
-export const CANCEL_FEE_PERCENT = 30
+export const CANCEL_FEE_PERCENT = 20
 export const REFUND_BUSINESS_DAYS = 10
 // A customer who asks sooner than this after ordering pays no fee; 0 turns it off.
 export const FREE_CANCEL_MINUTES = 60

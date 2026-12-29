@@ -359,15 +359,17 @@ test('the suggested refund keeps 30 percent in whole rupees, and nothing when th
   const now = Date.parse('2026-12-29T12:00:00Z')
   const refund = (paidPaise, more = {}) => suggestedRefund({ paidPaise, refundedPaise: 0, by: 'customer', sent: false, now,
     orderedAt: '2026-12-28T12:00:00Z', ...more })
-  assert.deepEqual(refund(100_000), { feePaise: 30_000, refundPaise: 70_000 })
-  assert.deepEqual(refund(47_500), { feePaise: 14_200, refundPaise: 33_300 })
-  assert.deepEqual(refund(100_000, { refundedPaise: 10_000 }), { feePaise: 30_000, refundPaise: 60_000 })
-  assert.deepEqual(refund(100_000, { refundedPaise: 90_000 }), { feePaise: 30_000, refundPaise: 0 })
+  assert.deepEqual(refund(100_000), { feePaise: 20_000, refundPaise: 80_000 })
+  assert.deepEqual(refund(47_500), { feePaise: 9_500, refundPaise: 38_000 })
+  // Less than a whole rupee of fee is left to the customer: 199.80 becomes 199.
+  assert.deepEqual(refund(99_900), { feePaise: 19_900, refundPaise: 80_000 })
+  assert.deepEqual(refund(100_000, { refundedPaise: 10_000 }), { feePaise: 20_000, refundPaise: 70_000 })
+  assert.deepEqual(refund(100_000, { refundedPaise: 90_000 }), { feePaise: 20_000, refundPaise: 0 })
   assert.deepEqual(refund(0), { feePaise: 0, refundPaise: 0 })
   assert.deepEqual(refund(1), { feePaise: 0, refundPaise: 1 })
 
   assert.equal(refund(100_000, { by: 'shop', sent: true }).refundPaise, 100_000)
   assert.equal(FREE_CANCEL_MINUTES, 60)
   const after = (minutes, more) => refund(100_000, { orderedAt: new Date(now - minutes * 60_000), ...more }).feePaise
-  assert.deepEqual([after(59), after(60), after(61), after(59, { sent: true })], [0, 30_000, 30_000, 30_000])
+  assert.deepEqual([after(59), after(60), after(61), after(59, { sent: true })], [0, 20_000, 20_000, 20_000])
 })

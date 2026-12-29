@@ -10,7 +10,7 @@ Owner, 29 December 2026. Two parts that ship one after the other. Part 1 is need
 ## The owner's rules
 
 1. A customer can't cancel a paid order. They call the shop or send a message on the website. An admin decides.
-2. When the admin approves, 30% is kept and 70% goes back within 10 business days. The admin can change the amount.
+2. When the admin approves, 20% is kept and 80% goes back within 10 business days (the owner changed it from 30% on 29 December). The admin can change the amount.
 3. The admin changes the status and sends the message to the customer.
 4. The admin makes a code for a person. A new customer who uses it pays less, and the person gets a share of what was paid.
 5. The shop pays the shares by hand at the end of the month. Every amount must be clear.
@@ -20,14 +20,14 @@ Owner, 29 December 2026. Two parts that ship one after the other. Part 1 is need
 
 ### One rule for the numbers: new `shared/cancelRule.ts`
 
-`CANCEL_FEE_PERCENT = 30`, `REFUND_BUSINESS_DAYS = 10`, `FREE_CANCEL_MINUTES = 60`. The admin panel and the policy pages both read them, so they can't disagree.
+`CANCEL_FEE_PERCENT = 20`, `REFUND_BUSINESS_DAYS = 10`, `FREE_CANCEL_MINUTES = 60`. The admin panel and the policy pages both read them, so they can't disagree.
 
 `suggestedRefund({ paidPaise, refundedPaise, by, orderedAt, sent, now })`:
-- the fee is `floor(paidPaise × 30 / 10000) × 100`: whole rupees, rounded down in the customer's favour
+- the fee is `floor(paidPaise × 20 / 10000) × 100`: whole rupees, rounded down in the customer's favour
 - no fee when the shop cancels, or when the customer asks within `FREE_CANCEL_MINUTES` and the parcel is not sent
 - the refund is `max(0, paidPaise − fee − refundedPaise)`
 
-Examples: ₹1000 gives fee ₹300 and refund ₹700. ₹475 gives fee ₹142 and refund ₹333. ₹1000 with ₹100 already sent back gives refund ₹600.
+Examples: ₹1000 gives fee ₹200 and refund ₹800. ₹475 gives fee ₹95 and refund ₹380. ₹1000 with ₹100 already sent back gives refund ₹700.
 
 `FREE_CANCEL_MINUTES` keeps today's published promise. The owner decides before the release whether it stays; 0 turns it off.
 
@@ -45,7 +45,7 @@ With `cancel`, in the same transaction as the refund row:
 - `amountPaise` may be 0; then there is no refund row and no Razorpay call
 - set `cancelledAt`, `cancelReason` and `cancelRefundPaise`
 - parcel not sent: put the grams back on every sweet that has an amount left; parcel sent: leave the stock alone. Accepted limit: if the amount was typed in after the order, the grams are added to it too, and the admin corrects the amount
-- `recordAction('Order cancelled', orderId, 'sent back ₹700 of ₹1,000')`
+- `recordAction('Order cancelled', orderId, 'sent back ₹800 of ₹1,000')`
 
 `cancel` together with `providerPaymentId` (an extra capture) is 400. The same cancel again (same side, same amount), whatever its `Idempotency-Key`, returns the stored answer, writes nothing and never calls Razorpay; another amount or side is 409 `ALREADY_CANCELLED`. The same key for a different request is 409 `REFUND_CHANGED`. A lost Razorpay answer works as today: the refund stays saved and "Check again" finds it.
 
@@ -80,18 +80,18 @@ JSON:
 
 - "Customer paid ₹1,000." "Already sent back ₹0."
 - three choices: **The customer asked to cancel**, **Our shop cancels**, **Only send money back, the order goes on**
-- "Send back (₹)", filled in by `suggestedRefund`, can be changed; below it, live: "You keep ₹300."
-- a second step with the full sentence: "Cancel order 1A2B3C4D and send ₹700 back to the customer? You can't undo this."
+- "Send back (₹)", filled in by `suggestedRefund`, can be changed; below it, live: "You keep ₹200."
+- a second step with the full sentence: "Cancel order 1A2B3C4D and send ₹800 back to the customer? You can't undo this."
 - a reminder: "First check that the request came from the phone number on the order."
-- after it: "Cancelled on 29 December. ₹700 is on its way back. You keep ₹300." A failed refund shows "The money did not go back" and "Try again".
+- after it: "Cancelled on 29 December. ₹800 is on its way back. You keep ₹200." A failed refund shows "The money did not go back" and "Try again".
 - **Tell the customer on WhatsApp** opens the chat with the text filled in, from the shop's own phone. This works while the automatic messages are off. When they are on, the existing "Send order cancelled" button does it.
 - Enquiries: a message with an order number shows **Open this order**.
 
-Text: "Hello Priya, your Sri Kanagadhara Sweets order 1A2B3C4D is cancelled. You paid ₹1,000. Cancellation fee ₹300. We send ₹700 back to the account or card you paid with, within 10 business days."
+Text: "Hello Priya, your Sri Kanagadhara Sweets order 1A2B3C4D is cancelled. You paid ₹1,000. Cancellation fee ₹200. We send ₹800 back to the account or card you paid with, within 10 business days."
 
 ### Customer screen
 
-- Paid order, not sent: "Need to cancel? Please call us or send us a message." with **Call the shop** and **Send a message**, and one line with the 30% rule. The message link opens the form on the cancellation page with the order number filled in.
+- Paid order, not sent: "Need to cancel? Please call us or send us a message." with **Call the shop** and **Send a message**, and one line with the 20% rule. The message link opens the form on the cancellation page with the order number filled in.
 - Sent order: "This order is on its way, so it can't be cancelled."
 - Cancelled order: paid, fee, sent back, "within 10 business days", and later "sent".
 - Unpaid order: the button says **Remove this unpaid order**. No money was paid, and it frees the sweets.
@@ -100,8 +100,8 @@ Text: "Hello Priya, your Sri Kanagadhara Sweets order 1A2B3C4D is cancelled. You
 
 The owner sees them as pictures before the release. Two sentences wait for the owner's decision.
 
-- **Cancel an order:** You can't cancel an order on the website yourself. Call us on {phone} or send us a message with your order number. We check each request and tell you our answer. When we approve it, we keep 30% of the amount you paid as a cancellation fee and send 70% back. *Decision 1:* If you ask within 1 hour of ordering and we have not sent the parcel, there is no fee. After the parcel is sent, an order can't be cancelled.
-- **If we cancel your order:** We send back everything you paid, the courier charge included. *Decision 2:* We also pay you 30% of the amount you paid.
+- **Cancel an order:** You can't cancel an order on the website yourself. Call us on {phone} or send us a message with your order number. We check each request and tell you our answer. When we approve it, we keep 20% of the amount you paid as a cancellation fee and send 80% back. *Decision 1:* If you ask within 1 hour of ordering and we have not sent the parcel, there is no fee. After the parcel is sent, an order can't be cancelled.
+- **If we cancel your order:** We send back everything you paid, the courier charge included. *Decision 2:* We also pay you 20% of the amount you paid.
 - **Courier charge:** When an order is cancelled before we send the parcel, you get the whole courier charge back.
 - **When the money arrives:** Within 10 business days after we approve it, to the bank account, UPI or card you paid with.
 - **Damaged, wrong or missing items:** as today, a replacement or the full amount. The fee is never kept for our own mistakes.
@@ -163,7 +163,7 @@ Default steps: 5% from ₹500, 10% from ₹1000, 15% from ₹2000. `giftProgress
 
 Part 1:
 - `shared/cancelRule`: the three examples, 0 and 1 paise, first hour at 59, 60 and 61 minutes, shop cancels, parcel sent
-- `server/orders.postgres.test.mjs` and `server/productionAdmin.postgres.test.mjs`: cancel with 70%, with a changed amount, with 0; twice with the same key; two admins at once; cancel against "Mark as sent" at the same time; more than was paid; an unpaid order; stock back or not; courier link closed; Razorpay answer lost, then found; sales figures; stage filter
+- `server/orders.postgres.test.mjs` and `server/productionAdmin.postgres.test.mjs`: cancel with 80%, with a changed amount, with 0; twice with the same key; two admins at once; cancel against "Mark as sent" at the same time; more than was paid; an unpaid order; stock back or not; courier link closed; Razorpay answer lost, then found; sales figures; stage filter
 - WhatsApp: no confirmation after a cancel, the cancelled message goes with the amount sent back
 - browser at 320 and 1280: admin panel, customer's order page, message form with the number filled in, keyboard, focus after each step
 

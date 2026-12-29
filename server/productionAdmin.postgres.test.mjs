@@ -1171,7 +1171,7 @@ test('the admin report sums paid, kept orders by IST day, with the earlier perio
   await order('2031-06-13T06:00:00Z', { paymentState: 'UNPAID' }, { sweets: 9 })
   await order('2031-06-13T06:00:00Z', { adminArchivedAt: new Date() }, { sweets: 9 })
   await order('2031-06-13T06:00:00Z', { cancelledAt: new Date(), cancelReason: 'customer', cancelRefundPaise: 50000 }, { sweets: 9 })
-  // Cancelled orders are no sale, only the money kept counts: 30 % here, though the refund failed, and 10 % after more went back.
+  // Cancelled orders are no sale, only the money kept counts: 300 rupees here, though the refund failed, and 100 after more went back.
   const cancelled = { totalPaise: 100000, cancelledAt: new Date(), cancelReason: 'customer_asked', cancelRefundPaise: 70000 }
   await order('2031-06-13T06:00:00Z', cancelled, { sweets: 9, refunds: [[70000, 'FAILED']] })
   await order('2031-06-13T06:00:00Z', cancelled, { sweets: 9, refunds: [[70000, 'PROCESSED'], [20000, 'PENDING']] })

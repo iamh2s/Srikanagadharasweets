@@ -1400,7 +1400,7 @@ test('cancel with a refund: once, with the stock, the courier link, the lists an
   const courier = order => admin('/orders/' + order.id + '/delivery-charge', { method: 'POST', body: { courierRupees: 100 } })
   const refused = async answer => { const { status, body } = await answer; return [status, body.error?.code] }
 
-  // 30 % kept. The grams come back once, the open courier link closes, and every reader calls the order cancelled.
+  // The shop keeps a part. The grams come back once, the open courier link closes, and every reader calls the order cancelled.
   const first = await paidOrder()
   assert.equal((await courier(first)).status, 200)
   const link = (await row(first.id)).deliveryLinkId
@@ -1632,7 +1632,7 @@ test('admin WhatsApp messages: the shop sends the confirmed, cancelled and deliv
     assert.deepEqual(await say(order.id, { message: 'order_cancelled' }), [202, 'queued'])
     assert.deepEqual(await sent(), [['sks_order_cancelled', 'Quote', order.id, (order.totalPaise / 100).toLocaleString('en-IN')]])
 
-    // A paid order cancelled with 70 % back: no confirmation any more, and the cancelled message names what goes back.
+    // A paid order cancelled with a part sent back: no confirmation any more, and the cancelled message names what goes back.
     const cancelled = await paidOrder()
     assert.equal((await refund({ orderId: cancelled.id, amountPaise: 14000, reason: 'CUSTOMER_REQUEST', cancel: 'customer' })).status, 201)
     assert.deepEqual((await shown(cancelled.id)).allowed, { order_confirmed: false, order_cancelled: true, delivery_charge: false })
