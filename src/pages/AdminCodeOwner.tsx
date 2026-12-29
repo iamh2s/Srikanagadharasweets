@@ -99,7 +99,7 @@ const WHO: Box[] = [
   { field: 'percent', label: 'Person gets % commission', hint: 'Of the sweets the customer pays for', max: 20, only: text => digitsOnly(text, 2), mode: 'numeric' },
 ]
 const BANK: Box[] = [
-  { field: 'holder', label: 'Name in the bank account', max: 80 },
+  { field: 'holder', label: 'Account holder’s name', hint: 'The person’s name, not the bank’s', max: 80 },
   { field: 'account', label: 'Account number', max: 30, only: text => digitsOnly(text, 18), mode: 'numeric' },
   { field: 'ifsc', label: 'IFSC code', max: 11, only: text => text.toUpperCase() },
   { field: 'upi', label: 'UPI ID', max: 80 },
