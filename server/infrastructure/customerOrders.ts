@@ -10,6 +10,7 @@ import { chargeSelect, endedCharge, ORDER_TAIL, orderAmounts, QUOTE_HOLD, QUOTE_
 import type { testPaymentStore } from '../razorpayTest.js'
 import { orderCoupon } from './couponStore.js'
 import { customerStageFields, orderMoney, ownRefunds, quoteView } from './orderStage.js'
+import { giftProgress, type GiftStep } from '../../shared/codeGift.js'
 import { offerPrice } from './foundationSpecialOffers.js'
 import { enqueueMessage, QUOTE_OPT_IN_LABEL, WHATSAPP_OPT_IN_LABEL } from './whatsapp.js'
 
@@ -104,7 +105,7 @@ export function customerOrderRoutes(
       ...(couponCode && { couponCode }) })).digest('hex')
     const uid: string = res.locals.customerUid
     const result = await prisma.$transaction(async tx => {
-      const [owner] = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "Customer"
+      const [owner] = await tx.$queryRaw<{ id: string, phone: string | null }[]>`SELECT "id", "phone" FROM "Customer"
         WHERE "firebaseUid" = ${uid} AND "status" = 'ACTIVE' FOR UPDATE`
       if (!owner) return { error: 'ACCOUNT_UNAVAILABLE' } as const
       const prior = await tx.commerceOrder.findUnique({
@@ -154,9 +155,16 @@ export function customerOrderRoutes(
       const delivery = deliveryQuote(zone, date, slotId, instant)
       if ('error' in delivery) return { error: delivery.error } as const
       // The percent comes only from the coupon row read here; FOR SHARE holds an admin change until this order commits.
-      const [coupon] = couponCode === undefined ? [] : await tx.$queryRaw<{ percentOff: number }[]>`
-        SELECT "percentOff" FROM "Coupon" WHERE "code" = ${couponCode} AND "active" FOR SHARE`
+      const [coupon] = couponCode === undefined ? [] : await tx.$queryRaw<
+        { percentOff: number, ownerPhone: string | null, ownerPercent: number | null, steps: GiftStep[] | null }[]>`
+        SELECT "percentOff", "ownerPhone", "ownerPercent", "steps" FROM "Coupon" WHERE "code" = ${couponCode} AND "active" FOR SHARE`
       if (couponCode !== undefined && !coupon) return { error: 'COUPON_INVALID' } as const
+      // A person's code is for a new customer: no paid order yet for this account or this contact number.
+      // shortcut: reads the contact of every order, fine at this shop's thousands; index it when that gets slow.
+      if (coupon?.steps && await tx.commerceOrder.count({ where: { paymentState: { not: 'UNPAID' }, cancelledAt: null,
+        OR: [{ customerId: owner.id }, { deliveryAddress: { path: ['contact'], equals: address.contact } }] } })) {
+        return { error: 'COUPON_FIRST_ORDER' } as const
+      }
       // Each box's price comes only from its row read here, in id order; FOR SHARE holds an admin edit or archive until this
       // order commits (§2).
       const offers = boxes.length === 0 ? [] : await tx.$queryRaw<{ id: number; title: string; basePricePaise: number; discountPercent: number }[]>`
@@ -185,10 +193,16 @@ export function customerOrderRoutes(
       })
       const offerPaise = offerLines.reduce((sum, line) => sum + line.lineTotalPaise, 0)
       const subtotalPaise = lines.reduce((sum, line) => sum + line.lineTotalPaise, 0) + offerPaise
+      // A person's code gives the percent of the step the sweets reach.
+      const sweetsPaise = subtotalPaise - offerPaise
+      const couponPercent = coupon?.steps ? giftProgress(coupon.steps, sweetsPaise).percent : coupon?.percentOff ?? null
+      if (coupon?.steps && couponPercent === null) {
+        return { error: 'COUPON_MINIMUM', details: { fromPaise: coupon.steps[0].fromPaise, sweetsPaise } } as const
+      }
       // The coupon's percent comes off the sweets only, never the offer boxes (§4).
-      const { discountPaise, totalPaise } = orderAmounts(subtotalPaise, coupon?.percentOff ?? null, delivery.chargePaise, offerPaise)
+      const { discountPaise, totalPaise } = orderAmounts(subtotalPaise, couponPercent, delivery.chargePaise, offerPaise)
       // Razorpay's minimum is ₹1, so a coupon must leave at least 100 paise of sweets; boxes alone leave none.
-      if (coupon && subtotalPaise - offerPaise - discountPaise < 100) return { error: 'COUPON_INVALID' } as const
+      if (coupon && sweetsPaise - discountPaise < 100) return { error: 'COUPON_INVALID' } as const
       if (subtotalPaise > 2_147_483_647 || totalPaise > 2_147_483_647) return { error: 'ORDER_LIMIT' } as const
       const order = await tx.commerceOrder.create({
         data: { customerId: owner.id, idempotencyKey: key.data, intentHash: hash, dispatchDate,
@@ -199,7 +213,9 @@ export function customerOrderRoutes(
             ? { quoteState: 'AWAITING_QUOTE', heldUntil: new Date(instant + QUOTE_HOLD), expiresAt: new Date(instant + QUOTE_HOLD + ORDER_TAIL) }
             : { heldUntil: new Date(instant + hold), expiresAt: new Date(instant + unpaidWindow) }),
           createdAt: new Date(instant), lines: { create: lines }, offerPaise, offerLines: { create: offerLines },
-          ...(coupon && { couponCode, couponPercent: coupon.percentOff, discountPaise }),
+          ...(coupon && { couponCode, couponPercent, discountPaise }),
+          // The person earns nothing on an own order.
+          ...(coupon?.steps && { couponSharePercent: [address.contact, owner.phone].includes(coupon.ownerPhone) ? 0 : coupon.ownerPercent }),
           // The WhatsApp opt-in counts only while the feature is on, and never for a gift (the contact may be the receiver).
           // A quote order's box has its own text, which covers the charge, the link and dispatch updates (§7).
           ...(optIn && whatsapp && address.giftMessage === undefined && { whatsappOptInAt: new Date(instant),
@@ -218,6 +234,8 @@ export function customerOrderRoutes(
         DELIVERY_UNAVAILABLE: 'Delivery to this PIN code is not open yet. Please call the shop to order.',
         QUOTE_LIMIT: "You already have 2 orders waiting for the shop's delivery charge. Pay or cancel one first.",
         COUPON_INVALID: "This coupon code doesn't work for this order.",
+        COUPON_FIRST_ORDER: 'This gift is for a first order only. Please order without the code.',
+        COUPON_MINIMUM: 'Add more sweets to use this gift.',
         OFFER_UNAVAILABLE: 'This offer is no longer available. Please remove it from your bag.',
       } as const
       return fail(res, result.error === 'ACCOUNT_UNAVAILABLE' ? 403 : 409, result.error, descriptions[result.error],

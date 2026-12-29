@@ -10,13 +10,14 @@ import { adminCatalog, adminFailure, identifier, managementJson, noStore, rechec
 import { ownerOnly, superAdminRoutes, type GoogleDirectory } from './superAdminManagement.js'
 import { AdminMediaError, adminMedia } from './adminMedia.js'
 import { announcementAdminRoutes, announcementStore } from './announcements.js'
-import { couponAdminRoutes, orderCoupon } from './couponStore.js'
+import { couponAdminRoutes, orderCoupon, orderShares } from './couponStore.js'
 import { deliveryZoneAdminRoutes, deliveryZoneStore } from './deliveryZoneStore.js'
 import { deliveryZoneNames, type DeliveryZoneId } from '../deliveryZones.js'
 import { chargeSelect, endedCharge } from '../deliveryQuotes.js'
 import { ADMIN_MESSAGES, courierChannel, payButtonSuffix, rupees, SEND_WINDOW_HOURS, UPDATE_OPT_IN_LABELS, unqueuedWhatsApp, type AdminMessage } from './whatsapp.js'
 import { adminStageFields, missingRefund, orderMoney, ownRefunds, stageWhere } from './orderStage.js'
 import { orderStages } from '../../shared/orderStages.js'
+import type { OrderShare } from '../../shared/codeGift.js'
 
 const day = z.iso.date()
 const adminEnquiryInput = enquiryInput.omit({ location: true })
@@ -133,7 +134,7 @@ const courierRefundDue = (row: OrderRow) => row.deliveryChargeStatus === 'PAID' 
   ((orderMoney(row)?.refundPaise ?? 0) >= row.totalPaise ||
     Boolean(row.cancelledAt && (!row.dispatchedAt || (row.deliveryPaidAt && row.deliveryPaidAt >= row.cancelledAt))))
 
-function asOrder(row: OrderRow, at: number, whatsappEnabled = false) {
+function asOrder(row: OrderRow, at: number, whatsappEnabled: boolean, shares: Map<string, OrderShare>) {
   const date = row.dispatchDate.toISOString().slice(0, 10)
   const [start, end] = row.deliverySlot === 'morning' ? ['09:00', '12:00']
     : row.deliverySlot === 'afternoon' ? ['14:00', '18:00'] : ['', '']
@@ -143,7 +144,7 @@ function asOrder(row: OrderRow, at: number, whatsappEnabled = false) {
   return {
     reference: row.id, ...stage, cancel: stage.cancel && { ...stage.cancel, refundPaise: money?.refundPaise ?? null, keptPaise: money?.keptPaise ?? null,
       missingPaise: money && missingRefund(row) },
-    refunds: row.refunds, amountPaise: row.totalPaise, discountPaise: row.discountPaise, coupon: orderCoupon(row), createdAt: row.createdAt,
+    refunds: row.refunds, amountPaise: row.totalPaise, discountPaise: row.discountPaise, coupon: orderCoupon(row), couponShare: shares.get(row.id) ?? null, createdAt: row.createdAt,
     providerOrderId: row.payment?.providerOrderId, providerPaymentId: row.payment?.providerPaymentId,
     adminNote: row.adminNote, paymentState: row.paymentState, gatewayState: row.payment?.state ?? null,
     // The courier charge after payment: what the buyer pays (fee included), its link for WhatsApp, and whether it is paid.
@@ -219,7 +220,7 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
   })
   router.use(announcementAdminRoutes(announcementStore(db), adminOnly))
   router.use(deliveryZoneAdminRoutes(deliveryZoneStore(db), adminOnly))
-  router.use(couponAdminRoutes(db, adminOnly))
+  router.use(couponAdminRoutes(db, adminOnly, now))
   if (erasures) router.use(erasures)
 
   router.get('/offers', async (_req, res) => res.json({ data: await offers.list(true) }))
@@ -310,14 +311,15 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
       where: { AND: [where, ...(stage ? [stageWhere(stage, at)] : []), ...(anchor ? [{ OR: [{ createdAt: { lt: anchor.createdAt } }, { createdAt: anchor.createdAt, id: { lt: anchor.id } }] }] : [])] },
       include: orderData, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 21,
     })
-    res.json({ data: rows.slice(0, 20).map(row => asOrder(row, at, whatsappEnabled)), nextCursor: rows.length > 20 ? rows[19].id : null })
+    const shares = await orderShares(db, rows)
+    res.json({ data: rows.slice(0, 20).map(row => asOrder(row, at, whatsappEnabled, shares)), nextCursor: rows.length > 20 ? rows[19].id : null })
   })
   router.get('/orders/:id', async (req, res) => {
     const id = identifier.safeParse(req.params.id)
     if (!id.success) return adminFailure(res, 400, 'INVALID_INPUT', 'Use a valid order ID.')
     const order = await db.commerceOrder.findUnique({ where: { id: id.data, adminArchivedAt: null }, include: orderData })
     if (!order) return adminFailure(res, 404, 'NOT_FOUND', 'Order unavailable.')
-    res.json({ data: asOrder(order, now(), whatsappEnabled) })
+    res.json({ data: asOrder(order, now(), whatsappEnabled, await orderShares(db, [order])) })
   })
 
   // An admin sends one of three WhatsApp templates (owner, 21 Dec). Only the message name comes from the client; the

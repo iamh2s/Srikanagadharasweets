@@ -138,6 +138,23 @@ Specified in docs/coupon-codes-spec.md (R17). An order takes at most one code: a
 | `DELETE /api/v1/admin/coupons/:code` | A real delete, since orders keep their own copy. 204; 400 `INVALID_INPUT`; 404 `NOT_FOUND`. One audit row "Coupon deleted". |
 | `POST /api/v1/admin/refunds` | Unchanged: the cap is the total paid, which is after the discount. |
 
+#### Codes for people
+
+Specified in docs/cancel-and-code-owners-spec.md, part 2; the types are in `shared/codeGift.ts`. A code with an `owner` gives a new customer a percent that grows with the sweets, and earns that person a share. Shares are always counted from the orders and never stored: an order counts when it is paid and not cancelled, on the sweets after the discount less what was sent back. It is "waiting" until the parcel is sent, then "earned". Archiving an order does not change them.
+
+| Route | Statuses and codes |
+| --- | --- |
+| `GET /api/v1/gift/:code` | Public, `no-store`, 60 requests per visitor in 15 minutes. 200 `{"data":{"steps":[{"fromPaise","percent"}]}}` for a person's code that is on. Any other code gets the same 404 `NOT_FOUND`. Never a name or a share. |
+| `POST /api/v1/orders` | With a person's code: the percent of the step the sweets reach. Below the first step 409 `COUPON_MINIMUM` with `fromPaise` and `sweetsPaise` in `error`. When this account or this contact number already has a paid order that is not cancelled, 409 `COUPON_FIRST_ORDER`. Both count as failed coupon orders. Customer answers never show the person or the share. |
+| `GET /api/v1/admin/coupons` | Each coupon adds `owner`: null, or `{"name","phone","percent","steps","orders","sweetsPaise","earnedPaise","waitingPaise","paidPaise","toPayPaise","paidThisTaxYearPaise"}`. `toPayPaise` is below zero when an order was cancelled or refunded after its share was paid. `percentOff` is the first step's percent. |
+| `POST /api/v1/admin/coupons` with `{"code","owner":{"name","phone","percent","steps"?}}` | `phone` is `+91` and 10 digits, `percent` 1–30, `steps` 1–5 with whole rupees and both numbers rising; left out, 5% from ₹500, 10% from ₹1,000 and 15% from ₹2,000. `percentOff` and `owner` together are 400. |
+| `PATCH /api/v1/admin/coupons/:code` | Also takes `owner` in the same shape, for a person's code only; without `steps` the steps stay. Placed orders keep their percent and share. |
+| `DELETE /api/v1/admin/coupons/:code` | 409 `COUPON_IN_USE` for a person's code with an order or a payment: turn it off instead. |
+| `GET /api/v1/admin/coupons/:code/statement?month=2026-12` | `{"code","month","orders":[{"number","day","state","sweetsPaise","sharePaise","flags"}],"payouts":[{"id","amountPaise","paidAt","voidedAt"}]}`. `day` is the day in India the parcel was sent, or paid while it is not sent; `state` is `sent`, `waiting` or `cancelled`. The newest 100 payments, whatever the month. 404 for a normal coupon. |
+| `POST /api/v1/admin/coupons/:code/payouts` with `{"amountPaise"}` | Notes a payment made by hand; it moves no money. 201 with the payment. 409 `PAYOUT_CHANGED` unless the amount is exactly `toPayPaise`. |
+| `DELETE /api/v1/admin/coupons/:code/payouts/:id` | Takes back a wrong entry: 200 with `voidedAt` set. The row stays, and a repeat changes nothing. |
+| `GET /api/v1/admin/orders`, `GET /api/v1/admin/orders/:id` | Each order adds `couponShare`: null, or `{"name","percent","sweetsPaise","sharePaise","flags"}` on a paid order with a person's code. `flags` can hold `OWNER` (the person's own number; the share is 0), `SAME_CONTACT` and `SAME_ADDRESS` (used before with this code, or the address by the person). |
+
 ### Offers in the order route
 
 Specified in docs/offer-checkout-spec.md (R19). It ships dark with the PostgreSQL checkout. A published, unarchived offer with a price is ordered as `OFFER-<SpecialOffer.id>` and priced on the server from its row. It holds no stock, and a coupon never discounts it.

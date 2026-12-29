@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { adminStageFields, customerStageFields, failureCode, missingRefund, orderMoney, orderStage, stageWhere } from './dist/server/infrastructure/orderStage.js'
 import { suggestedRefund } from './dist/shared/cancelRule.js'
+import { GIFT_STEPS, giftProgress } from './dist/shared/codeGift.js'
 import { adminStageLabels, customerStageLabels, orderStages } from './dist/shared/orderStages.js'
 
 const minute = 60_000
@@ -370,4 +371,10 @@ test('the suggested refund keeps 20 percent of the sweets in whole rupees, and n
   assert.deepEqual(refund(57_000, { deliveryPaise: 7_000 }), { feePaise: 10_000, refundPaise: 47_000 })
   assert.deepEqual(refund(110_000, { deliveryPaise: 10_000 }), { feePaise: 20_000, refundPaise: 90_000 })
   assert.deepEqual(refund(107_000, { deliveryPaise: 7_000, by: 'shop' }), { feePaise: 0, refundPaise: 107_000 })
+})
+
+test('the gift of a code for a person grows with the sweets, and says what is missing for the next step', () => {
+  const at = rupees => { const { percent, next } = giftProgress(GIFT_STEPS, rupees * 100); return [percent, next && [next.percent, next.missingPaise / 100]] }
+  assert.deepEqual([499, 500, 999, 1000, 1999, 2000].map(at),
+    [[null, [5, 1]], [5, [10, 500]], [5, [10, 1]], [10, [15, 1000]], [10, [15, 1]], [15, null]])
 })

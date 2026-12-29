@@ -113,7 +113,7 @@ Rule 4(8) of the Consumer Protection (E-Commerce) Rules, 2020 allows a cancellat
 
 ### Shared rule: new `shared/codeGift.ts`
 
-Default steps: 5% from ₹500, 10% from ₹1000, 15% from ₹2000. `giftProgress(steps, sweetsPaise)` returns the percent, the next percent and the missing amount. Server and browser use the same function. Only sweets count, never offer boxes.
+Default steps: 5% from ₹500, 10% from ₹1000, 15% from ₹2000. `giftProgress(steps, sweetsPaise)` returns the percent, the next percent and the missing amount. Server and browser use the same function. The share is counted only in the database, so there is one place for it. Only sweets count, never offer boxes.
 
 `sharePaise = floor(max(0, sweets paid after the discount − money sent back) × share% / 100)`.
 
@@ -135,14 +135,15 @@ Default steps: 5% from ₹500, 10% from ₹1000, 15% from ₹2000. `giftProgress
 **Order** (`customerOrders.ts`, where the coupon row is read):
 - a code with steps: percent from `giftProgress` on the sweets part; below the first step 409 `COUPON_MINIMUM` with `{ fromPaise, sweetsPaise }`
 - new customer: no paid or in-review order that is not cancelled, for this account or for `deliveryAddress.contact`; otherwise 409 `COUPON_FIRST_ORDER`
-- the order copies the percent and the share; the share is 0 when the contact is the code owner's own phone
-- only `COUPON_INVALID` counts for `couponTries`
+- the order copies the percent and the share; the share is 0 when the contact or the account's phone is the code owner's own phone
+- every refused order with a code counts for `couponTries`, as before, so nobody can test many phone numbers for "has ordered before"
 - `orderAmounts()` and the payment path stay as they are
 
 **Money** (`couponStore.ts`), always counted from the orders, never stored:
 - earned: paid, sent and not cancelled; waiting: paid, not sent, not cancelled; to pay: earned minus payouts that are not voided
 - `GET /coupons` adds `owner: null | { name, phone, percent, steps, orders, sweetsPaise, earnedPaise, waitingPaise, paidPaise, toPayPaise, paidThisTaxYearPaise }`
-- `GET /coupons/:code/statement?month=2026-12`: every order of that month (by the day it was sent, India time) with number, day, sweets paid, share and state, plus the payouts
+- `GET /coupons/:code/statement?month=2026-12`: every order of that month (by the day it was sent, India time) with number, day, sweets paid, share, state and flags (own number, same contact, same address), plus the payouts; an order not sent yet is listed by the day it was paid
+- an archived order still counts, so tidying the order list never changes what the shop owes
 - `POST /coupons/:code/payouts { amountPaise }`: locks the coupon row, counts again, 409 `PAYOUT_CHANGED` when "to pay" is not that amount. So a double press or two admins can't pay twice.
 - `DELETE /coupons/:code/payouts/:id` voids a wrong press and keeps the row
 - a code with orders or payouts can't be deleted (409 `COUPON_IN_USE`), only turned off
