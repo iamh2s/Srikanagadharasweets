@@ -1105,7 +1105,8 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
           changed={update => setOrders(items => items.map(item => item.reference === order.reference ? { ...item, ...update } : item))} />}
         {orderRoutes && persistent && section === ordersSection && !orderArchived && order.orderStatus === 'Paid' && <MarkSent csrfToken={csrfToken}
           order={{ ...order, recipient: order.quote?.customer?.recipient, contact: order.quote?.customer?.contact }}
-          changed={() => setOrderRefresh(value => value + 1)} />}
+          // Changed in place: reading the list again would drop the card under a "Confirmed" filter, and the message with it.
+          changed={sentAt => setOrders(items => items.map(item => item.reference === order.reference ? { ...item, sentAt, stage: 'sent' } : item))} />}
         {orderRoutes && persistent && section === ordersSection && !orderArchived && <AdminWhatsAppPanel order={order} csrfToken={csrfToken} refresh={() => setOrderRefresh(value => value + 1)} />}
         {orderRoutes && persistent && section === ordersSection && !orderArchived && order.orderStatus === 'Paid' && <ConfirmedLink
           order={{ ...order, totalPaise: order.amountPaise, recipient: order.quote?.customer?.recipient, contact: order.quote?.customer?.contact }} />}

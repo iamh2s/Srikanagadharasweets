@@ -89,12 +89,12 @@ export function sentChat({ reference, recipient = '', contact = '' }: { referenc
   return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`
 }
 
-type SentAs = { courier: string | null; tracking: string | null }
+type SentAs = { at: string; courier: string | null; tracking: string | null }
 
 /** "Mark as sent" on a paid order, asked twice because it can't be undone. It tells nobody: the shop sends the message itself. */
 export function MarkSent({ order, csrfToken, changed }: {
   order: { reference: string; recipient?: string; contact?: string; sentAt?: string | null; cancel?: object | null }
-  csrfToken: string; changed: () => void
+  csrfToken: string; changed: (sentAt: string) => void
 }) {
   const id = useId()
   // null until the button is first pressed, so that only "Go back" moves the focus to it.
@@ -108,7 +108,7 @@ export function MarkSent({ order, csrfToken, changed }: {
   const result = useRef<HTMLParagraphElement>(null)
   useEffect(() => { if (asking) question.current?.focus() }, [asking])
   useEffect(() => { if (sent) result.current?.focus() }, [sent])
-  // The box stays after its own send, when the order read again already says "sent".
+  // The box stays after its own send, when the order already says "sent".
   if (!sent && (order.sentAt || order.cancel)) return null
   async function mark() {
     if (pending) return
@@ -119,7 +119,7 @@ export function MarkSent({ order, csrfToken, changed }: {
     }).catch(() => null)
     const answer = await response?.json().catch(() => null)
     const dispatch = answer?.data?.dispatch as SentAs | undefined
-    if (response?.ok && dispatch) { setSent(dispatch); changed() }
+    if (response?.ok && dispatch) { setSent(dispatch); changed(dispatch.at) }
     else setError(answer?.error?.message ?? 'Not saved. Try again.')
     setPending(false)
   }
