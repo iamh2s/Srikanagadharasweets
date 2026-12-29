@@ -26,14 +26,14 @@ const codeBank = z.strictObject({ holder: z.string().trim().min(1).max(80).nulla
   const given = [holder, account, ifsc].filter(value => value !== null).length
   return given === 3 || (given === 0 && upi !== null)
 })
-// In a change, without `email` or `bank` the stored ones stay; `bank: null` removes the bank details.
+// In a change, without `email` or `bank` the stored ones stay; null removes them.
 const codeOwner = z.strictObject({ name: z.string().trim().min(1).max(80), phone: z.string().regex(/^\+91[6-9]\d{9}$/),
   email: z.string().trim().toLowerCase().max(254).regex(/^[^\s@,;:<>()[\]"\\]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/),
   percent: z.number().int().min(1).max(30), bank: codeBank.nullable().optional() })
-const ownerChange = codeOwner.partial({ email: true })
+const ownerChange = codeOwner.extend({ email: codeOwner.shape.email.nullable().optional() })
 const ownerFields = ({ name, phone, percent }: z.infer<typeof ownerChange>) => ({ ownerName: name, ownerPhone: phone, ownerPercent: percent })
-// A new address must be confirmed again: the new key ends the old link in the same write.
-const newEmail = (email: string) => ({ ownerEmail: email, ownerEmailKey: randomUUID(), ownerEmailVerifiedAt: null })
+// A new address must be confirmed again: the new key ends the old link in the same write. Without an address there is no key.
+const newEmail = (email: string | null) => ({ ownerEmail: email, ownerEmailKey: email && randomUUID(), ownerEmailVerifiedAt: null })
 const bankFields = { bankHolder: true, bankAccount: true, bankIfsc: true, bankUpi: true, ownerBankAt: true } satisfies Prisma.CouponSelect
 type BankRow = Prisma.CouponGetPayload<{ select: typeof bankFields }>
 const noBank: BankRow = { bankHolder: null, bankAccount: null, bankIfsc: null, bankUpi: null, ownerBankAt: null }

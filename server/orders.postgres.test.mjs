@@ -2521,7 +2521,6 @@ test('codes for people: the discount, the share, the bank details, the statement
   await unpaid()
   const greeting = { kind: 'email', name: 'Fixture', code: 'RAVI5', verifiedAt: null }
   assert.deepEqual(await visit('', { id: firstKey }), [200, 'private, no-store', { data: greeting }])
-  assert.deepEqual(await save({ email: null }), [400, 'INVALID_INPUT'])
   // The same address keeps its link; another address ends it, also when the person clicks at the same moment.
   assert.equal((await save({ email: ' Fixture.Ravi@example.test' }))[1].owner.emailKey, firstKey)
   let confirmations = 0
@@ -2627,6 +2626,13 @@ test('codes for people: the discount, the share, the bank details, the statement
   assert.deepEqual(await admin('PATCH', '/coupons/PLAIN10', { owner: person, version: 1 }), [400, 'INVALID_INPUT'])
   assert.deepEqual(await admin('PATCH', '/coupons/RAVI5', { owner: person, version: 3 }), [409, 'VERSION_CONFLICT'])
 
+  // The address can be removed: it goes with its confirmation, and its link is dead.
+  const removed = (await save({ percent: 10, email: null }))[1].owner
+  assert.deepEqual([removed.email, removed.emailVerifiedAt, removed.emailKey], [null, null, null])
+  assert.deepEqual(await db.coupon.findUnique({ where: { code: 'RAVI5' }, select: { ownerEmail: true, ownerEmailKey: true, ownerEmailVerifiedAt: true } }),
+    { ownerEmail: null, ownerEmailKey: null, ownerEmailVerifiedAt: null })
+  assert.deepEqual([await visit('', { id: key }), await visit('/confirm', { id: key })], [dead, dead])
+  await unpaid()
   // After a new address the next payment waits again; taking one back and reading still work.
   assert.equal((await save({ percent: 10, email: 'fixture.new@example.test' }))[0], 200)
   await unpaid()
