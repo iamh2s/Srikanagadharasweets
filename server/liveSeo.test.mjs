@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import express from 'express'
+import { postgresCatalog } from './dist/server/infrastructure/postgresCatalog.js'
 import { staticSite } from './dist/server/staticSite.js'
 
 const origin = 'https://shop.example.test'
@@ -176,10 +177,20 @@ test('names and texts from the admin cannot add markup, attributes or scripts', 
     const text = `&quot;Royal&quot; &lt;script&gt;alert(&#39;1&#39;)&lt;/script&gt; &amp; $&amp; $&#39; Pak`
     assert.ok(body.includes(`<h1>${text}</h1>`))
     assert.ok(body.includes(`<meta property="og:title" content="${text} in Tamil Nadu`))
+    const data = body.match(/ld\+json"[^>]*>(.*)<\/script>/)[1]
+    assert.ok(data.includes('\\u003cscript>') && !data.includes('<'), 'no < inside the data block')
     assert.equal(schemaOf(body).find(item => item['@type'] === 'BreadcrumbList').itemListElement.at(-1).name, name)
   }
+})
+
+test('admin-typed addresses and pictures are escaped in the sitemap', async t => {
+  const get = await shop(t, fakeCatalog([mysorePak, product('one', 'One', { image: `https://img.example.test/a.webp?x=1&y='2'"><b>` }), product('two&<b>"\'', 'Two')],
+    [milk, category('three&<b>"\'', 'Three')]).catalog)
   const { body } = await get('/sitemap.xml')
-  assert.doesNotMatch(body, /"><b>/)
+  assert.ok(body.includes('<image:loc>https://img.example.test/a.webp?x=1&amp;y=%272%27%22%3E%3Cb%3E</image:loc>'), body)
+  assert.doesNotMatch(body, /<b>|&(?!amp;|lt;|gt;|quot;|#39;)/)
+  // Outside its own tags the file has no quote; every tag is one of ours.
+  assert.doesNotMatch(body.slice(sitemapHead.length).replace(/<\/?(?:urlset|url|loc|image:image|image:loc)>/g, ''), /[<>"']/)
 })
 
 test('links use the origin of the build, whatever name the request gives', async t => {
@@ -229,4 +240,34 @@ test('a catalogue longer than one read page is listed whole', async t => {
   const many = Array.from({ length: 450 }, (_, index) => product('sweet-' + index, 'Sweet ' + index))
   const { body } = await (await shop(t, fakeCatalog(many).catalog))('/sitemap.xml')
   assert.equal(body.match(/\/products\/sweet-\d+</g).length, 450)
+})
+
+test('a catalogue above the size cap is not kept; the built files answer', async t => {
+  const fake = fakeCatalog(Array.from({ length: 5000 }, (_, index) => product('sweet-' + index, 'Sweet')))
+  const get = await shop(t, fake.catalog)
+  assert.equal((await get('/sitemap.xml')).body, files['sitemap.xml'])
+  assert.equal((await get('/products/kaju-katli')).body, 'BUILT KAJU KATLI')
+  assert.ok(fake.reads <= 11, 'reading stops at the cap')
+})
+
+test('hidden sweets and categories never enter the list, and one hidden later leaves when it expires', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 })
+  const rows = [['mysore-pak', true, true], ['hidden-sweet', false, true], ['hidden-kind', true, false]].map(([slug, active, categoryActive], index) => ({
+    id: index + 1, slug, name: slug, description: 'Soft', active, media: [], variants: [], featured: false,
+    category: { name: 'Kind', slug: 'kind', active: categoryActive } }))
+  const kinds = [{ id: 1, name: 'Kind', slug: 'kind', active: true }, { id: 2, name: 'Old kind', slug: 'old-kind', active: false }]
+  // The real catalogue code over rows in memory, which honour the active filters it asks for.
+  const get = await shop(t, postgresCatalog({
+    category: { findMany: async ({ where }) => kinds.filter(row => where.active === undefined || row.active === where.active) },
+    product: { findMany: async ({ where }) => rows.filter(row => row.id > where.id.gt && (where.active === undefined || row.active === where.active) &&
+      (where.category?.active === undefined || row.category.active === where.category.active)) },
+  }))
+  assert.equal((await get('/products/mysore-pak')).status, 200)
+  for (const path of ['/products/hidden-sweet', '/products/hidden-kind', '/sweets/old-kind']) assert.equal((await get(path)).status, 404, path)
+  assert.doesNotMatch((await get('/sitemap.xml')).body, /hidden|old-kind/)
+  rows[0].active = false
+  rows[1].active = true
+  t.mock.timers.tick(5 * 60_000 + 1)
+  assert.equal((await get('/products/mysore-pak')).status, 404)
+  assert.equal((await get('/products/hidden-sweet')).status, 200)
 })

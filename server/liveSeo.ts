@@ -14,6 +14,8 @@ const catalogPath = /^\/(?:products\/([a-z0-9-]+)|sweets\/([a-z0-9-]+)(?:\/([a-z
 // The picture a product or category without its own gets; the built sitemap claims none either.
 const placeholder = '/brand/indian-sweets-hero.webp'
 const minute = 60_000
+// shortcut: a shop with more products or categories than this keeps its built pages only; raise it before the shop gets there.
+const maxRows = 2000
 
 // Admins type names and descriptions, so everything that goes into the page passes through here.
 const escape = (value: string) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -26,12 +28,15 @@ async function readListing(catalog: LiveCatalog): Promise<Listing> {
   for (let cursor = 0; ;) {
     const { data, nextCursor } = await catalog.page('', undefined, cursor, 200)
     for (const product of data) products.set(product.slug, product)
+    if (products.size > maxRows) throw new Error('The live catalogue is too large.')
     if (!nextCursor) break
     cursor = Number(nextCursor)
   }
   // An empty shop is a database that is not filled yet, not a reason to take every sweet out of Google.
   if (!products.size) throw new Error('The live catalogue is empty.')
-  return { products, categories: new Map((await catalog.categories()).map(category => [category.slug, category])) }
+  const categories = await catalog.categories()
+  if (categories.length > maxRows) throw new Error('The live catalogue is too large.')
+  return { products, categories: new Map(categories.map(category => [category.slug, category])) }
 }
 
 // One list for all requests, read by one of them at a time. null: the database did not answer; ask again in 30 seconds.
