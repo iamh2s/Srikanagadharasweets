@@ -5,7 +5,7 @@ import { type CodeBank, type CodeOwner, type CodePayout, type CodeStatement, typ
 import { Prisma, type PrismaClient } from '../generated/prisma/client.js'
 import { formLimit, type LimitStores } from '../security/writeLimits.js'
 import { adminFailure, noStore, recheckAdmin, recordAction } from './adminCatalog.js'
-import { ownerOnly } from './superAdminManagement.js'
+import { canonicalGmail, ownerOnly, type GoogleDirectory } from './superAdminManagement.js'
 import { rupees } from './whatsapp.js'
 
 // Admin coupon codes (docs/coupon-codes-spec.md), managed by any active admin as prices are. Shoppers never see this
@@ -150,43 +150,55 @@ export function giftRoutes(db: Pick<PrismaClient, 'coupon'>, stores?: LimitStore
   return router
 }
 
-// Public: the page behind a link that the shop sends to a code's person, to confirm a payment or, once, the e-mail address. The
-// payment's own random id or the address's key opens it. It comes only in the body, so no address and no log line holds it.
-// Everything but a payment that still counts or the key of the address saved now gets one and the same 404.
-export function receiptRoutes(db: PrismaClient, origin: string, stores?: LimitStores, now = Date.now) {
+// The page behind a link that the shop sends to a code's person, to confirm a payment or, once, the e-mail address. The link
+// alone opens nothing: the visitor must be signed in as a customer with the Google account of the address saved now, so no
+// administrator can press "Yes" for the person. The payment's own random id or the address's key comes only in the body, so no
+// address and no log line holds it. Everything but a payment that still counts or the key of that address gets one and the same 404.
+export function receiptRoutes(db: PrismaClient, customerOnly: RequestHandler, directory: Pick<GoogleDirectory, 'byUid'>, stores?: LimitStores, now = Date.now) {
   const router = Router()
   const gone = (res: Response) => adminFailure(res, 404, 'NOT_FOUND', 'This link does not work any more. Please call the shop.')
   const firstName = (name: string | null) => name!.split(/\s/)[0]
-  async function find(tx: Prisma.TransactionClient, id: string): Promise<Receipt | null> {
+  async function find(tx: Prisma.TransactionClient, id: string): Promise<{ email: string, receipt: Receipt } | null> {
     const payout = await tx.couponPayout.findFirst({ where: { id, voidedAt: null },
-      select: { ...payoutFields, code: true, coupon: { select: { ownerName: true } } } })
+      select: { ...payoutFields, code: true, coupon: { select: { ownerName: true, ownerEmail: true } } } })
     if (payout) {
       const { amountPaise, paidAt, verifiedAt } = describePayout(payout)
-      return { kind: 'payment', name: firstName(payout.coupon.ownerName), amountPaise, code: payout.code, paidAt, verifiedAt }
+      return payout.coupon.ownerEmail === null ? null : { email: payout.coupon.ownerEmail,
+        receipt: { kind: 'payment', name: firstName(payout.coupon.ownerName), amountPaise, code: payout.code, paidAt, verifiedAt } }
     }
-    const row = await tx.coupon.findUnique({ where: { ownerEmailKey: id }, select: { code: true, ownerName: true, ownerEmailVerifiedAt: true } })
-    return row && { kind: 'email', name: firstName(row.ownerName), code: row.code, verifiedAt: row.ownerEmailVerifiedAt?.toISOString() ?? null }
+    const row = await tx.coupon.findUnique({ where: { ownerEmailKey: id }, select: { code: true, ownerName: true, ownerEmail: true, ownerEmailVerifiedAt: true } })
+    return row && { email: row.ownerEmail!, receipt: { kind: 'email', name: firstName(row.ownerName), code: row.code, verifiedAt: row.ownerEmailVerifiedAt?.toISOString() ?? null } }
   }
-  const answer = (read: (id: string, requestId: string) => ReturnType<typeof find>): RequestHandler => async (req, res) => {
-    const input = receiptInput.safeParse(req.body)
-    const row = input.success ? await read(input.data.id, res.locals.requestId as string) : null
-    if (!row) return void gone(res)
-    res.json({ data: row })
-  }
-  router.use(noStore, (req, res, next) => {
-    if (req.get('Origin') !== origin || req.get('Sec-Fetch-Site') === 'cross-site') return void adminFailure(res, 403, 'ORIGIN_DENIED', 'Request unavailable.')
-    next()
-  }, formLimit(stores, { name: 'receipt', limit: 30, windowMs: 15 * 60_000 }), json({ limit: '1kb', inflate: false }))
-  router.post('/', answer(id => find(db, id)))
   // "Yes": once. A second press, or one at the same moment, gets the first time and writes nothing.
-  router.post('/confirm', answer((id, requestId) => db.$transaction(async tx => {
-    const paid = await tx.couponPayout.updateMany({ where: { id, voidedAt: null, verifiedAt: null }, data: { verifiedAt: new Date(now()) } })
-    const email = await tx.coupon.updateMany({ where: { ownerEmailKey: id, ownerEmailVerifiedAt: null }, data: { ownerEmailVerifiedAt: new Date(now()) } })
-    const row = await find(tx, id)
-    if (row && paid.count + email.count) await tx.adminAuditEvent.create({ data: { actor: 'link', requestId, reference: row.code,
-      ...(row.kind === 'payment' ? { action: 'Payment confirmed with the link', detail: '₹' + rupees(row.amountPaise) } : { action: 'E-mail verified with the link' }) } })
-    return row
-  })))
+  const confirm = (id: string, code: string, isTheirs: (email: string) => boolean, requestId: string) => db.$transaction(async tx => {
+    // Locked, so the address compared here is still the saved one when this writes.
+    await tx.$queryRaw`SELECT 1 FROM "Coupon" WHERE "code" = ${code} FOR UPDATE`
+    const link = await find(tx, id)
+    if (!link || !isTheirs(link.email) || link.receipt.verifiedAt) return link
+    const verifiedAt = new Date(now())
+    // Guarded again, because "Take back" doesn't wait for the lock above.
+    const { count } = link.receipt.kind === 'payment'
+      ? await tx.couponPayout.updateMany({ where: { id, voidedAt: null, verifiedAt: null }, data: { verifiedAt } })
+      : await tx.coupon.updateMany({ where: { ownerEmailKey: id, ownerEmailVerifiedAt: null }, data: { ownerEmailVerifiedAt: verifiedAt } })
+    if (count) await tx.adminAuditEvent.create({ data: { actor: 'person', requestId, reference: code, ...(link.receipt.kind === 'payment'
+      ? { action: "Payment confirmed by the code's person", detail: '₹' + rupees(link.receipt.amountPaise) } : { action: "E-mail verified by the code's person" }) } })
+    return find(tx, id)
+  })
+  const answer = (confirms: boolean): RequestHandler => async (req, res) => {
+    const id = receiptInput.safeParse(req.body).data?.id
+    let link = id ? await find(db, id) : null
+    if (!id || !link) return void gone(res)
+    // Asked before the transaction, so no lock waits for Google.
+    const visitor = await directory.byUid(res.locals.customerUid as string)
+    const isTheirs = (email: string) => visitor !== null && visitor !== 'ineligible' && canonicalGmail(visitor.email) === canonicalGmail(email)
+    if (confirms) link = await confirm(id, link.receipt.code, isTheirs, res.locals.requestId as string)
+    if (!link) return void gone(res)
+    if (!isTheirs(link.email)) return void adminFailure(res, 403, 'OTHER_GMAIL', 'This page is for another Gmail. Please sign in with the Gmail that got our e-mail.')
+    res.json({ data: link.receipt })
+  }
+  router.use(noStore, formLimit(stores, { name: 'receipt', limit: 30, windowMs: 15 * 60_000 }), customerOnly, json({ limit: '1kb', inflate: false }))
+  router.post('/', answer(false))
+  router.post('/confirm', answer(true))
   const handleBody: ErrorRequestHandler = (error, _req, res, next) => {
     const status = (error as { status?: number })?.status
     if (status === 400 || status === 413 || status === 415) return gone(res)

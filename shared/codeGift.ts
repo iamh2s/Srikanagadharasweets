@@ -13,7 +13,7 @@ export type CodeOwner = {
   paidPaise: number, toPayPaise: number, paidThisTaxYearPaise: number
   // The newest payment that is not taken back; null for every admin but the store owner.
   lastPayout: CodePayout | null
-  // When the person confirmed the e-mail address with the link; no payment before that. A changed address starts again.
+  // When the person confirmed the e-mail address, signed in with that Gmail; no payment before that. A changed address starts again.
   emailVerifiedAt: string | null
   // The key of that link (/received#<key>): only for the store owner, and only until the address is confirmed.
   emailKey: string | null

@@ -142,6 +142,7 @@ The share is counted only in the database, so there is one place for it. Only sw
 - `DELETE /coupons/:code/payouts/:id` voids a wrong press and keeps the row
 - "Has the money arrived?": after "I paid" the owner sends an e-mail from the shop's own Gmail with a link that carries the payment's id; our server sends no mail
 - the person opens the link and presses "Yes, I got the money", which sets `verifiedAt` once (`POST /receipt/confirm`); opening the page changes nothing
+- the link alone opens nothing: the person must be signed in with the Google account of the code's address as it is saved now, so no admin can confirm for them; any other account gets 403 `OTHER_GMAIL`
 - before the first payment, and again after a new address, the person confirms the e-mail address once in the same way: the link carries `ownerEmailKey`, and `POST /coupons/:code/payouts` answers 409 `EMAIL_NOT_VERIFIED` until then; the code works for customers from the start
 - a confirmed payment can't be taken back, and a payment that was taken back has no working link
 - a code with orders or payouts can't be deleted (409 `COUPON_IN_USE`), only turned off

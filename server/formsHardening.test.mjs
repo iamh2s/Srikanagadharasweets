@@ -130,7 +130,7 @@ async function productionApp(t, { lock = false, failing, enquiries = postgresEnq
     undefined, false, identity.customerOnly,
     { store: stores.factory('sks:rate:api:'), trustedProxies: [], originLock: lock ? originLock({ secret: lockSecret, edge: 'cloudflare' }, () => {}) : undefined },
     true, { captcha: { siteKey: 'fixture', verify: async (token, action) => token === 'fixture-' + action }, stores: stores.factory },
-    { admin, enquiries, origin, receipt: receiptRoutes(database, origin, stores.factory) }, announcementStore(database), deliveryZoneStore(database).find,
+    { admin, enquiries, origin, receipt: receiptRoutes(database, identity.customerOnly, { byUid: async () => null }, stores.factory) }, announcementStore(database), deliveryZoneStore(database).find,
     undefined, { open: true, closing: false })
   const server = app.listen(0, '127.0.0.1')
   t.after(async () => { await new Promise(resolve => server.close(resolve)); catalog.close() })
@@ -167,8 +167,9 @@ export const inventory = {
   // The forms' WhatsApp code: the form guard, then 409 while WhatsApp is off; on, the security check and the shared code limit.
   'POST /api/v1/inquiries/whatsapp/start': { kind: 'enquiry-code', limits: ['whatsapp-code'], body: 1 },
   'POST /api/v1/inquiries/whatsapp/check': { kind: 'enquiry-code', limits: ['whatsapp-code-check'], body: 1 },
-  'POST /api/v1/receipt': { kind: 'public', limits: ['receipt'], body: 1, tooLarge: 404 },
-  'POST /api/v1/receipt/confirm': { kind: 'public', limits: ['receipt'], body: 1, tooLarge: 404 },
+  // Counted per visitor before the sign-in, so nobody can try links without end.
+  'POST /api/v1/receipt': { ...customer(1), limits: ['receipt', 'customer-writes'], first: 'receipt', tooLarge: 404 },
+  'POST /api/v1/receipt/confirm': { ...customer(1), limits: ['receipt', 'customer-writes'], first: 'receipt', tooLarge: 404 },
   'POST /api/v1/orders': { kind: 'customer', limits: ['customer-writes', 'coupons'], body: 8 },
   'POST /api/v1/orders/:id/cancel': customer(0),
   'POST /api/v1/payments/attempts': customer(4),
@@ -241,13 +242,14 @@ test('every write route in the production app is listed with its guard, body lim
 
 test('every write route refuses missing credentials uncounted, checks origin and CSRF, counts per client and bounds its body', async t => {
   const h = await productionApp(t, { enquiries: stubEnquiries() })
-  const routeCounts = () => h.stores.keys.filter(key => key.startsWith('sks:rate:') && !key.startsWith('sks:rate:api:')).length
   const names = ['admin-writes', 'admin-uploads', 'customer-writes', 'logout', 'session-revoke', 'inquiries', 'receipt']
   let account = 0
   for (const [entry, spec] of Object.entries(inventory)) {
     const [method, path] = entry.split(' ')
     const url = concrete(path) + (spec.kind === 'session' ? '?intent=customer' : '')
-    // No session, another origin: refused before any route limit counts it.
+    const routeCounts = () => h.stores.keys.filter(key => key.startsWith('sks:rate:') && !key.startsWith('sks:rate:api:') &&
+      !(spec.first && key.startsWith('sks:rate:' + spec.first + ':'))).length
+    // No session, another origin: refused before any route limit counts it, except one that comes first on purpose.
     const before = routeCounts()
     const anonymous = await h.call(method, url, { headers: { Origin: 'https://other.invalid' }, body: {} })
     assert.equal(anonymous.status, { admin: 403, customer: 401, webhook: 400 }[spec.kind] ?? 403, entry)
@@ -284,8 +286,17 @@ test('every write route refuses missing credentials uncounted, checks origin and
 test('a visitor opens and confirms payment links 30 times per 15 minutes, both together', async t => {
   const h = await productionApp(t, { lock: true })
   const visit = (path, address) => h.call('POST', '/api/v1/receipt' + path, { headers: signed(address), body: {} })
-  for (let i = 0; i < 30; i++) assert.equal((await visit(i % 2 ? '' : '/confirm', '198.51.100.30')).status, 404)
-  assert.deepEqual([(await visit('', '198.51.100.30')).status, (await visit('/confirm', '198.51.100.30')).status, (await visit('', '198.51.100.31')).status], [429, 429, 404])
+  for (let i = 0; i < 30; i++) assert.equal((await visit(i % 2 ? '' : '/confirm', '198.51.100.30')).status, 401)
+  assert.deepEqual([(await visit('', '198.51.100.30')).status, (await visit('/confirm', '198.51.100.30')).status, (await visit('', '198.51.100.31')).status], [429, 429, 401])
+})
+
+test('an administrator session alone never opens a payment link', async t => {
+  const h = await productionApp(t)
+  const auth = await h.signIn('fixture-owner-link', 'admin')
+  for (const path of ['', '/confirm']) {
+    const response = await h.call('POST', '/api/v1/receipt' + path, { headers: auth, body: { id: randomUUID() } })
+    assert.deepEqual([response.status, (await response.json()).error.code], [401, 'SIGN_IN_REQUIRED'])
+  }
 })
 
 test('administrators get 120 writes and 20 uploads per 15 minutes each, counted once per request', async t => {
