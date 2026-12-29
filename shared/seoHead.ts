@@ -1,13 +1,15 @@
 import { getSeoPage, publicPages, type SeoPage } from './seo.js'
-import { postalAddress, internationalPhone, storeAddress, storeEmail } from './storeLocation.js'
+import { postalAddress, internationalPhone, storeEmail, storeHours, storeMapUrl } from './storeLocation.js'
 import { catalogProducts, categories } from './catalog.js'
 import { catalogSlug } from './catalogSlug.js'
 import { topics } from './supportTopics.js'
+import { deliveryPage } from './deliveryPage.js'
 import { cloudinaryMedia } from './cloudinaryMedia.js'
 
 export const defaultSiteOrigin = 'https://srikanagadharasweets.shakshagroupllp.in'
 const businessName = 'Sri Kanagadhara Sweets'
 const shortName = 'Kanagadhara Sweets'
+const weekDays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 const canonicalPaths = new Set(publicPages.map(page => page.path))
 
 // One pack of a live product. The static pages carry none: the admin can change prices and stock.
@@ -20,7 +22,7 @@ function listedProducts(path: string) {
   return category ? catalogProducts.filter(item => item.category === category.name) : []
 }
 
-// Only what we know: no opening hours, rating, founding date, coordinates or social links.
+// Only what we know: no rating, founding date, coordinates or social links.
 function graphFor(page: SeoPage, origin: string, canonical: string, image: string, offers?: LiveOffer[]) {
   const url = (path: string) => new URL(path, origin).href
   const storeId = origin + '/#store'
@@ -31,7 +33,8 @@ function graphFor(page: SeoPage, origin: string, canonical: string, image: strin
       '@type': 'Store', '@id': storeId, name: businessName, alternateName: shortName, url: url('/'), logo, image: logo,
       email: storeEmail, telephone: internationalPhone, address: { '@type': 'PostalAddress', ...postalAddress },
       areaServed: [{ '@type': 'State', name: 'Tamil Nadu' }, { '@type': 'Country', name: 'India' }], currenciesAccepted: 'INR',
-      hasMap: 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent(businessName + ', ' + storeAddress),
+      hasMap: storeMapUrl, sameAs: [storeMapUrl],
+      openingHoursSpecification: [{ '@type': 'OpeningHoursSpecification', dayOfWeek: weekDays, ...storeHours }],
       parentOrganization: { '@type': 'Organization', name: 'SHAKSHA GROUP LLP' },
     })
   }
@@ -62,9 +65,10 @@ function graphFor(page: SeoPage, origin: string, canonical: string, image: strin
     graph.push({ '@type': 'ItemList', itemListElement: listed.map((item, index) =>
       ({ '@type': 'ListItem', position: index + 1, name: item.name, url: url('/products/' + catalogSlug(item.name)) })) })
   }
-  if (page.path === '/faq') {
-    // The visible questions and answers, word for word.
-    graph.push({ '@type': 'FAQPage', mainEntity: topics.faq.entries.map(([name, text]) =>
+  // The visible questions and answers, word for word.
+  const questions: readonly (readonly [string, string, string?])[] = page.path === '/faq' ? topics.faq.entries : page.path === deliveryPage.path ? deliveryPage.questions : []
+  if (questions.length) {
+    graph.push({ '@type': 'FAQPage', mainEntity: questions.map(([name, text]) =>
       ({ '@type': 'Question', name, acceptedAnswer: { '@type': 'Answer', text } })) })
   }
   return graph

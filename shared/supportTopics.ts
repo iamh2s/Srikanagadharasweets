@@ -1,5 +1,5 @@
 import { assortedSweetsOffer, catalogProducts } from './catalog.js'
-import { storeAddress, storeEmail, storePhone } from './storeLocation.js'
+import { storeAddress, storeEmail, storePhone, storeHoursText } from './storeLocation.js'
 
 export type Topic = {
   title: string
@@ -17,8 +17,8 @@ export const topics: Record<string, Topic> = {
     title: 'Frequently asked questions',
     intro: 'Find help with choosing a pack, saving favourites and contacting the shop.',
     entries: [
-      ['Do you deliver all over Tamil Nadu?', 'Yes, by courier to every district of Tamil Nadu and all over India. The courier charge is not in the price of the sweets; it is usually ₹50 to ₹90, depending on where you live. After you order, we send you the charge and a payment link on WhatsApp; the link adds about 3% for the online payment fee.'],
-      ['Where is the shop?', `Our shop is at ${storeAddress}. Call ${storePhone} to confirm visiting hours before you come.`],
+      ['Do you deliver all over Tamil Nadu and India?', 'Yes, by courier to every district of Tamil Nadu and all over India. The courier charge is not in the price of the sweets; it is usually ₹50 to ₹90, depending on where you live. After you order, we send you the charge and a payment link on WhatsApp; the link adds about 3% for the online payment fee.'],
+      ['Where is the shop?', `Our shop is at ${storeAddress}. ${storeHoursText}. Call us on ${storePhone}.`],
       ['How do I order?', `Call us on ${storePhone} or send a message from our Contact page, or order on this site when online payment is open. We confirm every order on WhatsApp.`],
       ['Which sweets do you sell?', `We sell sweets only, including ${sweetList}. Each sweet’s page shows its pack sizes and prices.`],
       ['Do you take orders for weddings and offices?', 'Yes. Send your preferred sweets, the approximate quantity and the date you need them from our Bulk enquiries page. An enquiry becomes a booking only after we confirm the price and availability.'],

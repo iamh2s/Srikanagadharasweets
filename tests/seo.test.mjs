@@ -6,6 +6,9 @@ import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { createServer } from 'vite'
+import { createElement } from 'react'
+import { renderToString } from 'react-dom/server'
+import { MemoryRouter } from 'react-router-dom'
 
 const artifact = path => readFile(new URL('../dist/' + path, import.meta.url), 'utf8')
 const htmlFor = path => artifact(path.replace(/^\//, '') + (path === '/' ? '' : '/') + 'index.html')
@@ -16,7 +19,7 @@ const unescapeHtml = text => text.replaceAll('&lt;', '<').replaceAll('&gt;', '>'
 const sitemapPaths = async () => [...(await artifact('sitemap.xml')).matchAll(/<loc>([^<]+)<\/loc>/g)].map(match => new URL(match[1]).pathname)
 // The source modules, for what only happens in the browser (live titles and offers).
 async function fromSource(t, ...files) {
-  const vite = await createServer({ configFile: false, optimizeDeps: { noDiscovery: true, include: [] }, server: { middlewareMode: true, hmr: false, watch: null }, appType: 'custom' })
+  const vite = await createServer({ configFile: false, esbuild: { jsx: 'automatic' }, ssr: { resolve: { externalConditions: ['node', 'module-sync'] } }, optimizeDeps: { noDiscovery: true, include: [] }, server: { middlewareMode: true, hmr: false, watch: null }, appType: 'custom' })
   t.after(() => vite.close())
   return Promise.all(files.map(file => vite.ssrLoadModule(file)))
 }
@@ -106,6 +109,8 @@ test('aliases point to their preferred URL and private pages stay outside the si
   assert.doesNotMatch(await htmlFor('/contact'), /<title>Our Story/)
   for (const file of ['private.html', '404.html']) {
     assert.match(await artifact(file), /name="robots" content="noindex/)
+    // No canonical address means no tag, not an empty one.
+    assert.doesNotMatch(await artifact(file), /rel="canonical"/, file)
   }
   assert.doesNotMatch(await artifact('sitemap.xml'), /\/(?:account|checkout|admin|about|search|cart)(?:\/|<)/)
 })
@@ -235,9 +240,11 @@ test('the home, stores and contact pages describe the shop, with nothing invente
     assert.deepEqual(store.areaServed.map(area => [area['@type'], area.name]), [['State', 'Tamil Nadu'], ['Country', 'India']])
     assert.equal(store.currenciesAccepted, 'INR')
     assert.match(store.logo, /^https:\/\/.+sri-kanagadhara-logo/)
-    const map = new URL(store.hasMap)
-    assert.equal(map.origin + map.pathname, 'https://www.google.com/maps/search/')
-    assert.match(map.searchParams.get('query'), /^Sri Kanagadhara Sweets, .*Ambur.*635802$/)
+    // The shop's own Google Maps entry, and the hours the owner set in it.
+    assert.equal(store.hasMap, 'https://www.google.com/maps?cid=466911530137772635', path)
+    assert.deepEqual(store.sameAs, [store.hasMap], path)
+    assert.deepEqual(store.openingHoursSpecification.map(({ dayOfWeek, opens, closes }) => [dayOfWeek.join(' '), opens, closes]),
+      [['Monday Tuesday Wednesday Thursday Friday Saturday Sunday', '08:00', '22:00']], path)
     assert.equal(store.parentOrganization.name, 'SHAKSHA GROUP LLP')
   }
   const site = node(graphOf(await htmlFor('/')), 'WebSite')
@@ -245,7 +252,7 @@ test('the home, stores and contact pages describe the shop, with nothing invente
   assert.equal(site.alternateName, 'Kanagadhara Sweets')
   // Nothing we do not have, and no price in a static file: the admin can change prices.
   for (const path of await sitemapPaths()) {
-    assert.doesNotMatch(JSON.stringify(graphOf(await htmlFor(path))), /openingHours|aggregateRating|"review|"geo"|sameAs|foundingDate|"offers"/, path)
+    assert.doesNotMatch(JSON.stringify(graphOf(await htmlFor(path))), /aggregateRating|"review|"geo"|foundingDate|"offers"/, path)
   }
 })
 
@@ -274,13 +281,13 @@ test('the FAQ answers the questions people ask, and its data matches the visible
   const visible = [...html.matchAll(/<section[^>]*><h2>([^<]+)<\/h2><p>([^<]+)<\/p><\/section>/g)].map(match => [unescapeHtml(match[1]), unescapeHtml(match[2])])
   const faq = node(graphOf(html), 'FAQPage').mainEntity
   assert.deepEqual(faq.map(item => [item.name, item.acceptedAnswer.text]), visible)
-  assert.equal(visible[0][0], 'Do you deliver all over Tamil Nadu?')
+  assert.equal(visible[0][0], 'Do you deliver all over Tamil Nadu and India?')
   assert.ok((await htmlFor('/shipping')).includes('We deliver all over Tamil Nadu and the rest of India.'))
   const answer = question => visible.find(([asked]) => asked === question)?.[1] ?? ''
   for (const [question, words] of [
     ['Where is the shop?', ['No. 3, Gandhi Road, Krishnapuram', 'Ambur']],
     ['How do I order?', ['7603-945699', 'Contact page', 'when online payment is open']],
-    ['Do you deliver all over Tamil Nadu?', ['every district', 'all over India', '₹50 to ₹90', 'not in the price']],
+    ['Do you deliver all over Tamil Nadu and India?', ['every district', 'all over India', '₹50 to ₹90', 'not in the price']],
     ['Which sweets do you sell?', ['Mysore Pak', 'Kaju Katli', 'Kalakand', 'Sonpapdi', 'Dry Fruit Halwa']],
     ['Do you take orders for weddings and offices?', ['Yes', 'Bulk enquiries']],
     ['What is the 1 kg assorted box?', ['₹750', 'Kaju Katli and Kaju Roll are not included']],
@@ -328,12 +335,15 @@ test('a live product offers its pack prices, with the availability the shop real
   assert.equal(node(getHeadFields(page, 'https://shop.example', true).schema['@graph'], 'Product').offers, undefined)
 })
 
-test('the home, product and category descriptions say where the sweets are made and sent', async () => {
+test('the home, product and category descriptions say where the sweets are sent from', async () => {
   const categories = ['/sweets', '/gift-boxes']
+  assert.doesNotMatch(await artifact('llms.txt'), /made in/i)
   for (const path of await sitemapPaths()) {
+    // Nothing says where the sweets are made until the owner does.
+    assert.doesNotMatch(await htmlFor(path), /made in our/i, path)
     if (path !== '/' && !/^\/(products|sweets)\//.test(path) && !categories.includes(path)) continue
     const description = unescapeHtml((await htmlFor(path)).match(/<meta name="description" content="([^"]+)"/)[1])
-    assert.match(description, /made in our Ambur shop/i, path)
+    assert.match(description, /from our shop in Ambur/i, path)
     assert.match(description, /by courier all over Tamil Nadu and India/, path)
   }
 })
@@ -360,7 +370,9 @@ test('llms.txt says who and where the shop is, how to order, and lists its pages
   assert.match(text, /^# Sri Kanagadhara Sweets\n/)
   for (const words of ['Kanagadhara Sweets', 'No. 3, Gandhi Road, Krishnapuram', '7603-945699', 'srikanagadharasweets@gmail.com',
     'How to order', 'all over India', '₹50 to ₹90', 'Prices can change']) assert.ok(text.includes(words), words)
-  for (const path of await sitemapPaths()) assert.ok(text.includes('](https://srikanagadharasweets') && text.includes(path + ')'), path)
+  // CI builds with its own address, so the links are checked against the one the build used.
+  const origin = new URL((await artifact('sitemap.xml')).match(/<loc>([^<]+)<\/loc>/)[1]).origin
+  for (const path of await sitemapPaths()) assert.ok(text.includes('](' + origin + path + ')'), path)
   assert.match(text, /\[Mysore Pak\]\([^)]+\/products\/mysore-pak\): 250g, 500g, 1kg\r?\n/)
   // Only the box offer has a fixed price; product prices are on the pages, where the shop's own figures show.
   assert.doesNotMatch(text.slice(text.indexOf('## Sweets')), /₹/)
@@ -463,4 +475,83 @@ test('the page of a sweet added after the build is the page the build would have
   assert.equal((await get('/sweets/traditional-sweets')).status, 200)
   const paths = [...(await (await get('/sitemap.xml')).text()).matchAll(/<loc>([^<]+)<\/loc>/g)].map(match => new URL(match[1]).pathname)
   assert.deepEqual(paths, [...(await sitemapPaths()).filter(path => !/^\/(?:products|sweets)\/./.test(path) || path === '/sweets/traditional-sweets'), '/products/new-pak'])
+})
+
+const deliveryPath = '/tamil-nadu-sweets-delivery'
+const cities = ['Chennai', 'Coimbatore', 'Madurai', 'Tiruchirappalli', 'Salem', 'Tiruppur', 'Erode', 'Vellore', 'Tirunelveli', 'Thoothukudi', 'Thanjavur', 'Hosur']
+
+test('one landing page tells all of Tamil Nadu how to get the sweets', async () => {
+  const html = await htmlFor(deliveryPath)
+  assert.match(html, /<h1>Sweets Delivered All Over Tamil Nadu and India<\/h1>/)
+  assert.match(html, /<title>Sweets Delivery in Tamil Nadu and India \| Sri Kanagadhara Sweets<\/title>/)
+  const paths = await sitemapPaths()
+  assert.ok(paths.includes(deliveryPath))
+  for (const words of [...cities, '7603-945699', 'Razorpay', 'When online payment is closed', 'PIN code']) assert.ok(html.includes(words), words)
+  // The owner's wish: no Tamil and no amounts on this page.
+  assert.doesNotMatch(html.slice(html.indexOf('<div id="root">')), /lang="ta"|[\u0B80-\u0BFF]|₹/)
+  // The owner wants one button here, not the products.
+  assert.match(html, /<a href="\/shop-all">Shop more sweets<\/a>/)
+  assert.doesNotMatch(html, /What we send/)
+  const order = ['<h1>', 'Shop more sweets', 'How to order and pay', '<h2>Delivery</h2>', 'Do you send sweets all over India?</h2>']
+  const found = order.map(words => html.indexOf(words, html.indexOf('<div id="root">')))
+  assert.deepEqual([...found].sort((a, b) => a - b), found, 'the shop button comes before how to order')
+  const questions = [...html.matchAll(/<section><h2>([^<]+\?)<\/h2><p>([^<]+)<\/p><\/section>/g)].map(match => [unescapeHtml(match[1]), unescapeHtml(match[2])])
+  assert.ok(questions.length >= 4 && questions.length <= 5, questions.length + ' questions')
+  assert.deepEqual(node(graphOf(html), 'FAQPage').mainEntity.map(item => [item.name, item.acceptedAnswer.text]), questions)
+  assert.deepEqual(node(graphOf(html), 'BreadcrumbList').itemListElement.map(item => item.name), ['Home', 'Sweets Delivered All Over Tamil Nadu and India'])
+  for (const from of ['/', '/shipping']) assert.ok((await htmlFor(from)).includes('href="' + deliveryPath + '"'), from)
+  // One page only: a copy for each city would be a doorway page, which search engines treat as spam.
+  assert.deepEqual(paths.filter(path => cities.some(city => path.includes(city.toLowerCase()))), [])
+})
+
+test('the live delivery page has one shop button and no products, and the footer and shipping page link to it', async t => {
+  // The shop's contact details read window when they load.
+  globalThis.window = { location: { hostname: 'shop.test' } }
+  const [{ DeliveryPage }, { SiteFooter }, { InfoPage }] = await fromSource(t, '/src/pages/DeliveryPage.tsx', '/src/components/SiteFooter.tsx', '/src/pages/InfoPage.tsx')
+    .finally(() => { delete globalThis.window })
+  const render = element => renderToString(createElement(MemoryRouter, null, element))
+  const page = render(createElement(DeliveryPage)).replaceAll('<!-- -->', '')
+  assert.match(page, /<h1>Sweets Delivered All Over Tamil Nadu and India<\/h1>/)
+  // The owner wants one button here, not the products.
+  assert.match(page, /<a class="button button-primary" href="\/shop-all"[^>]*>Shop more sweets<\/a>/)
+  assert.doesNotMatch(page, /module-product|lang="ta"|₹/)
+  assert.match(page, /pay online with Razorpay/)
+  assert.match(page, /<a class="button button-outline" href="\/shipping"[^>]*>Delivery details<\/a>/)
+  // Intro, the button, then how to order.
+  const found = ['<h1>', 'Shop more sweets', 'How to order and pay', '<h2>Delivery</h2>'].map(words => page.indexOf(words))
+  assert.ok(found.every((at, index) => at > (found[index - 1] ?? -1)), found.join())
+  assert.match(page, /<a class="button button-primary" href="tel:\+917603945699">Call 7603-945699<\/a>/)
+  assert.match(page, /<a class="button button-outline" href="\/contact"[^>]*>Contact the shop<\/a>/)
+  for (const element of [createElement(SiteFooter, { footerRef: { current: null }, onNavigate() {} }), createElement(InfoPage, { page: 'shipping' })]) {
+    assert.ok(render(element).includes('href="' + deliveryPath + '"'))
+  }
+})
+
+test('the opening hours in the JSON-LD and the visible words come from the same constant', async t => {
+  globalThis.window = { location: { hostname: 'shop.test' } }
+  const [location, topicsModule, { InfoPage }, { ServicePage }] = await fromSource(t, '/shared/storeLocation.ts', '/shared/supportTopics.ts',
+    '/src/pages/InfoPage.tsx', '/src/pages/ServicePage.tsx').finally(() => { delete globalThis.window })
+  const { storeHours, storeHoursText, storeMapUrl } = location
+  assert.deepEqual(storeHours, { opens: '08:00', closes: '22:00' })
+  assert.equal(storeHoursText, 'Open every day, 8 AM to 10 PM')
+  for (const path of ['/', '/stores', '/contact']) {
+    const html = await htmlFor(path)
+    const [spec] = node(graphOf(html), 'Store').openingHoursSpecification
+    assert.deepEqual({ opens: spec.opens, closes: spec.closes }, storeHours, path)
+    assert.ok(html.split('<div id="root">')[1].includes(storeHoursText), path + ' shows the hours')
+  }
+  assert.ok((await htmlFor('/stores')).includes('content="Find Sri Kanagadhara Sweets') && (await htmlFor('/stores')).includes(storeHoursText))
+  assert.ok(topicsModule.topics.faq.entries.find(([question]) => question === 'Where is the shop?')[1].includes(storeHoursText))
+  for (const path of ['/contact', '/stores']) assert.ok((await htmlFor(path)).includes('<a href="' + storeMapUrl + '" target="_blank" rel="noopener noreferrer">Find us on Google Maps</a>'), path)
+  const llms = await artifact('llms.txt')
+  assert.ok(llms.includes(storeHoursText) && llms.includes(storeMapUrl))
+  const render = element => renderToString(createElement(MemoryRouter, null, element))
+  for (const element of [createElement(InfoPage, { page: 'contact' }), createElement(ServicePage, { page: 'stores' })]) {
+    assert.ok(render(element).includes(storeHoursText))
+    assert.match(render(element), new RegExp('<a href="' + storeMapUrl.replace('?', '\\?') + '" target="_blank" rel="noopener noreferrer"[^>]*min-height:44px[^>]*>Find us on Google Maps</a>'))
+  }
+  // Nothing still asks the visitor to ring for the hours.
+  for (const file of ['shared/seo.ts', 'shared/supportTopics.ts', 'src/pages/InfoPage.tsx', 'src/pages/ServicePage.tsx']) {
+    assert.doesNotMatch(await readFile(new URL('../' + file, import.meta.url), 'utf8'), /visiting hours/i, file)
+  }
 })

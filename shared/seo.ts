@@ -1,6 +1,8 @@
 import { adminPath, isAdminPath } from './adminRoute.js'
 import { catalogProducts, categories } from './catalog.js'
 import { catalogSlug } from './catalogSlug.js'
+import { deliveryPage } from './deliveryPage.js'
+import { storeHoursText } from './storeLocation.js'
 
 export type SeoPage = {
   path: string
@@ -20,11 +22,12 @@ export function catalogTitle(name: string) {
   const title = `${name} Online in Tamil Nadu | ${brand}`
   return title.length <= 65 ? title : `${name} in Tamil Nadu | ${brand}`
 }
-const sentence = 'by courier all over Tamil Nadu and India.'
+// Where the sweets are made is not something the shop has said yet, so these only say where they are sent from.
+const sentence = 'from our shop in Ambur by courier all over Tamil Nadu and India.'
 export const productDescription = (name: string, description: string) =>
-  `${description.trim().replace(/([^.!?])$/, '$1.')} ${name} is made in our Ambur shop and sent ${sentence}`
+  `${description.trim().replace(/([^.!?])$/, '$1.')} ${name} is sent ${sentence}`
 export const categoryDescription = (name: string, examples = '') =>
-  `Explore our ${name.toLowerCase()}${examples && ', including ' + examples}. Made in our Ambur shop and sent ${sentence}`
+  `Explore our ${name.toLowerCase()}${examples && ', including ' + examples}. Sent ${sentence}`
 
 function page(path: string, heading: string, description: string, image = defaultImage): SeoPage {
   // The catalog reserves this path, but the Milk Cake photograph has not been supplied.
@@ -33,14 +36,15 @@ function page(path: string, heading: string, description: string, image = defaul
 }
 
 const informationPages = [
-  page('/', 'Traditional Tamil Nadu Sweets Online', `Sri Kanagadhara Sweets: traditional sweets made in our Ambur shop and sent ${sentence} Compare pack sizes and find festive gifts.`),
+  page('/', 'Traditional Tamil Nadu Sweets Online', `Sri Kanagadhara Sweets: traditional sweets, sent ${sentence} Compare pack sizes and find festive gifts.`),
   page('/shop-all', 'Shop the Sweets Collection', 'Browse the full Sri Kanagadhara collection by category. Compare Mysore Pak, Kaju Katli, laddus and other favourites, with weights and prices for each pack.'),
-  { ...page('/sweets', 'Indian Sweets', `Choose traditional, milk, cashew and ghee sweets, made in our Ambur shop and sent ${sentence}`), title: catalogTitle('Indian Sweets') },
-  { ...page('/gift-boxes', 'Sweet Gift Boxes', `Gifts for festivals, weddings and offices, with a 1 kg assorted sweets box for ₹750. Made in our Ambur shop and sent ${sentence}`), title: catalogTitle('Sweet Gift Boxes') },
+  { ...page('/sweets', 'Indian Sweets', `Choose traditional, milk, cashew and ghee sweets, sent ${sentence}`), title: catalogTitle('Indian Sweets') },
+  { ...page('/gift-boxes', 'Sweet Gift Boxes', `Gifts for festivals, weddings and offices, with a 1 kg assorted sweets box for ₹750. Sent ${sentence}`), title: catalogTitle('Sweet Gift Boxes') },
   page('/special-offers', 'Special Offers', 'ASSORTED SWEETS: a 1 kg box of sweets of your choice for ₹750 at Sri Kanagadhara Sweets. Kaju Katli and Kaju Roll are not included.'),
   page('/our-story', 'Our Story', 'Meet Sri Kanagadhara Sweets and discover the textures, flavours and gifting traditions behind a shared box of Indian sweets.', '/brand/laddu-maker.webp'),
+  { ...page(deliveryPage.path, deliveryPage.heading, deliveryPage.description), title: `Sweets Delivery in Tamil Nadu and India | ${brand}` },
   page('/contact', 'Contact the Ambur Shop', 'Contact Sri Kanagadhara Sweets in Ambur for questions about products, gift boxes, bulk quantities, pre-booking and orders.'),
-  page('/stores', 'Visit Our Shop in Ambur', 'Find Sri Kanagadhara Sweets on Gandhi Road in Krishnapuram, Ambur, Tamil Nadu. Get the address and call the shop to confirm visiting hours.'),
+  page('/stores', 'Visit Our Shop in Ambur', 'Find Sri Kanagadhara Sweets on Gandhi Road in Krishnapuram, Ambur, Tamil Nadu. ' + storeHoursText + '. Get the address and the map.'),
   page('/faq', 'Frequently Asked Questions', 'Find answers about choosing sweets, selecting pack sizes, saving favourites and getting help from Sri Kanagadhara Sweets.'),
   page('/shipping', 'Shipping and Delivery', 'Sri Kanagadhara Sweets delivers all over India. Delivery is by courier only. After you order, we WhatsApp you the courier charge and a payment link.'),
   page('/returns', 'Cancellation and Refunds', 'Cancel free within 1 hour of ordering. See the cancellation fee, how to report damaged or wrong items, and how long refunds take.'),

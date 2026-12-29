@@ -91,7 +91,7 @@ test('a product added after the build has its own indexable page and a sitemap l
     assert.ok(page.body.includes(`<link rel="canonical" href="${origin}/products/palkova">`))
     assert.ok(page.body.includes('<meta name="robots" content="index, follow, max-image-preview:large">'))
     assert.ok(page.body.includes(`<meta property="og:image" content="${origin}/api/v1/catalog-images/1">`))
-    assert.match(page.body, /<div id="root"><div class="seo-text"><main><h1>Palkova<\/h1><p>Soft and rich\. Palkova is made in our Ambur shop/)
+    assert.match(page.body, /<div id="root"><div class="seo-text"><main><h1>Palkova<\/h1><p>Soft and rich\. Palkova is [^<]+<\/p>/)
     assert.doesNotMatch(page.body, /noindex|Private|<noscript>/)
     // The browser adds the live offers; a price in the HTML could be out of date.
     assert.doesNotMatch(page.body, /987|₹|"offers"/)
@@ -112,7 +112,7 @@ test('a category added after the build has its own page that links to its sweets
   const page = await get('/sweets/millet-sweets')
   assert.equal(page.status, 200)
   assert.ok(page.body.includes(`<link rel="canonical" href="${origin}/sweets/millet-sweets">`))
-  assert.ok(page.body.includes('<h1>Millet Sweets</h1><p>Explore our millet sweets. Made in our Ambur shop'))
+  assert.ok(page.body.includes('<h1>Millet Sweets</h1><p>Explore our millet sweets. '))
   assert.ok(page.body.includes('<a href="/products/ragi-laddu">Ragi Laddu</a>'))
   assert.ok(!page.body.includes('/products/mysore-pak'))
   const { body } = await get('/sitemap.xml')

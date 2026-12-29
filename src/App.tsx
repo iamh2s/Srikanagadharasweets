@@ -60,6 +60,7 @@ const CustomerCommerce = lazy(() => import('./pages/CustomerCommerce').then(modu
 const InfoPage = lazy(() => import('./pages/InfoPage').then(module => ({ default: module.InfoPage })))
 const AboutPage = lazy(() => import('./pages/AboutPage').then(module => ({ default: module.AboutPage })))
 const ProductDetailPage = lazy(() => import('./pages/ProductDetailPage').then(module => ({ default: module.ProductDetailPage })))
+const DeliveryPage = lazy(() => import('./pages/DeliveryPage').then(module => ({ default: module.DeliveryPage })))
 const NotFoundPage = lazy(() => import('./pages/NotFoundPage').then(module => ({ default: module.NotFoundPage })))
 const ModulePages = lazy(() => import('./pages/ModulePages').then(module => ({ default: module.ModulePages })))
 const AdminPage = lazy(() => import('./pages/AdminPage'))
@@ -120,6 +121,7 @@ const knownRoutes = [
   'gift-boxes',
   'our-story',
   'contact',
+  'tamil-nadu-sweets-delivery',
 ]
 
 // Mounts only once the page's code has loaded: a lazy page that is still loading keeps it suspended.
@@ -605,6 +607,8 @@ function App() {
             />
           ) : infoRoutes.includes(page) ? (
             <InfoPage page={page} />
+          ) : page === 'tamil-nadu-sweets-delivery' ? (
+            <DeliveryPage />
           ) : page === 'our-story' ? (
             <AboutPage />
           ) : serviceRoutes.includes(page) ? (

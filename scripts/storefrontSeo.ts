@@ -5,8 +5,9 @@ import { assortedSweetsOffer, catalogProducts, categories } from '../shared/cata
 import { catalogSlug } from '../shared/catalogSlug'
 import { getSeoPage, publicPages, seoAliases } from '../shared/seo'
 import { defaultSiteOrigin, getHeadFields } from '../shared/seoHead'
-import { legalLine, storeAddress, storeEmail, storePhone, internationalPhone } from '../shared/storeLocation'
+import { legalLine, storeAddress, storeEmail, storeHoursText, storeMapUrl, storePhone, internationalPhone } from '../shared/storeLocation'
 import { topics } from '../shared/supportTopics'
+import { deliveryPage } from '../shared/deliveryPage'
 import { cloudinaryMedia, firstHomeSlide, heroImageSources } from '../shared/cloudinaryMedia'
 import { loaderLine } from '../shared/loaderLine'
 
@@ -42,9 +43,9 @@ function llmsText(origin: string) {
   return [
     '# Sri Kanagadhara Sweets', '',
     `> Traditional Indian sweets from our shop in Ambur, Tamil Nadu, delivered all over Tamil Nadu and India by courier. Also called Kanagadhara Sweets. ${legalLine}`, '',
-    '## Where and contact', '', `- Address: ${storeAddress}`, `- Phone: ${storePhone}`, `- Email: ${storeEmail}`, '',
+    '## Where and contact', '', `- Address: ${storeAddress}`, `- ${storeHoursText}`, `- Map: ${storeMapUrl}`, `- Phone: ${storePhone}`, `- Email: ${storeEmail}`, '',
     '## How to order', '', answer('How do I order?'), '',
-    '## Delivery', '', answer('Do you deliver all over Tamil Nadu?'), '',
+    '## Delivery', '', answer('Do you deliver all over Tamil Nadu and India?'), '',
     '## Sweets', '', 'Pack sizes are listed here. Prices can change: see the page of each sweet.', '',
     ...catalogProducts.map(product => `- [${product.name}](${url(productPath(product.name))}): ${
       Object.keys(product.prices).join(', ')}`), '',
@@ -58,11 +59,20 @@ function renderBody(page: Page) {
   const category = categories.find(item => categoryPath(item) === page.path)
   const topic = topics[page.path.slice(1)]
   let details = ''
-  if (['/contact', '/stores', '/'].includes(page.path)) {
-    details = `<address>${escape(storeAddress)}<br>${link('tel:' + internationalPhone, 'Call ' + storePhone)}</address>`
+  if (page.path === deliveryPage.path) {
+    const section = (heading: string, body: string) => `<section><h2>${escape(heading)}</h2>${body}</section>`
+    const text = (value: string) => `<p>${escape(value)}</p>`
+    details = `<p>${link('/shop-all', 'Shop more sweets')}</p>` +
+      section('How to order and pay', text(deliveryPage.order) + `<p>${link('tel:' + internationalPhone, 'Call ' + storePhone)} · ${link('/contact', 'Contact the shop')}</p>`) +
+      section('Delivery', text(deliveryPage.delivery) + text(deliveryPage.time) + text(deliveryPage.cities) + `<p>${link('/shipping', 'Delivery details')}</p>`) +
+      deliveryPage.questions.map(([question, answer]) => section(question, text(answer))).join('')
+  } else if (['/contact', '/stores', '/'].includes(page.path)) {
+    details = `<address>${escape(storeAddress)}<br>${link('tel:' + internationalPhone, 'Call ' + storePhone)}</address><p>${escape(storeHoursText)}</p>` +
+      (page.path === '/' ? '' : `<p><a href="${escape(storeMapUrl)}" target="_blank" rel="noopener noreferrer">Find us on Google Maps</a></p>`)
   } else if (topic) {
     const sections = topic.entries.map(([heading, text, id]) => `<section${id ? ` id="${id}"` : ''}><h2>${escape(heading)}</h2><p>${escape(text)}</p></section>`)
-    details = `<p>${escape(topic.intro)}</p>${sections.join('')}<p>${link('/contact', 'Contact the shop')}</p>`
+    const delivery = page.path === '/shipping' ? `<p>${link(deliveryPage.path, deliveryPage.heading)}</p>` : ''
+    details = `<p>${escape(topic.intro)}</p>${delivery}${sections.join('')}<p>${link('/contact', 'Contact the shop')}</p>`
   } else if (product) {
     const packs = Object.entries(product.prices).map(([weight, price]) =>
       `<li>${escape(weight)} — ₹${price}</li>`).join('')
@@ -93,7 +103,7 @@ function renderPage(template: string, page: Page, origin: string, genericPrivate
     const responsive = srcSet ? ` imagesrcset="${escape(srcSet)}" imagesizes="${sizes}"` : ''
     elements.push(`<link rel="preload" as="image" href="${escape(src)}"${responsive} fetchpriority="high">`)
   }
-  if (!genericPrivate) elements.push(`<link rel="canonical" href="${escape(canonical)}">`)
+  if (!genericPrivate && canonical) elements.push(`<link rel="canonical" href="${escape(canonical)}">`)
   for (const [key, value] of Object.entries(meta)) {
     if (genericPrivate && key === 'og:url') continue
     elements.push(`<meta ${key.startsWith('og:') ? 'property' : 'name'}="${escape(key)}" content="${escape(value)}">`)
