@@ -122,7 +122,7 @@ The share is counted only in the database, so there is one place for it. Only sw
 ### Data: two migrations
 
 - `Coupon`: `ownerName VARCHAR(80)`, `ownerPhone VARCHAR(16)` (`+91…`, the format of an order's contact), `ownerPercent SMALLINT` 1 to 30. All null for a normal coupon, or all set. `steps` from the first migration stays unused.
-- `Coupon`: `bankHolder`, `bankAccount`, `bankIfsc` (all or none) and `bankUpi`, only on a person's code; `ownerBankAt`, when they last changed; `ownerEmail`, optional
+- `Coupon`: `bankHolder`, `bankAccount`, `bankIfsc` (all or none) and `bankUpi`, only on a person's code; `ownerBankAt`, when they last changed; `ownerEmail`, needed for a new person, with `ownerEmailKey` and `ownerEmailVerifiedAt`
 - `CouponPayout.verifiedAt`: when the person confirmed the payment
 - `CommerceOrder.couponSharePercent SMALLINT NULL`: a copy at order time, 0 to 30, only with a `couponCode`. Index on `couponCode`.
 - `CouponPayout`: `id`, `code` (foreign key, RESTRICT), `amountPaise > 0`, `paidAt`, `paidBy`, `voidedAt`, `voidedBy`.
@@ -142,6 +142,7 @@ The share is counted only in the database, so there is one place for it. Only sw
 - `DELETE /coupons/:code/payouts/:id` voids a wrong press and keeps the row
 - "Has the money arrived?": after "I paid" the owner sends an e-mail from the shop's own Gmail with a link that carries the payment's id; our server sends no mail
 - the person opens the link and presses "Yes, I got the money", which sets `verifiedAt` once (`POST /receipt/confirm`); opening the page changes nothing
+- before the first payment, and again after a new address, the person confirms the e-mail address once in the same way: the link carries `ownerEmailKey`, and `POST /coupons/:code/payouts` answers 409 `EMAIL_NOT_VERIFIED` until then; the code works for customers from the start
 - a confirmed payment can't be taken back, and a payment that was taken back has no working link
 - a code with orders or payouts can't be deleted (409 `COUPON_IN_USE`), only turned off
 
