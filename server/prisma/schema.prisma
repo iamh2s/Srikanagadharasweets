@@ -436,9 +436,10 @@ model Coupon {
   updatedAt  DateTime @updatedAt @db.Timestamptz(3)
   updatedBy  String   @db.VarChar(128)
   // A code for a person (docs/cancel-and-code-owners-spec.md): all three set, or none.
-  // The name and phone are for admins only.
+  // The name, phone and e-mail (optional) are for admins only.
   ownerName    String? @db.VarChar(80)
   ownerPhone   String? @db.VarChar(16)
+  ownerEmail   String? @db.VarChar(254)
   ownerPercent Int?    @db.SmallInt
   steps        Json? // Unused since 20261229000300.
   // Where to pay the person: holder, account and IFSC together, or a UPI ID, or both. For the store owner only.
@@ -446,6 +447,7 @@ model Coupon {
   bankAccount  String? @db.VarChar(18)
   bankIfsc     String? @db.VarChar(11)
   bankUpi      String? @db.VarChar(129)
+  ownerBankAt  DateTime? @db.Timestamptz(3) // When these last changed.
   payouts      CouponPayout[]
 }
 
@@ -459,6 +461,7 @@ model CouponPayout {
   paidBy      String    @db.VarChar(128)
   voidedAt    DateTime? @db.Timestamptz(3)
   voidedBy    String?   @db.VarChar(128)
+  verifiedAt  DateTime? @db.Timestamptz(3) // Unused for now: the person confirmed that the money arrived.
 
   @@index([code, paidAt])
 }

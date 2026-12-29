@@ -122,7 +122,8 @@ The share is counted only in the database, so there is one place for it. Only sw
 ### Data: two migrations
 
 - `Coupon`: `ownerName VARCHAR(80)`, `ownerPhone VARCHAR(16)` (`+91…`, the format of an order's contact), `ownerPercent SMALLINT` 1 to 30. All null for a normal coupon, or all set. `steps` from the first migration stays unused.
-- `Coupon`: `bankHolder`, `bankAccount`, `bankIfsc` (all or none) and `bankUpi`, only on a person's code
+- `Coupon`: `bankHolder`, `bankAccount`, `bankIfsc` (all or none) and `bankUpi`, only on a person's code; `ownerBankAt`, when they last changed; `ownerEmail`, optional
+- `CouponPayout.verifiedAt`, for the confirmation by e-mail of the next version
 - `CommerceOrder.couponSharePercent SMALLINT NULL`: a copy at order time, 0 to 30, only with a `couponCode`. Index on `couponCode`.
 - `CouponPayout`: `id`, `code` (foreign key, RESTRICT), `amountPaise > 0`, `paidAt`, `paidBy`, `voidedAt`, `voidedBy`.
 
@@ -134,14 +135,14 @@ The share is counted only in the database, so there is one place for it. Only sw
 
 **Money** (`couponStore.ts`), always counted from the orders, never stored:
 - earned: paid, sent and not cancelled; waiting: paid, not sent, not cancelled; to pay: earned minus payouts that are not voided
-- `GET /coupons` adds `owner: null | { name, phone, percent, hasBank, accountEnd, orders, sweetsPaise, earnedPaise, waitingPaise, paidPaise, toPayPaise, paidThisTaxYearPaise }`
+- `GET /coupons` adds `owner: null | { name, phone, email, percent, hasBank, accountEnd, orders, sweetsPaise, earnedPaise, waitingPaise, paidPaise, toPayPaise, paidThisTaxYearPaise }`
 - `GET /coupons/:code/statement?month=2026-12`: every order of that month (by the day it was sent, India time) with number, day, sweets paid, share, state and flags (own number, same contact, same address), plus the payouts; an order not sent yet is listed by the day it was paid
 - an archived order still counts, so tidying the order list never changes what the shop owes
 - `POST /coupons/:code/payouts { amountPaise }`: locks the coupon row, counts again, 409 `PAYOUT_CHANGED` when "to pay" is not that amount. So a double press or two admins can't pay twice.
 - `DELETE /coupons/:code/payouts/:id` voids a wrong press and keeps the row
 - a code with orders or payouts can't be deleted (409 `COUPON_IN_USE`), only turned off
 
-**Store owner only**: a code with a person, a change of the person, `GET /coupons/:code/bank` and both payout writes. Every admin keeps the list (last 4 digits of the account only), normal coupons, on/off and delete. The audit log says "Bank details changed" or "removed", never a number, a name or a UPI ID.
+**Store owner only**: a code with a person, a change of the person, `GET /coupons/:code/bank` and both payout writes. Every admin keeps the list (last 4 digits of the account only), normal coupons, on/off and delete. The audit log says "Bank details viewed", "changed" (old and new last 4 digits of the account) or "removed", never a full number, a name, an e-mail or a UPI ID.
 
 **Public** `GET /api/v1/gift/:code`: `{ percentOff }` for an active code of a person. Everything else is the same 404: unknown, off, or a normal coupon. Never a name or a share. Limited per visitor.
 

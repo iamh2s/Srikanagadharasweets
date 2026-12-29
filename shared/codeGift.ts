@@ -1,12 +1,14 @@
 // Codes for people (docs/cancel-and-code-owners-spec.md, part 2): a coupon that also earns its person a share.
 // Where to pay the person: holder, account and ifsc together, or a UPI ID, or both.
 export type CodeBank = { holder: string | null, account: string | null, ifsc: string | null, upi: string | null }
+// GET /api/v1/admin/coupons/:code/bank. changedAt is null only when nothing is saved.
+export type SavedBank = CodeBank & { changedAt: string | null }
 
 // The admin's view of a code for a person: GET /api/v1/admin/coupons, the field `owner` (null on a normal coupon).
 // accountEnd is the last 4 digits; the full details come only from GET /api/v1/admin/coupons/:code/bank, for the store owner.
 // toPayPaise is below zero when an order was cancelled or refunded after its share was paid.
 export type CodeOwner = {
-  name: string, phone: string, percent: number, hasBank: boolean, accountEnd: string | null
+  name: string, phone: string, email: string | null, percent: number, hasBank: boolean, accountEnd: string | null
   orders: number, sweetsPaise: number, earnedPaise: number, waitingPaise: number
   paidPaise: number, toPayPaise: number, paidThisTaxYearPaise: number
 }

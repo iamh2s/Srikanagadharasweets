@@ -129,7 +129,7 @@ Dry-runs (11 Dec, throwaway Postgres 17 databases holding live R14's migrations;
 
 ## Bank details of a code's person (migration `20261229000300_code_owner_bank`)
 
-- **What it does:** additive. It adds four nullable columns on `Coupon`, replaces the CHECK `Coupon_owner` and empties the
+- **What it does:** additive. It adds six nullable columns on `Coupon` and `CouponPayout.verifiedAt`, replaces the CHECK `Coupon_owner` and empties the
   unused column `steps` (docs/cancel-and-code-owners-spec.md, part 2). It is one BEGIN/COMMIT, so the columns exist only if
   the migration committed.
 - **Repair line:** use steps 1–6 above, with this line in step 2. Copy it from this file; don't retype it.

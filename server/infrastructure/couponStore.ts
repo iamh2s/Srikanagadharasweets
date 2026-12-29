@@ -1,6 +1,6 @@
 import { Router, json, type ErrorRequestHandler, type RequestHandler, type Response } from 'express'
 import { z } from 'zod'
-import { type CodeBank, type CodeOwner, type CodePayout, type CodeStatement, type OrderShare, type ShareFlag } from '../../shared/codeGift.js'
+import { type CodeBank, type CodeOwner, type CodePayout, type CodeStatement, type OrderShare, type SavedBank, type ShareFlag } from '../../shared/codeGift.js'
 import { Prisma, type PrismaClient } from '../generated/prisma/client.js'
 import { formLimit, type LimitStores } from '../security/writeLimits.js'
 import { adminFailure, noStore, recheckAdmin, recordAction } from './adminCatalog.js'
@@ -10,7 +10,7 @@ import { rupees } from './whatsapp.js'
 // Admin coupon codes (docs/coupon-codes-spec.md), managed by any active admin as prices are. Shoppers never see this
 // list; an order keeps its own copy of a code, so a change or a delete never touches one.
 const fields = { code: true, percentOff: true, active: true, version: true, updatedAt: true,
-  ownerName: true, ownerPhone: true, ownerPercent: true, bankAccount: true, bankUpi: true } satisfies Prisma.CouponSelect
+  ownerName: true, ownerPhone: true, ownerEmail: true, ownerPercent: true, bankAccount: true, bankUpi: true } satisfies Prisma.CouponSelect
 type Coupon = Prisma.CouponGetPayload<{ select: typeof fields }>
 const MAX_COUPONS = 100
 
@@ -24,11 +24,24 @@ const codeBank = z.strictObject({ holder: z.string().trim().min(1).max(80).nulla
   const given = [holder, account, ifsc].filter(value => value !== null).length
   return given === 3 || (given === 0 && upi !== null)
 })
-// Without `bank` the stored details stay; null removes them.
+// Without `email` or `bank` the stored ones stay; null removes them.
 const codeOwner = z.strictObject({ name: z.string().trim().min(1).max(80), phone: z.string().regex(/^\+91[6-9]\d{9}$/),
+  email: z.string().trim().toLowerCase().max(254).regex(/^[^\s@]+@[^\s@]+\.[^\s@]+$/).nullable().optional(),
   percent: z.number().int().min(1).max(30), bank: codeBank.nullable().optional() })
-const ownerFields = ({ name, phone, percent, bank }: z.infer<typeof codeOwner>) => ({ ownerName: name, ownerPhone: phone, ownerPercent: percent,
-  ...(bank !== undefined && { bankHolder: bank?.holder ?? null, bankAccount: bank?.account ?? null, bankIfsc: bank?.ifsc ?? null, bankUpi: bank?.upi ?? null }) })
+const ownerFields = ({ name, phone, email, percent }: z.infer<typeof codeOwner>) =>
+  ({ ownerName: name, ownerPhone: phone, ownerEmail: email, ownerPercent: percent })
+const bankFields = { bankHolder: true, bankAccount: true, bankIfsc: true, bankUpi: true, ownerBankAt: true } satisfies Prisma.CouponSelect
+type BankRow = Prisma.CouponGetPayload<{ select: typeof bankFields }>
+const noBank: BankRow = { bankHolder: null, bankAccount: null, bankIfsc: null, bankUpi: null, ownerBankAt: null }
+// What to write for `bank`, and its audit entry with the last 4 digits only; null when it is what is stored already.
+function bankChange(old: BankRow, bank: CodeBank | null, now: number) {
+  const next = bank ? { bankHolder: bank.holder, bankAccount: bank.account, bankIfsc: bank.ifsc, bankUpi: bank.upi, ownerBankAt: new Date(now) } : noBank
+  const accountChanged = (['bankHolder', 'bankAccount', 'bankIfsc'] as const).some(key => old[key] !== next[key])
+  if (!accountChanged && old.bankUpi === next.bankUpi) return null
+  const end = (row: BankRow) => row.bankAccount ? '••' + row.bankAccount.slice(-4) : 'none'
+  return { data: next, audit: bank ? ['Bank details changed', accountChanged ? `${end(old)} → ${end(next)}` : undefined] as const
+    : ['Bank details removed', undefined] as const }
+}
 const couponInput = z.strictObject({ code: couponCode, percentOff, owner: codeOwner.optional() })
 // A save writes version + 1 into an INTEGER column, as the announcement bar does.
 const couponChange = z.strictObject({
@@ -102,12 +115,12 @@ export async function orderShares(db: PrismaClient, orders: { id: string, coupon
 
 const describe = (row: Coupon, sums?: Sums) => ({ code: row.code, percentOff: row.percentOff, active: row.active, version: row.version,
   updatedAt: row.updatedAt.toISOString(), owner: row.ownerPercent === null ? null : {
-    name: row.ownerName!, phone: row.ownerPhone!, percent: row.ownerPercent,
+    name: row.ownerName!, phone: row.ownerPhone!, email: row.ownerEmail, percent: row.ownerPercent,
     hasBank: row.bankAccount !== null || row.bankUpi !== null, accountEnd: row.bankAccount?.slice(-4) ?? null,
     orders: sums?.orders ?? 0, sweetsPaise: sums?.sweetsPaise ?? 0, earnedPaise: sums?.earnedPaise ?? 0, waitingPaise: sums?.waitingPaise ?? 0,
     paidPaise: sums?.paidPaise ?? 0, toPayPaise: (sums?.earnedPaise ?? 0) - (sums?.paidPaise ?? 0),
     paidThisTaxYearPaise: sums?.paidThisTaxYearPaise ?? 0 } satisfies CodeOwner })
-// For the audit log: never the person's name, phone or bank details.
+// For the audit log: never the person's name, phone, e-mail or bank details.
 const summary = (row: Coupon) => row.percentOff + '%' + (row.ownerPercent === null ? '' : `, share ${row.ownerPercent}%`)
 const payoutFields = { id: true, amountPaise: true, paidAt: true, voidedAt: true } satisfies Prisma.CouponPayoutSelect
 const describePayout = (row: Prisma.CouponPayoutGetPayload<{ select: typeof payoutFields }>): CodePayout =>
@@ -135,11 +148,11 @@ const isUnique = (error: unknown) => error instanceof Prisma.PrismaClientKnownRe
 // Mounted inside postgresAdminRoutes, after its noStore and adminOnly (session, origin, X-SKS-Auth and CSRF checks).
 export function couponAdminRoutes(db: PrismaClient, adminOnly: RequestHandler, now = Date.now) {
   const router = Router()
-  const body = json({ limit: '1kb', inflate: false })
+  const body = json({ limit: '2kb', inflate: false })
   // A person's money: only the store owner adds or changes the person, sees the bank details or notes a payment.
   const storeOwner = ownerOnly(db, 'Only the store owner can manage the person of a code and the payments.')
-  const recordBank = (tx: Prisma.TransactionClient, res: Response, code: string, bank?: CodeBank | null) =>
-    bank === undefined ? undefined : recordAction(tx, res, bank ? 'Bank details changed' : 'Bank details removed', code)
+  const recordBank = (tx: Prisma.TransactionClient, res: Response, code: string, change?: ReturnType<typeof bankChange>) =>
+    change && recordAction(tx, res, change.audit[0], code, change.audit[1])
   const badCode = (res: Response) => adminFailure(res, 400, 'INVALID_INPUT', 'Use a code of 3 to 20 letters or digits.')
 
   router.get('/coupons', async (_req, res) => {
@@ -155,13 +168,14 @@ export function couponAdminRoutes(db: PrismaClient, adminOnly: RequestHandler, n
     if (!await recheckAdmin(adminOnly, req, res)) return
     const { code, percentOff, owner } = input.data
     if (owner && !await recheckAdmin(storeOwner, req, res)) return
+    const bank = owner?.bank && bankChange(noBank, owner.bank, now())
     try {
       const created = await db.$transaction(async tx => {
         // shortcut: two admins adding at once at 99 codes can reach 101; harmless, as any admin could add 100 anyway.
         if (await tx.coupon.count() >= MAX_COUPONS) return null
-        const row = await tx.coupon.create({ data: { code, percentOff, ...(owner && ownerFields(owner)), updatedBy: res.locals.adminUid as string }, select: fields })
+        const row = await tx.coupon.create({ data: { code, percentOff, ...(owner && ownerFields(owner)), ...bank?.data, updatedBy: res.locals.adminUid as string }, select: fields })
         await recordAction(tx, res, 'Coupon added', code, summary(row))
-        await recordBank(tx, res, code, owner?.bank ?? undefined)
+        await recordBank(tx, res, code, bank)
         return row
       })
       if (!created) return adminFailure(res, 409, 'COUPON_LIMIT', 'You can have at most 100 coupon codes. Delete one first.')
@@ -183,17 +197,20 @@ export function couponAdminRoutes(db: PrismaClient, adminOnly: RequestHandler, n
     const { version, owner, ...values } = change.data
     if (owner && !await recheckAdmin(storeOwner, req, res)) return
     const saved = await db.$transaction(async tx => {
+      // The version check below refuses the write when this row is no longer the newest.
+      const old = owner?.bank === undefined ? null : await tx.coupon.findUnique({ where: { code: code.data }, select: bankFields })
+      const bank = old && bankChange(old, owner!.bank!, now())
       const changed = await tx.coupon.updateMany({ where: { code: code.data, version,
         // A normal coupon never becomes a person's code.
         ...(owner && { ownerPercent: { not: null } }) },
-        data: { ...values, ...(owner && ownerFields(owner)), version: version + 1, updatedAt: new Date(), updatedBy: res.locals.adminUid as string } })
+        data: { ...values, ...(owner && ownerFields(owner)), ...bank?.data, version: version + 1, updatedAt: new Date(), updatedBy: res.locals.adminUid as string } })
       if (changed.count !== 1) {
         const row = await tx.coupon.findUnique({ where: { code: code.data }, select: { version: true } })
         return !row ? 'NOT_FOUND' : row.version === version ? 'WRONG_KIND' : 'VERSION_CONFLICT'
       }
       const row = await tx.coupon.findUniqueOrThrow({ where: { code: code.data }, select: fields })
       await recordAction(tx, res, 'Coupon changed', row.code, summary(row) + ', ' + (row.active ? 'on' : 'off'))
-      await recordBank(tx, res, row.code, owner?.bank)
+      await recordBank(tx, res, row.code, bank)
       return row
     })
     if (saved === 'NOT_FOUND') return adminFailure(res, 404, 'NOT_FOUND', 'Coupon unavailable.')
@@ -225,14 +242,16 @@ export function couponAdminRoutes(db: PrismaClient, adminOnly: RequestHandler, n
     res.status(204).end()
   })
 
-  // Where to pay the person, all null when nothing is saved.
+  // Where to pay the person, all null when nothing is saved. Every look is noted.
   router.get('/coupons/:code/bank', storeOwner, async (req, res) => {
     const code = couponCode.safeParse(req.params.code)
     if (!code.success) return badCode(res)
-    const row = await db.coupon.findFirst({ where: { code: code.data, ownerPercent: { not: null } },
-      select: { bankHolder: true, bankAccount: true, bankIfsc: true, bankUpi: true } })
+    if (!await recheckAdmin(adminOnly, req, res)) return
+    const row = await db.coupon.findFirst({ where: { code: code.data, ownerPercent: { not: null } }, select: bankFields })
     if (!row) return adminFailure(res, 404, 'NOT_FOUND', 'Coupon unavailable.')
-    res.json({ data: { holder: row.bankHolder, account: row.bankAccount, ifsc: row.bankIfsc, upi: row.bankUpi } satisfies CodeBank })
+    await recordAction(db, res, 'Bank details viewed', code.data)
+    res.json({ data: { holder: row.bankHolder, account: row.bankAccount, ifsc: row.bankIfsc, upi: row.bankUpi,
+      changedAt: row.ownerBankAt?.toISOString() ?? null } satisfies SavedBank })
   })
 
   // One month of a person's code: order numbers and sums only, never a customer's data.
