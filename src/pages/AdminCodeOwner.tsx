@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { GIFT_STEPS, type CodeOwner, type CodePayout, type CodeStatement, type GiftStep, type OrderShare, type ShareFlag } from '../../shared/codeGift'
+import type { CodePayout, CodeStatement, OrderShare, ShareFlag } from '../../shared/codeGift'
 import { Field } from '../components/Field'
+import type { CodeBank, CodeOwner } from '../data/codeTypes'
 import { reportFieldError } from '../data/formValidation'
 import { digitsOnly } from '../data/numberInput'
 import { formatOfferPrice as rupees } from '../data/specialOfferClient'
@@ -9,6 +10,7 @@ import { authWrite } from './PostgresCheckoutPayment'
 import './AdminCodeOwner.css'
 
 // Codes for people (docs/cancel-and-code-owners-spec.md, part 2). Money is paid by hand; these screens only note it.
+// Bank details are asked for only while a box that shows them is open, and go with it when it closes.
 // A person's name and phone never go into a page address: the WhatsApp links carry no number, and the month message only counts and sums.
 
 /** An admin coupon write. A refusal carries the server's code and message; a delete answers 204 with no body. */
@@ -25,7 +27,7 @@ export async function couponRequest<T = unknown>(method: 'POST' | 'PATCH' | 'DEL
 /** ₹20,000 paid to one person in a tax year is where 2% tax may have to be held back. */
 const TDS_LIMIT_PAISE = 2_000_000
 const FLAG_WORDS: Record<ShareFlag, string> = {
-  OWNER: 'the person’s own number, no share',
+  OWNER: 'the person’s own number, no commission',
   SAME_CONTACT: 'this number was used before with this code',
   SAME_ADDRESS: 'this address was used before',
 }
@@ -45,73 +47,78 @@ export function monthMessage({ code, month, orders }: CodeStatement, toPayPaise:
   const waiting = counted.filter(order => order.state === 'waiting')
   return [
     `Code ${code}, ${monthName(month)}`,
-    `Orders: ${counted.length}. Sweets: ${sum(counted, 'sweetsPaise')}. Your share: ${sum(counted, 'sharePaise')}`,
-    ...waiting.length ? [`Not sent yet: ${waiting.length}, share ${sum(waiting, 'sharePaise')}`] : [],
+    `Orders: ${counted.length}. Sweets: ${sum(counted, 'sweetsPaise')}. Your commission: ${sum(counted, 'sharePaise')}`,
+    ...waiting.length ? [`Not sent yet: ${waiting.length}, commission ${sum(waiting, 'sharePaise')}`] : [],
     toPayPaise < 0 ? `${rupees(-toPayPaise)} comes off the next payment.` : `To pay now: ${rupees(toPayPaise)}`,
   ].join('\n')
 }
 
-export type OwnerFields = { name: string; phone: string; percent: string; steps: { from: string; percent: string }[] | null }
-export const blankOwner: OwnerFields = { name: '', phone: '', percent: '5', steps: null }
-const stepFields = (steps: GiftStep[]) => steps.map(step => ({ from: String(step.fromPaise / 100), percent: String(step.percent) }))
-export const ownerFields = (owner: CodeOwner): OwnerFields =>
-  ({ name: owner.name, phone: owner.phone.replace(/^\+91/, ''), percent: String(owner.percent), steps: null })
+export type OwnerFields = { name: string; phone: string; percentOff: string; percent: string; holder: string; account: string; ifsc: string; upi: string }
+const NO_BANK = { holder: '', account: '', ifsc: '', upi: '' }
+export const blankOwner: OwnerFields = { name: '', phone: '', percentOff: '10', percent: '5', ...NO_BANK }
+const bankFields = (bank: CodeBank) => ({ holder: bank.holder ?? '', account: bank.account ?? '', ifsc: bank.ifsc ?? '', upi: bank.upi ?? '' })
+export const ownerFields = (owner: CodeOwner, percentOff: number): OwnerFields =>
+  ({ ...blankOwner, name: owner.name, phone: owner.phone.replace(/^\+91/, ''), percentOff: String(percentOff), percent: String(owner.percent) })
 
-/** The `owner` to send, or the box to fix and why. Without changed steps none are sent, so the server keeps its own. */
-export function ownerInput({ name, phone, percent, steps }: OwnerFields):
-  { owner: { name: string; phone: string; percent: number; steps?: GiftStep[] } } | { field: string; problem: string } {
+const whole = (text: string, most: number) => /^\d{1,2}$/.test(text) && Number(text) >= 1 && Number(text) <= most
+
+/** What to send, or the box to fix and why. bank is null when all its boxes are empty. */
+export function ownerInput({ name, phone, percentOff, percent, ...bank }: OwnerFields):
+  { owner: { name: string; phone: string; percent: number }; percentOff: number; bank: CodeBank | null } | { field: string; problem: string } {
   if (!name.trim() || name.trim().length > 80) return { field: 'owner-name', problem: 'Enter the person’s name.' }
   if (!/^\d{10}$/.test(phone)) return { field: 'owner-phone', problem: 'Enter the 10-digit phone number.' }
-  if (!/^\d{1,2}$/.test(percent) || Number(percent) < 1 || Number(percent) > 30) return { field: 'owner-percent', problem: 'Enter a whole percent from 1 to 30.' }
-  const owner = { name: name.trim(), phone: '+91' + phone, percent: Number(percent) }
-  if (!steps) return { owner }
-  const sent = steps.map(step => ({ fromPaise: Number(step.from) * 100, percent: Number(step.percent) }))
-  const bad = sent.findIndex((step, i) => !(step.fromPaise > 0) || !(step.percent >= 1 && step.percent <= 90)
-    || (i > 0 && (step.fromPaise <= sent[i - 1].fromPaise || step.percent <= sent[i - 1].percent)))
-  return bad < 0 ? { owner: { ...owner, steps: sent } }
-    : { field: `step-from-${bad}`, problem: 'Each step needs more rupees and a bigger percent than the one before.' }
+  if (!whole(percentOff, 90)) return { field: 'owner-percent-off', problem: 'Enter a whole percent from 1 to 90.' }
+  if (!whole(percent, 30)) return { field: 'owner-percent', problem: 'Enter a whole percent from 1 to 30.' }
+  const holder = bank.holder.trim(), account = bank.account, ifsc = bank.ifsc.trim().toUpperCase(), upi = bank.upi.trim()
+  if (holder || account || ifsc) {
+    if (!holder) return { field: 'owner-holder', problem: 'Enter the name in the bank account, or empty all three boxes.' }
+    if (!/^\d{9,18}$/.test(account)) return { field: 'owner-account', problem: 'Enter the account number, 9 to 18 digits.' }
+    if (!/^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc)) return { field: 'owner-ifsc', problem: 'Enter the IFSC code, like SBIN0001234.' }
+  }
+  if (upi && !/^[^\s@]+@[^\s@]+$/.test(upi)) return { field: 'owner-upi', problem: 'Enter the UPI ID, like name@bank.' }
+  return {
+    owner: { name: name.trim(), phone: '+91' + phone, percent: Number(percent) }, percentOff: Number(percentOff),
+    bank: holder || upi ? { holder: holder || null, account: account || null, ifsc: ifsc || null, upi: upi || null } : null,
+  }
 }
 
-/** Name, phone, share and the gift steps, shared by "add" and "change". `children` goes first in the row; `undo` names the way back from own steps. */
-function OwnerBoxes({ fields, change, busy, kept, undo, children }: { fields: OwnerFields; change: (next: OwnerFields) => void; busy: boolean; kept: GiftStep[]; undo: string; children?: ReactNode }) {
-  const steps = fields.steps
-  const setStep = (index: number, part: Partial<{ from: string; percent: string }>) =>
-    change({ ...fields, steps: steps!.map((step, i) => i === index ? { ...step, ...part } : step) })
+/** "The customer pays ₹900, the person gets ₹45, the shop keeps ₹855.", or '' while a percent is not usable. */
+export function exampleLine(percentOff: string, percent: string) {
+  if (!whole(percentOff, 90) || !whole(percent, 30)) return ''
+  const pays = 1000 * (100 - Number(percentOff)), gets = pays * Number(percent) / 100
+  return `Example: sweets for ₹1,000. The customer pays ${rupees(pays)}, the person gets ${rupees(gets)}, the shop keeps ${rupees(pays - gets)}.`
+}
+
+/** One box of the person's form. `only` keeps what may be typed. */
+type Box = { field: keyof OwnerFields; label: string; hint?: string; max: number; only?: (text: string) => string; numbers?: boolean }
+const WHO: Box[] = [
+  { field: 'name', label: 'Person’s name', max: 80 },
+  { field: 'phone', label: 'Phone number', hint: '10 digits, without +91', max: 20, only: text => digitsOnly(text, 10), numbers: true },
+  { field: 'percentOff', label: 'Customer gets % off', max: 20, only: text => digitsOnly(text, 2), numbers: true },
+  { field: 'percent', label: 'Person gets % commission', hint: 'Of the sweets the customer pays for', max: 20, only: text => digitsOnly(text, 2), numbers: true },
+]
+const BANK: Box[] = [
+  { field: 'holder', label: 'Name in the bank account', max: 80 },
+  { field: 'account', label: 'Account number', max: 30, only: text => digitsOnly(text, 18), numbers: true },
+  { field: 'ifsc', label: 'IFSC code', max: 11, only: text => text.toUpperCase() },
+  { field: 'upi', label: 'UPI ID', max: 80 },
+]
+const boxName = (field: string) => 'owner-' + (field === 'percentOff' ? 'percent-off' : field)
+
+/** The person's boxes and the example, shared by "add" and "change". `children` goes first in the row. */
+function OwnerBoxes({ fields, change, busy, bankBusy = false, children }: { fields: OwnerFields; change: (next: OwnerFields) => void; busy: boolean; bankBusy?: boolean; children?: ReactNode }) {
+  const boxes = (list: Box[], off: boolean) => list.map(({ field, label, hint, max, only, numbers }) => <Field key={field} label={label} hint={hint}>
+    <input name={boxName(field)} inputMode={numbers ? 'numeric' : undefined} maxLength={max} autoComplete="off" spellCheck={false} value={fields[field]} disabled={off}
+      onChange={e => change({ ...fields, [field]: only ? only(e.target.value) : e.target.value })} />
+  </Field>)
   return <>
-    <div className="ks-code-who">
-    {children}
-    <Field label="Person’s name">
-      <input name="owner-name" maxLength={80} autoComplete="off" value={fields.name} disabled={busy} onChange={e => change({ ...fields, name: e.target.value })} />
-    </Field>
-    <Field label="Phone number" hint="10 digits, without +91">
-      <input name="owner-phone" inputMode="numeric" maxLength={20} autoComplete="off" value={fields.phone} disabled={busy}
-        onChange={e => change({ ...fields, phone: digitsOnly(e.target.value, 10) })} />
-    </Field>
-    <Field label="Person’s share %" hint="Of the sweets the customer pays for">
-      <input name="owner-percent" inputMode="numeric" maxLength={20} autoComplete="off" value={fields.percent} disabled={busy}
-        onChange={e => change({ ...fields, percent: digitsOnly(e.target.value, 2) })} />
-    </Field>
-    </div>
-    <p>Customer’s gift: {(steps ? [] : kept).map(step => `${step.percent}% from ${rupees(step.fromPaise)}`).join(', ')}{steps && 'your own steps below'}.</p>
-    {!steps ? <button type="button" className="ks-admin-edit ks-code-change" disabled={busy} onClick={() => change({ ...fields, steps: stepFields(kept) })}>Change the gift</button>
-      : <>
-        <div className="ks-code-steps">{steps.map((step, i) => <fieldset className="ks-code-step" key={i}>
-          <legend>Step {i + 1}</legend>
-          <Field label="From ₹">
-            <input name={`step-from-${i}`} inputMode="numeric" maxLength={12} value={step.from} disabled={busy}
-              onChange={e => setStep(i, { from: digitsOnly(e.target.value, 6) })} />
-          </Field>
-          <Field label="Gift %">
-            <input name={`step-percent-${i}`} inputMode="numeric" maxLength={12} value={step.percent} disabled={busy}
-              onChange={e => setStep(i, { percent: digitsOnly(e.target.value, 2) })} />
-          </Field>
-        </fieldset>)}</div>
-        <div className="ks-admin-record-actions">
-          {steps.length < 5 && <button type="button" className="ks-admin-edit" disabled={busy} onClick={() => change({ ...fields, steps: [...steps, { from: '', percent: '' }] })}>Add a step</button>}
-          {steps.length > 1 && <button type="button" className="ks-admin-edit" disabled={busy} onClick={() => change({ ...fields, steps: steps.slice(0, -1) })}>Remove the last step</button>}
-          <button type="button" className="ks-admin-edit" disabled={busy} onClick={() => change({ ...fields, steps: null })}>{undo}</button>
-        </div>
-      </>}
+    <div className="ks-code-who">{children}{boxes(WHO, busy)}</div>
+    <fieldset className="ks-code-bank">
+      <legend>Bank details, for paying the person</legend>
+      <p className="ks-field-hint">{bankBusy ? 'Loading the bank details…' : 'They can stay empty and come later.'}</p>
+      <div className="ks-code-who">{boxes(BANK, busy || bankBusy)}</div>
+    </fieldset>
+    <p role="status">{exampleLine(fields.percentOff, fields.percent)}</p>
   </>
 }
 
@@ -131,10 +138,11 @@ export function AddOwnerCode({ csrfToken, added }: { csrfToken: string; added: (
     setBusy(true)
     setError('')
     try {
-      await couponRequest('POST', '', { code: sentCode, owner: result.owner }, csrfToken)
+      const { owner, percentOff, bank } = result
+      await couponRequest('POST', '', { code: sentCode, percentOff, owner: bank ? { ...owner, bank } : owner }, csrfToken)
       setCode('')
       setFields(blankOwner)
-      added(`${sentCode} added for ${result.owner.name}.`)
+      added(`${sentCode} added for ${owner.name}.`)
     } catch (err) {
       const { code: reason, message } = err as Error & { code?: string }
       if (reason === 'COUPON_EXISTS') reportFieldError(form, 'owner-code', message)
@@ -143,8 +151,8 @@ export function AddOwnerCode({ csrfToken, added }: { csrfToken: string; added: (
   }
   return <form className="ks-form ks-code-form" onSubmit={event => void submit(event)} noValidate aria-labelledby="owner-add-title">
     <h3 id="owner-add-title">Add a code for a person</h3>
-    <p className="ks-field-hint">Ask the person first: we keep the name and phone number for the payments. The person should say that they earn money with the code.</p>
-    <OwnerBoxes fields={fields} change={setFields} busy={busy} kept={GIFT_STEPS} undo="Use the normal gift">
+    <p className="ks-field-hint">Ask the person first: we keep the name, phone number and bank details for the payments. The person should say that they earn money with the code.</p>
+    <OwnerBoxes fields={fields} change={setFields} busy={busy}>
       <Field label="Code">
         <input name="owner-code" maxLength={20} autoComplete="off" autoCapitalize="characters" spellCheck={false} value={code} disabled={busy}
           onChange={e => setCode(e.target.value.toUpperCase())} />
@@ -153,6 +161,73 @@ export function AddOwnerCode({ csrfToken, added }: { csrfToken: string; added: (
     <button type="submit" className="ks-admin-primary" disabled={busy} aria-busy={busy}>Add the person’s code</button>
     {error && <p role="alert">{error}</p>}
   </form>
+}
+
+/** The person's bank details, read when the box that shows them opens. Null while loading. */
+function useBank(code: string, wanted: boolean) {
+  const [answer, setAnswer] = useState<{ bank?: CodeBank; error?: string } | null>(null)
+  useEffect(() => {
+    if (!wanted) return
+    const request = new AbortController()
+    fetch(`/api/v1/admin/coupons/${code}/bank`, { cache: 'no-store', signal: request.signal }).then(async response => {
+      const body = await response.json().catch(() => null)
+      if (!response.ok || !body?.data) throw new Error(body?.error?.message ?? 'The bank details could not be loaded.')
+      if (!request.signal.aborted) setAnswer({ bank: body.data })
+    }).catch(failed => { if (!request.signal.aborted) setAnswer({ error: failed instanceof Error ? failed.message : 'The bank details could not be loaded.' }) })
+    return () => request.abort()
+  }, [code, wanted])
+  return answer
+}
+
+/** "Change the person": its own boxes, which go when it closes. An untouched bank part is not sent, so the server keeps it. */
+function ChangeOwner({ code, owner, percentOff, busy, save }: { code: string; owner: CodeOwner; percentOff: number; busy: boolean; save: (change: object) => void }) {
+  const [fields, setFields] = useState(() => ownerFields(owner, percentOff))
+  const answer = useBank(code, owner.hasBank)
+  useEffect(() => { if (answer?.bank) setFields(current => ({ ...current, ...bankFields(answer.bank!) })) }, [answer])
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const result = ownerInput(fields)
+    if ('problem' in result) return reportFieldError(event.currentTarget, result.field, result.problem)
+    const before = answer?.bank ? bankFields(answer.bank) : NO_BANK
+    const touched = (['holder', 'account', 'ifsc', 'upi'] as const).some(key => fields[key] !== before[key])
+    save({ percentOff: result.percentOff, owner: touched ? { ...result.owner, bank: result.bank } : result.owner })
+  }
+  return <form className="ks-form ks-code-form" onSubmit={submit} noValidate aria-label={`Change the person of ${code}`}>
+    <OwnerBoxes fields={fields} change={setFields} busy={busy} bankBusy={owner.hasBank && !answer} />
+    {answer?.error && <p role="alert">{answer.error}</p>}
+    <button type="submit" className="ks-admin-primary" disabled={busy}>Save</button>
+  </form>
+}
+
+const BANK_LINES = [['holder', 'Name'], ['account', 'Account number'], ['ifsc', 'IFSC code'], ['upi', 'UPI ID']] as const
+
+/** What the owner needs to pay by hand, and the button that notes it was paid. Nothing here sends money. */
+function PayBox({ code, owner, busy, paid }: { code: string; owner: CodeOwner; busy: boolean; paid: () => void }) {
+  const [asking, setAsking] = useState(false)
+  const [copied, setCopied] = useState('')
+  const answer = useBank(code, owner.hasBank)
+  const title = useRef<HTMLHeadingElement>(null)
+  useEffect(() => { title.current?.focus() }, [])
+  async function copy(label: string, value: string) {
+    try { await navigator.clipboard.writeText(value); setCopied(label + ' copied.') } catch { setCopied('Could not copy. Select the text instead.') }
+  }
+  const amount = rupees(owner.toPayPaise)
+  return <div className="ks-code-pay">
+    <h4 ref={title} tabIndex={-1}>{amount} to {owner.name}</h4>
+    <p>Pay from your bank or UPI app. Then press “I paid”.</p>
+    {!owner.hasBank ? <p>No bank details yet. Add them with “Change the person”.</p>
+      : !answer ? <p role="status">Loading the bank details…</p>
+        : answer.error ? <p role="alert">{answer.error}</p>
+          : <dl className="ks-code-bank-lines">{BANK_LINES.filter(([key]) => answer.bank![key]).map(([key, label]) => <div key={key}>
+            <dt>{label}</dt><dd>{answer.bank![key]}</dd>
+            <dd><button type="button" className="ks-admin-edit" onClick={() => void copy(label, answer.bank![key]!)}>Copy<span className="sr-only"> the {label}</span></button></dd>
+          </div>)}</dl>}
+    <p className="ks-code-copied" role="status">{copied}</p>
+    <div className="ks-code-qr" aria-hidden="true">QR code</div>
+    {asking
+      ? <Ask question={`Did you already pay ${amount}? This button sends no money.`} yes="Yes, I paid it" busy={busy} confirm={() => { setAsking(false); paid() }} cancel={() => setAsking(false)} />
+      : <button type="button" className="ks-admin-primary" disabled={busy} onClick={() => setAsking(true)}>I paid {amount}</button>}
+  </div>
 }
 
 /** One question before something that is written down as money or can't be undone. */
@@ -182,7 +257,7 @@ export function MonthStatement({ statement, toPayPaise }: { statement: CodeState
   return <>
     {statement.orders.length ? <ul className="ks-code-list">{statement.orders.map(order => <li key={order.number}>
       <span>Order {order.number} · {day.format(new Date(order.day))} · {order.state === 'sent' ? 'sent' : order.state === 'waiting' ? 'not sent yet' : 'cancelled'}
-        {' '}· sweets {rupees(order.sweetsPaise)} · share {rupees(order.sharePaise)}</span>
+        {' '}· sweets {rupees(order.sweetsPaise)} · commission {rupees(order.sharePaise)}</span>
       {order.flags.length > 0 && <span className="ks-code-check">{flagLine(order.flags)}</span>}
     </li>)}</ul> : <p>No orders in {monthName(statement.month)}.</p>}
     <a className="ks-admin-edit ks-code-link" href={whatsAppText(monthMessage(statement, toPayPaise))} target="_blank" rel="noreferrer">
@@ -190,10 +265,10 @@ export function MonthStatement({ statement, toPayPaise }: { statement: CodeState
   </>
 }
 
-type PanelProps = { code: string; version: number; owner: CodeOwner; csrfToken: string; changed: (text: string) => void }
+type PanelProps = { code: string; version: number; percentOff: number; owner: CodeOwner; csrfToken: string; changed: (text: string) => void }
 
 /** What a person's code has brought and what is owed, with the buttons for it. */
-export function OwnerPanel({ code, version, owner, csrfToken, changed }: PanelProps) {
+export function OwnerPanel({ code, version, percentOff, owner, csrfToken, changed }: PanelProps) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [paying, setPaying] = useState(false)
@@ -201,7 +276,7 @@ export function OwnerPanel({ code, version, owner, csrfToken, changed }: PanelPr
   const [month, setMonth] = useState(indiaMonth)
   const [statement, setStatement] = useState<CodeStatement | null>(null)
   const [read, setRead] = useState(0)
-  const [fields, setFields] = useState<OwnerFields | null>(null)
+  const [changing, setChanging] = useState(false)
   const [copied, setCopied] = useState('')
   const link = codeLink(code, typeof location === 'undefined' ? '' : location.origin)
 
@@ -233,43 +308,37 @@ export function OwnerPanel({ code, version, owner, csrfToken, changed }: PanelPr
     void write(() => couponRequest('POST', `/${code}/payouts`, { amountPaise: owner.toPayPaise }, csrfToken), `Noted: ${rupees(owner.toPayPaise)} paid for ${code}.`)
   }
   const takeBack = (id: string) => void write(() => couponRequest('DELETE', `/${code}/payouts/${encodeURIComponent(id)}`, undefined, csrfToken), `Payment note for ${code} taken back.`)
-  async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const result = ownerInput(fields!)
-    if ('problem' in result) return reportFieldError(event.currentTarget, result.field, result.problem)
-    if (await write(() => couponRequest('PATCH', '/' + code, { owner: result.owner, version }, csrfToken), `${code} saved.`)) setFields(null)
+  const save = async (change: object) => {
+    if (await write(() => couponRequest('PATCH', '/' + code, { ...change, version }, csrfToken), `${code} saved.`)) setChanging(false)
   }
   async function copy() {
     try { await navigator.clipboard.writeText(link); setCopied('Link copied.') } catch { setCopied('Copy the link: ' + link) }
   }
 
   return <div className="ks-code-owner">
-    <p><strong>{owner.name}</strong> · {owner.phone} · share {owner.percent}%</p>
+    <p><strong>{owner.name}</strong> · {owner.phone} · commission {owner.percent}%</p>
+    <p>{owner.accountEnd ? 'Bank account ending ' + owner.accountEnd : owner.hasBank ? 'UPI ID added' : 'No bank details yet'}</p>
     <dl className="ks-code-numbers">
       <div><dt>Orders</dt><dd>{owner.orders}</dd></div>
       <div><dt>Sweets sold</dt><dd>{rupees(owner.sweetsPaise)}</dd></div>
-      <div><dt>Earned</dt><dd>{rupees(owner.earnedPaise)}</dd></div>
+      <div><dt>Commission</dt><dd>{rupees(owner.earnedPaise)}</dd></div>
       <div><dt>Waiting</dt><dd>{rupees(owner.waitingPaise)}</dd></div>
       <div><dt>Paid</dt><dd>{rupees(owner.paidPaise)}</dd></div>
       <div><dt>To pay</dt><dd>{rupees(Math.max(0, owner.toPayPaise))}</dd></div>
     </dl>
     {owner.toPayPaise < 0 && <p>{rupees(-owner.toPayPaise)} comes off the next payment.</p>}
     {owner.paidThisTaxYearPaise > TDS_LIMIT_PAISE && <p className="ks-code-check">Paid {rupees(owner.paidThisTaxYearPaise)} this tax year. Ask your accountant about 2% TDS.</p>}
-    {owner.toPayPaise > 0 && paying
-      && <Ask question={`Did you already pay ${rupees(owner.toPayPaise)}? This button sends no money.`} yes="Yes, I paid it" busy={busy} confirm={pay} cancel={() => setPaying(false)} />}
     <div className="ks-admin-record-actions">
-      {owner.toPayPaise > 0 && !paying && <button type="button" className="ks-admin-primary" disabled={busy} onClick={() => setPaying(true)}>I paid {rupees(owner.toPayPaise)}<span className="sr-only"> for {code}</span></button>}
+      {owner.toPayPaise > 0 && <button type="button" className="ks-admin-primary" aria-expanded={paying} disabled={busy} onClick={() => setPaying(value => !value)}>Send {rupees(owner.toPayPaise)}<span className="sr-only"> for {code}: show how to pay</span></button>}
       <button type="button" className="ks-admin-edit" onClick={() => void copy()}>Copy link<span className="sr-only"> for {code}</span></button>
-      <a className="ks-admin-edit ks-code-link" href={whatsAppText(`Your code is ${code}. New customers get a gift on their first order: ${link}`)} target="_blank" rel="noreferrer">
+      <a className="ks-admin-edit ks-code-link" href={whatsAppText(`Your code is ${code}. Your customers get ${percentOff}% off: ${link}`)} target="_blank" rel="noreferrer">
         Share on WhatsApp<span className="sr-only"> (opens in a new tab)</span></a>
       <button type="button" className="ks-admin-edit" aria-expanded={open} onClick={() => setOpen(value => !value)}>Orders and payments<span className="sr-only"> of {code}</span></button>
-      <button type="button" className="ks-admin-edit" aria-expanded={fields !== null} disabled={busy} onClick={() => setFields(fields ? null : ownerFields(owner))}>Change the person<span className="sr-only"> of {code}</span></button>
+      <button type="button" className="ks-admin-edit" aria-expanded={changing} disabled={busy} onClick={() => setChanging(value => !value)}>Change the person<span className="sr-only"> of {code}</span></button>
     </div>
+    {paying && owner.toPayPaise > 0 && <PayBox code={code} owner={owner} busy={busy} paid={pay} />}
     <p className="ks-code-copied" role="status">{copied}</p>
-    {fields && <form className="ks-form ks-code-form" onSubmit={event => void save(event)} noValidate aria-label={`Change the person of ${code}`}>
-      <OwnerBoxes fields={fields} change={setFields} busy={busy} kept={owner.steps} undo="Keep the gift as it was" />
-      <button type="submit" className="ks-admin-primary" disabled={busy}>Save</button>
-    </form>}
+    {changing && <ChangeOwner code={code} owner={owner} percentOff={percentOff} busy={busy} save={change => void save(change)} />}
     {open && <div className="ks-code-open">
       <Field label="Month"><input type="month" name={`month-${code}`} value={month} onChange={e => setMonth(e.target.value)} /></Field>
       {statement ? <>
@@ -286,7 +355,7 @@ export function OwnerPanel({ code, version, owner, csrfToken, changed }: PanelPr
 export function OrderShareLine({ share }: { share: OrderShare | null | undefined }) {
   if (!share) return null
   return <div className="ks-code-owner">
-    <p>Shop {rupees(share.sweetsPaise - share.sharePaise)} · {share.name} {rupees(share.sharePaise)}</p>
+    <p>Shop {rupees(share.sweetsPaise - share.sharePaise)} · {share.name} commission {rupees(share.sharePaise)}</p>
     {share.flags.length > 0 && <p className="ks-code-check">{flagLine(share.flags)}</p>}
   </div>
 }

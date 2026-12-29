@@ -128,7 +128,7 @@ export function OrderLanding({ orderId, details, bagCleared }: { orderId: string
   useEffect(() => {
     if (!order || cleared.current || !clearsBag(order.stage)) return
     cleared.current = true
-    forgetCode() // The gift was for a first order, and this one is confirmed.
+    forgetCode() // The link's code has been used.
     try { if (bagClearedOnce(localStorage, order.id)) { bagCleared?.(); window.dispatchEvent(new Event('sks-order-placed')) } } catch { /* storage blocked: the bag stays */ }
   }, [order, bagCleared])
 

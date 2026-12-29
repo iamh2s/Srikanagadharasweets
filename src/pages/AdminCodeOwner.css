@@ -12,10 +12,16 @@
 .ks-code-who > .ks-field { grid-row: span 4; grid-template-rows: subgrid; margin-bottom: 8px; }
 .ks-code-who input { grid-row: 3; }
 .ks-code-who .ks-field-error { grid-row: 4; }
-.ks-code-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
-.ks-form .ks-code-step { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; align-items: start; margin: 0; padding: 4px 12px 12px; border: 1px solid var(--admin-line); border-radius: 8px; }
-.ks-form .ks-code-step legend { padding-inline: 4px; font-size: 13px; }
-.ks-code-change { justify-self: start; }
+.ks-form .ks-code-bank { gap: 8px; margin: 0; padding: 4px 12px 12px; border: 1px solid var(--admin-line); border-radius: 8px; }
+.ks-form .ks-code-bank legend { padding-inline: 4px; }
+.ks-code-pay { display: grid; gap: 12px; justify-items: start; padding: 12px; border: 1px solid var(--admin-line); border-radius: 8px; }
+.ks-code-pay h4 { margin: 0; font-size: 1.25rem; }
+.ks-code-bank-lines { display: grid; gap: 8px; margin: 0; justify-self: stretch; }
+.ks-code-bank-lines > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; align-items: center; max-width: 30rem; }
+.ks-code-bank-lines dt { grid-column: 1; font-size: 12px; }
+.ks-code-bank-lines dd { grid-column: 1; margin: 0; font-weight: 700; }
+.ks-code-bank-lines dd:last-child { grid-column: 2; grid-row: 1 / span 2; }
+.ks-code-qr { display: grid; place-items: center; width: 160px; height: 160px; border: 2px dashed var(--admin-line); border-radius: 8px; }
 .ks-code-open { display: grid; gap: 16px; }
 .ks-code-open > * { margin: 0; }
 .ks-code-open > .ks-code-link { justify-self: start; }

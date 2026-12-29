@@ -26,9 +26,9 @@ import { OrderLanding, orderNumber } from './OrderLanding'
 import { OrderCancelInfo } from './OrderCancelInfo'
 import type { OrderMoney } from '../../shared/orderStages'
 import { profileSaveMessage } from '../data/serverMessage'
-import { COUPON_REFUSALS, CouponBox, couponCode, couponProblem, couponRefusal, intentKey } from './CouponCheckout'
+import { COUPON_REFUSALS, CouponBox, couponCode, couponProblem, intentKey } from './CouponCheckout'
 import { GiftLine } from '../components/GiftLine'
-import { forgetCode, keptCode, sweetsPaise } from '../data/giftCode'
+import { forgetCode, keptCode } from '../data/giftCode'
 import { ChoiceLine, hasOffer, isOfferSku, offerQuantityProblem, orderSku } from './OfferCheckout'
 import { QuoteCheckout, QuoteOrderStatus, QuotePlaced, QUOTE_WHATSAPP_LABEL, type PlacedQuote, type QuoteFields } from './QuoteOrders'
 import './CustomerCommerce.css'
@@ -250,9 +250,6 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
   // Filled in from a shared link (?code=); any other typed code is not kept.
   const [coupon, setCoupon] = useState(() => postgresCheckoutEnabled ? keptCode() : '')
   const [couponError, setCouponError] = useState('')
-  const refuseCoupon = (message: string, empty = false) => { setCouponError(message); if (empty) setCoupon('') }
-  // A refusal was about the bag as it was: a changed bag clears it, and the gift line says the new amount.
-  useEffect(() => setCouponError(''), [cartTotal])
   const couponIssue = couponProblem(coupon)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -321,8 +318,7 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
       const { code } = err as { code?: string }
       if (!code || !COUPON_REFUSALS.includes(code)) throw err
       // A refused code placed nothing: it shows by the box (a new code gets a new key).
-      const refusal = couponRefusal(err, coupon)
-      return refuseCoupon(refusal.message, refusal.empty)
+      return setCouponError(err instanceof Error ? err.message : 'This coupon code doesn’t work for this order.')
     }
     forgetTyped()
     forgetCode()
@@ -330,7 +326,7 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
   }
   const couponBox = postgresCheckoutEnabled && <><CouponBox value={coupon} error={couponError} locked={reserved} offerBox={hasOffer(cart)}
     change={value => { setCoupon(value); setCouponError('') }} />
-    {!reserved && !couponError && <GiftLine code={couponCode(coupon) ?? ''} sweetsPaise={sweetsPaise(cart)} wait={600} />}</>
+    {!reserved && !couponError && <GiftLine code={couponCode(coupon) ?? ''} wait={600} />}</>
   const quote = postgresCheckoutEnabled && delivery?.mode === 'QUOTE'
 
   const count = items.reduce((sum, item) => sum + item.quantity, 0)
@@ -355,7 +351,7 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
       <DeliveryChoice delivery={delivery} slotId={slotId} reserved={reserved} choose={setSlotId} />
       {needsCode && !waVerified && !reserved && verifyBox}
       {postgresCheckoutEnabled ? <PostgresCheckoutPayment key={slotId} csrfToken={profile.csrfToken} reserve={setReserved} courier={paidToCourier(delivery.chargePaise)} whatsAppBlock={needsCode && !waVerified ? VERIFY_LINE : ''}
-        couponProblem={couponIssue} couponRefused={refuseCoupon} paying={forgetTyped}
+        couponProblem={couponIssue} couponRefused={setCouponError} paying={forgetTyped}
         input={orderInput(customer, address.pin, { date: delivery.date, slotId }, cart, offerWhatsApp && whatsApp, coupon)} /> : <TestPayment key={slotId} csrfToken={profile.csrfToken} pincode={address.pin} cart={cart} date={delivery.date} slotId={slotId} customer={customer} />}
       </>}
     </Panel> : <form className="ks-form" onSubmit={review}><Panel title="Contact and delivery">

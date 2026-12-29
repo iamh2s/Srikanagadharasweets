@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { firebaseSignInEnabled } from '../data/firebaseConfig'
 import { analyticsAvailable, analyticsNotice, cookieChoice, saveCookieChoice, type CookieChoice } from '../data/cookiePreference'
-import { giftSummary, giftsOn, keptCode } from '../data/giftCode'
-import { useGiftSteps } from './GiftLine'
+import { giftsOn, keptCode } from '../data/giftCode'
+import { useGiftPercent } from './GiftLine'
 import './StoreWelcome.css'
 
 // Scrolling the page never moves a control inside a fixed or sticky box (the header, drawers, this panel).
@@ -44,7 +44,7 @@ export function StoreWelcome({ page }: { page: string }) {
   const opener = useRef<HTMLElement | null>(null)
   const accountPage = page.startsWith('account')
   const code = giftsOn ? keptCode() : ''
-  const giftSteps = useGiftSteps(code)
+  const giftPercent = useGiftPercent(code)
   const [giftSeen, setGiftSeen] = useState(giftWasSeen)
   useEffect(() => {
     const open = () => {
@@ -94,7 +94,7 @@ export function StoreWelcome({ page }: { page: string }) {
   const waitingForAccount = accountGate === 'checking' && !dismissed && !accountPage
   const verificationInProgress = accountPage && firebaseSignInEnabled && accountGate !== 'complete'
   // The gift of a shared link shows in this same box, once, even to someone who already chose their cookies.
-  const gift = !settings && !giftSeen && !NO_GIFT_PAGES.includes(page) ? giftSteps : null
+  const gift = !settings && !giftSeen && !NO_GIFT_PAGES.includes(page) ? giftPercent : null
   const shown = !waitingForAccount && !verificationInProgress
     && (settings || Boolean(gift) || !(page === 'privacy' || page === 'cookies' || page === 'payment/status' || (choice && !invite)))
   // Settings someone asked for take focus to their heading, so a keyboard or screen reader user lands on them.
@@ -184,8 +184,8 @@ export function StoreWelcome({ page }: { page: string }) {
   if (!shown) return null
   return <aside ref={panel} className="store-welcome" aria-label="Shopping and cookie preferences">
     {gift && <section className="welcome-gift" aria-labelledby="welcome-gift">
-      <h2 id="welcome-gift">A gift for your first order</h2>
-      <p>On sweets: {giftSummary(gift)}. Your code {code} is filled in at checkout.</p>
+      <h2 id="welcome-gift">{gift}% off your sweets</h2>
+      <p>Your code {code} is filled in at checkout.</p>
       <div className="welcome-actions">
         <button type="button" onClick={closeGift}>Got it</button>
       </div>

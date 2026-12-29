@@ -4,7 +4,7 @@ import { reportFieldError } from '../data/formValidation'
 import { digitsOnly } from '../data/numberInput'
 import { CODE_PROBLEM, couponCode } from './CouponCheckout'
 import { AddOwnerCode, OwnerPanel, couponRequest } from './AdminCodeOwner'
-import type { CodeOwner } from '../../shared/codeGift'
+import type { CodeOwner } from '../data/codeTypes'
 
 // R17 (docs/coupon-codes-spec.md): admins add, change, turn off or on, and delete coupon codes. The server checks every rule again.
 
@@ -102,10 +102,10 @@ export function CouponRow({ coupon, csrfToken, changed }: { coupon: Coupon; csrf
   return <article className="ks-admin-quote" aria-labelledby={`coupon-${code}-title`}>
     <div className="ks-admin-zone-head">
       <h3 id={`coupon-${code}-title`}>{code}</h3>
-      <span className="ks-admin-pill">{owner ? 'Person’s code' : `${coupon.percentOff}% off`} · {coupon.active ? 'On' : 'Off'}</span>
+      <span className="ks-admin-pill">{coupon.percentOff}% off{owner && ' · Person’s code'} · {coupon.active ? 'On' : 'Off'}</span>
     </div>
-    {/* A person's code has gift steps instead of one percent, so it never gets the percent box. */}
-    {owner ? <OwnerPanel code={code} version={coupon.version} owner={owner} csrfToken={csrfToken} changed={changed} /> : <form className="ks-form ks-admin-zone-fields" onSubmit={savePercent} noValidate>
+    {/* A person's code changes its percent with the person, under "Change the person". */}
+    {owner ? <OwnerPanel code={code} version={coupon.version} percentOff={coupon.percentOff} owner={owner} csrfToken={csrfToken} changed={changed} /> : <form className="ks-form ks-admin-zone-fields" onSubmit={savePercent} noValidate>
       <Field label={<>Change %<span className="sr-only"> for {code}</span></>}>
         <input name={`coupon-${code}-percent`} inputMode="numeric" maxLength={20} autoComplete="off" value={percent} disabled={busy}
           onChange={event => setPercent(digitsOnly(event.target.value, 2))} />
