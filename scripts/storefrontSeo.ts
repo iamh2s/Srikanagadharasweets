@@ -45,7 +45,7 @@ function llmsText(origin: string) {
     `> Traditional Indian sweets from our shop in Ambur, Tamil Nadu, delivered all over Tamil Nadu and India by courier. Also called Kanagadhara Sweets. ${legalLine}`, '',
     '## Where and contact', '', `- Address: ${storeAddress}`, `- ${storeHoursText}`, `- Map: ${storeMapUrl}`, `- Phone: ${storePhone}`, `- Email: ${storeEmail}`, '',
     '## How to order', '', answer('How do I order?'), '',
-    '## Delivery', '', answer('Do you deliver all over Tamil Nadu?'), '',
+    '## Delivery', '', answer('Do you deliver all over Tamil Nadu and India?'), '',
     '## Sweets', '', 'Pack sizes are listed here. Prices can change: see the page of each sweet.', '',
     ...catalogProducts.map(product => `- [${product.name}](${url(productPath(product.name))}): ${
       Object.keys(product.prices).join(', ')}`), '',
