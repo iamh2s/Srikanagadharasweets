@@ -435,12 +435,17 @@ model Coupon {
   createdAt  DateTime @default(now()) @db.Timestamptz(3)
   updatedAt  DateTime @updatedAt @db.Timestamptz(3)
   updatedBy  String   @db.VarChar(128)
-  // A code for a person (docs/cancel-and-code-owners-spec.md): all four set, or none. percentOff is then the first step's.
+  // A code for a person (docs/cancel-and-code-owners-spec.md): all three set, or none.
   // The name and phone are for admins only.
   ownerName    String? @db.VarChar(80)
   ownerPhone   String? @db.VarChar(16)
   ownerPercent Int?    @db.SmallInt
-  steps        Json?
+  steps        Json? // Unused since 20261229000300.
+  // Where to pay the person: holder, account and IFSC together, or a UPI ID, or both. For the store owner only.
+  bankHolder   String? @db.VarChar(80)
+  bankAccount  String? @db.VarChar(18)
+  bankIfsc     String? @db.VarChar(11)
+  bankUpi      String? @db.VarChar(129)
   payouts      CouponPayout[]
 }
 

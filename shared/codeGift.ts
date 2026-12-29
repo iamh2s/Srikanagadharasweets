@@ -1,21 +1,12 @@
-// Codes for people (docs/cancel-and-code-owners-spec.md, part 2): the gift grows with the sweets in the bag. The server
-// prices an order with this, and the bag shows "Add ₹200 more for 10%" with it.
-export type GiftStep = { fromPaise: number, percent: number }
-export const GIFT_STEPS: GiftStep[] = [{ fromPaise: 50_000, percent: 5 }, { fromPaise: 100_000, percent: 10 }, { fromPaise: 200_000, percent: 15 }]
-
-// sweetsPaise is the sweets before any discount, never offer boxes. percent is null below the first step.
-export function giftProgress(steps: GiftStep[], sweetsPaise: number) {
-  const next = steps.find(step => step.fromPaise > sweetsPaise)
-  return {
-    percent: steps.filter(step => step.fromPaise <= sweetsPaise).at(-1)?.percent ?? null,
-    next: next ? { percent: next.percent, missingPaise: next.fromPaise - sweetsPaise } : null,
-  }
-}
+// Codes for people (docs/cancel-and-code-owners-spec.md, part 2): a coupon that also earns its person a share.
+// Where to pay the person: holder, account and ifsc together, or a UPI ID, or both.
+export type CodeBank = { holder: string | null, account: string | null, ifsc: string | null, upi: string | null }
 
 // The admin's view of a code for a person: GET /api/v1/admin/coupons, the field `owner` (null on a normal coupon).
+// accountEnd is the last 4 digits; the full details come only from GET /api/v1/admin/coupons/:code/bank, for the store owner.
 // toPayPaise is below zero when an order was cancelled or refunded after its share was paid.
 export type CodeOwner = {
-  name: string, phone: string, percent: number, steps: GiftStep[]
+  name: string, phone: string, percent: number, hasBank: boolean, accountEnd: string | null
   orders: number, sweetsPaise: number, earnedPaise: number, waitingPaise: number
   paidPaise: number, toPayPaise: number, paidThisTaxYearPaise: number
 }
