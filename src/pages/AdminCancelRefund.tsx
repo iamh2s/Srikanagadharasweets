@@ -13,7 +13,7 @@ import './AdminCancelRefund.css'
 export type CancelRefundOrder = Pick<Partial<AdminOrderStageFields>, 'cancel' | 'refunds'> & {
   reference: string; totalPaise: number; recipient?: string; contact?: string
   // The delivery part of totalPaise: it goes back in full, the fee is on the sweets only.
-  quote?: { deliveryPaise?: number }
+  quote?: { deliveryPaise?: number } | null
   whatsappMessages?: { allowed: { order_cancelled: boolean }; status: { order_cancelled?: string } }
 }
 export type Choice = CancelledBy | 'money'

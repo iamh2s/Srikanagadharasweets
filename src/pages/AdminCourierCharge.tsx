@@ -7,7 +7,7 @@ export type ChargeStatus = 'NONE' | 'SENT' | 'PAID'
 export type CourierOrder = {
   reference: string; recipient?: string; contact?: string
   deliveryChargeStatus?: ChargeStatus; deliveryChargePaise?: number | null; deliveryLinkUrl?: string | null
-  quote?: { deliveryPaise?: number }
+  quote?: { deliveryPaise?: number } | null
 }
 
 // The customer pays the courier's charge plus the 3% online payment fee, rounded up to the whole rupee (the server's rule; its answer is the one sent).
@@ -21,7 +21,7 @@ export const previewText = (preview: ReturnType<typeof chargePreview>) => previe
   : 'Enter a whole rupee amount from ₹1 to ₹5,000.'
 
 /** The server refuses a courier charge (409) until the sweets are paid and once the order is cancelled; a charge already paid still shows. */
-export const courierPanelShows = (order: { orderStatus?: string; stage?: string; deliveryChargeStatus?: string; quote?: { deliveryPaise?: number } }) =>
+export const courierPanelShows = (order: { orderStatus?: string; stage?: string; deliveryChargeStatus?: string; quote?: { deliveryPaise?: number } | null }) =>
   order.orderStatus === 'Paid' && order.deliveryChargeStatus !== undefined && (order.stage !== 'cancelled' || order.deliveryChargeStatus === 'PAID')
   // Delivery paid with the sweets: there is no courier link to send (409). One already sent still shows.
   && !(order.deliveryChargeStatus === 'NONE' && (order.quote?.deliveryPaise ?? 0) > 0)

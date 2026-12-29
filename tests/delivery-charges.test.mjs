@@ -233,7 +233,7 @@ test('the buyer’s quote order shows waiting, the pay link only when it is http
   const quoted = show({ ...base, status: 'AWAITING_PAYMENT', quoteState: 'QUOTED', quoteDeadline: null, quote })
   for (const words of ['Sweets', '₹450', 'Delivery', '₹60', 'Total', '₹510', 'We will send it today, within 30 minutes', 'Valid until 13 Dec, 12:00 pm']) assert.ok(quoted.includes(words), words)
   assert.match(quoted, /<a[^>]*href="https:\/\/rzp\.io\/l\/abc"[^>]*>Pay ₹510<\/a>/)
-  assert.doesNotMatch(quoted, /target="_blank"/, 'the link opens in the same tab')
+  assert.doesNotMatch(quoted.match(/<a[^>]*href="https:[^>]*>/)[0], /target=/, 'the pay link opens in the same tab')
   assert.match(quoted, /<button[^>]*>Remove this unpaid order<\/button>/)
   const unsafe = show({ ...base, status: 'AWAITING_PAYMENT', quoteState: 'QUOTED', quoteDeadline: null, quote: { ...quote, payUrl: 'javascript:alert(1)' } })
   assert.doesNotMatch(unsafe, /javascript:|Pay ₹/, 'a link that is not https is never rendered')
