@@ -1280,6 +1280,11 @@ test('the /received page confirms only by its button, and says when a link is de
   assert.match(readFileSync(new URL('../shared/supportTopics.ts', import.meta.url), 'utf8'), /a link from our Gmail that confirms each payment; the page behind the link shows your first name, the amount and your code/)
 })
 
+test('the /received page takes the key out of the address once it has read it', () => {
+  // A tracker switched on later (a visitor who goes Back here) must never find the key in the address.
+  assert.match(readFileSync(new URL('../src/pages/ReceivedPage.tsx', import.meta.url), 'utf8'), /history\.replaceState\(history\.state, '', '\/received'\)/)
+})
+
 test('the /received page asks for no sign-in, cookie choice or gift', async () => {
   const { StoreWelcome } = await vite.ssrLoadModule('/src/components/StoreWelcome.tsx')
   const { MemoryRouter } = await import('react-router-dom')
