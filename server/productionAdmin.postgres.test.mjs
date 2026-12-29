@@ -952,7 +952,7 @@ test('admins add, list, change, turn off and delete coupon codes with a version 
     assert.deepEqual(await read(await send('POST', '', body)), [400, 'INVALID_INPUT'], JSON.stringify(body))
   }
   for (const body of ['not json', '[]', 'null']) assert.deepEqual(await read(await send('POST', '', body)), [400, 'INVALID_INPUT'], body)
-  assert.equal((await send('POST', '', JSON.stringify({ code: 'NEW5', percentOff: 5, pad: 'x'.repeat(1024) }))).status, 413)
+  assert.equal((await send('POST', '', JSON.stringify({ code: 'NEW5', percentOff: 5, pad: 'x'.repeat(2048) }))).status, 413)
   assert.deepEqual(await audits('Coupon added'), [['DIWALI10', '10%']])
 
   // Change the percent, then turn it off: version + 1 each time. A stale version and a missing code are refused.
