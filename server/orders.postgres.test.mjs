@@ -2480,13 +2480,16 @@ test('codes for people: the discount, the share, the bank details, the statement
   assert.deepEqual((await admin('GET', '/orders/' + own.id))[1].couponShare.flags, ['OWNER'])
   assert.deepEqual(await numbers(), [2, 135000, 4500, 0, 0, 4500])
 
-  // An address already used with this code, or by the person, is flagged on both orders, however it is typed.
+  // The same customer or address again is normal. Only an address the person ordered to is flagged, however it is typed.
   const near = await placed(await buyer({ street: first.street.toLowerCase().replace(',', '') }), [0, 1])
   await pay(near.id)
   const flags = async () => Promise.all([near, main].map(async ({ id }) => (await admin('GET', '/orders/' + id))[1].couponShare.flags))
-  assert.deepEqual(await flags(), [['SAME_ADDRESS'], ['SAME_ADDRESS']])
+  assert.deepEqual(await flags(), [[], []])
   await change(near.id, { deliveryAddress: { ...near.deliveryAddress, contact: first.contact } })
-  assert.deepEqual(await flags(), [['SAME_CONTACT', 'SAME_ADDRESS'], ['SAME_CONTACT', 'SAME_ADDRESS']])
+  assert.deepEqual(await flags(), [[], []])
+  await change(own.id, { deliveryAddress: { ...near.deliveryAddress, contact: person.phone } })
+  assert.deepEqual(await flags(), [['SAME_ADDRESS'], ['SAME_ADDRESS']])
+  await change(own.id, { deliveryAddress: own.deliveryAddress })
   await change(near.id, { cancelledAt: new Date(now), cancelReason: 'customer' })
   assert.deepEqual((await admin('GET', '/orders/' + main.id))[1].couponShare.flags, [])
 

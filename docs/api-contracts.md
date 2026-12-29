@@ -156,7 +156,7 @@ Specified in docs/cancel-and-code-owners-spec.md, part 2; the types are in `shar
 | `GET /api/v1/admin/coupons/:code/statement?month=2026-12` | `{"code","month","orders":[{"number","day","state","sweetsPaise","sharePaise","flags"}],"payouts":[{"id","amountPaise","paidAt","voidedAt"}]}`. `day` is the day in India the parcel was sent, or paid while it is not sent; `state` is `sent`, `waiting` or `cancelled`. The newest 100 payments, whatever the month. 404 for a normal coupon. |
 | `POST /api/v1/admin/coupons/:code/payouts` with `{"amountPaise"}` | Store owner. Notes a payment made by hand; it moves no money. 201 with the payment. 409 `PAYOUT_CHANGED` unless the amount is exactly `toPayPaise`. |
 | `DELETE /api/v1/admin/coupons/:code/payouts/:id` | Store owner. Takes back a wrong entry: 200 with `voidedAt` set. The row stays, and a repeat changes nothing. |
-| `GET /api/v1/admin/orders`, `GET /api/v1/admin/orders/:id` | Each order adds `couponShare`: null, or `{"name","percent","sweetsPaise","sharePaise","flags"}` on a paid order with a person's code. `flags` can hold `OWNER` (the person's own number; the share is 0), `SAME_CONTACT` and `SAME_ADDRESS` (used before with this code, or the address by the person). |
+| `GET /api/v1/admin/orders`, `GET /api/v1/admin/orders/:id` | Each order adds `couponShare`: null, or `{"name","percent","sweetsPaise","sharePaise","flags"}` on a paid order with a person's code. `flags` can hold `OWNER` (the person's own number; the share is 0), and `SAME_ADDRESS` (an address the person ordered to with that number). The same customer ordering again has no flag. |
 
 ### Offers in the order route
 

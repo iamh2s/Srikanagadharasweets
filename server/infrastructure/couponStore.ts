@@ -83,26 +83,24 @@ async function ownerSums(db: Prisma.TransactionClient, now: number, code?: strin
 }
 
 type ShareRow = { id: string, name: string, percent: number, sweetsPaise: number, sharePaise: number, paidAt: Date, dispatchedAt: Date | null,
-  cancelledAt: Date | null, own: boolean, sameContact: boolean, sameAddress: boolean }
+  cancelledAt: Date | null, own: boolean, sameAddress: boolean }
 // The orders `where` picks (o is the order, r its share row), each with what an admin should look at before paying: the
-// person's own phone, or a contact or address already used with this code or by the person.
+// person's own phone, or an address the person ordered to with it. The same customer ordering again is normal.
 // shortcut: compares each picked order with every order, fine at this shop's thousands; store the keys when that gets slow.
 async function shareDetails(db: PrismaClient, where: Prisma.Sql) {
   const contact = (order: string) => Prisma.raw(`${order}."deliveryAddress"->>'contact'`)
   // NULL once the address was deleted, so deleted ones never match each other.
   const address = (order: string) => Prisma.raw(`lower(regexp_replace((${order}."deliveryAddress"->>'street') || (${order}."deliveryAddress"->>'pincode'), '[[:space:][:punct:]]', '', 'g'))`)
-  const other = Prisma.sql`SELECT 1 FROM "CommerceOrder" x WHERE x."id" <> o."id" AND x."paymentState" = 'PAID' AND x."cancelledAt" IS NULL`
-  const sameCode = Prisma.sql`(x."couponCode" = o."couponCode" AND x."couponSharePercent" IS NOT NULL)`
   const rows = await db.$queryRaw<ShareRow[]>`SELECT o."id", c."ownerName" AS "name", o."couponSharePercent" AS "percent",
       r."paise"::float8 AS "sweetsPaise", r."share"::float8 AS "sharePaise", r."paidAt", r."dispatchedAt", r."cancelledAt",
       (o."couponSharePercent" = 0 OR COALESCE(${contact('o')} = c."ownerPhone", false) OR COALESCE(k."phone" = c."ownerPhone", false)) AS "own",
-      EXISTS (${other} AND ${sameCode} AND ${contact('x')} = ${contact('o')}) AS "sameContact",
-      EXISTS (${other} AND (${sameCode} OR ${contact('x')} = c."ownerPhone") AND ${address('x')} = ${address('o')}) AS "sameAddress"
+      EXISTS (SELECT 1 FROM "CommerceOrder" x WHERE x."id" <> o."id" AND x."paymentState" = 'PAID' AND x."cancelledAt" IS NULL
+        AND ${contact('x')} = c."ownerPhone" AND ${address('x')} = ${address('o')}) AS "sameAddress"
     FROM (${shareRows}) r JOIN "CommerceOrder" o ON o."id" = r."id" JOIN "Coupon" c ON c."code" = r."code"
       JOIN "Customer" k ON k."id" = o."customerId"
     WHERE ${where} ORDER BY COALESCE(r."dispatchedAt", r."paidAt"), o."id"`
-  return rows.map(({ own, sameContact, sameAddress, ...row }) => ({ ...row,
-    flags: [own && 'OWNER', sameContact && 'SAME_CONTACT', sameAddress && 'SAME_ADDRESS'].filter(Boolean) as ShareFlag[] }))
+  return rows.map(({ own, sameAddress, ...row }) => ({ ...row,
+    flags: [own && 'OWNER', sameAddress && 'SAME_ADDRESS'].filter(Boolean) as ShareFlag[] }))
 }
 
 // The shares of one page of admin orders, by order id.

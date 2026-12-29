@@ -13,7 +13,7 @@ export type CodeOwner = {
   paidPaise: number, toPayPaise: number, paidThisTaxYearPaise: number
 }
 // Why to look at an order before paying its share: the person's own phone, or a contact or address used before.
-export type ShareFlag = 'OWNER' | 'SAME_CONTACT' | 'SAME_ADDRESS'
+export type ShareFlag = 'OWNER' | 'SAME_ADDRESS'
 // The admin order's field `couponShare`: the shop keeps sweetsPaise − sharePaise.
 export type OrderShare = { name: string, percent: number, sweetsPaise: number, sharePaise: number, flags: ShareFlag[] }
 export type CodePayout = { id: string, amountPaise: number, paidAt: string, voidedAt: string | null }
