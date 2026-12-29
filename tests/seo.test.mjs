@@ -459,7 +459,12 @@ test('one landing page tells all of Tamil Nadu how to get the sweets', async () 
   for (const words of [...cities, '7603-945699', 'when online payment is open', '₹50 to ₹90', 'PIN code']) assert.ok(html.includes(words), words)
   assert.match(html, /<p lang="ta">[^<]*[\u0B80-\u0BFF]/)
   for (const path of paths.filter(path => path.startsWith('/products/'))) assert.ok(html.includes('href="' + path + '"'), path)
-  assert.ok(html.includes('250g ₹160 · 500g ₹300 · 1kg ₹600'))
+  // The site's number style, and a pack stays on one line with its price.
+  assert.ok(html.includes('250g\u00a0₹160 · 500g\u00a0₹300 · 1kg\u00a0₹600'))
+  assert.ok(html.includes('1kg\u00a0₹1,200'))
+  const order = ['<h1>', 'lang="ta"', 'What we send', 'How to order', 'Delivery cost and time', 'every district of Tamil Nadu?</h2>']
+  const found = order.map(words => html.indexOf(words, html.indexOf('<div id="root">')))
+  assert.deepEqual([...found].sort((a, b) => a - b), found, 'sweets come before how to order')
   const questions = [...html.matchAll(/<section><h2>([^<]+\?)<\/h2><p>([^<]+)<\/p><\/section>/g)].map(match => [unescapeHtml(match[1]), unescapeHtml(match[2])])
   assert.ok(questions.length >= 4 && questions.length <= 5, questions.length + ' questions')
   assert.deepEqual(node(graphOf(html), 'FAQPage').mainEntity.map(item => [item.name, item.acceptedAnswer.text]), questions)
@@ -477,13 +482,29 @@ test('the live delivery page lists the live sweets, and the footer and shipping 
   const render = element => renderToString(createElement(MemoryRouter, null, element))
   const product = { id: 1, name: 'Mysore Pak', description: 'Fixture.', category: 'Traditional Sweets', image: '/products/mysore-pak.webp',
     prices: { '250g': 170, '500g': 320, '1kg': 640 }, soldOut: ['1kg'] }
-  const page = render(createElement(DeliveryPage, { products: [product] })).replaceAll('<!-- -->', '')
+  const gone = { ...product, id: 2, name: 'Kaju Katli', soldOut: [], inStock: false }
+  const delivery = (products, status = 'ready') => render(createElement(DeliveryPage, { products, status, weights: {}, wishlist: [],
+    onWeightChange() {}, onAddToCart() {}, onToggleWishlist() {} })).replaceAll('<!-- -->', '')
+  const page = delivery([product, gone])
   assert.match(page, /<h1>Sweets Delivered All Over Tamil Nadu<\/h1>/)
-  assert.match(page, /href="\/products\/mysore-pak"/)
-  assert.ok(page.includes('250g ₹170 · 500g ₹320 · 1kg ₹640 (sold out)'))
-  assert.match(page, /<p lang="ta">/)
-  // Before the live catalogue arrives, no bundled price is shown.
-  assert.doesNotMatch(render(createElement(DeliveryPage, { products: [] })), /250g/)
+  // The same cards as /shop-all: picture, name, price, weight choice, add to bag and sold out.
+  assert.match(page, /class="shop-listing[\s"]/)
+  assert.equal(page.match(/<article class="module-product /g).length, 2)
+  for (const words of ['href="/products/mysore-pak"', '<img', '₹170', 'Choose weight for Mysore Pak', 'ADD TO BAG', 'Out of stock']) assert.ok(page.includes(words), words)
+  // Intro, Tamil, the sweets, then how to order.
+  const found = ['<h1>', '<p lang="ta">', 'What we send', 'How to order', 'Delivery cost and time'].map(words => page.indexOf(words))
+  assert.ok(found.every((at, index) => at > (found[index - 1] ?? -1)), found.join())
+  assert.match(page, /<a class="button button-primary" href="tel:\+917603945699">Call 7603-945699<\/a>/)
+  assert.match(page, /<a class="button button-outline" href="\/contact"[^>]*>Contact the shop<\/a>/)
+  // While the catalogue loads, the shop's loader holds the room; no bundled price is ever shown.
+  const loading = delivery([], 'loading')
+  assert.match(loading, /is-loading/)
+  assert.match(loading, /tl--inline/)
+  assert.doesNotMatch(loading, /₹\d{3}/)
+  // Without the catalogue the page still reads and links to the shop.
+  const failed = delivery([], 'failed')
+  assert.doesNotMatch(failed, /tl--inline|is-loading|module-product/)
+  for (const words of ['could not be loaded', 'href="/shop-all"', 'How to order']) assert.ok(failed.includes(words), words)
   for (const element of [createElement(SiteFooter, { footerRef: { current: null }, onNavigate() {} }), createElement(InfoPage, { page: 'shipping' })]) {
     assert.ok(render(element).includes('href="' + deliveryPath + '"'))
   }

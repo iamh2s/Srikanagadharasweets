@@ -4,7 +4,8 @@ import { topics } from './supportTopics.js'
 
 const answer = (topic: 'faq' | 'shipping', question: string) => topics[topic].entries.find(([asked]) => asked === question)![1]
 
-export const packPrice = (weight: string, price: number) => `${weight} ₹${price}`
+// The number style of the site, and a no-break space so a pack stays on one line with its price.
+export const packPrice = (weight: string, price: number) => `${weight}\u00a0₹${price.toLocaleString('en-IN')}`
 
 export const deliveryPage = {
   path: '/tamil-nadu-sweets-delivery',

@@ -484,6 +484,9 @@ function App() {
     )
   }
 
+  const changeWeight = (productId: number, weight: Weight) =>
+    setWeights(current => ({ ...current, [productId]: weight }))
+
   // =====================================
   // LOADER RENDERING
   // =====================================
@@ -608,7 +611,15 @@ function App() {
           ) : infoRoutes.includes(page) ? (
             <InfoPage page={page} />
           ) : page === 'tamil-nadu-sweets-delivery' ? (
-            <DeliveryPage products={products} />
+            <DeliveryPage
+              status={catalogStatus}
+              products={products}
+              weights={weights}
+              wishlist={wishlist}
+              onWeightChange={changeWeight}
+              onAddToCart={addToCart}
+              onToggleWishlist={toggleWishlist}
+            />
           ) : page === 'our-story' ? (
             <AboutPage />
           ) : serviceRoutes.includes(page) ? (
@@ -643,12 +654,7 @@ function App() {
               wishlistOnly={wishlistOnly}
               weights={weights}
               wishlist={wishlist}
-              onWeightChange={(productId, weight) =>
-                setWeights(current => ({
-                  ...current,
-                  [productId]: weight,
-                }))
-              }
+              onWeightChange={changeWeight}
               onAddToCart={addToCart}
               onViewProduct={setActiveProduct}
               onToggleWishlist={toggleWishlist}

@@ -212,22 +212,10 @@ const ProductTile = memo(function ProductTile({
   )
 })
 
-export function ProductPage({
-  page,
-  products,
-  categories,
-  weights,
-  onWeightChange,
-  onAddToCart,
-  wishlist,
-  onToggleWishlist,
-  catalogSearch,
-  onNavigate,
-  wishlistOnly,
-}: ModulePagesProps) {
-  const location = useLocation()
-  const [params, setParams] = useSearchParams()
+export type ProductGridProps = Pick<ModulePagesProps, 'products' | 'weights' | 'wishlist' | 'onWeightChange' | 'onAddToCart' | 'onToggleWishlist'>
 
+// The shop's product cards, also shown on the delivery page. A parent with .shop-listing styles them.
+export function ProductGrid({ products, weights, wishlist, onWeightChange, onAddToCart, onToggleWishlist }: ProductGridProps) {
   /*
    * TRADITIONAL LOADER SYNCHRONIZATION
    */
@@ -249,6 +237,45 @@ export function ProductPage({
       window.removeEventListener('site:loader-complete', handleLoaderComplete)
     }
   }, [])
+
+  return (
+    <section
+      className={`module-products-grid module-content-wrap${
+        pageReady ? ' cinematic-ready' : ''
+      }`}
+      aria-label="Products"
+    >
+      {products.map((product, index) => (
+        <ProductTile
+          key={product.id}
+          product={product}
+          weight={weights[product.id] ?? '250g'}
+          index={index}
+          onWeightChange={onWeightChange}
+          onAddToCart={onAddToCart}
+          isWishlisted={wishlist.includes(product.id)}
+          onToggleWishlist={onToggleWishlist}
+        />
+      ))}
+    </section>
+  )
+}
+
+export function ProductPage({
+  page,
+  products,
+  categories,
+  weights,
+  onWeightChange,
+  onAddToCart,
+  wishlist,
+  onToggleWishlist,
+  catalogSearch,
+  onNavigate,
+  wishlistOnly,
+}: ModulePagesProps) {
+  const location = useLocation()
+  const [params, setParams] = useSearchParams()
 
   /*
    * SEARCH
@@ -474,25 +501,14 @@ export function ProductPage({
 
       {/* PRODUCT GRID */}
       {filteredProducts.length > 0 && (
-        <section
-          className={`module-products-grid module-content-wrap${
-            pageReady ? ' cinematic-ready' : ''
-          }`}
-          aria-label="Products"
-        >
-          {filteredProducts.map((product, index) => (
-            <ProductTile
-              key={product.id}
-              product={product}
-              weight={weights[product.id] ?? '250g'}
-              index={index}
-              onWeightChange={onWeightChange}
-              onAddToCart={onAddToCart}
-              isWishlisted={wishlistSet.has(product.id)}
-              onToggleWishlist={onToggleWishlist}
-            />
-          ))}
-        </section>
+        <ProductGrid
+          products={filteredProducts}
+          weights={weights}
+          wishlist={wishlist}
+          onWeightChange={onWeightChange}
+          onAddToCart={onAddToCart}
+          onToggleWishlist={onToggleWishlist}
+        />
       )}
 
 
