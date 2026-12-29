@@ -15,7 +15,6 @@ import {
 
 import { Navbar } from './components/Navbar'
 import { AnnouncementBar } from './components/AnnouncementBar'
-import { ContactShortcut } from './components/ContactShortcut'
 import { FeatherCursor } from './components/FeatherCursor'
 import StoreLoading, { markPageReady, openPageLoader, PageLoader } from './components/StoreLoading'
 import { loaderLine } from '../shared/loaderLine'
@@ -175,7 +174,6 @@ const useCatalogApi = import.meta.env.VITE_CATALOG_API_ENABLED !== '0'
 function App() {
   const location = useLocation()
   const routerNavigate = useRouterNavigate()
-  const footerRef = useRef<HTMLElement>(null)
   const currentRoute = location.pathname.replace(/^\/+|\/+$/g, '')
   const isAdminRoute = isAdminPath(location.pathname)
 
@@ -683,10 +681,8 @@ function App() {
           </Suspense>
         </main>
 
-        <SiteFooter footerRef={footerRef} onNavigate={navigate} />
+        <SiteFooter onNavigate={navigate} />
         <StoreWelcome page={page} />
-
-        <ContactShortcut footerRef={footerRef} onNavigate={navigate} />
 
         <AddedToBagMessage message={bagMessage} onClose={() => setBagMessage(null)} />
 

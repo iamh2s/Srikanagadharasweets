@@ -523,7 +523,7 @@ test('the live delivery page has one shop button and no products, and the footer
   assert.ok(found.every((at, index) => at > (found[index - 1] ?? -1)), found.join())
   assert.match(page, /<a class="button button-primary" href="tel:\+917603945699">Call 7603-945699<\/a>/)
   assert.match(page, /<a class="button button-outline" href="\/contact"[^>]*>Contact the shop<\/a>/)
-  for (const element of [createElement(SiteFooter, { footerRef: { current: null }, onNavigate() {} }), createElement(InfoPage, { page: 'shipping' })]) {
+  for (const element of [createElement(SiteFooter, { onNavigate() {} }), createElement(InfoPage, { page: 'shipping' })]) {
     assert.ok(render(element).includes('href="' + deliveryPath + '"'))
   }
 })
