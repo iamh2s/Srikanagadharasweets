@@ -78,10 +78,13 @@ export function CourierRefund({ order, csrfToken, done }: {
   </div>
 }
 
-/** The WhatsApp chat saying the parcel is on its way, sent from the shop's own phone. Null without a phone number. */
-export function sentChat({ reference, recipient = '', contact = '' }: { reference: string; recipient?: string; contact?: string }, courier: string | null, tracking: string | null) {
+type SentChatOrder = { reference: string; recipient?: string; contact?: string; whatsappMessages?: { enabled: boolean; optedIn: boolean } }
+
+/** The WhatsApp chat saying the parcel is on its way, sent from the shop's own phone. Null without a phone number,
+ *  and when automatic messages are on for this customer: the server then sends its own. */
+export function sentChat({ reference, recipient = '', contact = '', whatsappMessages }: SentChatOrder, courier: string | null, tracking: string | null) {
   const digits = contact.replace(/\D/g, '')
-  if (!digits) return null
+  if (!digits || (whatsappMessages?.enabled && whatsappMessages.optedIn)) return null
   const phone = storePhone.replace(/\D/g, '')
   const text = [`Hello ${recipient.trim().split(/\s+/)[0] || 'there'}, your Sri Kanagadhara Sweets order ${reference.slice(0, 8).toUpperCase()} is on its way.`,
     courier && `Courier: ${courier}.`, tracking && `Tracking number: ${tracking}.`,
@@ -91,9 +94,9 @@ export function sentChat({ reference, recipient = '', contact = '' }: { referenc
 
 type SentAs = { at: string; courier: string | null; tracking: string | null }
 
-/** "Mark as sent" on a paid order, asked twice because it can't be undone. It tells nobody: the shop sends the message itself. */
+/** "Mark as sent" on a paid order, asked twice because it can't be undone. The shop tells the customer itself, unless automatic messages do. */
 export function MarkSent({ order, csrfToken, changed }: {
-  order: { reference: string; recipient?: string; contact?: string; sentAt?: string | null; cancel?: object | null }
+  order: SentChatOrder & { sentAt?: string | null; cancel?: object | null }
   csrfToken: string; changed: (sentAt: string) => void
 }) {
   const id = useId()
