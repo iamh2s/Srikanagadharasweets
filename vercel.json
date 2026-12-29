@@ -75,7 +75,7 @@
       "handle": "filesystem"
     },
     {
-      "src": "/(?:adminofkanagadhara(?:/.*)?|account(?:/(?:orders(?:/[^/]+)?|addresses|wishlist))?|cart|checkout|payment/status|order-status|track-order|orders/[^/]+/confirmation|search|maintenance|500)/?",
+      "src": "/(?:adminofkanagadhara(?:/.*)?|account(?:/(?:orders(?:/[^/]+)?|addresses|wishlist))?|cart|checkout|payment/status|order-status|track-order|received|orders/[^/]+/confirmation|search|maintenance|500)/?",
       "dest": "/private.html"
     },
     {

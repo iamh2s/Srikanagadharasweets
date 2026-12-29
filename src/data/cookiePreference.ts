@@ -52,20 +52,23 @@ let googleLoaded = false
 /** True once a tracker has started on this page; only a reload removes it. */
 export function trackersLoaded() { return googleLoaded || clarityLoaded() || gtmLoaded() }
 
+// The dashboard, and the page from a payment e-mail: its address ends in the payment's id.
+const untracked = (pathname: string) => isAdminPath(pathname) || /^\/received\/?$/.test(pathname)
+
 /**
  * Apply the visitor's choice for the current page. Analytics never runs on
- * admin pages. Neither tracker can be fully unloaded once started, so a
+ * admin pages or /received. Neither tracker can be fully unloaded once started, so a
  * withdrawal or a move into admin reloads the page without them.
  */
 export function configureAnalytics(pathname = window.location.pathname) {
   if (!analyticsAvailable) return
-  const allowed = cookieChoice() === 'analytics' && !isAdminPath(pathname)
+  const allowed = cookieChoice() === 'analytics' && !untracked(pathname)
   if (googleAnalyticsAvailable) {
     Object.assign(window, { ['ga-disable-' + firebasePublicConfig.measurementId]: !allowed })
     if (allowed && !googleLoaded) {
       googleLoaded = true
       void import('../firebase').then(({ getFirebaseAnalytics }) => {
-        if (cookieChoice() === 'analytics' && !isAdminPath(window.location.pathname)) return getFirebaseAnalytics()
+        if (cookieChoice() === 'analytics' && !untracked(window.location.pathname)) return getFirebaseAnalytics()
       }).catch(() => console.error('Firebase Analytics initialization failed.'))
     }
   }

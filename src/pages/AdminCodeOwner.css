@@ -6,7 +6,6 @@
 .ks-code-list { display: grid; gap: 8px; margin: 0 0 8px; padding: 0; list-style: none; }
 .ks-code-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
 .ks-code-check { font-weight: 650; }
-.ks-code-verify { display: flex; flex-basis: 100%; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
 .ks-code-owner button, .ks-code-owner .ks-code-link { min-height: 44px; justify-content: center; }
 /* The person's six fields in two full rows, their boxes on one line whatever hint or error each has. */
 .ks-code-who { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); column-gap: 12px; }
@@ -18,6 +17,7 @@
 .ks-form .ks-code-bank legend { padding-inline: 4px; }
 .ks-code-pay { display: grid; gap: 12px; justify-items: start; padding: 12px; border: 1px solid var(--admin-line); border-radius: 8px; }
 .ks-code-pay h4 { margin: 0; font-size: 1.25rem; }
+.ks-code-owner .ks-code-send { display: inline-flex; align-items: center; text-decoration: none; min-height: 52px; padding: 14px 32px; font-size: 1.1rem; }
 .ks-code-bank-lines { display: grid; gap: 8px; margin: 0; justify-self: stretch; }
 .ks-code-bank-lines > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; align-items: center; max-width: 30rem; }
 .ks-code-bank-lines dt { grid-column: 1; font-size: 12px; }

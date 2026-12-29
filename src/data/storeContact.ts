@@ -4,6 +4,8 @@ export { legalLine, storeAddress, storeEmail, storeHoursText, storePhone } from 
 
 const configuredEmail = import.meta.env.VITE_STORE_CONTACT_EMAIL?.trim() ?? ''
 export const storePhoneHref = `tel:${internationalPhone}`
+// As written in an e-mail or on a page: +91 76039 45699.
+export const storePhoneText = `${internationalPhone.slice(0, 3)} ${internationalPhone.slice(3, 8)} ${internationalPhone.slice(8)}`
 export const prebookingPhone = '9677209077'
 export const prebookingPhoneHref = 'tel:+919677209077'
 

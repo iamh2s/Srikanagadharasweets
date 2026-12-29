@@ -1212,32 +1212,67 @@ test('the QR code holds the payment to the person, and a fresh bank change is po
   assert.equal(changedLine(null, now), '')
 })
 
-test('after "Yes, I paid it" the pay box asks for the OTP until the person has confirmed', async () => {
-  const { mailLine, OtpStep } = await codeOwnerModule()
-  assert.equal(mailLine('SENT', 'Hari', 'hari@gmail.com'), 'We sent an OTP to h…\u2060@gmail.com. Ask Hari for it when the money has arrived.')
-  assert.equal(mailLine('FAILED', 'Hari', 'hari@gmail.com'), 'The payment is noted. The e-mail did not go out.')
-  assert.match(mailLine('NO_ADDRESS', 'Hari', null), /No OTP was sent: there is no e-mail address for Hari/)
-  assert.match(mailLine('OFF', 'Hari', null), /No OTP was sent: .*not set up/)
-  const step = extra => plain(renderToString(createElement(OtpStep, { sent: { id: 'p1', amountPaise: 720, mail: 'SENT', ...extra }, name: 'Hari', email: 'hari@gmail.com', busy: false, verify: async () => null, resend: async () => '' })))
-  const asked = step({})
-  for (const words of ['h…\u2060@gmail.com', 'OTP from the e-mail', '>Verify<', 'Send the OTP again']) assert.ok(asked.includes(words), words + ' in ' + asked)
-  assert.ok(step({ mail: 'FAILED' }).includes('The e-mail did not go out.') && step({ mail: 'FAILED' }).includes('Send the OTP again'))
-  for (const mail of ['OFF', 'NO_ADDRESS']) assert.ok(!/<input|<button/.test(step({ mail })), mail)
-  const done = step({ verifiedAt: '2026-12-29T07:00:00.000Z' })
-  assert.ok(done.includes('✓ Paid ₹7.20. Verified by Hari on 29 December 2026.') && !/<input|<button/.test(done), done)
+const hari = { name: 'Hari Prasad', email: 'hari@gmail.com' }
+const pending = { id: '7f6a1c2e-0000-4000-8000-000000000001', amountPaise: 720, paidAt: '2026-12-29T06:00:00.000Z', voidedAt: null, verifiedAt: null }
+const confirmedAt = '2026-12-29T07:00:00.000Z'
+const html = (component, props) => plain(renderToString(createElement(component, props)))
+
+test('"Send e-mail" opens the shop’s Gmail, or the phone’s mail app, with the message and the link ready', async () => {
+  const { receiptMail } = await codeOwnerModule()
+  const href = receiptMail(pending, hari, 'HARI10', 'https://shop.example', false)
+  assert.ok(href.startsWith('https://mail.google.com/mail/?authuser=srikanagadharasweets%40gmail.com&view=cm&fs=1&tf=cm&to=hari%40gmail.com&su='), href)
+  const sent = new URL(href).searchParams
+  assert.equal(sent.get('su'), 'We sent you ₹7.20')
+  assert.equal(sent.get('body'), 'Hello Hari,\n\nwe sent you ₹7.20 for your code HARI10.\n\nPlease look in your bank account. When the money is there, open this link and press the button "Yes, I got the money":\n\nhttps://shop.example/received#' + pending.id
+    + '\n\nWe never ask for an OTP, a PIN or a bank password.\n\nThank you!\nSri Kanagadhara Sweets\n+91 76039 45699')
+  const phone = receiptMail(pending, hari, 'HARI10', 'https://shop.example', true)
+  assert.ok(phone.startsWith('mailto:hari@gmail.com?subject='), phone)
+  assert.equal(decodeURIComponent(phone.split('&body=')[1]), sent.get('body'))
 })
 
-test('later, the payments list says which payment waits for the OTP', async () => {
+test('after "Yes, I paid it" the pay box asks to send the e-mail, and says when the person has confirmed', async () => {
+  const { MailStep, LastPayout } = await codeOwnerModule()
+  const step = (payout, owner = hari) => html(MailStep, { payout, code: 'HARI10', owner })
+  const waiting = step(pending)
+  for (const words of ['₹7.20 to Hari Prasad', 'Now send Hari Prasad the e-mail. Gmail opens with the finished message. Press Send there.', 'Send e-mail', 'target="_blank"', 'Waiting until Hari Prasad opens the link and says yes.']) assert.ok(waiting.includes(words), words + ' in ' + waiting)
+  const done = step({ ...pending, verifiedAt: confirmedAt })
+  assert.ok(done.includes('✓ Paid ₹7.20. Verified by Hari Prasad on 29 December 2026.') && !/<a |<button/.test(done), done)
+  const nowhere = step(pending, { ...hari, email: null })
+  assert.ok(nowhere.includes('There is no e-mail address for Hari Prasad. Click Change the person to add one.') && !/<a |<button|Waiting until/.test(nowhere), nowhere)
+  const line = (payout, owner = hari) => html(LastPayout, { payout, code: 'HARI10', owner })
+  assert.ok(line(pending).includes('₹7.20 sent on 29 December 2026. Hari Prasad has not confirmed it yet.') && line(pending).includes('Send e-mail'))
+  assert.ok(line({ ...pending, verifiedAt: confirmedAt }).includes('✓ Paid ₹7.20. Verified by Hari Prasad on 29 December 2026.') && !line({ ...pending, verifiedAt: confirmedAt }).includes('<a '))
+})
+
+test('later, the payments list says which payment the person has not confirmed', async () => {
   const { Payouts } = await codeOwnerModule()
-  const payout = extra => ({ id: 'p1', amountPaise: 54000, paidAt: '2026-12-29T06:00:00.000Z', voidedAt: null, verifiedAt: null, ...extra })
-  const list = (extra, codes = true) => plain(renderToString(createElement(Payouts, { payouts: [payout(extra)], name: 'Hari', codes, busy: false, takeBack: () => {}, verify: async () => null, resend: async () => '' })))
+  const list = (extra, owner = hari) => html(Payouts, { payouts: [{ ...pending, ...extra }], code: 'HARI10', owner, busy: false, takeBack: () => {} })
   const open = list({})
-  for (const words of ['Waiting for the OTP', 'Enter the OTP', 'Send the OTP again', 'Take back']) assert.ok(open.includes(words), words + ' in ' + open)
-  const done = list({ verifiedAt: '2026-12-29T07:00:00.000Z' })
-  assert.ok(done.includes('✓ Paid. Verified by Hari on 29 December 2026') && !done.includes('<button'), done)
-  assert.ok(!list({ voidedAt: '2026-12-29T07:00:00.000Z' }).includes('<button'))
-  const noMail = list({}, false)
-  assert.ok(!noMail.includes('OTP') && noMail.includes('Take back'), noMail)
+  for (const words of ['Not confirmed yet', 'Send e-mail', 'Take back']) assert.ok(open.includes(words), words + ' in ' + open)
+  const done = list({ verifiedAt: confirmedAt })
+  assert.ok(done.includes('✓ Paid. Verified by Hari Prasad on 29 December 2026') && !/<a |<button/.test(done), done)
+  assert.ok(!/<a |<button/.test(list({ voidedAt: confirmedAt })))
+  const nowhere = list({}, { ...hari, email: null })
+  assert.ok(nowhere.includes('no e-mail address for Hari') && nowhere.includes('Take back') && !nowhere.includes('<a '), nowhere)
+})
+
+test('the /received page confirms only by its button, and says when a link is dead', async () => {
+  const { ReceivedView } = await vite.ssrLoadModule('/src/pages/ReceivedPage.tsx')
+  const receipt = { name: 'Hari', amountPaise: 720, code: 'HARI10', paidAt: pending.paidAt, verifiedAt: null }
+  const view = state => html(ReceivedView, { state, busy: false, confirm: () => {}, retry: () => {} })
+  const asked = view({ receipt })
+  for (const words of ['<h1>Hello Hari</h1>', 'We sent you ₹7.20 for your code HARI10 on 29 December 2026. Please look in your bank account.', 'Yes, I got the money', 'Not there yet? Wait one day, or call us:', 'href="tel:+917603945699"', '+91 76039 45699']) assert.ok(asked.includes(words), words + ' in ' + asked)
+  const done = view({ receipt: { ...receipt, verifiedAt: confirmedAt } })
+  assert.ok(done.includes('✓ Thank you, Hari. You confirmed ₹7.20.') && !done.includes('<button'), done)
+  const dead = view({ gone: true })
+  assert.ok(dead.includes('This link does not work any more.') && dead.includes('+91 76039 45699') && !dead.includes('<button'), dead)
+  const offline = view({ error: 'The shop’s server couldn’t be reached.' })
+  assert.ok(offline.includes('Try again') && !offline.includes('does not work any more'), offline)
+  const { getSeoPage } = await vite.ssrLoadModule('/shared/seo.ts')
+  assert.equal(getSeoPage('/received').indexable, false)
+  assert.ok(!getSeoPage('/received').title.includes('Not Found'), getSeoPage('/received').title)
+  const routes = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url), 'utf8')).routes
+  assert.ok(routes.some(route => route.dest === '/private.html' && new RegExp('^' + route.src + '$').test('/received')), 'vercel.json')
 })
 
 test('the month’s WhatsApp text has counts and sums only, as the privacy page says', async () => {

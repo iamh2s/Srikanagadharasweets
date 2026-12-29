@@ -29,7 +29,7 @@ function giftWasSeen() {
 }
 
 // Pages where the box would cover the pay step, or where the checkout already says what the gift is.
-const NO_GIFT_PAGES = ['privacy', 'cookies', 'cart', 'checkout', 'payment/status']
+const NO_GIFT_PAGES = ['received', 'privacy', 'cookies', 'cart', 'checkout', 'payment/status']
 
 export function StoreWelcome({ page }: { page: string }) {
   const [choice, setChoice] = useState(cookieChoice)

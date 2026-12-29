@@ -143,6 +143,16 @@ export function CouponsAdmin({ csrfToken }: { csrfToken: string }) {
     }).catch(failed => { if (!request.signal.aborted) setError(failed instanceof Error ? failed.message : 'The coupons could not be loaded.') })
     return () => request.abort()
   }, [reload])
+  // A payment waits for its person to press a button on their own phone: the list is read again when this tab comes
+  // back to the front, and every 15 seconds while it shows.
+  const waiting = Boolean(coupons?.some(coupon => coupon.owner?.lastPayout && !coupon.owner.lastPayout.verifiedAt))
+  useEffect(() => {
+    if (!waiting) return
+    const read = () => { if (document.visibilityState === 'visible') setReload(value => value + 1) }
+    const timer = setInterval(read, 15000)
+    document.addEventListener('visibilitychange', read)
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', read) }
+  }, [waiting])
   // After any change the list reloads and the row that was used is replaced, so focus moves to the panel's status line.
   // quiet: a step inside one row that goes on where it is, so the focus stays there.
   const changed = (text: string, quiet = false) => {
