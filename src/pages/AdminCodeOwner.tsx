@@ -62,7 +62,7 @@ export const ownerFields = (owner: CodeOwner, percentOff: number): OwnerFields =
 const whole = (text: string, most: number) => /^\d{1,2}$/.test(text) && Number(text) >= 1 && Number(text) <= most
 
 /** What to send, or the box to fix and why. bank is null when all its boxes are empty.
- *  A new code needs an e-mail address; "Change the person" may take it away, as the privacy words promise. */
+ *  needEmail is false only for a person who never had an address. */
 export function ownerInput({ name, phone, email, percentOff, percent, ...bank }: OwnerFields, needEmail = true):
   { owner: { name: string; phone: string; email: string | null; percent: number }; percentOff: number; bank: CodeBank | null } | { field: string; problem: string } {
   if (!name.trim() || name.trim().length > 80) return { field: 'owner-name', problem: 'Enter the person’s name.' }
@@ -83,6 +83,9 @@ export function ownerInput({ name, phone, email, percentOff, percent, ...bank }:
     bank: holder || upi ? { holder: holder || null, account: account || null, ifsc: ifsc || null, upi: upi || null } : null,
   }
 }
+
+/** The person as a change sends them: the server takes an e-mail address or none, never an empty one. */
+export const sentOwner = <T extends { email: string | null }>({ email, ...owner }: T): Omit<T, 'email'> & { email?: string } => email ? { ...owner, email } : owner
 
 /** "The customer pays ₹900, the person gets ₹45, the shop keeps ₹855.", or '' while a percent is not usable. */
 export function exampleLine(percentOff: string, percent: string) {
@@ -182,7 +185,7 @@ function useBank(code: string, wanted: boolean) {
   return answer
 }
 
-type OwnerChange = { percentOff: number; owner: { email: string | null; bank?: CodeBank | null } }
+type OwnerChange = { percentOff: number; owner: { email?: string; bank?: CodeBank | null } }
 
 /** "Change the person": its own boxes, which go when it closes. An untouched bank part is not sent, so the server keeps it. */
 function ChangeOwner({ code, owner, percentOff, busy, save }: { code: string; owner: CodeOwner; percentOff: number; busy: boolean; save: (change: OwnerChange) => void }) {
@@ -191,11 +194,12 @@ function ChangeOwner({ code, owner, percentOff, busy, save }: { code: string; ow
   useEffect(() => { if (answer?.bank) setFields(current => ({ ...current, ...bankFields(answer.bank!) })) }, [answer])
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const result = ownerInput(fields, false)
+    const result = ownerInput(fields, Boolean(owner.email))
     if ('problem' in result) return reportFieldError(event.currentTarget, result.field, result.problem)
     const before = answer?.bank ? bankFields(answer.bank) : NO_BANK
     const touched = (['holder', 'account', 'ifsc', 'upi'] as const).some(key => fields[key] !== before[key])
-    save({ percentOff: result.percentOff, owner: touched ? { ...result.owner, bank: result.bank } : result.owner })
+    const person = sentOwner(result.owner)
+    save({ percentOff: result.percentOff, owner: touched ? { ...person, bank: result.bank } : person })
   }
   return <form className="ks-form ks-code-form" onSubmit={submit} noValidate aria-label={`Change the person of ${code}`}>
     <OwnerBoxes fields={fields} change={setFields} busy={busy} bankBusy={owner.hasBank && !answer} />
@@ -486,7 +490,7 @@ export function OwnerPanel({ code, version, percentOff, owner, check = false, cs
   }
   const save = async (change: OwnerChange) => {
     const { email } = change.owner
-    if (await write(() => couponRequest('PATCH', '/' + code, { ...change, version }, csrfToken), `${code} saved.`, false, email && email !== owner.email ? code : '')) setChanging(false)
+    if (await write(() => couponRequest('PATCH', '/' + code, { ...change, version }, csrfToken), `${code} saved.`, false, email && email.toLowerCase() !== owner.email?.toLowerCase() ? code : '')) setChanging(false)
   }
   async function copy() {
     try { await navigator.clipboard.writeText(link); setCopied('Link copied.') } catch { setCopied('Copy the link: ' + link) }

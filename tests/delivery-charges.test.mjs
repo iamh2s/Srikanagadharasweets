@@ -1289,6 +1289,12 @@ test('the /received page confirms only by its button, and says when a link is de
 const codeHolder = { name: 'Ravi', phone: '+919000000000', email: 'ravi@example.com', emailVerifiedAt: null, emailKey: 'k-1', percent: 5, hasBank: true, accountEnd: '4321', orders: 12,
   sweetsPaise: 1080000, earnedPaise: 54000, waitingPaise: 0, paidPaise: 0, toPayPaise: 54000, paidThisTaxYearPaise: 0, lastPayout: null }
 
+test('a change never sends an empty e-mail address: the server takes an address or nothing', async () => {
+  const { sentOwner } = await codeOwnerModule()
+  assert.deepEqual(sentOwner({ name: 'Ravi', phone: '+919000000000', email: null, percent: 5 }), { name: 'Ravi', phone: '+919000000000', percent: 5 })
+  assert.equal(sentOwner({ name: 'Ravi', phone: '+919000000000', email: 'ravi@example.com', percent: 5 }).email, 'ravi@example.com')
+})
+
 test('the e-mail that checks a new address carries the code and the link, and nothing about a bank', async () => {
   const { checkMail } = await codeOwnerModule()
   const href = checkMail('k-1', { name: 'Ravi Kumar', email: 'ravi@example.com' }, 'RAVI10', 'https://shop.example', false)
