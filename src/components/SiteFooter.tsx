@@ -1,21 +1,19 @@
 import { Link } from 'react-router-dom'
-import type { RefObject } from 'react'
 import { BrandMark } from './Navbar'
 import { contactLinks, legalLine, storeAddress, storeContactEmail, storeEmail, storeEmailLink, storePhone, storePhoneHref } from '../data/storeContact'
 
 type SiteFooterProps = {
-  footerRef: RefObject<HTMLElement>
   onNavigate: (path: string) => void
 }
 
-export function SiteFooter({ footerRef, onNavigate }: SiteFooterProps) {
+export function SiteFooter({ onNavigate }: SiteFooterProps) {
   const navigate = (event: React.MouseEvent<HTMLAnchorElement>, path: string) => {
     event.preventDefault()
     onNavigate(path)
   }
 
   return (
-    <footer ref={footerRef} className="site-footer" id="footer">
+    <footer className="site-footer" id="footer">
       <div className="footer-main">
         <div className="footer-brand">
           <BrandMark light onNavigate={() => onNavigate('home')} />

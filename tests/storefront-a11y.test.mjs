@@ -1592,7 +1592,7 @@ test('the footer on every page and the contact page both say the shop is a unit 
   const { SiteFooter } = await vite.ssrLoadModule('/src/components/SiteFooter.tsx')
   globalThis.window = { location: { hostname: 'shop.test' } }
   const { InfoPage } = await vite.ssrLoadModule('/src/pages/InfoPage.tsx').finally(() => { delete globalThis.window })
-  const footer = renderToString(createElement(MemoryRouter, null, createElement(SiteFooter, { footerRef: { current: null }, onNavigate: () => {} })))
+  const footer = renderToString(createElement(MemoryRouter, null, createElement(SiteFooter, { onNavigate: () => {} })))
   assert.match(footer, /Sri Kanagadhara Sweets is a unit of SHAKSHA GROUP LLP\./, 'the footer shows the line')
   const contact = renderToString(createElement(MemoryRouter, null, createElement(InfoPage, { page: 'contact' })))
   const near = contact.match(/<address>[\s\S]*?<\/address>[\s\S]{0,400}/)[0]

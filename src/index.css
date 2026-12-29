@@ -612,7 +612,6 @@ dialog.shopping-dialog::backdrop { background: transparent; }
   .footer-contact { grid-column: 1 / -1; }
   .footer-bottom { min-height: unset; align-items: flex-start; flex-direction: column; gap: 11px; padding: 15px 22px 20px; font-size: 8px; }
   .footer-bottom > div { gap: 15px; }
-  .whatsapp-float { right: 12px; bottom: 12px; min-height: 39px; padding: 0 12px; }
   .cart-drawer { padding: 21px 17px 17px; }
   .product-modal { width: min(420px, 100%); max-height: calc(100dvh - 32px); grid-template-columns: 1fr; overflow-y: auto; }
   .product-modal > img { height: 230px; min-height: 0; }
@@ -2028,7 +2027,7 @@ body {
 }
 /* Preserve button contrast on both dark and light backgrounds. */
 .site-shell :is(.premium-add-button,.premium-quick-view,
-  .bestsellers-view-all,.whatsapp-float) { color: #fffaf0; }
+  .bestsellers-view-all) { color: #fffaf0; }
 .site-shell .button-light { color: #641b24; }
 /* Prevent tiny mobile labels while avoiding layout overflow. */
 @media (max-width: 600px) {

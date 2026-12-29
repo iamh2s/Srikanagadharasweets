@@ -47,6 +47,18 @@ test('a message with an order number offers "Open this order"', async () => {
   assert.equal(html.match(/>Open this order<\/button>/g)?.length, 1)
 })
 
+test('a message with a phone number can be answered on WhatsApp with one tap', () => {
+  const items = [{ ...enquiry('E1', 'contact'), name: 'Asha Kumar', phone: '+919876543210', message: 'Please cancel my order ABCDEF12.' },
+    { ...enquiry('E2', 'contact'), phone: '+6591234567' }, enquiry('E3', 'contact')]
+  const draw = archived => renderToString(createElement(admin.Queue, {
+    items, stages: ['New'], update: () => {}, remove: () => {}, restore: () => {}, pending: false, archived,
+  }))
+  const chats = [...draw(false).matchAll(/href="(https:\/\/wa\.me\/[^"]*)"/g)].map(([, href]) => decodeURIComponent(href))
+  assert.deepEqual(chats, ['https://wa.me/919876543210?text=Hello Asha, thank you for your message to Sri Kanagadhara Sweets about your order ABCDEF12. ',
+    'https://wa.me/6591234567?text=Hello Asha, thank you for your message to Sri Kanagadhara Sweets. '])
+  assert.doesNotMatch(draw(true), /wa\.me/, 'not on archived messages')
+})
+
 test('the enquiry editor keeps +91 fixed for Indian numbers and leaves an older foreign number as stored', () => {
   const editor = phone => renderToString(createElement(admin.EnquiryEditor, {
     item: phone === undefined ? null : { ...enquiry('E1', 'admin'), phone }, csrfToken: 'token', save: () => {}, close: () => {},
