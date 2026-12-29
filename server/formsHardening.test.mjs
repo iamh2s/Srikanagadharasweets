@@ -15,6 +15,7 @@ import { customerErasureRoutes } from './dist/server/infrastructure/customerEras
 import { postgresAdminRoutes } from './dist/server/infrastructure/postgresAdmin.js'
 import { postgresEnquiries } from './dist/server/infrastructure/postgresEnquiries.js'
 import { postgresCatalog } from './dist/server/infrastructure/postgresCatalog.js'
+import { receiptRoutes } from './dist/server/infrastructure/couponStore.js'
 import { announcementStore } from './dist/server/infrastructure/announcements.js'
 import { deliveryZoneStore } from './dist/server/infrastructure/deliveryZoneStore.js'
 import { DependencyUnavailable } from './dist/server/infrastructure/dependencyUnavailable.js'
@@ -129,7 +130,7 @@ async function productionApp(t, { lock = false, failing, enquiries = postgresEnq
     undefined, false, identity.customerOnly,
     { store: stores.factory('sks:rate:api:'), trustedProxies: [], originLock: lock ? originLock({ secret: lockSecret, edge: 'cloudflare' }, () => {}) : undefined },
     true, { captcha: { siteKey: 'fixture', verify: async (token, action) => token === 'fixture-' + action }, stores: stores.factory },
-    { admin, enquiries, origin }, announcementStore(database), deliveryZoneStore(database).find,
+    { admin, enquiries, origin, receipt: receiptRoutes(database, origin, stores.factory) }, announcementStore(database), deliveryZoneStore(database).find,
     undefined, { open: true, closing: false })
   const server = app.listen(0, '127.0.0.1')
   t.after(async () => { await new Promise(resolve => server.close(resolve)); catalog.close() })
@@ -166,6 +167,8 @@ export const inventory = {
   // The forms' WhatsApp code: the form guard, then 409 while WhatsApp is off; on, the security check and the shared code limit.
   'POST /api/v1/inquiries/whatsapp/start': { kind: 'enquiry-code', limits: ['whatsapp-code'], body: 1 },
   'POST /api/v1/inquiries/whatsapp/check': { kind: 'enquiry-code', limits: ['whatsapp-code-check'], body: 1 },
+  'POST /api/v1/receipt': { kind: 'public', limits: ['receipt'], body: 1, tooLarge: 404 },
+  'POST /api/v1/receipt/confirm': { kind: 'public', limits: ['receipt'], body: 1, tooLarge: 404 },
   'POST /api/v1/orders': { kind: 'customer', limits: ['customer-writes', 'coupons'], body: 8 },
   'POST /api/v1/orders/:id/cancel': customer(0),
   'POST /api/v1/payments/attempts': customer(4),
@@ -198,8 +201,6 @@ export const inventory = {
   'POST /api/v1/admin/categories': admin(1),
   'POST /api/v1/admin/coupons': admin(2),
   'POST /api/v1/admin/coupons/:code/payouts': admin(2),
-  'POST /api/v1/admin/coupons/:code/payouts/:id/code': admin(0),
-  'POST /api/v1/admin/coupons/:code/payouts/:id/verify': admin(2),
   'POST /api/v1/admin/customer-erasures': { ...admin(4), limits: ['admin-writes', 'erasure-writes'], tooLarge: 400 },
   'POST /api/v1/admin/customer-erasures/:id/retry': { ...admin(1), limits: ['admin-writes', 'erasure-writes'], tooLarge: 400 },
   'POST /api/v1/admin/customer-erasures/preview': { ...admin(1), limits: ['admin-writes', 'erasure-reads'], tooLarge: 400 },
@@ -241,7 +242,7 @@ test('every write route in the production app is listed with its guard, body lim
 test('every write route refuses missing credentials uncounted, checks origin and CSRF, counts per client and bounds its body', async t => {
   const h = await productionApp(t, { enquiries: stubEnquiries() })
   const routeCounts = () => h.stores.keys.filter(key => key.startsWith('sks:rate:') && !key.startsWith('sks:rate:api:')).length
-  const names = ['admin-writes', 'admin-uploads', 'customer-writes', 'logout', 'session-revoke', 'inquiries']
+  const names = ['admin-writes', 'admin-uploads', 'customer-writes', 'logout', 'session-revoke', 'inquiries', 'receipt']
   let account = 0
   for (const [entry, spec] of Object.entries(inventory)) {
     const [method, path] = entry.split(' ')
@@ -278,6 +279,13 @@ test('every write route refuses missing credentials uncounted, checks origin and
       if (spec.limits.includes('admin-uploads')) assert.match(response.headers.get('ratelimit-policy') ?? '', /"admin-uploads"/, entry)
     }
   }
+})
+
+test('a visitor opens and confirms payment links 30 times per 15 minutes, both together', async t => {
+  const h = await productionApp(t, { lock: true })
+  const visit = (path, address) => h.call('POST', '/api/v1/receipt' + path, { headers: signed(address), body: {} })
+  for (let i = 0; i < 30; i++) assert.equal((await visit(i % 2 ? '' : '/confirm', '198.51.100.30')).status, 404)
+  assert.deepEqual([(await visit('', '198.51.100.30')).status, (await visit('/confirm', '198.51.100.30')).status, (await visit('', '198.51.100.31')).status], [429, 429, 404])
 })
 
 test('administrators get 120 writes and 20 uploads per 15 minutes each, counted once per request', async t => {

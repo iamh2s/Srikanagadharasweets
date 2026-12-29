@@ -7,7 +7,6 @@ import { enquiryInput, inquiryStatus } from '../inquiries.js'
 import { parseSpecialOffer, type SpecialOfferInput, type SpecialOfferStore } from '../specialOffers.js'
 import { Prisma, type PrismaClient } from '../generated/prisma/client.js'
 import { adminCatalog, adminFailure, identifier, managementJson, noStore, recheckAdmin, recordAction, strongId } from './adminCatalog.js'
-import type { payoutCodes } from './payoutCodes.js'
 import { ownerOnly, superAdminRoutes, type GoogleDirectory } from './superAdminManagement.js'
 import { AdminMediaError, adminMedia } from './adminMedia.js'
 import { announcementAdminRoutes, announcementStore } from './announcements.js'
@@ -182,7 +181,7 @@ type WorkspaceStatus = {
 
 export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore, adminOnly: RequestHandler, media = adminMedia(),
   directory?: GoogleDirectory, status: WorkspaceStatus = { catalogSource: 'bundled', checkoutMode: 'disabled' },
-  erasures?: Router, now = Date.now, whatsappEnabled = false, payoutMail?: ReturnType<typeof payoutCodes>,
+  erasures?: Router, now = Date.now, whatsappEnabled = false,
 ) {
   const router = Router()
   router.use(noStore, adminOnly)
@@ -221,7 +220,7 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
   })
   router.use(announcementAdminRoutes(announcementStore(db), adminOnly))
   router.use(deliveryZoneAdminRoutes(deliveryZoneStore(db), adminOnly))
-  router.use(couponAdminRoutes(db, adminOnly, now, payoutMail))
+  router.use(couponAdminRoutes(db, adminOnly, now))
   if (erasures) router.use(erasures)
 
   router.get('/offers', async (_req, res) => res.json({ data: await offers.list(true) }))
