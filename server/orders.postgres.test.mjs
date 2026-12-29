@@ -2640,7 +2640,7 @@ test('codes for people: the discount, the share, the bank details, the statement
   // After a new address the next payment waits again; taking one back and reading still work.
   assert.equal((await save({ percent: 10, email: 'fixture.new@example.test' }))[0], 200)
   await unpaid()
-  const early = await db.couponPayout.create({ data: { code: 'RAVI5', amountPaise: 100, paidAt: new Date(now), paidBy: 'fixture-admin' } })
+  const early = await db.couponPayout.create({ data: { code: 'RAVI5', amountPaise: 100, paidAt: new Date(now + 1), paidBy: 'fixture-admin' } })
   assert.deepEqual([(await ravi()).lastPayout.id, (await admin('DELETE', payout(early.id)))[0], (await admin('GET', '/coupons/RAVI5/statement?month=2026-11'))[0]], [early.id, 200, 200])
   await db.couponPayout.delete({ where: { id: early.id } })
   const newKey = (await ravi()).emailKey
