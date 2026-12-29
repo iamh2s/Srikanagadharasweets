@@ -23,7 +23,7 @@ import { SuperAdminManagement } from './SuperAdminManagement'
 import { CustomerErasureAdmin } from './AdminCustomerErasure'
 import { AdminProductRow } from '../components/AdminProductRow'
 import { AnnouncementsAdmin } from './AdminAnnouncements'
-import { AdminCourierCharge, CourierRefund, courierPanelShows } from './AdminCourierCharge'
+import { AdminCourierCharge, CourierRefund, MarkSent, courierPanelShows } from './AdminCourierCharge'
 import { AdminWhatsAppPanel, type WhatsAppMessages } from './AdminWhatsAppPanel'
 import { AdminCancelRefund, ConfirmedLink } from './AdminCancelRefund'
 import { orderNumberIn } from '../data/orderNumber'
@@ -1103,6 +1103,9 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
         {orderRoutes && persistent && section === ordersSection && !orderArchived && courierPanelShows(order) && <AdminCourierCharge csrfToken={csrfToken}
           order={{ reference: order.reference, recipient: order.quote?.customer?.recipient, contact: order.quote?.customer?.contact, deliveryChargeStatus: order.deliveryChargeStatus, deliveryChargePaise: order.deliveryChargePaise, deliveryLinkUrl: order.deliveryLinkUrl }}
           changed={update => setOrders(items => items.map(item => item.reference === order.reference ? { ...item, ...update } : item))} />}
+        {orderRoutes && persistent && section === ordersSection && !orderArchived && order.orderStatus === 'Paid' && <MarkSent csrfToken={csrfToken}
+          order={{ ...order, recipient: order.quote?.customer?.recipient, contact: order.quote?.customer?.contact }}
+          changed={() => setOrderRefresh(value => value + 1)} />}
         {orderRoutes && persistent && section === ordersSection && !orderArchived && <AdminWhatsAppPanel order={order} csrfToken={csrfToken} refresh={() => setOrderRefresh(value => value + 1)} />}
         {orderRoutes && persistent && section === ordersSection && !orderArchived && order.orderStatus === 'Paid' && <ConfirmedLink
           order={{ ...order, totalPaise: order.amountPaise, recipient: order.quote?.customer?.recipient, contact: order.quote?.customer?.contact }} />}

@@ -1258,3 +1258,17 @@ test('the hand-sent "order confirmed" message carries the order, and hides when 
   assert.ok(confirmedChat(order(auto(false, false, 'queued'))))
   assert.ok(confirmedChat(order(auto(true, false, 'failed'))))
 })
+
+test('a paid order can be marked as sent once, and the hand-sent message carries only what was typed', async () => {
+  const { MarkSent, sentChat } = await vite.ssrLoadModule('/src/pages/AdminCourierCharge.tsx')
+  const order = { reference: '3f2b8c1e-1111-4222-8333-444455556666', recipient: 'Ravi Kumar', contact: '+919876543210' }
+  const text = (courier, tracking) => decodeURIComponent(sentChat(order, courier, tracking).split('text=')[1])
+  assert.ok(sentChat(order, null, null).startsWith('https://wa.me/919876543210?text='))
+  assert.equal(text('DTDC', 'X123'), 'Hello Ravi, your Sri Kanagadhara Sweets order 3F2B8C1E is on its way. Courier: DTDC. Tracking number: X123. Questions? Call +91 76039 45699. Thank you!')
+  assert.equal(text(null, null), 'Hello Ravi, your Sri Kanagadhara Sweets order 3F2B8C1E is on its way. Questions? Call +91 76039 45699. Thank you!')
+  assert.equal(sentChat({ ...order, contact: '' }, 'DTDC', null), null)
+  const show = extra => renderToString(createElement(MarkSent, { order: { ...order, ...extra }, csrfToken: 't', changed: () => {} }))
+  assert.match(show({ sentAt: null, cancel: null }), />Mark as sent</)
+  assert.equal(show({ sentAt: '2026-12-30T05:00:00.000Z' }), '')
+  assert.equal(show({ sentAt: null, cancel: { at: null, reason: 'customer_asked' } }), '')
+})

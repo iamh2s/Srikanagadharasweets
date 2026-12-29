@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { formatOfferPrice } from '../data/specialOfferClient'
+import { storePhone } from '../data/storeContact'
 import './AdminCourierCharge.css'
 import './AdminCancelRefund.css'
 
@@ -70,6 +71,71 @@ export function CourierRefund({ order, csrfToken, done }: {
         <div className="ks-courier-actions">
           <button type="button" className="ks-admin-primary ks-courier-send" disabled={pending} aria-busy={pending} onClick={() => void mark()}>
             {pending ? 'Saving…' : 'Yes, it is refunded'}</button>
+          <button type="button" className="ks-admin-edit ks-courier-link" disabled={pending} onClick={() => { setAsking(false); setError('') }}>Go back</button>
+        </div>
+      </div>}
+    {error && <p role="alert" className="ks-courier-error">{error}</p>}
+  </div>
+}
+
+/** The WhatsApp chat saying the parcel is on its way, sent from the shop's own phone. Null without a phone number. */
+export function sentChat({ reference, recipient = '', contact = '' }: { reference: string; recipient?: string; contact?: string }, courier: string | null, tracking: string | null) {
+  const digits = contact.replace(/\D/g, '')
+  if (!digits) return null
+  const phone = storePhone.replace(/\D/g, '')
+  const text = [`Hello ${recipient.trim().split(/\s+/)[0] || 'there'}, your Sri Kanagadhara Sweets order ${reference.slice(0, 8).toUpperCase()} is on its way.`,
+    courier && `Courier: ${courier}.`, tracking && `Tracking number: ${tracking}.`,
+    `Questions? Call +91 ${phone.slice(0, 5)} ${phone.slice(5)}. Thank you!`].filter(Boolean).join(' ')
+  return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`
+}
+
+type SentAs = { courier: string | null; tracking: string | null }
+
+/** "Mark as sent" on a paid order, asked twice because it can't be undone. It tells nobody: the shop sends the message itself. */
+export function MarkSent({ order, csrfToken, changed }: {
+  order: { reference: string; recipient?: string; contact?: string; sentAt?: string | null; cancel?: object | null }
+  csrfToken: string; changed: () => void
+}) {
+  const id = useId()
+  // null until the button is first pressed, so that only "Go back" moves the focus to it.
+  const [asking, setAsking] = useState<boolean | null>(null)
+  const [courier, setCourier] = useState('')
+  const [tracking, setTracking] = useState('')
+  const [pending, setPending] = useState(false)
+  const [error, setError] = useState('')
+  const [sent, setSent] = useState<SentAs | null>(null)
+  const question = useRef<HTMLParagraphElement>(null)
+  const result = useRef<HTMLParagraphElement>(null)
+  useEffect(() => { if (asking) question.current?.focus() }, [asking])
+  useEffect(() => { if (sent) result.current?.focus() }, [sent])
+  // The box stays after its own send, when the order read again already says "sent".
+  if (!sent && (order.sentAt || order.cancel)) return null
+  async function mark() {
+    if (pending) return
+    setPending(true); setError('')
+    const response = await fetch(`/api/v1/admin/orders/${order.reference}/dispatch`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-SKS-Auth': '1', 'X-CSRF-Token': csrfToken },
+      body: JSON.stringify({ courier: courier.trim() || undefined, tracking: tracking.trim() || undefined }),
+    }).catch(() => null)
+    const answer = await response?.json().catch(() => null)
+    const dispatch = answer?.data?.dispatch as SentAs | undefined
+    if (response?.ok && dispatch) { setSent(dispatch); changed() }
+    else setError(answer?.error?.message ?? 'Not saved. Try again.')
+    setPending(false)
+  }
+  const chat = sent && sentChat(order, sent.courier, sent.tracking)
+  return <div className="ks-admin-courier ks-admin-refund">
+    {sent ? <>
+      <p ref={result} tabIndex={-1} role="status">Marked as sent.</p>
+      {chat && <a href={chat} className="ks-admin-edit ks-courier-link" target="_blank" rel="noopener noreferrer">Tell the customer on WhatsApp</a>}
+    </> : !asking ? <button type="button" className="ks-admin-edit ks-courier-link" autoFocus={asking === false} onClick={() => setAsking(true)}>Mark as sent</button>
+      : <div className="ks-refund-confirm" role="group" aria-labelledby={id + 'question'}>
+        <p id={id + 'question'} ref={question} tabIndex={-1}><strong>Is the parcel with the courier? You can’t undo this.</strong></p>
+        {([['Courier', courier, setCourier], ['Tracking number', tracking, setTracking]] as const).map(([label, value, set]) => <label key={label} className="ks-courier-field">
+          {label} (optional)<input className="ks-control" maxLength={60} autoComplete="off" value={value} disabled={pending} onChange={event => set(event.target.value)} /></label>)}
+        <div className="ks-courier-actions">
+          <button type="button" className="ks-admin-primary ks-courier-send" disabled={pending} aria-busy={pending} onClick={() => void mark()}>
+            {pending ? 'Saving…' : 'Yes, it is sent'}</button>
           <button type="button" className="ks-admin-edit ks-courier-link" disabled={pending} onClick={() => { setAsking(false); setError('') }}>Go back</button>
         </div>
       </div>}
