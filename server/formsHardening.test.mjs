@@ -198,6 +198,8 @@ export const inventory = {
   'POST /api/v1/admin/categories': admin(1),
   'POST /api/v1/admin/coupons': admin(2),
   'POST /api/v1/admin/coupons/:code/payouts': admin(2),
+  'POST /api/v1/admin/coupons/:code/payouts/:id/code': admin(0),
+  'POST /api/v1/admin/coupons/:code/payouts/:id/verify': admin(2),
   'POST /api/v1/admin/customer-erasures': { ...admin(4), limits: ['admin-writes', 'erasure-writes'], tooLarge: 400 },
   'POST /api/v1/admin/customer-erasures/:id/retry': { ...admin(1), limits: ['admin-writes', 'erasure-writes'], tooLarge: 400 },
   'POST /api/v1/admin/customer-erasures/preview': { ...admin(1), limits: ['admin-writes', 'erasure-reads'], tooLarge: 400 },
