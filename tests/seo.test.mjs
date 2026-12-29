@@ -291,7 +291,7 @@ test('the FAQ answers the questions people ask, and its data matches the visible
     ['Which sweets do you sell?', ['Mysore Pak', 'Kaju Katli', 'Kalakand', 'Sonpapdi', 'Dry Fruit Halwa']],
     ['Do you take orders for weddings and offices?', ['Yes', 'Bulk enquiries']],
     ['What is the 1 kg assorted box?', ['₹750', 'Kaju Katli and Kaju Roll are not included']],
-    ['Can I cancel my order?', ['within 1 hour', '10%']],
+    ['Can I cancel my order?', ['until we send it', '20%', '80%']],
     ['Do prices include GST?', ['Yes', 'GST']],
   ]) for (const word of words) assert.ok(answer(question).includes(word), question + ' → ' + word)
 })

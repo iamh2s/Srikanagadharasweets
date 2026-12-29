@@ -30,6 +30,7 @@ import type { originLock } from './security/originLock.js'
 import { inquiryRoutes } from './inquiries.js'
 import { locationRoutes } from './locations.js'
 import { catalogSlug as slug } from '../shared/catalogSlug.js'
+import { optimizedCloudinaryImage } from '../shared/cloudinaryMedia.js'
 
 // ======================================================
 // CATEGORY CONFIGURATION
@@ -648,11 +649,11 @@ export function createApp(
   app.get('/api/v1/special-offer-media/:id', async (req, res) => {
     const store = catalog.specialOffers()
     const cloudUrl = await store.publishedCloudUrl?.(req.params.id)
-    if (cloudUrl) return res.set('Cache-Control', 'no-store').redirect(302, cloudUrl)
+    if (cloudUrl) return res.set('Cache-Control', 'no-store').redirect(302, optimizedCloudinaryImage(cloudUrl, 1200))
     const url = imageIdPattern.test(req.params.id) && catalog.cloudMedia(req.params.id)
     if (url) {
       if (!await store.hasPublishedMedia(req.params.id)) return respondError(res, 404, 'NOT_FOUND', 'Offer media unavailable.')
-      return res.set('Cache-Control', 'no-store').redirect(302, url)
+      return res.set('Cache-Control', 'no-store').redirect(302, optimizedCloudinaryImage(url, 1200))
     }
     const media = await store.media(req.params.id)
     if (!media) return respondError(res, 404, 'NOT_FOUND', 'Offer media unavailable.')

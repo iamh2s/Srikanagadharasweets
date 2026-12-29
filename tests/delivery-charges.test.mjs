@@ -861,6 +861,13 @@ test('the policy pages say delivery is by courier only, not in the price, sent a
   }
   assert.match(copy('returns'), /If we cancel your order, we refund everything you paid, including the delivery charge/)
   assert.doesNotMatch(copy('returns'), /A refund from us covers what you paid on this site/)
+  // The owner's cancel rule (29 Dec 2026): 20% kept, 80% back in 10 business days, no free first hour.
+  for (const topic of ['faq', 'returns', 'terms']) {
+    assert.match(copy(topic), /we keep a cancellation fee of 20% of the amount you paid for the sweets and send 80% back to you/, topic)
+    assert.doesNotMatch(copy(topic), /10%|1 hour|5 to 10/, topic)
+  }
+  assert.match(copy('returns'), /within 10 business days/)
+  assert.match(copy('returns'), /cancelled before we send it, you get the whole delivery charge back/)
   assert.doesNotMatch(copy('terms'), /including delivery/)
   assert.match(copy('privacy'), /share your name, phone number and delivery address with the courier only to deliver your order/)
 })
