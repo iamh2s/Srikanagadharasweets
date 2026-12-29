@@ -351,7 +351,8 @@ export function LastPayout({ payout, code, owner }: { payout: CodePayout; code: 
   </div>
 }
 
-type PayoutsProps = { payouts: CodePayout[]; code: string; owner: Person; busy: boolean; takeBack: (id: string) => void }
+// lastPayout: null for every admin but the store owner, and only the owner's list has the real payment ids for a link.
+type PayoutsProps = { payouts: CodePayout[]; code: string; owner: Person & { lastPayout: CodePayout | null }; busy: boolean; takeBack: (id: string) => void }
 
 export function Payouts({ payouts, code, owner, busy, takeBack }: PayoutsProps) {
   const [asking, setAsking] = useState('')
@@ -364,7 +365,7 @@ export function Payouts({ payouts, code, owner, busy, takeBack }: PayoutsProps) 
       {payout.verifiedAt && !payout.voidedAt && <span className="ks-code-check">{paidLine(payout)}</span>}
       {open && <span className="ks-code-check">Not confirmed yet</span>}
       {open && <span className="ks-admin-record-actions">
-        <SendEmail payout={payout} code={code} owner={owner} />
+        {owner.lastPayout && <SendEmail payout={payout} code={code} owner={owner} />}
         {asking !== payout.id && <button type="button" className="ks-admin-edit" disabled={busy} onClick={() => setAsking(payout.id)}>Take back<span className="sr-only"> the payment of {rupees(payout.amountPaise)}</span></button>}
       </span>}
       {asking === payout.id && <Ask question={`Take back the note of ${rupees(payout.amountPaise)}? No money moves.`} yes="Yes, take it back" busy={busy}

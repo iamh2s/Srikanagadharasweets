@@ -1246,13 +1246,15 @@ test('after "Yes, I paid it" the pay box asks to send the e-mail, and says when 
 
 test('later, the payments list says which payment the person has not confirmed', async () => {
   const { Payouts } = await codeOwnerModule()
-  const list = (extra, owner = hari) => html(Payouts, { payouts: [{ ...pending, ...extra }], code: 'HARI10', owner, busy: false, takeBack: () => {} })
+  const list = (extra, owner = { ...hari, lastPayout: pending }) => html(Payouts, { payouts: [{ ...pending, ...extra }], code: 'HARI10', owner, busy: false, takeBack: () => {} })
   const open = list({})
   for (const words of ['Not confirmed yet', 'Send e-mail', 'Take back']) assert.ok(open.includes(words), words + ' in ' + open)
   const done = list({ verifiedAt: confirmedAt })
   assert.ok(done.includes('✓ Paid ₹7.20. Confirmed with the link on 29 December 2026.') && !/<a |<button/.test(done), done)
   assert.ok(!/<a |<button/.test(list({ voidedAt: confirmedAt })))
-  const nowhere = list({}, { ...hari, email: null })
+  // Another admin's list has made-up payment numbers (lastPayout is null for them): no link to a dead page.
+  assert.ok(!list({}, { ...hari, lastPayout: null }).includes('<a '))
+  const nowhere = list({}, { ...hari, email: null, lastPayout: pending })
   assert.ok(nowhere.includes('no e-mail address for Hari') && nowhere.includes('Take back') && !nowhere.includes('<a '), nowhere)
 })
 
