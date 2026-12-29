@@ -18,6 +18,6 @@ export const deliveryPage = {
     ['How can I pay?', 'Online with Razorpay: UPI, card, net banking or wallet. When online payment is closed, call us and order by phone.'],
     ['How much does delivery cost?', 'It depends on your address and is not in the price of the sweets. We send you the charge after you order, and we dispatch your sweets when it is paid.'],
     ['How long does delivery take?', 'It depends on the distance to your address. Ask us for the expected time for your PIN code before you order.'],
-    ['Can I cancel my order?', 'Yes, free within 1 hour of ordering if we have not dispatched it yet. After that, see our cancellation and refund page.'],
+    ['Can I cancel my order?', 'Yes, until we send it. Call us or send us a message with your order number. Our cancellation and refund page explains the fee.'],
   ],
 } as const
