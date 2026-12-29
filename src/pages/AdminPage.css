@@ -239,7 +239,7 @@
   .ks-order-card h3 { order: 1; } .ks-order-main > p { order: 2; } .ks-order-side > .ks-admin-pill { order: 3; margin-top: 10px; }
   .ks-order-side > .ks-admin-order-details { order: 4; margin-top: 8px; }
   .ks-order-main > .ks-admin-order-details { order: 5; margin-top: 10px; }
-  .ks-order-card .ks-order-main > ul { order: 6; margin-top: 10px; } .ks-order-card .ks-order-main > small { order: 7; margin-top: 12px; }
+  .ks-order-card .ks-order-main > ul, .ks-order-main > .ks-code-owner { order: 6; margin-top: 10px; } .ks-order-card .ks-order-main > small { order: 7; margin-top: 12px; }
   .ks-order-side > :not(.ks-admin-pill, .ks-admin-order-details, .ks-admin-record-actions) { order: 8; margin-top: 14px; }
   .ks-order-side > .ks-admin-record-actions { order: 9; margin-top: 14px; }
 }
