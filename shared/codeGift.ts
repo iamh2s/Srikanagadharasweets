@@ -11,15 +11,18 @@ export type CodeOwner = {
   name: string, phone: string, email: string | null, percent: number, hasBank: boolean, accountEnd: string | null
   orders: number, sweetsPaise: number, earnedPaise: number, waitingPaise: number
   paidPaise: number, toPayPaise: number, paidThisTaxYearPaise: number
+  // The newest payment that is not taken back; null for every admin but the store owner.
+  lastPayout: CodePayout | null
 }
-// Why to look at an order before paying its share: the person's own phone, or a contact or address used before.
+// Why to look at an order before paying its share: the person's own phone, or an address they ordered to with it.
 export type ShareFlag = 'OWNER' | 'SAME_ADDRESS'
 // The admin order's field `couponShare`: the shop keeps sweetsPaise − sharePaise.
 export type OrderShare = { name: string, percent: number, sweetsPaise: number, sharePaise: number, flags: ShareFlag[] }
-// verifiedAt: the person confirmed with the e-mailed code that the money arrived. Then it can't be taken back.
+// verifiedAt: the person pressed "Yes, I got the money" on the page behind their link. Then it can't be taken back.
 export type CodePayout = { id: string, amountPaise: number, paidAt: string, voidedAt: string | null, verifiedAt: string | null }
-// What happened to the e-mail with the code: OFF without a mail sender, NO_ADDRESS without the person's e-mail.
-export type PayoutMail = 'SENT' | 'FAILED' | 'OFF' | 'NO_ADDRESS'
+// What that page shows: POST /api/v1/receipt and /api/v1/receipt/confirm with { id }, the payment's id from the link.
+// name is the first word of the person's name.
+export type Receipt = { name: string, amountPaise: number, code: string, paidAt: string, verifiedAt: string | null }
 // GET /api/v1/admin/coupons/:code/statement?month=2026-12. day is when the parcel was sent, or paid while it is not sent.
 export type CodeStatement = {
   code: string, month: string
