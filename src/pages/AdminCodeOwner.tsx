@@ -269,8 +269,8 @@ function PayBox({ code, owner, busy, paid }: { code: string; owner: CodeOwner; b
               <p className="ks-code-on-phone">On this phone: copy the UPI ID and pay {amount} in your UPI app. Check that it shows the name {name}. If not, don’t pay.</p>
             </> : <p>Pay by bank transfer.</p>}
             <dl className="ks-code-bank-lines">{BANK_LINES.filter(([key]) => bank[key]).map(([key, label]) => <div key={key}>
-              {/* A long UPI ID breaks after the "@" first. */}
-              <dt>{label}</dt><dd>{bank[key]!.split('@').flatMap((part, i) => i ? ['@', <wbr key={i} />, part] : part)}</dd>
+              {/* A long UPI ID breaks after "@", or after a dot when the part before "@" is too long for the line. */}
+              <dt>{label}</dt><dd>{bank[key]!.split(/([.@])/).flatMap((part, i) => i % 2 ? [part, <wbr key={i} />] : part)}</dd>
               <dd><button type="button" className="ks-admin-edit" onClick={() => void copy(label, bank[key]!)}>Copy<span className="sr-only"> the {label}</span></button></dd>
             </div>)}</dl>
           </>}
