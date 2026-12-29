@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react'
-import { useLocation } from 'react-router-dom'
 import type { Receipt } from '../../shared/codeGift'
 import { formatOfferPrice as rupees } from '../data/specialOfferClient'
 import { storePhoneHref, storePhoneText } from '../data/storeContact'
@@ -47,16 +46,21 @@ export function ReceivedView({ state, busy, confirm, retry }: { state: State; bu
   </section>
 }
 
+// The part after "#" is the key: out of the address at once, so no tracker switched on later can record it. This history
+// entry keeps it, because a phone reloads the tab when the person comes back from their bank app.
+export function takeReceiptKey(place: { hash: string; pathname: string }, entry: Pick<History, 'state' | 'replaceState'>): string {
+  const key = place.hash.slice(1)
+  if (!key) return entry.state?.receipt ?? ''
+  entry.replaceState({ ...entry.state, receipt: key }, '', place.pathname)
+  return key
+}
+
 /** The page behind the link in a payment e-mail. Opening it only reads; the button is what confirms. */
 export function ReceivedPage() {
-  // Read once: a later "#" on this page (a skip link) is not another payment.
-  const [id] = useState(useLocation().hash.slice(1))
+  const [id] = useState(() => takeReceiptKey(location, history))
   const [state, setState] = useState<State>(null)
   const [busy, setBusy] = useState(false)
   const [tries, setTries] = useState(0)
-  // The part after "#" is the key: out of the address at once, so no tracker switched on later can record it.
-  // Back or a reload then shows the dead-link words; the e-mail still opens the page.
-  useEffect(() => { if (location.hash) history.replaceState(history.state, '', '/received') }, [])
   useEffect(() => {
     let live = true
     setState(id ? null : { gone: true })

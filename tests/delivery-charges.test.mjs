@@ -1280,9 +1280,22 @@ test('the /received page confirms only by its button, and says when a link is de
   assert.match(readFileSync(new URL('../shared/supportTopics.ts', import.meta.url), 'utf8'), /a link from our Gmail that confirms each payment; the page behind the link shows your first name, the amount and your code/)
 })
 
-test('the /received page takes the key out of the address once it has read it', () => {
-  // A tracker switched on later (a visitor who goes Back here) must never find the key in the address.
-  assert.match(readFileSync(new URL('../src/pages/ReceivedPage.tsx', import.meta.url), 'utf8'), /history\.replaceState\(history\.state, '', '\/received'\)/)
+test('the /received page keeps the key out of the address, and still has it after a reload or Back', async () => {
+  const { takeReceiptKey } = await vite.ssrLoadModule('/src/pages/ReceivedPage.tsx')
+  // A tab's history entry: the browser keeps its state over a reload and Back.
+  const tab = { state: { usr: null, key: 'k1', idx: 0 }, address: '/received#abc', replaceState(state, _title, address) { this.state = state; this.address = address } }
+  const place = () => new URL(tab.address, 'https://shop.example')
+  assert.equal(takeReceiptKey(place(), tab), 'abc', 'opening')
+  assert.equal(tab.address, '/received', 'no key left in the address')
+  assert.deepEqual(tab.state, { usr: null, key: 'k1', idx: 0, receipt: 'abc' }, 'the router’s own keys stay')
+  assert.equal(takeReceiptKey(place(), tab), 'abc', 'a reload, or Back from another page')
+  assert.equal(takeReceiptKey(new URL('https://shop.example/received'), { state: null, replaceState: () => assert.fail('nothing to take out') }), '', 'no key at all: the dead-link words')
+  tab.address = '/received#def'
+  assert.equal(takeReceiptKey(place(), tab), 'def', 'a new link in the same tab wins')
+  // Loading only reads: "confirm" is asked for in one place, the button's.
+  const source = readFileSync(new URL('../src/pages/ReceivedPage.tsx', import.meta.url), 'utf8')
+  assert.equal(source.split("receiptRequest('/confirm'").length, 2)
+  assert.match(source, /async function confirm\(\)[^}]*?receiptRequest\('\/confirm'/s)
 })
 
 test('the /received page asks for no sign-in, cookie choice or gift', async () => {
