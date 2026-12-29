@@ -319,9 +319,9 @@ function CodeBox({ id, busy, verify }: { id: string; busy: boolean; verify: (cod
 }
 
 // codes: the person has an e-mail address, so a payment can be confirmed with a code.
-type PayoutsProps = { payouts: CodePayout[]; codes: boolean; busy: boolean; takeBack: (id: string) => void; verify: (id: string, code: string) => void; resend: (id: string) => void }
+type PayoutsProps = { payouts: CodePayout[]; name: string; codes: boolean; busy: boolean; takeBack: (id: string) => void; verify: (id: string, code: string) => void; resend: (id: string) => void }
 
-export function Payouts({ payouts, codes, busy, takeBack, verify, resend }: PayoutsProps) {
+export function Payouts({ payouts, name, codes, busy, takeBack, verify, resend }: PayoutsProps) {
   const [asking, setAsking] = useState('')
   const [entering, setEntering] = useState('')
   if (!payouts.length) return <p>No payments noted yet.</p>
@@ -329,8 +329,8 @@ export function Payouts({ payouts, codes, busy, takeBack, verify, resend }: Payo
     const of = <span className="sr-only"> for the payment of {rupees(payout.amountPaise)}</span>
     return <li key={payout.id}>
       <span>{day.format(new Date(payout.paidAt))}: {rupees(payout.amountPaise)}{payout.voidedAt ? ' (taken back)' : ''}</span>
-      {/* A payment the person confirmed can't be taken back. */}
-      {payout.verifiedAt && !payout.voidedAt && <span className="ks-code-check">✓ Payment verified on {longDay.format(new Date(payout.verifiedAt))}</span>}
+      {/* The person confirmed it, not the bank. Then it can't be taken back. */}
+      {payout.verifiedAt && !payout.voidedAt && <span className="ks-code-check">✓ Payment verified by {name} on {longDay.format(new Date(payout.verifiedAt))}</span>}
       {!payout.voidedAt && !payout.verifiedAt && <span className="ks-admin-record-actions">
         {codes && <>
           <button type="button" className="ks-admin-edit" aria-expanded={entering === payout.id} disabled={busy} onClick={() => setEntering(entering === payout.id ? '' : payout.id)}>Enter the code{of}</button>
@@ -462,7 +462,7 @@ export function OwnerPanel({ code, version, percentOff, owner, csrfToken, change
       {statement ? <>
         <MonthStatement statement={statement} toPayPaise={owner.toPayPaise} />
         <h4>Payments</h4>
-        <Payouts payouts={statement.payouts} codes={Boolean(owner.email) && sent?.mail !== 'OFF'} busy={busy} takeBack={id => void takeBack(id)} verify={(id, typed) => void verify(id, typed)} resend={id => void resend(id)} />
+        <Payouts payouts={statement.payouts} name={owner.name} codes={Boolean(owner.email) && sent?.mail !== 'OFF'} busy={busy} takeBack={id => void takeBack(id)} verify={(id, typed) => void verify(id, typed)} resend={id => void resend(id)} />
       </> : !error && <p role="status">Loading…</p>}
     </div>}
     {error && <p role="alert">{error}</p>}
