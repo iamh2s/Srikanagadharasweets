@@ -700,7 +700,7 @@ export function createApp(
     return sendMedia(req, res, video, 'public, max-age=31536000, immutable')
   })
 
-  if (process.env.STOREFRONT_DIST) app.use(staticSite(process.env.STOREFRONT_DIST))
+  if (process.env.STOREFRONT_DIST) app.use(staticSite(process.env.STOREFRONT_DIST, publicCatalog))
 
   // ====================================================
   // 404 FALLBACK

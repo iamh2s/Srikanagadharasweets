@@ -437,3 +437,30 @@ test('the shop Gmail is the only real gmail.com address in the source, the entry
   const others = [...found].filter(([address]) => !allowed.has(address)).map(([, path]) => path)
   assert.deepEqual(others, [], 'another gmail.com address appears in these files')
 })
+
+// server/liveSeo.ts fills in the built private.html, so this must run against the real build.
+test('the page of a sweet added after the build is the page the build would have made, without prices', async t => {
+  const { createApp } = await import('../server/dist/server/app.js')
+  const sweet = { slug: 'new-pak', name: 'New Pak', description: 'A traditional South Indian sweet with a rich, melt-in-your-mouth texture.',
+    category: 'Traditional Sweets', categorySlug: 'traditional-sweets', image: '/products/mysore-pak.webp', variants: [] }
+  const catalog = {
+    categories: async () => [{ name: 'Traditional Sweets', slug: 'traditional-sweets', route: 'sweets/traditional-sweets', image: '/products/laddu.webp' }],
+    page: async () => ({ data: [sweet], nextCursor: null }),
+  }
+  const saved = process.env.STOREFRONT_DIST
+  process.env.STOREFRONT_DIST = 'dist'
+  const server = createApp(undefined, undefined, undefined, undefined, undefined, undefined, catalog).listen(0, '127.0.0.1')
+  if (saved === undefined) delete process.env.STOREFRONT_DIST
+  else process.env.STOREFRONT_DIST = saved
+  await new Promise(resolve => server.once('listening', resolve))
+  t.after(() => server.close())
+  const get = path => fetch(`http://127.0.0.1:${server.address().port}${path}`)
+
+  const live = await (await get('/products/new-pak')).text()
+  const built = (await htmlFor('/products/mysore-pak')).replaceAll('Mysore Pak', 'New Pak').replaceAll('/products/mysore-pak"', '/products/new-pak"')
+  assert.equal(live, built.replace(/<h2>Pack sizes[\s\S]*?(?=<\/main>)/, ''))
+  assert.equal((await get('/products/mysore-pak')).status, 404)
+  assert.equal((await get('/sweets/traditional-sweets')).status, 200)
+  const paths = [...(await (await get('/sitemap.xml')).text()).matchAll(/<loc>([^<]+)<\/loc>/g)].map(match => new URL(match[1]).pathname)
+  assert.deepEqual(paths, [...(await sitemapPaths()).filter(path => !/^\/(?:products|sweets)\/./.test(path) || path === '/sweets/traditional-sweets'), '/products/new-pak'])
+})

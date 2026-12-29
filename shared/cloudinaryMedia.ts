@@ -1,4 +1,4 @@
-import media from './cloudinary-media.json'
+import media from './cloudinary-media.json' with { type: 'json' }
 
 export const firstHomeSlide = '/brand/hero-slide-1.webp'
 const originalImage = /^(https:\/\/res\.cloudinary\.com\/[^/]+\/image\/upload\/)(v\d+\/)/
