@@ -215,6 +215,8 @@ type Typed = { csrfToken: string; address: Address; area: string; label: Address
 let typed: Typed | null = null
 export const keepTyped = (next: Typed) => { typed = next }
 export const forgetTyped = () => { typed = null }
+// Signing out drops it too (the token check above already keeps it from another account).
+if (typeof window !== 'undefined') window.addEventListener?.('sks-session-ended', forgetTyped)
 
 export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { profile: CheckoutProfile; placed?: (order: PlacedQuote) => void }) {
   const kept = typed?.csrfToken === profile.csrfToken ? typed : null

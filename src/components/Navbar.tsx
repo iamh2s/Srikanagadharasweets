@@ -10,6 +10,7 @@ import {
 } from 'lucide-react'
 import { useLocation } from 'react-router-dom'
 import { contactLinks } from '../data/storeContact'
+import { logoImage } from '../data/logo'
 import { sessionTimerDelay } from '../data/sessionTimer'
 import { enquirySweets, getShopLinks } from '../data/storefront'
 import type { CatalogCategory } from '../data/catalogClient'
@@ -76,7 +77,7 @@ export function BrandMark({
       }}
     >
       <img
-        src="/brand/sri-kanagadhara-logo.webp?w=600"
+        {...logoImage}
         alt="Sri Kanagadhara Sweets"
         width={300}
         height={300}
