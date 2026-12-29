@@ -5,7 +5,7 @@ import { recentAdminAuth } from '../security/identity.js'
 import { adminFailure, recordAction, strongId } from './adminCatalog.js'
 import { canonicalGmail } from '../inquiries.js'
 
-const gmail = z.string().trim().toLowerCase().pipe(z.email().max(254).refine(value => value.endsWith('@gmail.com') && !value.startsWith('+')))
+export const gmail = z.string().trim().toLowerCase().pipe(z.email().max(254).refine(value => value.endsWith('@gmail.com') && !value.startsWith('+')))
 const lifetime = 24 * 60 * 60_000
 const pendingLimit = 10
 // Audit actor of the one-time startup owner UID repair, which has no administrator UID of its own.

@@ -290,6 +290,20 @@ test('a visitor opens and confirms payment links 30 times per 15 minutes, both t
   assert.deepEqual([(await visit('', '198.51.100.30')).status, (await visit('/confirm', '198.51.100.30')).status, (await visit('', '198.51.100.31')).status], [429, 429, 401])
 })
 
+test('a person with a code needs a Gmail address', async t => {
+  const h = await productionApp(t)
+  const auth = await h.signIn('fixture-owner-gmail', 'admin')
+  const owner = { name: 'Fixture Ravi', phone: '+919000000200', percent: 5 }
+  for (const [method, path, rest, addresses] of [
+    ['POST', '', { code: 'RAVI5', percentOff: 10 }, [undefined, null, 'fixture', 'fixture@example.test', 'fixture@gmail.com.example.test', '+a@gmail.com']],
+    ['PATCH', '/RAVI5', { version: 1 }, ['', 'fixture@example.test']]]) {
+    for (const email of addresses) {
+      const response = await h.call(method, '/api/v1/admin/coupons' + path, { headers: auth, body: { ...rest, owner: { ...owner, email } } })
+      assert.deepEqual([response.status, (await response.json()).error], [400, { code: 'INVALID_INPUT', message: 'Use the person\'s Gmail address (name@gmail.com).' }], method + email)
+    }
+  }
+})
+
 test('an administrator session alone never opens a payment link', async t => {
   const h = await productionApp(t)
   const auth = await h.signIn('fixture-owner-link', 'admin')

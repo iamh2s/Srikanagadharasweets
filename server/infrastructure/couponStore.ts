@@ -5,7 +5,7 @@ import { type CodeBank, type CodeOwner, type CodePayout, type CodeStatement, typ
 import { Prisma, type PrismaClient } from '../generated/prisma/client.js'
 import { formLimit, type LimitStores } from '../security/writeLimits.js'
 import { adminFailure, noStore, recheckAdmin, recordAction } from './adminCatalog.js'
-import { canonicalGmail, ownerOnly, type GoogleDirectory } from './superAdminManagement.js'
+import { canonicalGmail, gmail, ownerOnly, type GoogleDirectory } from './superAdminManagement.js'
 import { rupees } from './whatsapp.js'
 
 // Admin coupon codes (docs/coupon-codes-spec.md), managed by any active admin as prices are. Shoppers never see this
@@ -26,10 +26,13 @@ const codeBank = z.strictObject({ holder: z.string().trim().min(1).max(80).nulla
   const given = [holder, account, ifsc].filter(value => value !== null).length
   return given === 3 || (given === 0 && upi !== null)
 })
-// In a change, without `email` or `bank` the stored ones stay; null removes them.
+// The person's page opens only with a Google account, so the address is a Gmail. In a change, without `email` or `bank` the
+// stored ones stay; null removes them.
 const codeOwner = z.strictObject({ name: z.string().trim().min(1).max(80), phone: z.string().regex(/^\+91[6-9]\d{9}$/),
-  email: z.string().trim().toLowerCase().max(254).regex(/^[^\s@,;:<>()[\]"\\]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/),
+  email: gmail,
   percent: z.number().int().min(1).max(30), bank: codeBank.nullable().optional() })
+const wrongEmail = (error: z.ZodError) => error.issues.some(({ path }) => path[0] === 'owner' && path[1] === 'email')
+const useGmail = 'Use the person\'s Gmail address (name@gmail.com).'
 const ownerChange = codeOwner.extend({ email: codeOwner.shape.email.nullable().optional() })
 const ownerFields = ({ name, phone, percent }: z.infer<typeof ownerChange>) => ({ ownerName: name, ownerPhone: phone, ownerPercent: percent })
 // A new address must be confirmed again: the new key ends the old link in the same write. Without an address there is no key.
@@ -158,16 +161,17 @@ export function receiptRoutes(db: PrismaClient, customerOnly: RequestHandler, di
   const router = Router()
   const gone = (res: Response) => adminFailure(res, 404, 'NOT_FOUND', 'This link does not work any more. Please call the shop.')
   const firstName = (name: string | null) => name!.split(/\s/)[0]
-  async function find(tx: Prisma.TransactionClient, id: string): Promise<{ email: string, receipt: Receipt } | null> {
+  async function find(tx: Prisma.TransactionClient, id: string): Promise<{ email: string, emailVerified: boolean, receipt: Receipt } | null> {
     const payout = await tx.couponPayout.findFirst({ where: { id, voidedAt: null },
-      select: { ...payoutFields, code: true, coupon: { select: { ownerName: true, ownerEmail: true } } } })
+      select: { ...payoutFields, code: true, coupon: { select: { ownerName: true, ownerEmail: true, ownerEmailVerifiedAt: true } } } })
     if (payout) {
       const { amountPaise, paidAt, verifiedAt } = describePayout(payout)
-      return payout.coupon.ownerEmail === null ? null : { email: payout.coupon.ownerEmail,
+      return payout.coupon.ownerEmail === null ? null : { email: payout.coupon.ownerEmail, emailVerified: payout.coupon.ownerEmailVerifiedAt !== null,
         receipt: { kind: 'payment', name: firstName(payout.coupon.ownerName), amountPaise, code: payout.code, paidAt, verifiedAt } }
     }
     const row = await tx.coupon.findUnique({ where: { ownerEmailKey: id }, select: { code: true, ownerName: true, ownerEmail: true, ownerEmailVerifiedAt: true } })
-    return row && { email: row.ownerEmail!, receipt: { kind: 'email', name: firstName(row.ownerName), code: row.code, verifiedAt: row.ownerEmailVerifiedAt?.toISOString() ?? null } }
+    return row && { email: row.ownerEmail!, emailVerified: row.ownerEmailVerifiedAt !== null,
+      receipt: { kind: 'email', name: firstName(row.ownerName), code: row.code, verifiedAt: row.ownerEmailVerifiedAt?.toISOString() ?? null } }
   }
   // "Yes": once. A second press, or one at the same moment, gets the first time and writes nothing.
   const confirm = (id: string, code: string, isTheirs: (email: string) => boolean, requestId: string) => db.$transaction(async tx => {
@@ -175,6 +179,7 @@ export function receiptRoutes(db: PrismaClient, customerOnly: RequestHandler, di
     await tx.$queryRaw`SELECT 1 FROM "Coupon" WHERE "code" = ${code} FOR UPDATE`
     const link = await find(tx, id)
     if (!link || !isTheirs(link.email) || link.receipt.verifiedAt) return link
+    if (link.receipt.kind === 'payment' && !link.emailVerified) return 'EMAIL_NOT_VERIFIED'
     const verifiedAt = new Date(now())
     // Guarded again, because "Take back" doesn't wait for the lock above.
     const { count } = link.receipt.kind === 'payment'
@@ -186,13 +191,14 @@ export function receiptRoutes(db: PrismaClient, customerOnly: RequestHandler, di
   })
   const answer = (confirms: boolean): RequestHandler => async (req, res) => {
     const id = receiptInput.safeParse(req.body).data?.id
-    let link = id ? await find(db, id) : null
-    if (!id || !link) return void gone(res)
+    const found = id ? await find(db, id) : null
+    if (!id || !found) return void gone(res)
     // Asked before the transaction, so no lock waits for Google.
     const visitor = await directory.byUid(res.locals.customerUid as string)
     const isTheirs = (email: string) => visitor !== null && visitor !== 'ineligible' && canonicalGmail(visitor.email) === canonicalGmail(email)
-    if (confirms) link = await confirm(id, link.receipt.code, isTheirs, res.locals.requestId as string)
+    const link = confirms ? await confirm(id, found.receipt.code, isTheirs, res.locals.requestId as string) : found
     if (!link) return void gone(res)
+    if (link === 'EMAIL_NOT_VERIFIED') return void adminFailure(res, 409, link, 'First confirm your e-mail address with the link in our other e-mail.')
     if (!isTheirs(link.email)) return void adminFailure(res, 403, 'OTHER_GMAIL', 'This page is for another Gmail. Please sign in with the Gmail that got our e-mail.')
     res.json({ data: link.receipt })
   }
@@ -238,7 +244,7 @@ export function couponAdminRoutes(db: PrismaClient, adminOnly: RequestHandler, n
   router.post('/coupons', body, async (req, res) => {
     const input = couponInput.safeParse(req.body)
     if (!input.success) {
-      return adminFailure(res, 400, 'INVALID_INPUT', 'Use a code of 3 to 20 letters or digits and a whole discount from 1 to 90%. A person needs a name, an Indian mobile number, an e-mail address, a share from 1 to 30% and complete bank details or a UPI ID.')
+      return adminFailure(res, 400, 'INVALID_INPUT', wrongEmail(input.error) ? useGmail : 'Use a code of 3 to 20 letters or digits and a whole discount from 1 to 90%. A person needs a name, an Indian mobile number, an e-mail address, a share from 1 to 30% and complete bank details or a UPI ID.')
     }
     if (!await recheckAdmin(adminOnly, req, res)) return
     const { code, percentOff, owner } = input.data
@@ -267,7 +273,7 @@ export function couponAdminRoutes(db: PrismaClient, adminOnly: RequestHandler, n
     if (!code.success) return badCode(res)
     const change = couponChange.safeParse(req.body)
     if (!change.success) {
-      return adminFailure(res, 400, 'INVALID_INPUT', 'Send a whole discount from 1 to 90% or the person\'s details, on or off, and the version you read.')
+      return adminFailure(res, 400, 'INVALID_INPUT', wrongEmail(change.error) ? useGmail : 'Send a whole discount from 1 to 90% or the person\'s details, on or off, and the version you read.')
     }
     if (!await recheckAdmin(adminOnly, req, res)) return
     const { version, owner, ...values } = change.data
@@ -288,6 +294,7 @@ export function couponAdminRoutes(db: PrismaClient, adminOnly: RequestHandler, n
       const row = await tx.coupon.findUniqueOrThrow({ where: { code: code.data }, select: fields })
       await recordAction(tx, res, 'Coupon changed', row.code, summary(row) + ', ' + (row.active ? 'on' : 'off'))
       await recordBank(tx, res, row.code, bank)
+      if (email) await recordAction(tx, res, email.ownerEmail ? 'E-mail address changed' : 'E-mail address removed', row.code)
       return row
     })
     if (saved === 'NOT_FOUND') return adminFailure(res, 404, 'NOT_FOUND', 'Coupon unavailable.')

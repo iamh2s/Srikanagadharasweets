@@ -2367,7 +2367,7 @@ test('codes for people: the discount, the share, the bank details, the statement
     next()
   }
   // What Google says about each account: its verified address, 'ineligible', or nothing. `during` runs while it is asked.
-  const google = { accounts: { 'fixture-person': 'fixture.ravi@example.test', 'fixture-other': 'fixture.other@example.test', 'fixture-unverified': 'ineligible' }, down: false, during: undefined }
+  const google = { accounts: { 'fixture-person': 'fixture.ravi@gmail.com', 'fixture-other': 'fixture.other@gmail.com', 'fixture-unverified': 'ineligible' }, down: false, during: undefined }
   const directory = { byUid: async uid => {
     if (google.down) throw Object.assign(new Error('unavailable'), { code: 'auth/internal-error' })
     await google.during?.()
@@ -2415,7 +2415,7 @@ test('codes for people: the discount, the share, the bank details, the statement
   const share = async id => (await db.commerceOrder.findUniqueOrThrow({ where: { id } })).couponSharePercent
 
   // Adding: a discount for the customer, a share for the person, and where to pay the person. Wrong details write nothing.
-  const person = { name: 'Fixture Ravi', phone: '+919000000200', email: 'fixture.ravi@example.test', percent: 5 }
+  const person = { name: 'Fixture Ravi', phone: '+919000000200', email: 'fixture.ravi@gmail.com', percent: 5 }
   const none = { holder: null, account: null, ifsc: null, upi: null }
   const account = { ...none, holder: 'Fixture Ravi K', account: '001234567890', ifsc: 'TEST0ABC123' }
   const [addedStatus, added] = await admin('POST', '/coupons', { code: 'ravi5', percentOff: 10, owner: { ...person, email: ' Fixture.Ravi@Example.test ', bank: { ...account, ifsc: 'test0abc123' } } })
@@ -2425,7 +2425,7 @@ test('codes for people: the discount, the share, the bank details, the statement
   assert.deepEqual([addedStatus, added.code, added.percentOff, added.owner],
     [201, 'RAVI5', 10, { ...person, hasBank: true, accountEnd: '7890', ...zero }])
   for (const owner of [{ ...person, percent: 0 }, { ...person, percent: 31 }, { ...person, name: ' ' }, { ...person, phone: '9000000200' },
-    { ...person, steps: [] }, { ...person, extra: true }, { name: person.name }, { ...person, email: null }, { ...person, email: undefined }, { ...person, email: 'fixture' }, { ...person, email: 'a@b@example.test' }, { ...person, email: 'a'.repeat(242) + '@example.test' },
+    { ...person, steps: [] }, { ...person, extra: true }, { name: person.name }, { ...person, email: null }, { ...person, email: undefined }, { ...person, email: 'fixture' }, { ...person, email: 'a@b@gmail.com' }, { ...person, email: 'a'.repeat(245) + '@gmail.com' },
     ...[none, { ...account, ifsc: null }, { ...account, holder: ' ' }, { ...none, account: '001234567890', upi: 'fixture@upi' }, { ...account, account: '12345678' },
       { ...account, account: '1'.repeat(19) }, { ...account, account: 1234567890 }, { ...account, ifsc: 'TEST1ABC123' }, { ...none, upi: 'fixture' },
       { ...none, upi: 'fixture@upi.example' }, { upi: 'fixture@upi' }, { ...account, extra: true }].map(bank => ({ ...person, bank }))]) {
@@ -2551,13 +2551,13 @@ test('codes for people: the discount, the share, the bank details, the statement
   const greeting = { kind: 'email', name: 'Fixture', code: 'RAVI5', verifiedAt: null }
   assert.deepEqual(await visit('', { id: firstKey }), [200, 'private, no-store', { data: greeting }])
   // The same address keeps its link; another address ends it, also when the person clicks at the same moment.
-  assert.equal((await save({ email: ' Fixture.Ravi@example.test' }))[1].owner.emailKey, firstKey)
+  assert.equal((await save({ email: ' Fixture.Ravi@gmail.com' }))[1].owner.emailKey, firstKey)
   let confirmations = 0
   for (let round = 0; round < 8; round++) {
     const id = (await ravi()).emailKey
     const version = await versionNow()
     google.accounts['fixture-person'] = (await ravi()).email
-    const calls = [() => visit('/confirm', { id }), () => admin('PATCH', '/coupons/RAVI5', { owner: { ...person, email: 'fixture.' + round + '@example.test' }, version })]
+    const calls = [() => visit('/confirm', { id }), () => admin('PATCH', '/coupons/RAVI5', { owner: { ...person, email: 'fixture.' + round + '@gmail.com' }, version })]
     const answers = await Promise.all((round % 2 ? calls.reverse() : calls).map(call => call()))
     const [yes, changed] = round % 2 ? answers.reverse() : answers
     assert.ok([200, 404].includes(yes[0]))
@@ -2572,9 +2572,12 @@ test('codes for people: the discount, the share, the bank details, the statement
   await db.coupon.update({ where: { code: 'RAVI5' }, data: { ownerEmail: null, ownerEmailKey: null } })
   await unpaid()
   assert.equal((await save({ email: undefined }))[1].owner.emailKey, null)
+  // An older address that is no Gmail stays until it is changed.
+  await db.coupon.update({ where: { code: 'RAVI5' }, data: { ownerEmail: 'fixture@example.test', ownerEmailKey: randomUUID() } })
+  assert.equal((await save({ email: undefined }))[1].owner.email, 'fixture@example.test')
   const key = (await save({}))[1].owner.emailKey
   // The same mailbox with other dots, capitals or a +tag.
-  google.accounts['fixture-person'] = 'FixtureRavi+shop@example.test'
+  google.accounts['fixture-person'] = 'FixtureRavi+shop@gmail.com'
   const known = [200, 'private, no-store', { data: { ...greeting, verifiedAt: new Date(now).toISOString() } }]
   assert.deepEqual(await Promise.all([1, 2].map(() => visit('/confirm', { id: key }))), [known, known])
   confirmations++
@@ -2644,7 +2647,7 @@ test('codes for people: the discount, the share, the bank details, the statement
     return [data.percentOff, data.owner.percent, data.owner.hasBank, data.owner.accountEnd] }
   const other = { ...account, account: '009876543210' }
   assert.deepEqual(await patched({ percentOff: 20, owner: { ...person, percent: 10 } }), [20, 10, true, '7890'])
-  assert.equal((await ravi()).email, 'fixture.ravi@example.test')
+  assert.equal((await ravi()).email, 'fixture.ravi@gmail.com')
   // The same details again are no change; a new account notes both ends.
   assert.deepEqual(await patched({ owner: { ...person, percent: 10, bank: account } }), [20, 10, true, '7890'])
   assert.deepEqual(await patched({ owner: { ...person, percent: 10, bank: other } }), [20, 10, true, '3210'])
@@ -2670,22 +2673,27 @@ test('codes for people: the discount, the share, the bank details, the statement
   assert.deepEqual([await visit('', { id: moved.id }), await visit('/confirm', { id: moved.id })], [dead, dead])
   assert.equal((await save({ percent: 10 }))[0], 200)
   assert.equal((await visit('', { id: moved.id }))[0], 200)
-  google.during = async () => { google.during = undefined; assert.equal((await save({ percent: 10, email: 'fixture.moved@example.test' }))[0], 200) }
+  google.during = async () => { google.during = undefined; assert.equal((await save({ percent: 10, email: 'fixture.moved@gmail.com' }))[0], 200) }
   assert.deepEqual(await visit('/confirm', { id: moved.id }), otherGmail)
   assert.deepEqual(await visit('', { id: moved.id }), otherGmail)
   assert.equal((await db.couponPayout.findUniqueOrThrow({ where: { id: moved.id } })).verifiedAt, null)
-  google.accounts['fixture-person'] = 'fixture.moved@example.test'
+  google.accounts['fixture-person'] = 'fixture.moved@gmail.com'
+  // First the new address itself, then the payment.
+  assert.deepEqual(await visit('/confirm', { id: moved.id }), [409, 'private, no-store', { error: { code: 'EMAIL_NOT_VERIFIED', message: 'First confirm your e-mail address with the link in our other e-mail.' } }])
+  assert.equal((await visit('', { id: moved.id }))[2].data.verifiedAt, null)
+  assert.equal((await visit('/confirm', { id: (await ravi()).emailKey }))[0], 200)
+  confirmations++
   assert.equal((await visit('/confirm', { id: moved.id }))[2].data.verifiedAt, new Date(now).toISOString())
   await db.couponPayout.delete({ where: { id: moved.id } })
   await db.adminAuditEvent.deleteMany({ where: { reference: 'RAVI5', detail: '₹8.10' } })
   // After a new address the next payment waits again; taking one back and reading still work.
-  assert.equal((await save({ percent: 10, email: 'fixture.new@example.test' }))[0], 200)
+  assert.equal((await save({ percent: 10, email: 'fixture.new@gmail.com' }))[0], 200)
   await unpaid()
   const early = await db.couponPayout.create({ data: { code: 'RAVI5', amountPaise: 100, paidAt: new Date(now + 1), paidBy: 'fixture-admin' } })
   assert.deepEqual([(await ravi()).lastPayout.id, (await admin('DELETE', payout(early.id)))[0], (await admin('GET', '/coupons/RAVI5/statement?month=2026-11'))[0]], [early.id, 200, 200])
   await db.couponPayout.delete({ where: { id: early.id } })
   const newKey = (await ravi()).emailKey
-  google.accounts['fixture-person'] = 'fixture.new@example.test'
+  google.accounts['fixture-person'] = 'fixture.new@gmail.com'
   assert.equal((await visit('/confirm', { id: newKey }))[0], 200)
   confirmations++
 
@@ -2719,12 +2727,14 @@ test('codes for people: the discount, the share, the bank details, the statement
   assert.equal((await admin('POST', '/coupons', { code: 'ONCE5', percentOff: 7, owner: person }))[1].owner.hasBank, false)
   assert.deepEqual(await staff('DELETE', '/coupons/ONCE5'), [204, null])
   const audit = await db.adminAuditEvent.findMany({ where: { reference: { in: ['RAVI5', 'ONCE5'] } }, orderBy: { occurredAt: 'asc' } })
-  assert.ok(!/Fixture|9000000200|34567890|76543210|TEST0|@upi|example/.test(JSON.stringify(audit)))
+  assert.ok(!/Fixture|9000000200|34567890|76543210|TEST0|@upi|example|gmail/.test(JSON.stringify(audit)))
   assert.deepEqual(['Code share paid', 'Code share payment taken back'].map(action => audit.filter(row => row.action === action).map(row => row.detail)),
     [['₹40', '₹40'], ['₹40', '₹1']])
   assert.deepEqual(audit.filter(row => row.action === 'Payment confirmed by the code\'s person').map(row => [row.actor, row.detail]), [['person', '₹40']])
   assert.deepEqual(audit.filter(row => row.action === 'E-mail verified by the code\'s person').map(row => [row.actor, row.reference, row.detail]),
     Array(confirmations).fill(['person', 'RAVI5', null]))
+  // 8 changes in the rounds, then a first Gmail, one saved again after a removal, and two new ones.
+  assert.deepEqual(['E-mail address changed', 'E-mail address removed'].map(action => audit.filter(row => row.action === action).map(row => row.detail)), [Array(12).fill(null), [null]])
   assert.ok(![paid.id, kept.id, firstKey, key, newKey].some(id => JSON.stringify(audit).includes(id)))
   assert.equal(audit.find(row => row.action === 'Coupon added' && row.reference === 'RAVI5').detail,
     '10%, share 5%')
