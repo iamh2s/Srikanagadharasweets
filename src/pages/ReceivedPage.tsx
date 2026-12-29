@@ -24,7 +24,7 @@ export function ReceivedView({ state, busy, confirm, retry }: { state: State; bu
   const thanks = useRef<HTMLParagraphElement>(null)
   useEffect(() => { if (receipt?.verifiedAt) thanks.current?.focus() }, [receipt?.verifiedAt])
   const call = <a href={storePhoneHref}>{storePhoneText}</a>
-  return <section className="module-content-wrap ks-received">
+  return <section className="module-content-wrap ks-received" data-clarity-mask="True">
     {!state ? <p role="status">Loading…</p>
       : state.gone ? <><h1>This link does not work any more.</h1><p>Please call us: {call}</p></>
         : !receipt ? <>

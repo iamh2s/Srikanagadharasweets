@@ -1264,6 +1264,8 @@ test('the /received page confirms only by its button, and says when a link is de
   const view = state => html(ReceivedView, { state, busy: false, confirm: () => {}, retry: () => {} })
   const asked = view({ receipt })
   for (const words of ['<h1>Hello Hari</h1>', 'We sent you ₹7.20 for your code HARI10 on 29 December 2026. Please look in your bank account.', 'Yes, I got the money', 'Not there yet? Wait one day, or call us:', 'href="tel:+917603945699"', '+91 76039 45699', 'We will never ask for a bank or UPI code.']) assert.ok(asked.includes(words), words + ' in ' + asked)
+  // A reload or Back shows the name and amount again, maybe with Clarity on by then: the whole page is masked.
+  assert.match(asked, /^<section[^>]* data-clarity-mask="True"/)
   const done = view({ receipt: { ...receipt, verifiedAt: confirmedAt } })
   assert.ok(done.includes('✓ Thank you, Hari. You confirmed ₹7.20.') && !done.includes('<button'), done)
   const dead = view({ gone: true })
