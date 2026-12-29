@@ -1283,7 +1283,7 @@ test('the /received page confirms only by its button, and says when a link is de
   assert.ok(routes.some(route => route.dest === '/private.html' && new RegExp('^' + route.src + '$').test('/received')), 'vercel.json')
   const referrer = routes.filter(route => route.continue && new RegExp('^' + route.src + '$').test('/received') && route.headers?.['Referrer-Policy'])
   assert.equal(referrer.at(-1).headers['Referrer-Policy'], 'no-referrer')
-  assert.match(readFileSync(new URL('../shared/supportTopics.ts', import.meta.url), 'utf8'), /links from our Gmail that check the address and confirm each payment; the page behind a link shows your first name, your code and, for a payment, the amount/)
+  assert.match(readFileSync(new URL('../shared/supportTopics.ts', import.meta.url), 'utf8'), /we check the address once with a link from our Gmail, and again after every change, and send you a link to confirm each payment; the page behind a link shows your first name, your code and, for a payment, the amount/)
 })
 
 const codeHolder = { name: 'Ravi', phone: '+919000000000', email: 'ravi@example.com', emailVerifiedAt: null, emailKey: 'k-1', percent: 5, hasBank: true, accountEnd: '4321', orders: 12,
@@ -1319,7 +1319,8 @@ test('a code’s card asks to check the e-mail address, and pays nothing before 
   const saidYes = card({ emailVerifiedAt: confirmedAt, emailKey: null }, true)
   assert.ok(saidYes.includes('✓ E-mail verified with the link on 29 December 2026.') && saidYes.includes('Send ₹540') && !saidYes.includes('Send e-mail'), saidYes)
   const later = card({ emailVerifiedAt: confirmedAt, emailKey: null })
-  assert.ok(later.includes('✓ E-mail verified') && later.includes('Send ₹540') && !/Check Ravi|not verified|First Ravi|with the link on/.test(later), later)
+  // The label says how it was checked and when, never that the person is proven.
+  assert.ok(later.includes('✓ E-mail verified with the link on 29 December 2026') && later.includes('Send ₹540') && !/Check Ravi|not verified|First Ravi/.test(later), later)
   // Another admin gets no key, so no button: only the line.
   for (const otherAdmin of [card({ emailKey: null }), card({ emailKey: null }, true)]) assert.ok(otherAdmin.includes('Ravi’s e-mail is not verified yet.') && !otherAdmin.includes('Send e-mail') && !otherAdmin.includes('Check Ravi'), otherAdmin)
   const nowhere = card({ email: null, emailKey: null })

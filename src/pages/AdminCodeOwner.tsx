@@ -497,7 +497,7 @@ export function OwnerPanel({ code, version, percentOff, owner, check = false, cs
   }
 
   return <div className="ks-code-owner">
-    <p><strong>{owner.name}</strong> · {owner.phone}{owner.email && ` · ${owner.email}`}{owner.email && owner.emailVerifiedAt && <span className="ks-code-check"> ✓ E-mail verified</span>} · commission {owner.percent}%</p>
+    <p><strong>{owner.name}</strong> · {owner.phone}{owner.email && ` · ${owner.email}`}{owner.email && owner.emailVerifiedAt && <span className="ks-code-check"> ✓ E-mail verified with the link on {longDay.format(new Date(owner.emailVerifiedAt))}</span>} · commission {owner.percent}%</p>
     <p>{owner.accountEnd ? 'Bank account ending ' + owner.accountEnd : owner.hasBank ? 'UPI ID added' : 'No bank details yet'}</p>
     <dl className="ks-code-numbers">
       <div><dt>Orders</dt><dd>{owner.orders}</dd></div>
