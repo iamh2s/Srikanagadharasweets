@@ -194,6 +194,13 @@
 
 .customer-commerce .cc-total {
   padding-bottom: 0;
+  /* On a narrow phone the amount moves to its own line; words and amounts never break apart. */
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.customer-commerce .cc-total > strong {
+  margin-left: auto;
 }
 
 .customer-commerce .cc-list li + li {

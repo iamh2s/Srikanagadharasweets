@@ -251,6 +251,8 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
   const [coupon, setCoupon] = useState(() => postgresCheckoutEnabled ? keptCode() : '')
   const [couponError, setCouponError] = useState('')
   const refuseCoupon = (message: string, empty = false) => { setCouponError(message); if (empty) setCoupon('') }
+  // A refusal was about the bag as it was: a changed bag clears it, and the gift line says the new amount.
+  useEffect(() => setCouponError(''), [cartTotal])
   const couponIssue = couponProblem(coupon)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -328,7 +330,7 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
   }
   const couponBox = postgresCheckoutEnabled && <><CouponBox value={coupon} error={couponError} locked={reserved} offerBox={hasOffer(cart)}
     change={value => { setCoupon(value); setCouponError('') }} />
-    {!reserved && <GiftLine code={couponCode(coupon) ?? ''} sweetsPaise={sweetsPaise(cart)} wait={600} />}</>
+    {!reserved && !couponError && <GiftLine code={couponCode(coupon) ?? ''} sweetsPaise={sweetsPaise(cart)} wait={600} />}</>
   const quote = postgresCheckoutEnabled && delivery?.mode === 'QUOTE'
 
   const count = items.reduce((sum, item) => sum + item.quantity, 0)
