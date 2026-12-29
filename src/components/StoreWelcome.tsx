@@ -29,7 +29,7 @@ function giftWasSeen() {
 }
 
 // Pages where the box would cover the pay step, or where the checkout already says what the gift is.
-const NO_GIFT_PAGES = ['received', 'privacy', 'cookies', 'cart', 'checkout', 'payment/status']
+const NO_GIFT_PAGES = ['privacy', 'cookies', 'cart', 'checkout', 'payment/status']
 
 export function StoreWelcome({ page }: { page: string }) {
   const [choice, setChoice] = useState(cookieChoice)
@@ -95,8 +95,9 @@ export function StoreWelcome({ page }: { page: string }) {
   const verificationInProgress = accountPage && firebaseSignInEnabled && accountGate !== 'complete'
   // The gift of a shared link shows in this same box, once, even to someone who already chose their cookies.
   const gift = !settings && !giftSeen && !NO_GIFT_PAGES.includes(page) ? giftPercent : null
+  // /received asks for one thing, its own button: no sign-in, cookie or gift box there unless someone asks for the settings.
   const shown = !waitingForAccount && !verificationInProgress
-    && (settings || Boolean(gift) || !(page === 'privacy' || page === 'cookies' || page === 'payment/status' || (choice && !invite)))
+    && (settings || (page !== 'received' && (Boolean(gift) || !(page === 'privacy' || page === 'cookies' || page === 'payment/status' || (choice && !invite)))))
   // Settings someone asked for take focus to their heading, so a keyboard or screen reader user lands on them.
   // Not if the shopper moved on while the panel was held back (an account check): only from the opener or nowhere.
   useEffect(() => {

@@ -1236,12 +1236,12 @@ test('after "Yes, I paid it" the pay box asks to send the e-mail, and says when 
   const waiting = step(pending)
   for (const words of ['₹7.20 to Hari Prasad', 'Now send Hari Prasad the e-mail. Gmail opens with the finished message. Press Send there.', 'Send e-mail', 'target="_blank"', 'Waiting until Hari Prasad opens the link and says yes.']) assert.ok(waiting.includes(words), words + ' in ' + waiting)
   const done = step({ ...pending, verifiedAt: confirmedAt })
-  assert.ok(done.includes('✓ Paid ₹7.20. Verified by Hari Prasad on 29 December 2026.') && !/<a |<button/.test(done), done)
+  assert.ok(done.includes('✓ Paid ₹7.20. Confirmed with the link on 29 December 2026.') && !/<a |<button/.test(done), done)
   const nowhere = step(pending, { ...hari, email: null })
   assert.ok(nowhere.includes('There is no e-mail address for Hari Prasad. Click Change the person to add one.') && !/<a |<button|Waiting until/.test(nowhere), nowhere)
   const line = (payout, owner = hari) => html(LastPayout, { payout, code: 'HARI10', owner })
   assert.ok(line(pending).includes('₹7.20 sent on 29 December 2026. Hari Prasad has not confirmed it yet.') && line(pending).includes('Send e-mail'))
-  assert.ok(line({ ...pending, verifiedAt: confirmedAt }).includes('✓ Paid ₹7.20. Verified by Hari Prasad on 29 December 2026.') && !line({ ...pending, verifiedAt: confirmedAt }).includes('<a '))
+  assert.ok(line({ ...pending, verifiedAt: confirmedAt }).includes('✓ Paid ₹7.20. Confirmed with the link on 29 December 2026.') && !line({ ...pending, verifiedAt: confirmedAt }).includes('<a '))
 })
 
 test('later, the payments list says which payment the person has not confirmed', async () => {
@@ -1250,7 +1250,7 @@ test('later, the payments list says which payment the person has not confirmed',
   const open = list({})
   for (const words of ['Not confirmed yet', 'Send e-mail', 'Take back']) assert.ok(open.includes(words), words + ' in ' + open)
   const done = list({ verifiedAt: confirmedAt })
-  assert.ok(done.includes('✓ Paid. Verified by Hari Prasad on 29 December 2026') && !/<a |<button/.test(done), done)
+  assert.ok(done.includes('✓ Paid ₹7.20. Confirmed with the link on 29 December 2026.') && !/<a |<button/.test(done), done)
   assert.ok(!/<a |<button/.test(list({ voidedAt: confirmedAt })))
   const nowhere = list({}, { ...hari, email: null })
   assert.ok(nowhere.includes('no e-mail address for Hari') && nowhere.includes('Take back') && !nowhere.includes('<a '), nowhere)
@@ -1261,7 +1261,7 @@ test('the /received page confirms only by its button, and says when a link is de
   const receipt = { name: 'Hari', amountPaise: 720, code: 'HARI10', paidAt: pending.paidAt, verifiedAt: null }
   const view = state => html(ReceivedView, { state, busy: false, confirm: () => {}, retry: () => {} })
   const asked = view({ receipt })
-  for (const words of ['<h1>Hello Hari</h1>', 'We sent you ₹7.20 for your code HARI10 on 29 December 2026. Please look in your bank account.', 'Yes, I got the money', 'Not there yet? Wait one day, or call us:', 'href="tel:+917603945699"', '+91 76039 45699']) assert.ok(asked.includes(words), words + ' in ' + asked)
+  for (const words of ['<h1>Hello Hari</h1>', 'We sent you ₹7.20 for your code HARI10 on 29 December 2026. Please look in your bank account.', 'Yes, I got the money', 'Not there yet? Wait one day, or call us:', 'href="tel:+917603945699"', '+91 76039 45699', 'We will never ask for a bank or UPI code.']) assert.ok(asked.includes(words), words + ' in ' + asked)
   const done = view({ receipt: { ...receipt, verifiedAt: confirmedAt } })
   assert.ok(done.includes('✓ Thank you, Hari. You confirmed ₹7.20.') && !done.includes('<button'), done)
   const dead = view({ gone: true })
@@ -1273,6 +1273,24 @@ test('the /received page confirms only by its button, and says when a link is de
   assert.ok(!getSeoPage('/received').title.includes('Not Found'), getSeoPage('/received').title)
   const routes = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url), 'utf8')).routes
   assert.ok(routes.some(route => route.dest === '/private.html' && new RegExp('^' + route.src + '$').test('/received')), 'vercel.json')
+  const referrer = routes.filter(route => route.continue && new RegExp('^' + route.src + '$').test('/received') && route.headers?.['Referrer-Policy'])
+  assert.equal(referrer.at(-1).headers['Referrer-Policy'], 'no-referrer')
+  assert.match(readFileSync(new URL('../shared/supportTopics.ts', import.meta.url), 'utf8'), /a link from our Gmail that confirms each payment; the page behind the link shows your first name, the amount and your code/)
+})
+
+test('the /received page asks for no sign-in, cookie choice or gift', async () => {
+  const { StoreWelcome } = await vite.ssrLoadModule('/src/components/StoreWelcome.tsx')
+  const { MemoryRouter } = await import('react-router-dom')
+  const box = page => renderToString(createElement(MemoryRouter, null, createElement(StoreWelcome, { page })))
+  assert.equal(box('received'), '')
+  assert.ok(box('shop-all').includes('Cookie preferences'), 'other pages still ask')
+})
+
+test('a flag on an order says who it is about and whether the commission counts', async () => {
+  const { flagLine } = await codeOwnerModule()
+  for (const flags of [['OWNER'], ['OWNER', 'SAME_ADDRESS']]) assert.equal(flagLine(flags, 'Hari'), 'No commission: this is Hari’s own order (same phone number).')
+  assert.equal(flagLine(['SAME_ADDRESS'], 'Hari'), 'Please check: it goes to Hari’s own address. The commission counts.')
+  assert.equal(flagLine([], 'Hari'), '')
 })
 
 test('the month’s WhatsApp text has counts and sums only, as the privacy page says', async () => {

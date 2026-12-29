@@ -18,6 +18,13 @@
       "continue": true
     },
     {
+      "src": "/received/?",
+      "headers": {
+        "Referrer-Policy": "no-referrer"
+      },
+      "continue": true
+    },
+    {
       "src": "/(.*)",
       "has": [
         {

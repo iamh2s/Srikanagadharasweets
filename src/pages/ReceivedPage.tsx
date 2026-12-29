@@ -12,7 +12,7 @@ async function receiptRequest(path: '' | '/confirm', id: string): Promise<Receip
   const response = await fetch('/api/v1/receipt' + path, {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }),
   }).catch(() => null)
-  if (response?.status === 404 || response?.status === 400) return null
+  if (response?.status === 404) return null
   const answer = await response?.json().catch(() => null)
   if (!response?.ok || !answer?.data) throw new Error(answer?.error?.message ?? 'The shop’s server couldn’t be reached. Try again in a minute.')
   return answer.data
@@ -42,6 +42,7 @@ export function ReceivedView({ state, busy, confirm, retry }: { state: State; bu
               {state.error && <p role="alert">{state.error}</p>}
               <p>Not there yet? Wait one day, or call us: {call}</p>
             </>}
+          <p>We will never ask for a bank or UPI code.</p>
         </>}
   </section>
 }

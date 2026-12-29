@@ -26,11 +26,11 @@ export async function couponRequest<T = unknown>(method: 'POST' | 'PATCH' | 'DEL
 
 /** ₹20,000 paid to one person in a tax year is where 2% tax may have to be held back. */
 const TDS_LIMIT_PAISE = 2_000_000
-const FLAG_WORDS: Record<ShareFlag, string> = {
-  OWNER: 'the person’s own number, no commission',
-  SAME_ADDRESS: 'this is the person’s own address',
+/** Who an order's flag is about, and whether its commission counts. */
+export function flagLine(flags: ShareFlag[], name: string) {
+  if (flags.includes('OWNER')) return `No commission: this is ${name}’s own order (same phone number).`
+  return flags.length ? `Please check: it goes to ${name}’s own address. The commission counts.` : ''
 }
-export const flagLine = (flags: ShareFlag[]) => flags.length ? 'Please check: ' + flags.map(flag => FLAG_WORDS[flag]).join('; ') + '.' : ''
 
 const day = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' })
 export const indiaMonth = (at = new Date()) => at.toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }).slice(0, 7)
@@ -323,8 +323,8 @@ function SendEmail({ payout, code, owner, big }: { payout: Paid; code: string; o
     Send e-mail<span className="sr-only"> for the payment of {rupees(payout.amountPaise)}{phone ? '' : ' (opens in a new tab)'}</span></a>
 }
 
-// The person confirmed it, not the bank.
-const paidLine = (payout: Paid, name: string) => `✓ Paid ${rupees(payout.amountPaise)}. Verified by ${name} on ${longDay.format(new Date(payout.verifiedAt!))}.`
+// The button behind the link confirmed it, not the bank. No name: the shop sends the link and could press it itself.
+const paidLine = (payout: Paid) => `✓ Paid ${rupees(payout.amountPaise)}. Confirmed with the link on ${longDay.format(new Date(payout.verifiedAt!))}.`
 
 /** The pay box after "Yes, I paid it": send the person the e-mail, then wait for them to press the button behind its link. */
 export function MailStep({ payout, code, owner }: { payout: Paid; code: string; owner: Person }) {
@@ -338,13 +338,13 @@ export function MailStep({ payout, code, owner }: { payout: Paid; code: string; 
     </>}
     {/* Always there, so that the change is read out when the person has confirmed. */}
     <p role="status" className={payout.verifiedAt ? 'ks-code-check' : undefined}>
-      {payout.verifiedAt ? paidLine(payout, owner.name) : owner.email ? `Waiting until ${owner.name} opens the link and says yes.` : ''}</p>
+      {payout.verifiedAt ? paidLine(payout) : owner.email ? `Waiting until ${owner.name} opens the link and says yes.` : ''}</p>
   </div>
 }
 
 /** The newest payment, on the card itself: confirmed or not, with the e-mail at hand. */
 export function LastPayout({ payout, code, owner }: { payout: CodePayout; code: string; owner: Person }) {
-  if (payout.verifiedAt) return <p className="ks-code-check">{paidLine(payout, owner.name)}</p>
+  if (payout.verifiedAt) return <p className="ks-code-check">{paidLine(payout)}</p>
   return <div className="ks-admin-record-actions">
     <p>{rupees(payout.amountPaise)} sent on {longDay.format(new Date(payout.paidAt))}. {owner.name} has not confirmed it yet.</p>
     <SendEmail payout={payout} code={code} owner={owner} />
@@ -361,7 +361,7 @@ export function Payouts({ payouts, code, owner, busy, takeBack }: PayoutsProps) 
     return <li key={payout.id}>
       <span>{day.format(new Date(payout.paidAt))}: {rupees(payout.amountPaise)}{payout.voidedAt ? ' (taken back)' : ''}</span>
       {/* Then it can't be taken back. */}
-      {payout.verifiedAt && !payout.voidedAt && <span className="ks-code-check">✓ Paid. Verified by {owner.name} on {longDay.format(new Date(payout.verifiedAt))}</span>}
+      {payout.verifiedAt && !payout.voidedAt && <span className="ks-code-check">{paidLine(payout)}</span>}
       {open && <span className="ks-code-check">Not confirmed yet</span>}
       {open && <span className="ks-admin-record-actions">
         <SendEmail payout={payout} code={code} owner={owner} />
@@ -373,12 +373,12 @@ export function Payouts({ payouts, code, owner, busy, takeBack }: PayoutsProps) 
   })}</ul>
 }
 
-export function MonthStatement({ statement, toPayPaise }: { statement: CodeStatement; toPayPaise: number }) {
+export function MonthStatement({ statement, name, toPayPaise }: { statement: CodeStatement; name: string; toPayPaise: number }) {
   return <>
     {statement.orders.length ? <ul className="ks-code-list">{statement.orders.map(order => <li key={order.number}>
       <span>Order {order.number} · {day.format(new Date(order.day))} · {order.state === 'sent' ? 'sent' : order.state === 'waiting' ? 'not sent yet' : 'cancelled'}
         {' '}· sweets {rupees(order.sweetsPaise)} · commission {rupees(order.sharePaise)}</span>
-      {order.flags.length > 0 && <span className="ks-code-check">{flagLine(order.flags)}</span>}
+      {order.flags.length > 0 && <span className="ks-code-check">{flagLine(order.flags, name)}</span>}
     </li>)}</ul> : <p>No orders in {monthName(statement.month)}.</p>}
     <a className="ks-admin-edit ks-code-link" href={whatsAppText(monthMessage(statement, toPayPaise))} target="_blank" rel="noreferrer">
       Send the month’s numbers on WhatsApp<span className="sr-only"> (opens in a new tab)</span></a>
@@ -477,7 +477,7 @@ export function OwnerPanel({ code, version, percentOff, owner, csrfToken, change
     {open && <div className="ks-code-open">
       <Field label="Month"><input type="month" name={`month-${code}`} value={month} onChange={e => setMonth(e.target.value)} /></Field>
       {statement ? <>
-        <MonthStatement statement={statement} toPayPaise={owner.toPayPaise} />
+        <MonthStatement statement={statement} name={owner.name} toPayPaise={owner.toPayPaise} />
         <h4>Payments</h4>
         <Payouts payouts={statement.payouts} code={code} owner={owner} busy={busy} takeBack={id => void takeBack(id)} />
       </> : !error && <p role="status">Loading…</p>}
@@ -491,6 +491,6 @@ export function OrderShareLine({ share }: { share: OrderShare | null | undefined
   if (!share) return null
   return <div className="ks-code-owner">
     <p>Shop {rupees(share.sweetsPaise - share.sharePaise)} · {share.name} commission {rupees(share.sharePaise)}</p>
-    {share.flags.length > 0 && <p className="ks-code-check">{flagLine(share.flags)}</p>}
+    {share.flags.length > 0 && <p className="ks-code-check">{flagLine(share.flags, share.name)}</p>}
   </div>
 }
