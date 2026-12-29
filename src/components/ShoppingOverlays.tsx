@@ -3,8 +3,9 @@ import { ArrowRight, Minus, Plus, ShoppingBag, X } from 'lucide-react'
 import { storeContactEmail, storeEmailLink } from '../data/storeContact'
 import { Link } from 'react-router-dom'
 import { isSoldOut, productSlug, soldOutLabel } from '../data/catalogClient'
-import { overStock, stockFullText } from '../data/bagStock'
-import { StockLeft } from './StockLeft'
+import { overStock, stockFullText, stockLineText } from '../data/bagStock'
+import { stockLeftLabel } from '../data/stockLeft'
+import './StockLeft.css'
 import { formatOfferPrice } from '../data/specialOfferClient'
 import { formatPrice } from '../data/storefront'
 import type { Product, Weight } from '../pages/ModulePages'
@@ -127,8 +128,10 @@ export function CartDrawer({
                     <strong>{line.product.name}</strong>
                     {isSoldOut(line.product, line.weight) && <span>{soldOutLabel(line.product, line.weight)}</span>}
                     <span>{line.weight} · {formatPrice(line.product.prices[line.weight])}</span>
+                    {/* A span, not StockLeft's paragraph: in the bag this is a small hint under the price. */}
                     {!isSoldOut(line.product, line.weight) && overStock(cart, line.product, line.weight)
-                      ? <p className="ks-stock-left">{stockFullText(cart, line.product)}</p> : <StockLeft product={line.product} />}
+                      ? <span className="ks-stock-left">{stockLineText(cart, line.product)}</span>
+                      : stockLeftLabel(line.product.stockLeftGrams) && <span className="ks-stock-left">{stockLeftLabel(line.product.stockLeftGrams)}</span>}
                     <div className="quantity-control">
                       <button
                         aria-label={`Remove one ${line.product.name}`}

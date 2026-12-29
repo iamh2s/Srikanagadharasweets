@@ -1819,6 +1819,9 @@ test('the bag counts one sweet in grams across its weights and stops at what is 
   assert.equal(stock.overStock(cart, { id: 1, stockLeftGrams: null }, '1kg'), false, 'an unlimited sweet never stops')
   assert.equal(stock.stockFullText(cart, pak), 'Only 1 kg of Mysore Pak is left, and it is already in your bag.')
   assert.equal(stock.stockFullText([line(pak, '500g')], pak), 'Only 1 kg of Mysore Pak is left. You have 500 g in your bag.')
+  // Under the line in the bag the name is already there.
+  assert.equal(stock.stockLineText(cart, pak), 'Only 1 kg left, all of it is in your bag.')
+  assert.equal(stock.stockLineText([line(pak, '500g')], pak), 'Only 1 kg left. You have 500 g in your bag.')
 })
 
 test('the missing sweets are read from the 409, and an old server keeps today\'s sentence', async () => {
@@ -1864,6 +1867,6 @@ test('a full bag line says so and its plus button does nothing more', () => {
   const html = renderToString(createElement(MemoryRouter, null, createElement(shopping.CartDrawer, {
     standalone: true, cart: [line(pak, '500g', 2)], cartCount: 2, cartTotal: 700, onClose: () => {}, onUpdateQuantity: () => {}, onBrowse: () => {},
   })))
-  assert.match(html, /Only 1 kg of Mysore Pak is left, and it is already in your bag\./)
+  assert.match(html, /<span class="ks-stock-left">Only 1 kg left, all of it is in your bag\.<\/span>/)
   assert.match(html, /<button[^>]*aria-label="Add one Mysore Pak"[^>]*aria-disabled="true"/)
 })

@@ -12,7 +12,15 @@ export const bagGrams = (cart: CartLine[], productId: number) =>
 export const overStock = (cart: CartLine[], product: Limited, weight: Weight) =>
   typeof product.stockLeftGrams === 'number' && bagGrams(cart, product.id) + weightGrams[weight] > product.stockLeftGrams
 
-/** Why the bag takes no more of a limited sweet. */
+/** The same, short, for the bag's own line, which already shows the name. */
+export function stockLineText(cart: CartLine[], product: Limited) {
+  const left = product.stockLeftGrams ?? 0
+  const held = bagGrams(cart, product.id)
+  const only = `Only ${gramsText(left)} left`
+  return held >= left ? `${only}, all of it is in your bag.` : held ? `${only}. You have ${gramsText(held)} in your bag.` : `${only}.`
+}
+
+/** Why the bag takes no more of a limited sweet, for the message box and the screen reader. */
 export function stockFullText(cart: CartLine[], product: Limited & Pick<Product, 'name'>) {
   const left = product.stockLeftGrams ?? 0
   const held = bagGrams(cart, product.id)
