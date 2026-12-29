@@ -54,6 +54,9 @@ export function ReceivedPage() {
   const [state, setState] = useState<State>(null)
   const [busy, setBusy] = useState(false)
   const [tries, setTries] = useState(0)
+  // The part after "#" is the key: out of the address at once, so no tracker switched on later can record it.
+  // Back or a reload then shows the dead-link words; the e-mail still opens the page.
+  useEffect(() => { if (location.hash) history.replaceState(history.state, '', '/received') }, [])
   useEffect(() => {
     let live = true
     setState(id ? null : { gone: true })
