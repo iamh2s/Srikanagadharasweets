@@ -1,4 +1,5 @@
 import { assortedSweetsOffer, catalogProducts } from './catalog.js'
+import { CANCEL_FEE_PERCENT, REFUND_BUSINESS_DAYS } from './cancelRule.js'
 import { storeAddress, storeEmail, storePhone, storeHoursText } from './storeLocation.js'
 
 export type Topic = {
@@ -8,6 +9,8 @@ export type Topic = {
   entries: [heading: string, copy: string, id?: string][]
   request?: 'bulk' | 'festival' | 'grievance'
 }
+
+const cancelFee = `we keep a cancellation fee of ${CANCEL_FEE_PERCENT}% of the amount you paid for the sweets and send ${100 - CANCEL_FEE_PERCENT}% back to you`
 
 const sweetNames = catalogProducts.map(product => product.name)
 const sweetList = sweetNames.slice(0, -1).join(', ') + ' and ' + sweetNames[sweetNames.length - 1]
@@ -23,7 +26,7 @@ export const topics: Record<string, Topic> = {
       ['Which sweets do you sell?', `We sell sweets only, including ${sweetList}. Each sweet’s page shows its pack sizes and prices.`],
       ['Do you take orders for weddings and offices?', 'Yes. Send your preferred sweets, the approximate quantity and the date you need them from our Bulk enquiries page. An enquiry becomes a booking only after we confirm the price and availability.'],
       ['What is the 1 kg assorted box?', `It is a ${assortedSweetsOffer.description} After you order, call or WhatsApp us with your choice of sweets.`],
-      ['Can I cancel my order?', `Yes, free within 1 hour of placing it, if we have not dispatched it yet: call us on ${storePhone}. After 1 hour we keep a 10% cancellation fee and refund the rest, and a dispatched order cannot be cancelled.`],
+      ['Can I cancel my order?', `Yes, until we send it. Call us on ${storePhone} or use the form on this page, with your order number. When we approve it, ${cancelFee}. After we send your order, it can’t be cancelled.`],
       ['Do prices include GST?', 'Yes, prices are in Indian rupees and include GST. The delivery charge is not in the price.'],
       ['How do I choose a pack size?', 'Open a product, choose its weight and check the displayed price before adding it to your bag. Different weights appear as separate items.'],
       ['Where can I see my favourites?', 'Select the heart on a product, then open the wishlist from the navigation bar. Your saved selection is specific to this browser.'],
@@ -46,12 +49,13 @@ export const topics: Record<string, Topic> = {
     title: 'Cancellation and refunds',
     intro: 'Our sweets are freshly made and perishable. This page explains when you can cancel and how refunds work.',
     entries: [
-      ['Cancel an order', `To cancel, call us on ${storePhone}. Cancelling is free within 1 hour of placing your order, if we have not dispatched it yet. After 1 hour, we keep a cancellation fee of 10% of the amount you paid and refund the rest to your original payment method. Once we dispatch your order, it can no longer be cancelled.`],
+      ['Cancel an order', `You can’t cancel a paid order yourself on this website. Call us on ${storePhone} or use the form on this page, with your order number. We check every request and tell you our answer. When we approve it, ${cancelFee}. After we send your order, it can’t be cancelled.`],
+      ['When the shop cancels', 'If we cancel your order, we refund everything you paid, including the delivery charge.'],
       ['Returns', 'Sweets are perishable, so we do not accept returns or exchanges.'],
-      ['Delivery charge', 'We deliver by courier only, and the courier charge is not in the price of the sweets: we send it to you on WhatsApp as a separate payment link. If we cancel your order, we refund everything you paid, including the delivery charge.'],
-      ['Damaged, wrong or missing items', `Tell us within 24 hours of delivery. Email your order reference and photos of the items and packaging to ${storeEmail}, or call us on ${storePhone}. We will replace the affected items or refund them in full.`],
-      ['When refunds arrive', 'After we approve a refund, it reaches your original payment method in 5 to 10 working days.'],
-      ['Failed payments', `If money was debited but your order was not placed, we refund it in full to your original payment method within 5 to 10 working days. If it has not arrived by then, call us on ${storePhone}.`],
+      ['Delivery charge', 'We deliver by courier only, and the courier charge is not in the price of the sweets: we send it to you on WhatsApp as a separate payment link. If your order is cancelled before we send it, you get the whole delivery charge back.'],
+      ['Damaged, wrong or missing items', `Tell us within 24 hours of delivery. Email your order reference and photos of the items and packaging to ${storeEmail}, or call us on ${storePhone}. We will replace the affected items or refund them in full, without a fee.`],
+      ['When refunds arrive', `After we approve a refund, the money goes back to the bank account, UPI or card you paid with, within ${REFUND_BUSINESS_DAYS} business days.`],
+      ['Failed payments', `If money was debited but your order was not placed, we refund it in full to your original payment method within ${REFUND_BUSINESS_DAYS} business days. If it has not arrived by then, call us on ${storePhone}.`],
     ],
   },
   privacy: {
@@ -59,6 +63,7 @@ export const topics: Record<string, Topic> = {
     intro: 'This page explains the information and browser storage used by the current storefront. You can change optional analytics consent from Cookie settings in the footer. The Cookie policy lists every cookie and storage item, with how long each one lasts.',
     entries: [
       ['Account and payment', 'Firebase (Google) handles sign-in, with your Google account or with your email and a password. Firebase keeps your password in protected (hashed) form; the shop never sees it. An essential session cookie identifies your account to the shop. Checkout uses your contact and delivery details to process your order with Razorpay. Select the save option at checkout to reuse these details on your account.'],
+      ['Cancel requests and refunds', 'When you ask us to cancel an order, we use your name, phone number and order number to check the request. We keep our decision and the refund with your order. Razorpay sends the refund.'],
       ['Delivery by courier', 'We share your name, phone number and delivery address with the courier only to deliver your order.'],
       ['WhatsApp order messages', 'If you tick a WhatsApp box at checkout or on a request form, the shop sends your order confirmation, delivery charge link, order updates and updates on your requests through WhatsApp (Meta Platforms), which receives your phone number, your first name and the order or request details. The shop sends nothing else there.'],
       ['Essential storage', 'Essential session storage supports account sign-in and checkout. The storefront also uses local storage for your basket, wishlist and saved preference. These functions are needed to provide the shopping service.'],
@@ -91,7 +96,7 @@ export const topics: Record<string, Topic> = {
       ['Prices', 'Prices are in Indian rupees and include GST. The price is for the sweets only. You see the amount you pay on this site before you pay.'],
       ['Delivery', 'We deliver by courier only. The delivery charge is not in the price. After you order, we send you the courier charge on WhatsApp with a payment link. The charge is usually ₹50 to ₹90, depending on where you live, and the link adds about 3% for the online payment fee. We send your sweets after you pay it. At checkout you confirm that you understand this. We confirm your order on WhatsApp.'],
       ['Payment', 'Payment is online only, through Razorpay. You can pay by UPI, card, net banking or wallet. Your order is confirmed only after your payment is confirmed.'],
-      ['Cancellation and refunds', 'Our Cancellation and refunds page explains cancellations, damaged items and refund times.'],
+      ['Cancellation and refunds', `To cancel an order, call us or send us a message before we send it. When we approve it, ${cancelFee}. Our Cancellation and refunds page explains this, damaged items and refund times.`],
       ['Bulk and festival enquiries', 'An enquiry becomes a booking only after the shop confirms the price and availability.'],
       ['Governing law', 'These terms are governed by the laws of India. The courts at Ambur, Tamil Nadu, have jurisdiction. This does not limit your rights as a consumer.'],
     ],

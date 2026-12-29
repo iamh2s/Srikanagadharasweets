@@ -51,7 +51,9 @@ export function staticSite(directory: string, catalog?: LiveCatalog) {
         return sitemap ? res.type('application/xml').send(sitemap) : next()
       }
       const page = await live.page(req.path)
-      return page === 404 ? send(res, '404.html', 404) : page ? res.type('html').send(page) : next()
+      if (page === 404) return send(res, '404.html', 404)
+      if (page?.noindex) res.set('X-Robots-Tag', 'noindex, follow')
+      return page?.html ? res.type('html').send(page.html) : next()
     })
     .use(express.static(root, {
       redirect: false,

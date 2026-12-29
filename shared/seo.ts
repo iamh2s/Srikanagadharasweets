@@ -1,4 +1,5 @@
 import { adminPath, isAdminPath } from './adminRoute.js'
+import { CANCEL_FEE_PERCENT } from './cancelRule.js'
 import { catalogProducts, categories } from './catalog.js'
 import { catalogSlug } from './catalogSlug.js'
 import { deliveryPage } from './deliveryPage.js'
@@ -47,7 +48,7 @@ const informationPages = [
   page('/stores', 'Visit Our Shop in Ambur', 'Find Sri Kanagadhara Sweets on Gandhi Road in Krishnapuram, Ambur, Tamil Nadu. ' + storeHoursText + '. Get the address and the map.'),
   page('/faq', 'Frequently Asked Questions', 'Find answers about choosing sweets, selecting pack sizes, saving favourites and getting help from Sri Kanagadhara Sweets.'),
   page('/shipping', 'Shipping and Delivery', 'Sri Kanagadhara Sweets delivers all over India. Delivery is by courier only. After you order, we WhatsApp you the courier charge and a payment link.'),
-  page('/returns', 'Cancellation and Refunds', 'Cancel free within 1 hour of ordering. See the cancellation fee, how to report damaged or wrong items, and how long refunds take.'),
+  page('/returns', 'Cancellation and Refunds', `How to cancel an order, the ${CANCEL_FEE_PERCENT}% cancellation fee, how to report damaged or wrong items, and when your money comes back.`),
   page('/privacy', 'Privacy Information', 'Learn how the storefront handles your saved shopping selections and how to contact the shop with a privacy question.'),
   page('/cookies', 'Cookie Policy', 'See each cookie and browser storage item this storefront uses, what it is for and how long it lasts, and change your cookie settings.'),
   page('/terms', 'Terms of Purchase', 'Prices with GST, online payment through Razorpay, order confirmation and the other terms for buying from Sri Kanagadhara Sweets.'),

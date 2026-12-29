@@ -119,8 +119,32 @@ test('a category added after the build has its own page that links to its sweets
   assert.ok(body.includes(url('/sweets/millet-sweets') + '\n'))
   // Its page is /gift-boxes, which the build always has.
   assert.ok(!body.includes('/sweets/gift-boxes'))
-  assert.equal((await get('/sweets/gift-boxes')).body, 'BUILT GIFT ALIAS')
+  const gifts = await get('/sweets/gift-boxes')
+  assert.equal(gifts.body, 'BUILT GIFT ALIAS')
+  assert.equal(gifts.headers['x-robots-tag'], undefined, 'it stands for /gift-boxes, which sells the offer box')
   assert.equal((await get('/sweets/milk-sweets')).body, 'BUILT MILK SWEETS')
+})
+
+test('a category is in the sitemap only while it has a sweet; its page stays', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 })
+  const fake = fakeCatalog([product('ragi-laddu', 'Ragi Laddu', { categorySlug: 'millet-sweets' })],
+    [milk, category('millet-sweets', 'Millet Sweets'), category('seasonal-fruits', 'Seasonal Fruits')])
+  const get = await shop(t, fake.catalog)
+  const { body } = await get('/sitemap.xml')
+  assert.ok(body.includes(url('/sweets/millet-sweets')))
+  // Added since the build, and built: both without a sweet now.
+  assert.doesNotMatch(body, /seasonal-fruits|\/sweets\/milk-sweets/)
+  for (const path of ['/sweets/seasonal-fruits', '/sweets/milk-sweets', '/sweets/milk-sweets/']) {
+    const page = await get(path)
+    assert.equal(page.status, 200, path)
+    assert.equal(page.headers['x-robots-tag'], 'noindex, follow', path)
+  }
+  assert.equal((await get('/sweets/milk-sweets')).body, 'BUILT MILK SWEETS')
+  assert.equal((await get('/sweets/millet-sweets')).headers['x-robots-tag'], undefined)
+  fake.products = [...fake.products, product('mango-box', 'Mango Box', { categorySlug: 'seasonal-fruits' })]
+  t.mock.timers.tick(5 * 60_000 + 1)
+  assert.ok((await get('/sitemap.xml')).body.includes(url('/sweets/seasonal-fruits')))
+  assert.equal((await get('/sweets/seasonal-fruits')).headers['x-robots-tag'], undefined)
 })
 
 test('a removed or hidden product or category answers 404 and leaves the sitemap', async t => {
@@ -205,10 +229,11 @@ test('names and texts from the admin cannot add markup, attributes or scripts', 
 })
 
 test('admin-typed addresses and pictures are escaped in the sitemap', async t => {
-  const get = await shop(t, fakeCatalog([mysorePak, product('one', 'One', { image: `https://img.example.test/a.webp?x=1&y='2'"><b>` }), product('two&<b>"\'', 'Two')],
+  const get = await shop(t, fakeCatalog([mysorePak, product('one', 'One', { image: `https://img.example.test/a.webp?x=1&y='2'"><b>` }), product('two&<b>"\'', 'Two', { categorySlug: 'three&<b>"\'' })],
     [milk, category('three&<b>"\'', 'Three')]).catalog)
   const { body } = await get('/sitemap.xml')
   assert.ok(body.includes('<image:loc>https://img.example.test/a.webp?x=1&amp;y=%272%27%22%3E%3Cb%3E</image:loc>'), body)
+  assert.ok(body.includes('/sweets/three') && body.includes('/products/two'))
   assert.doesNotMatch(body, /<b>|&(?!amp;|lt;|gt;|quot;|#39;)/)
   // Outside its own tags the file has no quote; every tag is one of ours.
   assert.doesNotMatch(body.slice(sitemapHead.length).replace(/<\/?(?:urlset|url|loc|image:image|image:loc)>/g, ''), /[<>"']/)
