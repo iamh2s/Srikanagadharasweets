@@ -20,6 +20,10 @@ type ShopValue = {
 }
 export const Shop = createContext<ShopValue | null>(null)
 
+// Sweets reported missing since the page opened. The list's stock can lag behind that answer (other orders hold grams), so
+// they are never suggested back, not even by the empty bag that follows removing the last one.
+const reported = new Set<number>()
+
 /** The sweets named by a 409 STOCK_UNAVAILABLE; null for any other error, or a server that doesn't name them. */
 export function stockProblem(error: unknown): StockProblem | null {
   const { code, items, heldByOrder } = (error ?? {}) as { code?: unknown; items?: unknown; heldByOrder?: unknown }
@@ -70,7 +74,7 @@ function moreLikeThese(products: Product[], missing: number[], exclude: Set<numb
 function MoreSweets({ shop, missing }: { shop: ShopValue; missing: number[] }) {
   // What was in the bag when the cards appeared stays out; a card the visitor then adds stays on screen and says so.
   const [atStart] = useState(() => shop.cart.map(line => line.product.id))
-  const picks = moreLikeThese(shop.products, missing, new Set([...atStart, ...missing]))
+  const picks = moreLikeThese(shop.products, missing, new Set([...atStart, ...reported]))
   if (!picks.length) return null
   return <>
     <h3>{missing.length ? 'Explore more sweets like this' : 'Explore more sweets'}</h3>
@@ -96,10 +100,15 @@ export function MissingSweets({ problem }: { problem: StockProblem | null }) {
   const [removed, setRemoved] = useState('')
   const done = useRef<HTMLParagraphElement>(null)
   // The suggestions follow the sweets first reported missing, so removing one from the bag doesn't change the cards.
-  const [missing] = useState(() => (problem?.items ?? []).flatMap(({ sku }) => {
-    const found = sku.match(/^KS-(\d+)-/)
-    return found ? [Number(found[1])] : []
-  }))
+  const [missing] = useState(() => {
+    const ids = (problem?.items ?? []).flatMap(({ sku }) => {
+      const found = sku.match(/^KS-(\d+)-/)
+      return found ? [Number(found[1])] : []
+    })
+    for (const id of ids) reported.add(id)
+    // Without a problem (the emptied bag) the sweets reported earlier still say what is alike.
+    return problem ? ids : [...reported]
+  })
   if (!shop) return null
   const rows = problem ? missingRows(problem.items, shop.cart) : []
   function remove(row: (typeof rows)[number]) {

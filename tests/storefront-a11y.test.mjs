@@ -1841,6 +1841,7 @@ test('the block names each missing sweet, offers more like it, and only what can
   const cart = [line(pak, '250g', 8), line(sweet(5, 'In bag'), '250g')]
   const render = (problem, shop = {}) => renderToString(createElement(MemoryRouter, null, createElement(missing.Shop.Provider,
     { value: { cart, products, addToCart() {}, updateQuantity() {}, ...shop } }, createElement(missing.MissingSweets, { problem }))))
+  assert.match(render(null, { cart: [] }), />Explore more sweets</, 'the empty bag shows best sellers')
   const html = render({ items: [{ sku: 'KS-1-250g', leftGrams: 500 }], heldByOrder: '0b0e7c2e-1111-2222-3333-444455556666' })
   const text = html.replace(/<!-- -->/g, '')
   assert.match(text, />Only 500 g of Mysore Pak is left\. You have 2 kg in your bag\.</)
@@ -1853,7 +1854,10 @@ test('the block names each missing sweet, offers more like it, and only what can
   assert.match(render({ items: [{ sku: 'KS-1-250g', leftGrams: 0 }] }), /Mysore Pak \(250 g\) is sold out right now\./)
   assert.doesNotMatch(render({ items: [{ sku: 'KS-1-250g', leftGrams: 0 }] }), /holds this sweet/)
   assert.doesNotMatch(render({ items: [{ sku: 'KS-1-250g', leftGrams: 0 }] }, { products: [pak] }), /Explore more/, 'nothing to recommend')
-  assert.match(render(null, { cart: [] }), />Explore more sweets</, 'the empty bag shows best sellers')
+  // The list's stock can lag behind the shop's refusal: an emptied bag must not offer that sweet straight back.
+  const emptied = render(null, { cart: [] })
+  assert.match(emptied, /aria-label="Add to bag: Badusha,/)
+  assert.doesNotMatch(emptied, /aria-label="Add to bag: Mysore Pak,/)
 })
 
 test('a full bag line says so and its plus button does nothing more', () => {

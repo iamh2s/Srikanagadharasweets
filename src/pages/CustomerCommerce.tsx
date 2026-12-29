@@ -182,11 +182,11 @@ function Checkout(bag: Bag) {
     }
   }, [retry])
   const missing = unavailableLines(bag.cart)
-  // The empty and out-of-stock panels leave with their buttons once the bag is fine: focus goes to the page's content, not nowhere.
+  // The form and the empty or out-of-stock panels replace each other, buttons and all: focus goes to the page's content, not nowhere.
   const blocked = !bag.cart.length || missing.length > 0
-  const wasBlocked = useRef(false)
+  const wasBlocked = useRef(blocked)
   useEffect(() => {
-    if (wasBlocked.current && !blocked && document.activeElement === document.body) document.getElementById('main-content')?.focus()
+    if (wasBlocked.current !== blocked && document.activeElement === document.body) document.getElementById('main-content')?.focus()
     wasBlocked.current = blocked
   }, [blocked])
   // A quote order empties the bag: its confirmation stays on screen.
