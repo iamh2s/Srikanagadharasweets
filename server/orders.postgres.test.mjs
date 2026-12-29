@@ -2418,7 +2418,7 @@ test('codes for people: the discount, the share, the bank details, the statement
   const person = { name: 'Fixture Ravi', phone: '+919000000200', email: 'fixture.ravi@gmail.com', percent: 5 }
   const none = { holder: null, account: null, ifsc: null, upi: null }
   const account = { ...none, holder: 'Fixture Ravi K', account: '001234567890', ifsc: 'TEST0ABC123' }
-  const [addedStatus, added] = await admin('POST', '/coupons', { code: 'ravi5', percentOff: 10, owner: { ...person, email: ' Fixture.Ravi@Example.test ', bank: { ...account, ifsc: 'test0abc123' } } })
+  const [addedStatus, added] = await admin('POST', '/coupons', { code: 'ravi5', percentOff: 10, owner: { ...person, email: '  Fixture.Ravi@Gmail.com ', bank: { ...account, ifsc: 'test0abc123' } } })
   const zero = { orders: 0, sweetsPaise: 0, earnedPaise: 0, waitingPaise: 0, paidPaise: 0, toPayPaise: 0, paidThisTaxYearPaise: 0, lastPayout: null,
     emailVerifiedAt: null, emailKey: added.owner.emailKey }
   assert.match(added.owner.emailKey, /^[0-9a-f-]{36}$/)
