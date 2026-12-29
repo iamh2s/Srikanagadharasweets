@@ -62,9 +62,9 @@ function renderBody(page: Page) {
   if (page.path === deliveryPage.path) {
     const section = (heading: string, body: string) => `<section><h2>${escape(heading)}</h2>${body}</section>`
     const text = (value: string) => `<p>${escape(value)}</p>`
-    details = `<p lang="ta">${escape(deliveryPage.tamil)}</p><p>${link('/shop-all', 'Shop more sweets')}</p>` +
-      section('How to order', text(deliveryPage.order) + `<p>${link('tel:' + internationalPhone, 'Call ' + storePhone)} · ${link('/contact', 'Contact the shop')}</p>`) +
-      section('Delivery cost and time', text(deliveryPage.cost) + text(deliveryPage.time) + text(deliveryPage.cities)) +
+    details = `<p>${link('/shop-all', 'Shop more sweets')}</p>` +
+      section('How to order and pay', text(deliveryPage.order) + `<p>${link('tel:' + internationalPhone, 'Call ' + storePhone)} · ${link('/contact', 'Contact the shop')}</p>`) +
+      section('Delivery', text(deliveryPage.delivery) + text(deliveryPage.time) + text(deliveryPage.cities) + `<p>${link('/shipping', 'Delivery details')}</p>`) +
       deliveryPage.questions.map(([question, answer]) => section(question, text(answer))).join('')
   } else if (['/contact', '/stores', '/'].includes(page.path)) {
     details = `<address>${escape(storeAddress)}<br>${link('tel:' + internationalPhone, 'Call ' + storePhone)}</address><p>${escape(storeHoursText)}</p>` +

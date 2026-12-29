@@ -457,15 +457,15 @@ test('one landing page tells all of Tamil Nadu how to get the sweets', async () 
   const html = await htmlFor(deliveryPath)
   assert.match(html, /<h1>Sweets Delivered All Over Tamil Nadu and India<\/h1>/)
   assert.match(html, /<title>Sweets Delivery in Tamil Nadu and India \| Sri Kanagadhara Sweets<\/title>/)
-  assert.match(html, /<p lang="ta">[^<]*தமிழ்நாடு மற்றும் இந்தியா முழுவதும்/)
   const paths = await sitemapPaths()
   assert.ok(paths.includes(deliveryPath))
-  for (const words of [...cities, '7603-945699', 'when online payment is open', '₹50 to ₹90', 'PIN code']) assert.ok(html.includes(words), words)
-  assert.match(html, /<p lang="ta">[^<]*[\u0B80-\u0BFF]/)
+  for (const words of [...cities, '7603-945699', 'Razorpay', 'When online payment is closed', 'PIN code']) assert.ok(html.includes(words), words)
+  // The owner's wish: no Tamil and no amounts on this page.
+  assert.doesNotMatch(html.slice(html.indexOf('<div id="root">')), /lang="ta"|[\u0B80-\u0BFF]|₹/)
   // The owner wants one button here, not the products.
   assert.match(html, /<a href="\/shop-all">Shop more sweets<\/a>/)
   assert.doesNotMatch(html, /What we send/)
-  const order = ['<h1>', 'lang="ta"', 'Shop more sweets', 'How to order', 'Delivery cost and time', 'Do you send sweets all over India?</h2>']
+  const order = ['<h1>', 'Shop more sweets', 'How to order and pay', '<h2>Delivery</h2>', 'Do you send sweets all over India?</h2>']
   const found = order.map(words => html.indexOf(words, html.indexOf('<div id="root">')))
   assert.deepEqual([...found].sort((a, b) => a - b), found, 'the shop button comes before how to order')
   const questions = [...html.matchAll(/<section><h2>([^<]+\?)<\/h2><p>([^<]+)<\/p><\/section>/g)].map(match => [unescapeHtml(match[1]), unescapeHtml(match[2])])
@@ -487,9 +487,11 @@ test('the live delivery page has one shop button and no products, and the footer
   assert.match(page, /<h1>Sweets Delivered All Over Tamil Nadu and India<\/h1>/)
   // The owner wants one button here, not the products.
   assert.match(page, /<a class="button button-primary" href="\/shop-all"[^>]*>Shop more sweets<\/a>/)
-  assert.doesNotMatch(page, /module-product|₹\d{3}/)
-  // Intro, Tamil, the button, then how to order.
-  const found = ['<h1>', '<p lang="ta">', 'Shop more sweets', 'How to order', 'Delivery cost and time'].map(words => page.indexOf(words))
+  assert.doesNotMatch(page, /module-product|lang="ta"|₹/)
+  assert.match(page, /pay online with Razorpay/)
+  assert.match(page, /<a class="button button-outline" href="\/shipping"[^>]*>Delivery details<\/a>/)
+  // Intro, the button, then how to order.
+  const found = ['<h1>', 'Shop more sweets', 'How to order and pay', '<h2>Delivery</h2>'].map(words => page.indexOf(words))
   assert.ok(found.every((at, index) => at > (found[index - 1] ?? -1)), found.join())
   assert.match(page, /<a class="button button-primary" href="tel:\+917603945699">Call 7603-945699<\/a>/)
   assert.match(page, /<a class="button button-outline" href="\/contact"[^>]*>Contact the shop<\/a>/)
