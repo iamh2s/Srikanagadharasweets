@@ -2464,7 +2464,11 @@ test('codes for people: the discount, the share, the bank details, the statement
   assert.deepEqual(await numbers(), [0, 0, 0, 0, 0, 0])
   await pay(main.id)
   assert.deepEqual(await numbers(), [1, 90000, 0, 4500, 0, 0])
+  // A waiting share can't be paid, also when the address is confirmed.
+  const confirmedAt = ownerEmailVerifiedAt => db.coupon.update({ where: { code: 'RAVI5' }, data: { ownerEmailVerifiedAt } })
+  await confirmedAt(new Date(now))
   assert.deepEqual(await admin('POST', '/coupons/RAVI5/payouts', { amountPaise: 4500 }), [409, 'PAYOUT_CHANGED'])
+  await confirmedAt(null)
   await change(main.id, { dispatchedAt: new Date(now) })
   assert.deepEqual(await numbers(), [1, 90000, 4500, 0, 0, 4500])
   assert.deepEqual((await admin('GET', '/orders/' + main.id))[1].couponShare, { name: 'Fixture Ravi', percent: 5, sweetsPaise: 90000, sharePaise: 4500, flags: [] })
@@ -2675,7 +2679,7 @@ test('codes for people: the discount, the share, the bank details, the statement
   const audit = await db.adminAuditEvent.findMany({ where: { reference: { in: ['RAVI5', 'ONCE5'] } }, orderBy: { occurredAt: 'asc' } })
   assert.ok(!/Fixture|9000000200|34567890|76543210|TEST0|@upi|example/.test(JSON.stringify(audit)))
   assert.deepEqual(['Code share paid', 'Code share payment taken back'].map(action => audit.filter(row => row.action === action).map(row => row.detail)),
-    [['₹40', '₹40'], ['₹40']])
+    [['₹40', '₹40'], ['₹40', '₹1']])
   assert.deepEqual(audit.filter(row => row.action === 'Payment confirmed with the link').map(row => [row.actor, row.detail]), [['link', '₹40']])
   assert.deepEqual(audit.filter(row => row.action === 'E-mail verified with the link').map(row => [row.actor, row.reference, row.detail]),
     Array(confirmations).fill(['link', 'RAVI5', null]))
