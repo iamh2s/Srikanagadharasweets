@@ -8,7 +8,7 @@ import { formatPrice } from '../data/storefront'
 
 /** Near every Pay button, so nobody learns the fee after paying. A new tab: the checkout stays as it is. */
 export const CancelFeeLine = () => <p>If you cancel after paying, we keep {CANCEL_FEE_PERCENT}% of the price of the sweets.{' '}
-  <Link className="cc-tap" to="/returns" target="_blank">Cancellation rules<span className="sr-only"> (opens in a new tab)</span></Link></p>
+  <Link className="cc-link cc-tap" to="/returns" target="_blank">Cancellation rules<span className="sr-only"> (opens in a new tab)</span></Link></p>
 
 export type CancelInfoOrder = { id: string; stage?: string; money?: OrderMoney | null; cancelledAt?: string | null }
 
@@ -32,9 +32,9 @@ export function OrderCancelInfo({ order }: { order: CancelInfoOrder }) {
     {stage === 'confirmed' && <div className="cc-stack">
       <p><strong>Need to cancel?</strong> Please call us or send us a message.</p>
       <p>If we approve it, we keep {CANCEL_FEE_PERCENT}% of the price of the sweets as a fee and send the rest back.{' '}
-        <Link className="cc-tap" to="/returns">Cancellation rules</Link></p>
+        <Link className="cc-link cc-tap" to="/returns">Cancellation rules</Link></p>
       <a className="button button-primary" href={storePhoneHref}>Call the shop</a>
-      <Link className="button" to="/returns" state={{ order: order.id.slice(0, 8).toUpperCase() }}>Send a message</Link>
+      <Link className="button button-outline" to="/returns" state={{ order: order.id.slice(0, 8).toUpperCase() }}>Send a message</Link>
     </div>}
   </>
 }

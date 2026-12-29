@@ -49,7 +49,7 @@
 .ks-support-form p { margin: 0; }
 .ks-support-draft { display: grid; gap: 12px; margin-top: 20px; padding: 16px; border: 1px solid var(--line, #dacbb9); }
 .ks-support-draft p { margin: 0; }
-.ks-support-draft button { justify-self: start; min-height: 24px; }
+.ks-support-draft button { justify-self: start; min-height: 44px; }
 
 @media (min-width: 1024px) {
   .ks-info-grid { grid-template-columns: minmax(0, 1fr) minmax(360px, 440px); align-items: start; column-gap: clamp(36px, 4vw, 64px); }

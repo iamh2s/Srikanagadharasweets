@@ -41,7 +41,7 @@ export function SentCopy({ text }: { text: string }) {
   }
   return <section className="ks-support-draft" aria-label="Copy of what you sent">
     <Field label="Your copy"><textarea ref={box} readOnly rows={6} value={text} /></Field>
-    <button type="button" className="text-link" onClick={copy}><Copy size={16} aria-hidden="true" /> Copy</button>
+    <button type="button" className="button button-outline" onClick={copy}><Copy size={16} aria-hidden="true" /> Copy</button>
     <span role="status">{status}</span>
   </section>
 }
