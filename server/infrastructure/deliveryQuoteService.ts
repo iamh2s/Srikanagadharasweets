@@ -56,18 +56,21 @@ export async function productStock(tx: Prisma.TransactionClient, lines: StockLin
   return rows.map(row => ({ ...row, need: need.get(row.id)! }))
 }
 
-// Whether each product's need fits after the grams other open unpaid orders hold at `instant` (the hold rule of
-// customerOrders.ts, §3 step 6, §4 rule 6); a null instant counts no other holds.
-export async function stockFits(tx: Prisma.TransactionClient, stock: LimitedStock[], instant: Date | null, orderId: string | null) {
-  if (!stock.length) return true
+// The products whose need doesn't fit after the grams other open unpaid orders hold at `instant` (the hold rule of
+// customerOrders.ts, §3 step 6, §4 rule 6), with the grams still free; a null instant counts no other holds.
+export async function shortStock(tx: Prisma.TransactionClient, stock: LimitedStock[], instant: Date | null, orderId: string | null) {
+  if (!stock.length) return []
   const held = instant === null ? [] : await tx.$queryRaw<{ productId: number, grams: number }[]>`
     SELECT v."productId", SUM(l."weightGrams" * l."quantity")::int AS "grams"
     FROM "CommerceOrderLine" l JOIN "ProductVariant" v ON v."id" = l."variantId" JOIN "CommerceOrder" o ON o."id" = l."orderId"
     WHERE v."productId" IN (${Prisma.join(stock.map(row => row.id))}) AND o."heldUntil" > ${instant} AND o."paymentState" <> 'PAID'
       ${orderId === null ? Prisma.empty : Prisma.sql`AND o."id" <> ${orderId}::uuid`}
     GROUP BY v."productId"`
-  return stock.every(row => row.stockLeftGrams - (held.find(item => item.productId === row.id)?.grams ?? 0) >= row.need)
+  return stock.map(row => ({ ...row, freeGrams: row.stockLeftGrams - (held.find(item => item.productId === row.id)?.grams ?? 0) }))
+    .filter(row => row.freeGrams < row.need)
 }
+
+export const stockFits = async (...order: Parameters<typeof shortStock>) => (await shortStock(...order)).length === 0
 
 export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient, applyCapture: ApplyCapture, now = Date.now,
   closing = false) {

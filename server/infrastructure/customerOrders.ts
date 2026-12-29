@@ -4,7 +4,7 @@ import { rateLimit, type Store } from 'express-rate-limit'
 import { z } from 'zod'
 import { Prisma, type PrismaClient } from '../generated/prisma/client.js'
 import { deliveryQuote } from '../delivery.js'
-import { productStock, stockFits } from './deliveryQuoteService.js'
+import { productStock, shortStock } from './deliveryQuoteService.js'
 import { zoneFor, type DeliveryZoneRow } from '../deliveryZones.js'
 import { chargeSelect, endedCharge, ORDER_TAIL, orderAmounts, QUOTE_HOLD, QUOTE_LIMIT, storedSend } from '../deliveryQuotes.js'
 import type { testPaymentStore } from '../razorpayTest.js'
@@ -74,8 +74,8 @@ export function customerOrderRoutes(
   whatsappVerified?: (res: Response) => Promise<string | undefined>,
 ) {
   const router = Router()
-  const fail = (res: Response, status: number, code: string, message: string) =>
-    res.status(status).json({ error: { code, message }, requestId: res.locals.requestId })
+  const fail = (res: Response, status: number, code: string, message: string, details = {}) =>
+    res.status(status).json({ error: { code, message, ...details }, requestId: res.locals.requestId })
   router.use(customerOnly)
   // 10 failed coupon orders per customer in 15 minutes. It runs after customerOnly and json(), because it reads the
   // customer and the body's code (C2); orders without a code never count.
@@ -123,12 +123,30 @@ export function customerOrderRoutes(
         where: { sku: { in: sweets.map(item => item.sku) }, active: true, outOfStock: false, product: { active: true, inStock: true, category: { active: true } } },
         include: { product: { select: { name: true } } }, orderBy: { id: 'asc' },
       })
-      if (available.length !== sweets.length) return { error: 'STOCK_UNAVAILABLE' } as const
+      const allForSale = available.length === sweets.length
       const dispatchDate = new Date(date + 'T00:00:00.000Z')
       // Sweets with an amount left are locked here, before the zone, coupon and offer rows, and checked below.
       const stock = await productStock(tx, available.map(variant => ({ variantId: variant.id, weightGrams: variant.weightGrams,
-        quantity: sweets.find(item => item.sku === variant.sku)!.quantity })), true)
+        quantity: sweets.find(item => item.sku === variant.sku)!.quantity })), allForSale)
       const instant = now()
+      // The lines the shop can't give, in the order asked, and the customer's own open order that holds one of those sweets.
+      // Other customers' holds show only as fewer grams left.
+      const stockRefusal = async () => {
+        const short = await shortStock(tx, stock, new Date(instant), null)
+        const missing = request.data.items.filter(item => item.sku.startsWith('KS-')).flatMap(({ sku }) => {
+          const variant = available.find(row => row.sku === sku)
+          if (!variant) return [{ sku, leftGrams: 0 }]
+          const row = short.find(product => product.id === variant.productId)
+          return row ? [{ sku, leftGrams: Math.max(0, row.freeGrams) }] : []
+        })
+        if (!missing.length) return null
+        const holding = await tx.commerceOrder.findFirst({ where: { customerId: owner.id, paymentState: 'UNPAID', cancelledAt: null,
+          heldUntil: { gt: new Date(instant) },
+          lines: { some: { variant: { product: { variants: { some: { sku: { in: missing.map(item => item.sku) } } } } } } } },
+          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], select: { id: true } })
+        return { error: 'STOCK_UNAVAILABLE', details: { items: missing, ...(holding && { heldByOrder: holding.id }) } } as const
+      }
+      if (!allForSale) return (await stockRefusal())!
       // The charge comes only from the zone row read here; FOR SHARE holds an admin edit until this order commits.
       const zoneId = zoneFor(address.pincode)
       const [zone] = zoneId ? await tx.$queryRaw<DeliveryZoneRow[]>`
@@ -151,7 +169,8 @@ export function customerOrderRoutes(
         quoteState: { in: ['AWAITING_QUOTE', 'QUOTED'] }, paymentState: 'UNPAID', heldUntil: { gt: new Date(instant) } } }) >= QUOTE_LIMIT) {
         return { error: 'QUOTE_LIMIT' } as const
       }
-      if (!await stockFits(tx, stock, new Date(instant), null)) return { error: 'STOCK_UNAVAILABLE' } as const
+      const refusal = await stockRefusal()
+      if (refusal) return refusal
       const requested = new Map(items.map(item => [item.sku, item.quantity]))
       const lines = available.map(variant => {
         const quantity = requested.get(variant.sku)!
@@ -201,7 +220,8 @@ export function customerOrderRoutes(
         COUPON_INVALID: "This coupon code doesn't work for this order.",
         OFFER_UNAVAILABLE: 'This offer is no longer available. Please remove it from your bag.',
       } as const
-      return fail(res, result.error === 'ACCOUNT_UNAVAILABLE' ? 403 : 409, result.error, descriptions[result.error])
+      return fail(res, result.error === 'ACCOUNT_UNAVAILABLE' ? 403 : 409, result.error, descriptions[result.error],
+        'details' in result ? result.details : undefined)
     }
     res.status(result.created ? 201 : 200).json({ data: publicOrder(result.order!, now()) })
   })
