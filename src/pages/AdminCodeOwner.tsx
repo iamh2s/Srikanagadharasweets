@@ -61,13 +61,14 @@ export const ownerFields = (owner: CodeOwner, percentOff: number): OwnerFields =
 
 const whole = (text: string, most: number) => /^\d{1,2}$/.test(text) && Number(text) >= 1 && Number(text) <= most
 
-/** What to send, or the box to fix and why. bank is null when all its boxes are empty. */
-export function ownerInput({ name, phone, email, percentOff, percent, ...bank }: OwnerFields):
+/** What to send, or the box to fix and why. bank is null when all its boxes are empty.
+ *  A new code needs an e-mail address; "Change the person" may empty it, which clears it on the server. */
+export function ownerInput({ name, phone, email, percentOff, percent, ...bank }: OwnerFields, needEmail = true):
   { owner: { name: string; phone: string; email: string | null; percent: number }; percentOff: number; bank: CodeBank | null } | { field: string; problem: string } {
   if (!name.trim() || name.trim().length > 80) return { field: 'owner-name', problem: 'Enter the person’s name.' }
   if (!/^\d{10}$/.test(phone)) return { field: 'owner-phone', problem: 'Enter the 10-digit phone number.' }
   const mail = email.trim()
-  if (mail && !validFormEmail(mail)) return { field: 'owner-email', problem: 'Enter an e-mail address like name@example.com, or leave it empty.' }
+  if ((needEmail || mail) && !validFormEmail(mail)) return { field: 'owner-email', problem: 'Enter an e-mail address like name@example.com.' }
   if (!whole(percentOff, 90)) return { field: 'owner-percent-off', problem: 'Enter a whole percent from 1 to 90.' }
   if (!whole(percent, 30)) return { field: 'owner-percent', problem: 'Enter a whole percent from 1 to 30.' }
   const holder = bank.holder.trim(), account = bank.account, ifsc = bank.ifsc.trim().toUpperCase(), upi = bank.upi.trim()
@@ -95,7 +96,7 @@ type Box = { field: keyof OwnerFields; label: string; hint?: string; max: number
 const WHO: Box[] = [
   { field: 'name', label: 'Person’s name', max: 80 },
   { field: 'phone', label: 'Phone number', hint: '10 digits, without +91', max: 20, only: text => digitsOnly(text, 10), mode: 'numeric' },
-  { field: 'email', label: 'E-mail', hint: 'Can stay empty', max: 254, mode: 'email' },
+  { field: 'email', label: 'E-mail', hint: 'We send one e-mail to this address to check it.', max: 254, mode: 'email' },
   { field: 'percentOff', label: 'Customer gets % off', max: 20, only: text => digitsOnly(text, 2), mode: 'numeric' },
   { field: 'percent', label: 'Person gets % commission', hint: 'Of the sweets the customer pays for', max: 20, only: text => digitsOnly(text, 2), mode: 'numeric' },
 ]
@@ -108,8 +109,8 @@ const BANK: Box[] = [
 const boxName = (field: string) => 'owner-' + (field === 'percentOff' ? 'percent-off' : field)
 
 /** The person's boxes and the example, shared by "add" and "change". `children` goes first in the row. */
-function OwnerBoxes({ fields, change, busy, bankBusy = false, children }: { fields: OwnerFields; change: (next: OwnerFields) => void; busy: boolean; bankBusy?: boolean; children?: ReactNode }) {
-  const boxes = (list: Box[], off: boolean) => list.map(({ field, label, hint, max, only, mode }) => <Field key={field} label={label} hint={hint}>
+function OwnerBoxes({ fields, change, busy, bankBusy = false, emailHint, children }: { fields: OwnerFields; change: (next: OwnerFields) => void; busy: boolean; bankBusy?: boolean; emailHint?: string; children?: ReactNode }) {
+  const boxes = (list: Box[], off: boolean) => list.map(({ field, label, hint, max, only, mode }) => <Field key={field} label={label} hint={field === 'email' && emailHint ? emailHint : hint}>
     <input name={boxName(field)} inputMode={mode} maxLength={max} autoComplete="off" spellCheck={false} value={fields[field]} disabled={off}
       onChange={e => change({ ...fields, [field]: only ? only(e.target.value) : e.target.value })} />
   </Field>)
@@ -124,7 +125,7 @@ function OwnerBoxes({ fields, change, busy, bankBusy = false, children }: { fiel
   </>
 }
 
-export function AddOwnerCode({ csrfToken, added }: { csrfToken: string; added: (text: string) => void }) {
+export function AddOwnerCode({ csrfToken, added }: { csrfToken: string; added: (text: string, code: string) => void }) {
   const [code, setCode] = useState('')
   const [fields, setFields] = useState(blankOwner)
   const [busy, setBusy] = useState(false)
@@ -144,7 +145,7 @@ export function AddOwnerCode({ csrfToken, added }: { csrfToken: string; added: (
       await couponRequest('POST', '', { code: sentCode, percentOff, owner: bank ? { ...owner, bank } : owner }, csrfToken)
       setCode('')
       setFields(blankOwner)
-      added(`${sentCode} added for ${owner.name}.`)
+      added(`${sentCode} added for ${owner.name}.`, sentCode)
     } catch (err) {
       const { code: reason, message } = err as Error & { code?: string }
       if (reason === 'COUPON_EXISTS') reportFieldError(form, 'owner-code', message)
@@ -181,21 +182,23 @@ function useBank(code: string, wanted: boolean) {
   return answer
 }
 
+type OwnerChange = { percentOff: number; owner: { email: string | null; bank?: CodeBank | null } }
+
 /** "Change the person": its own boxes, which go when it closes. An untouched bank part is not sent, so the server keeps it. */
-function ChangeOwner({ code, owner, percentOff, busy, save }: { code: string; owner: CodeOwner; percentOff: number; busy: boolean; save: (change: object) => void }) {
+export function ChangeOwner({ code, owner, percentOff, busy, save }: { code: string; owner: CodeOwner; percentOff: number; busy: boolean; save: (change: OwnerChange) => void }) {
   const [fields, setFields] = useState(() => ownerFields(owner, percentOff))
   const answer = useBank(code, owner.hasBank)
   useEffect(() => { if (answer?.bank) setFields(current => ({ ...current, ...bankFields(answer.bank!) })) }, [answer])
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const result = ownerInput(fields)
+    const result = ownerInput(fields, false)
     if ('problem' in result) return reportFieldError(event.currentTarget, result.field, result.problem)
     const before = answer?.bank ? bankFields(answer.bank) : NO_BANK
     const touched = (['holder', 'account', 'ifsc', 'upi'] as const).some(key => fields[key] !== before[key])
     save({ percentOff: result.percentOff, owner: touched ? { ...result.owner, bank: result.bank } : result.owner })
   }
   return <form className="ks-form ks-code-form" onSubmit={submit} noValidate aria-label={`Change the person of ${code}`}>
-    <OwnerBoxes fields={fields} change={setFields} busy={busy} bankBusy={owner.hasBank && !answer} />
+    <OwnerBoxes fields={fields} change={setFields} busy={busy} bankBusy={owner.hasBank && !answer} emailHint="Without an e-mail you can’t send money." />
     {answer?.error && <p role="alert">{answer.error}</p>}
     <button type="submit" className="ks-admin-primary" disabled={busy}>Save</button>
   </form>
@@ -295,15 +298,12 @@ export function Ask({ question, yes, no = 'Go back', busy, confirm, cancel }: { 
 
 const longDay = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' })
 
-/** The e-mail with the link, written and ready. The shop sends it by hand, from its own Gmail. */
-export function receiptMail(payout: { id: string; amountPaise: number }, owner: { name: string; email: string }, code: string, origin: string, phone: boolean) {
-  const amount = rupees(payout.amountPaise)
-  const subject = encodeURIComponent(`We sent you ${amount}`)
+/** An e-mail with a link to /received, written and ready. The shop sends it by hand, from its own Gmail. */
+function compose(owner: { name: string; email: string }, subjectText: string, paragraphs: string[], phone: boolean) {
+  const subject = encodeURIComponent(subjectText)
   const body = encodeURIComponent([
     `Hello ${owner.name.trim().split(/\s+/)[0]},`,
-    `we sent you ${amount} for your code ${code}.`,
-    'Please look in your bank account. When the money is there, open this link and press the button "Yes, I got the money":',
-    `${origin}/received#${payout.id}`,
+    ...paragraphs,
     'We never ask for an OTP, a PIN or a bank password.',
     `Thank you!\nSri Kanagadhara Sweets\n${storePhoneText}`,
   ].join('\n\n'))
@@ -312,34 +312,76 @@ export function receiptMail(payout: { id: string; amountPaise: number }, owner: 
   return `https://mail.google.com/mail/?authuser=${encodeURIComponent(storeEmail)}&view=cm&fs=1&tf=cm&to=${encodeURIComponent(owner.email)}&su=${subject}&body=${body}`
 }
 
+export const receiptMail = (payout: { id: string; amountPaise: number }, owner: { name: string; email: string }, code: string, origin: string, phone: boolean) =>
+  compose(owner, `We sent you ${rupees(payout.amountPaise)}`, [
+    `we sent you ${rupees(payout.amountPaise)} for your code ${code}.`,
+    'Please look in your bank account. When the money is there, open this link and press the button "Yes, I got the money":',
+    `${origin}/received#${payout.id}`,
+  ], phone)
+
+/** The one e-mail that checks a new address. */
+export const checkMail = (key: string, owner: { name: string; email: string }, code: string, origin: string, phone: boolean) =>
+  compose(owner, `Your code ${code} at Sri Kanagadhara Sweets`, [
+    `you have your own code at Sri Kanagadhara Sweets: ${code}.`,
+    'Please open this link and press the button "Yes, this is my e-mail":',
+    `${origin}/received#${key}`,
+    'After that we can send you your money.',
+  ], phone)
+
 type Person = { name: string; email: string | null }
 type Paid = { id: string; amountPaise: number; verifiedAt: string | null }
 
-function SendEmail({ payout, code, owner, big }: { payout: Paid; code: string; owner: Person; big?: boolean }) {
-  if (!owner.email) return <span>There is no e-mail address for {owner.name}. Click Change the person to add one.</span>
+const noAddress = (name: string) => `There is no e-mail address for ${name}. Click Change the person to add one.`
+
+/** The "Send e-mail" link: Gmail in a new tab, or the phone's mail app. */
+function MailLink({ href, about, big }: { href: (origin: string, phone: boolean) => string; about: string; big?: boolean }) {
   const phone = typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: coarse)')?.matches)
-  const href = receiptMail(payout, { name: owner.name, email: owner.email }, code, typeof location === 'undefined' ? '' : location.origin, phone)
-  return <a className={big ? 'ks-admin-primary ks-code-link ks-code-send' : 'ks-admin-edit ks-code-link'} href={href} {...(phone ? {} : { target: '_blank', rel: 'noreferrer' })}>
-    Send e-mail<span className="sr-only"> for the payment of {rupees(payout.amountPaise)}{phone ? '' : ' (opens in a new tab)'}</span></a>
+  return <a className={big ? 'ks-admin-primary ks-code-link ks-code-send' : 'ks-admin-edit ks-code-link'} href={href(typeof location === 'undefined' ? '' : location.origin, phone)} {...(phone ? {} : { target: '_blank', rel: 'noreferrer' })}>
+    Send e-mail<span className="sr-only"> {about}{phone ? '' : ' (opens in a new tab)'}</span></a>
+}
+
+function SendEmail({ payout, code, owner, big }: { payout: Paid; code: string; owner: Person; big?: boolean }) {
+  const { name, email } = owner
+  if (!email) return <span>{noAddress(name)}</span>
+  return <MailLink big={big} about={`for the payment of ${rupees(payout.amountPaise)}`} href={(origin, phone) => receiptMail(payout, { name, email }, code, origin, phone)} />
 }
 
 // The button behind the link confirmed it, not the bank. No name: the shop sends the link and could press it itself.
 const paidLine = (payout: Paid) => `✓ Paid ${rupees(payout.amountPaise)}. Confirmed with the link on ${longDay.format(new Date(payout.verifiedAt!))}.`
 
-/** The pay box after "Yes, I paid it": send the person the e-mail, then wait for them to press the button behind its link. */
-export function MailStep({ payout, code, owner }: { payout: Paid; code: string; owner: Person }) {
-  const title = useRef<HTMLHeadingElement>(null)
-  useEffect(() => { title.current?.focus() }, [])
+/** A box that asks to send an e-mail, then waits for the person to press the button behind its link. */
+function SendStep({ title, children, waiting, done }: { title: string; children: ReactNode; waiting: string; done: string }) {
+  const heading = useRef<HTMLHeadingElement>(null)
+  useEffect(() => { heading.current?.focus() }, [])
   return <div className="ks-code-pay">
-    <h4 ref={title} tabIndex={-1}>{rupees(payout.amountPaise)} to {owner.name}</h4>
-    {!payout.verifiedAt && <>
-      {owner.email && <p>Now send {owner.name} the e-mail. Gmail opens with the finished message. Press Send there.</p>}
-      <SendEmail payout={payout} code={code} owner={owner} big />
-    </>}
+    <h4 ref={heading} tabIndex={-1}>{title}</h4>
+    {!done && children}
     {/* Always there, so that the change is read out when the person has confirmed. */}
-    <p role="status" className={payout.verifiedAt ? 'ks-code-check' : undefined}>
-      {payout.verifiedAt ? paidLine(payout) : owner.email ? `Waiting until ${owner.name} opens the link and says yes.` : ''}</p>
+    <p role="status" className={done ? 'ks-code-check' : undefined}>{done || waiting}</p>
   </div>
+}
+
+/** The pay box after "Yes, I paid it". */
+export function MailStep({ payout, code, owner }: { payout: Paid; code: string; owner: Person }) {
+  return <SendStep title={`${rupees(payout.amountPaise)} to ${owner.name}`} done={payout.verifiedAt ? paidLine(payout) : ''}
+    waiting={owner.email ? `Waiting until ${owner.name} opens the link and says yes.` : ''}>
+    {owner.email && <p>Now send {owner.name} the e-mail. Gmail opens with the finished message. Press Send there.</p>}
+    <SendEmail payout={payout} code={code} owner={owner} big />
+  </SendStep>
+}
+
+/** The e-mail address on a code's card, while the person has not confirmed it. `check`: the code or its address is new.
+ *  Only the store owner gets the key, so only they can send. */
+function AddressCheck({ code, owner, check }: { code: string; owner: CodeOwner; check: boolean }) {
+  const { name, email, emailKey: key, emailVerifiedAt: verified } = owner
+  if (!email) return null
+  const link = (big: boolean) => key && <MailLink big={big} about={`to check the e-mail address of ${name}`} href={(origin, phone) => checkMail(key, { name, email }, code, origin, phone)} />
+  if (check && (key || verified)) return <SendStep title={`Check ${name}’s e-mail`} waiting={`Waiting until ${name} opens the link and says yes.`}
+    done={verified ? `✓ E-mail verified with the link on ${longDay.format(new Date(verified))}.` : ''}>
+    <p>Send {name} the e-mail. Gmail opens with the finished message. Press Send there.</p>
+    {link(true)}
+  </SendStep>
+  return verified ? null : <div className="ks-admin-record-actions"><p>{name}’s e-mail is not verified yet.</p>{link(false)}</div>
 }
 
 /** The newest payment, on the card itself: confirmed or not, with the e-mail at hand. */
@@ -386,14 +428,14 @@ export function MonthStatement({ statement, name, toPayPaise }: { statement: Cod
   </>
 }
 
-// quiet: read the list again without moving the focus to its status line.
-type PanelProps = { code: string; version: number; percentOff: number; owner: CodeOwner; csrfToken: string; changed: (text: string, quiet?: boolean) => void }
+// quiet: read the list again without moving the focus to its status line. check: the code whose address is new now.
+type PanelProps = { code: string; version: number; percentOff: number; owner: CodeOwner; check?: boolean; csrfToken: string; changed: (text: string, quiet?: boolean, check?: string) => void }
 
 // The server's answers that mean what is on screen is old.
-const STALE = ['PAYOUT_CHANGED', 'PAYOUT_VERIFIED', 'PAYOUT_TAKEN_BACK', 'VERSION_CONFLICT', 'NOT_FOUND']
+const STALE = ['EMAIL_NOT_VERIFIED', 'PAYOUT_CHANGED', 'PAYOUT_VERIFIED', 'PAYOUT_TAKEN_BACK', 'VERSION_CONFLICT', 'NOT_FOUND']
 
 /** What a person's code has brought and what is owed, with the buttons for it. */
-export function OwnerPanel({ code, version, percentOff, owner, csrfToken, changed }: PanelProps) {
+export function OwnerPanel({ code, version, percentOff, owner, check = false, csrfToken, changed }: PanelProps) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [paying, setPaying] = useState(false)
@@ -419,11 +461,11 @@ export function OwnerPanel({ code, version, percentOff, owner, csrfToken, change
     return () => request.abort()
   }, [code, open, month, read, owner.lastPayout?.verifiedAt])
 
-  async function write(run: () => Promise<unknown>, done: string, quiet = false) {
+  async function write(run: () => Promise<unknown>, done: string, quiet = false, check = '') {
     if (busy) return false
     setBusy(true)
     setError('')
-    try { await run(); setRead(value => value + 1); changed(done, quiet); return true } catch (err) {
+    try { await run(); setRead(value => value + 1); changed(done, quiet, check); return true } catch (err) {
       const { code: reason, message } = err as Error & { code?: string }
       setError(message)
       if (STALE.includes(reason ?? '')) { setRead(value => value + 1); changed(message) }
@@ -442,15 +484,16 @@ export function OwnerPanel({ code, version, percentOff, owner, csrfToken, change
   const takeBack = async (id: string) => {
     if (await write(() => couponRequest('DELETE', payoutPath(id), undefined, csrfToken), `Payment note for ${code} taken back.`)) setSent(current => current?.id === id ? null : current)
   }
-  const save = async (change: object) => {
-    if (await write(() => couponRequest('PATCH', '/' + code, { ...change, version }, csrfToken), `${code} saved.`)) setChanging(false)
+  const save = async (change: OwnerChange) => {
+    const { email } = change.owner
+    if (await write(() => couponRequest('PATCH', '/' + code, { ...change, version }, csrfToken), `${code} saved.`, false, email && email.toLowerCase() !== owner.email?.toLowerCase() ? code : '')) setChanging(false)
   }
   async function copy() {
     try { await navigator.clipboard.writeText(link); setCopied('Link copied.') } catch { setCopied('Copy the link: ' + link) }
   }
 
   return <div className="ks-code-owner">
-    <p><strong>{owner.name}</strong> · {owner.phone}{owner.email && ` · ${owner.email}`} · commission {owner.percent}%</p>
+    <p><strong>{owner.name}</strong> · {owner.phone}{owner.email && ` · ${owner.email}`}{owner.email && owner.emailVerifiedAt && <span className="ks-code-check"> ✓ E-mail verified with the link on {longDay.format(new Date(owner.emailVerifiedAt))}</span>} · commission {owner.percent}%</p>
     <p>{owner.accountEnd ? 'Bank account ending ' + owner.accountEnd : owner.hasBank ? 'UPI ID added' : 'No bank details yet'}</p>
     <dl className="ks-code-numbers">
       <div><dt>Orders</dt><dd>{owner.orders}</dd></div>
@@ -462,16 +505,21 @@ export function OwnerPanel({ code, version, percentOff, owner, csrfToken, change
     </dl>
     {owner.toPayPaise < 0 && <p>{rupees(-owner.toPayPaise)} comes off the next payment.</p>}
     {owner.paidThisTaxYearPaise > TDS_LIMIT_PAISE && <p className="ks-code-check">Paid {rupees(owner.paidThisTaxYearPaise)} this tax year. Ask your accountant about 2% TDS.</p>}
+    <AddressCheck code={code} owner={owner} check={check} />
+    {/* An unconfirmed payment's line says it too. */}
+    {!owner.email && !(owner.lastPayout && !owner.lastPayout.verifiedAt) && <p>{noAddress(owner.name)}</p>}
     {owner.lastPayout && owner.lastPayout.id !== sent?.id && <LastPayout payout={owner.lastPayout} code={code} owner={owner} />}
+    {/* No money before the person has said the address is theirs. */}
+    {owner.toPayPaise > 0 && owner.email && !owner.emailVerifiedAt && <p>{rupees(owner.toPayPaise)} to pay. First {owner.name} must say yes in the e-mail.</p>}
     <div className="ks-admin-record-actions">
-      {owner.toPayPaise > 0 && <button type="button" className="ks-admin-primary" aria-expanded={paying} disabled={busy} onClick={() => { setSent(null); setPaying(value => !value) }}>Send {rupees(owner.toPayPaise)}<span className="sr-only"> for {code}: show how to pay</span></button>}
+      {owner.toPayPaise > 0 && owner.emailVerifiedAt && <button type="button" className="ks-admin-primary" aria-expanded={paying} disabled={busy} onClick={() => { setSent(null); setPaying(value => !value) }}>Send {rupees(owner.toPayPaise)}<span className="sr-only"> for {code}: show how to pay</span></button>}
       <button type="button" className="ks-admin-edit" onClick={() => void copy()}>Copy link<span className="sr-only"> for {code}</span></button>
       <a className="ks-admin-edit ks-code-link" href={whatsAppText(`Your code is ${code}. Your customers get ${percentOff}% off: ${link}`)} target="_blank" rel="noreferrer">
         Share on WhatsApp<span className="sr-only"> (opens in a new tab)</span></a>
       <button type="button" className="ks-admin-edit" aria-expanded={open} onClick={() => setOpen(value => !value)}>Orders and payments<span className="sr-only"> of {code}</span></button>
       <button type="button" className="ks-admin-edit" aria-expanded={changing} disabled={busy} onClick={() => setChanging(value => !value)}>Change the person<span className="sr-only"> of {code}</span></button>
     </div>
-    {paying && owner.toPayPaise > 0 && <PayBox code={code} owner={owner} busy={busy} paid={() => void pay()} />}
+    {paying && owner.toPayPaise > 0 && owner.emailVerifiedAt && <PayBox code={code} owner={owner} busy={busy} paid={() => void pay()} />}
     {sent && !paying && <MailStep key={sent.id} payout={owner.lastPayout?.id === sent.id ? owner.lastPayout : sent} code={code} owner={owner} />}
     <p className="ks-code-copied" role="status">{copied}</p>
     {changing && <ChangeOwner code={code} owner={owner} percentOff={percentOff} busy={busy} save={change => void save(change)} />}

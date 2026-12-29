@@ -64,8 +64,12 @@ export function AddCoupon({ csrfToken, added }: { csrfToken: string; added: (cou
   </form>
 }
 
+/** Waits for a person to press the button behind a link: a payment or an e-mail address not confirmed yet. */
+export const waitsForPerson = (owner: CodeOwner | null | undefined) =>
+  Boolean(owner && ((owner.lastPayout && !owner.lastPayout.verifiedAt) || (owner.emailKey && !owner.emailVerifiedAt)))
+
 /** One code: change its percent, turn it off or on, or delete it after one question. */
-export function CouponRow({ coupon, csrfToken, changed }: { coupon: Coupon; csrfToken: string; changed: (text: string) => void }) {
+export function CouponRow({ coupon, csrfToken, check, changed }: { coupon: Coupon; csrfToken: string; check?: boolean; changed: (text: string, quiet?: boolean, check?: string) => void }) {
   const { code, owner } = coupon
   const [percent, setPercent] = useState(String(coupon.percentOff))
   const [busy, setBusy] = useState(false)
@@ -105,7 +109,7 @@ export function CouponRow({ coupon, csrfToken, changed }: { coupon: Coupon; csrf
       <span className="ks-admin-pill">{coupon.percentOff}% off{owner && ' · Person’s code'} · {coupon.active ? 'On' : 'Off'}</span>
     </div>
     {/* A person's code changes its percent with the person, under "Change the person". */}
-    {owner ? <OwnerPanel code={code} version={coupon.version} percentOff={coupon.percentOff} owner={owner} csrfToken={csrfToken} changed={changed} /> : <form className="ks-form ks-admin-zone-fields" onSubmit={savePercent} noValidate>
+    {owner ? <OwnerPanel code={code} version={coupon.version} percentOff={coupon.percentOff} owner={owner} check={check} csrfToken={csrfToken} changed={changed} /> : <form className="ks-form ks-admin-zone-fields" onSubmit={savePercent} noValidate>
       <Field label={<>Change %<span className="sr-only"> for {code}</span></>}>
         <input name={`coupon-${code}-percent`} inputMode="numeric" maxLength={20} autoComplete="off" value={percent} disabled={busy}
           onChange={event => setPercent(digitsOnly(event.target.value, 2))} />
@@ -133,6 +137,8 @@ export function CouponsAdmin({ csrfToken }: { csrfToken: string }) {
   const [status, setStatus] = useState('')
   const [announce, setAnnounce] = useState(0)
   const statusLine = useRef<HTMLParagraphElement>(null)
+  // The code whose e-mail address was just typed: its card shows the two steps until another change.
+  const [toCheck, setToCheck] = useState('')
   useEffect(() => { if (announce) statusLine.current?.focus() }, [announce])
   useEffect(() => {
     const request = new AbortController()
@@ -143,9 +149,9 @@ export function CouponsAdmin({ csrfToken }: { csrfToken: string }) {
     }).catch(failed => { if (!request.signal.aborted) setError(failed instanceof Error ? failed.message : 'The coupons could not be loaded.') })
     return () => request.abort()
   }, [reload])
-  // A payment waits for its person to press a button on their own phone: the list is read again when this tab comes
-  // back to the front, and every 15 seconds while it shows.
-  const waiting = Boolean(coupons?.some(coupon => coupon.owner?.lastPayout && !coupon.owner.lastPayout.verifiedAt))
+  // While a person has to press a button on their own phone, the list is read again when this tab comes back to the
+  // front, and every 15 seconds while it shows.
+  const waiting = Boolean(coupons?.some(coupon => waitsForPerson(coupon.owner)))
   useEffect(() => {
     if (!waiting) return
     const read = () => { if (document.visibilityState === 'visible') setReload(value => value + 1) }
@@ -155,7 +161,8 @@ export function CouponsAdmin({ csrfToken }: { csrfToken: string }) {
   }, [waiting])
   // After any change the list reloads and the row that was used is replaced, so focus moves to the panel's status line.
   // quiet: a step inside one row that goes on where it is, so the focus stays there.
-  const changed = (text: string, quiet = false) => {
+  const changed = (text: string, quiet = false, check = '') => {
+    setToCheck(check)
     setStatus(text)
     if (!quiet) setAnnounce(value => value + 1)
     setReload(value => value + 1)
@@ -165,14 +172,14 @@ export function CouponsAdmin({ csrfToken }: { csrfToken: string }) {
     <div className="ks-admin-panel-title"><h2 id="coupons-title">Coupons</h2></div>
     <div className="ks-admin-zones">
       <AddCoupon csrfToken={csrfToken} added={coupon => changed(`${coupon.code} added: ${coupon.percentOff}% off sweets.`)} />
-      <AddOwnerCode csrfToken={csrfToken} added={changed} />
+      <AddOwnerCode csrfToken={csrfToken} added={(text, code) => changed(text, false, code)} />
       <p className="ks-admin-status" role="status" ref={statusLine} tabIndex={-1}>{status}</p>
       {error && <p role="alert">{error}{' '}<button type="button" className="ks-admin-edit" onClick={() => setReload(value => value + 1)}>Try again</button></p>}
       {!coupons && !error && <p role="status">Loading the coupons…</p>}
       {coupons && !coupons.length && <p>No coupons yet.</p>}
       {/* Keyed by version: a row reloads with the newest values after any change. */}
       {coupons && <ol>{coupons.map(coupon => <li key={coupon.code + ':' + coupon.version}>
-        <CouponRow coupon={coupon} csrfToken={csrfToken} changed={changed} />
+        <CouponRow coupon={coupon} csrfToken={csrfToken} check={toCheck === coupon.code} changed={changed} />
       </li>)}</ol>}
     </div>
   </section>

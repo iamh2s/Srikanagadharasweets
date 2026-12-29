@@ -98,7 +98,7 @@ const privateTitles = new Map([
   [adminPath, 'Store Administration'], ['/account', 'Your Account'], ['/account/orders', 'Order History'],
   ['/account/addresses', 'Saved Addresses'], ['/account/wishlist', 'Your Wishlist'], ['/cart', 'Your Shopping Bag'],
   ['/checkout', 'Checkout'], ['/payment/status', 'Payment Status'], ['/order-status', 'Order Status'],
-  ['/track-order', 'Track an Order'], ['/received', 'Confirm a Payment'], ['/search', 'Search the Catalog'], ['/maintenance', 'Store Maintenance'],
+  ['/track-order', 'Track an Order'], ['/received', 'Please Confirm'], ['/search', 'Search the Catalog'], ['/maintenance', 'Store Maintenance'],
   ['/500', 'Store Unavailable'], ['/404', 'Page Not Found'],
 ])
 
