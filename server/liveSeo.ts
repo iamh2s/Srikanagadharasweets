@@ -83,7 +83,7 @@ function renderPage(template: string, page: SeoPage, origin: string, sweets: Seo
 }
 
 // What the live catalogue changes in the built shop: 404 for a page whose product or category is gone, the HTML of one added
-// since the build, or nothing (undefined): then the built files answer.
+// since the build, or no html: then the built files answer.
 export function liveSeo(catalog: LiveCatalog, built: { index: string; private: string; sitemap: string; pages: Set<string> }) {
   // The build's own address (VITE_SITE_URL), never the Host header.
   const origin = new URL(built.index.match(/<link rel="canonical" href="([^"]+)"/)![1]).origin
@@ -103,24 +103,30 @@ export function liveSeo(catalog: LiveCatalog, built: { index: string; private: s
       // An old list can't know what was added since, so it never makes a 404.
       if (!find(live)) return live.old ? undefined : 404
       // /sweets/<category>/<product> is a second address of /products/<product>: served as before.
-      if (nestedSlug || built.pages.has(path.replace(/\/(?:index\.html)?$/, ''))) return
-      if (productSlug) return renderPage(built.private, productPage(live.products.get(productSlug)!), origin, [])
+      if (nestedSlug) return
+      const isBuilt = built.pages.has(path.replace(/\/(?:index\.html)?$/, ''))
+      if (productSlug) return { html: isBuilt ? undefined : renderPage(built.private, productPage(live.products.get(productSlug)!), origin, []) }
+      const category = live.categories.get(categorySlug)!
       const sweets = [...live.products.values()].filter(product => product.categorySlug === categorySlug)
-      return renderPage(built.private, categoryPage(live.categories.get(categorySlug)!), origin, sweets.map(productPage))
+      return { html: isBuilt ? undefined : renderPage(built.private, categoryPage(category), origin, sweets.map(productPage)),
+        // An empty page to a search engine. An old list can't know whether a sweet was added since.
+        noindex: !sweets.length && !live.old && category.route !== 'gift-boxes' }
     },
 
     async sitemap() {
       const live = await listing()
       if (!live) return
       const listed = new Set<string>()
+      // A category without a sweet keeps its page (noindex above) but isn't listed.
+      const stocked = new Set([...live.products.values()].map(product => product.categorySlug))
       const kept = built.sitemap.split('\n').filter(line => {
         const path = line.match(/<loc>([^<]+)<\/loc>/)?.[1].slice(origin.length)
         const match = path && catalogPath.exec(path)
         if (!match) return true
         listed.add(path)
-        return match[1] ? live.products.has(match[1]) : live.categories.has(match[2])
+        return match[1] ? live.products.has(match[1]) : live.categories.has(match[2]) && stocked.has(match[2])
       })
-      const added = [...[...live.categories.values()].filter(category => category.route !== 'gift-boxes').map(categoryPage),
+      const added = [...[...live.categories.values()].filter(category => category.route !== 'gift-boxes' && stocked.has(category.slug)).map(categoryPage),
         ...[...live.products.values()].map(productPage)].filter(page => !listed.has(page.path)).map(page => {
         const image = page.image === placeholder ? '' :
           `<image:image><image:loc>${escape(new URL(cloudinaryMedia(page.image), origin).href)}</image:loc></image:image>`

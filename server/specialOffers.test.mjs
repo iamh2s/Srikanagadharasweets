@@ -186,3 +186,19 @@ test('mixed offer and product bags use server pricing during checkout', async t 
   assert.equal((await pay(priced.id)).status, 200)
   assert.equal(calls, 1)
 })
+
+test('an offer picture redirects to a smaller, compressed copy; a video and other addresses stay as they are', async t => {
+  const cloud = 'https://res.cloudinary.com/example/'
+  const [picture, video, other, legacy] = ['a', 'b', 'c', 'd'].map(letter => letter.repeat(64))
+  const stored = { [picture]: cloud + 'image/upload/v1/shop/offer.webp', [video]: cloud + 'video/upload/v1/shop/offer.mp4', [other]: 'https://media.example.test/offer.webp' }
+  const catalog = catalogDatabase(':memory:')
+  const server = createApp(undefined, { ...catalog, cloudMedia: id => id === legacy ? cloud + 'image/upload/v2/shop/old.webp' : undefined,
+    specialOffers: () => ({ publishedCloudUrl: async id => stored[id], hasPublishedMedia: async () => true }) }).listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => { catalog.close(); return new Promise(resolve => server.close(resolve)) })
+  const small = 'image/upload/c_limit,w_1200/q_auto/f_auto/'
+  for (const [id, target] of [[picture, cloud + small + 'v1/shop/offer.webp'], [legacy, cloud + small + 'v2/shop/old.webp'], [video, stored[video]], [other, stored[other]]]) {
+    const response = await fetch(`http://127.0.0.1:${server.address().port}/api/v1/special-offer-media/${id}`, { redirect: 'manual' })
+    assert.deepEqual([response.status, response.headers.get('location'), response.headers.get('cache-control')], [302, target, 'no-store'])
+  }
+})
