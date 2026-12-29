@@ -8,7 +8,7 @@ import type { postgresCatalog } from './infrastructure/postgresCatalog.js'
 export type LiveCatalog = Pick<ReturnType<typeof postgresCatalog>, 'categories' | 'page'>
 type Product = Awaited<ReturnType<LiveCatalog['page']>>['data'][number]
 type Category = Awaited<ReturnType<LiveCatalog['categories']>>[number]
-type Listing = { products: Map<string, Product>; categories: Map<string, Category> }
+type Listing = { products: Map<string, Product>; categories: Map<string, Category>; old?: true }
 
 const catalogPath = /^\/(?:products\/([a-z0-9-]+)|sweets\/([a-z0-9-]+)(?:\/([a-z0-9-]+))?)(?:\/(?:index\.html)?)?$/
 // The picture a product or category without its own gets; the built sitemap claims none either.
@@ -39,19 +39,22 @@ async function readListing(catalog: LiveCatalog): Promise<Listing> {
   return { products, categories: new Map(categories.map(category => [category.slug, category])) }
 }
 
-// One list for all requests, read by one of them at a time. null: the database did not answer; ask again in 30 seconds.
+// One list for all requests, read by one of them at a time. When the database does not answer, the last good list stays for
+// up to an hour, marked old (then null), and is asked for again in 30 seconds.
 function sharedListing(catalog: LiveCatalog) {
   let listing: Listing | null = null
   let readAt = -Infinity
+  let goodAt = -Infinity
   let reading: Promise<Listing | null> | undefined
   return async (maxAge = 5 * minute) => {
-    if (!reading && Date.now() - readAt >= (listing ? maxAge : minute / 2)) {
+    if (!reading && Date.now() - readAt >= (listing && !listing.old ? maxAge : minute / 2)) {
       reading = Promise.race([readListing(catalog), wait(2000, null, { ref: false })]).catch(() => null).then(result => {
         if (!result) console.warn(JSON.stringify({ event: 'live_seo_catalog_unavailable' }))
-        listing = result
         readAt = Date.now()
+        if (result) goodAt = readAt
+        listing = result ?? (listing && readAt - goodAt < 60 * minute ? { ...listing, old: true } : null)
         reading = undefined
-        return result
+        return listing
       })
     }
     return reading ?? listing
@@ -97,7 +100,8 @@ export function liveSeo(catalog: LiveCatalog, built: { index: string; private: s
       // Perhaps the admin added it a moment ago; bots with made-up names still cause only two reads a minute.
       if (live && !find(live)) live = await listing(minute / 2)
       if (!live) return
-      if (!find(live)) return 404
+      // An old list can't know what was added since, so it never makes a 404.
+      if (!find(live)) return live.old ? undefined : 404
       // /sweets/<category>/<product> is a second address of /products/<product>: served as before.
       if (nestedSlug || built.pages.has(path.replace(/\/(?:index\.html)?$/, ''))) return
       if (productSlug) return renderPage(built.private, productPage(live.products.get(productSlug)!), origin, [])

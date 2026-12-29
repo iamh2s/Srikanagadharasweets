@@ -156,13 +156,34 @@ test('while the database does not answer, every path is served as it was built',
   t.mock.timers.tick(31_000)
   fake.fail = undefined
   assert.equal((await get('/products/kaju-katli')).status, 404, 'the live list is back')
-  // An empty answer is not a shop without sweets.
-  t.mock.timers.tick(6 * 60_000)
+  // An empty answer is not a shop without sweets. The last good list is over an hour old, so it no longer counts.
+  t.mock.timers.tick(61 * 60_000)
   fake.products = []
   await asBuilt()
   t.mock.timers.tick(31_000)
   fake.fail = () => new Promise(() => {})
   await asBuilt()
+})
+
+test('in an outage the last good list keeps new sweets up for an hour, and never makes a 404', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 })
+  const fake = fakeCatalog([mysorePak, product('palkova', 'Palkova')])
+  const get = await shop(t, fake.catalog)
+  assert.equal((await get('/products/palkova')).status, 200)
+  fake.fail = () => { throw new Error('down') }
+  t.mock.timers.tick(6 * 60_000)
+  assert.ok((await get('/products/palkova')).body.includes('<h1>Palkova</h1>'))
+  assert.ok((await get('/sitemap.xml')).body.includes('/products/palkova<'))
+  // Not in the old list: it may have been added since, so the built files answer.
+  assert.equal((await get('/products/kaju-katli')).body, 'BUILT KAJU KATLI')
+  assert.equal((await get('/products/brand-new')).body, files['private.html'])
+  assert.equal(fake.reads, 2, 'an outage is not asked again on every request')
+  t.mock.timers.tick(31_000)
+  fake.fail = undefined
+  assert.equal((await get('/products/kaju-katli')).status, 404, 'the live list is back')
+  fake.fail = () => { throw new Error('down') }
+  t.mock.timers.tick(61 * 60_000)
+  assert.equal((await get('/products/palkova')).body, files['private.html'])
 })
 
 test('names and texts from the admin cannot add markup, attributes or scripts', async t => {
@@ -234,6 +255,20 @@ test('many requests share one read, kept for five minutes; an unknown sweet asks
   t.mock.timers.tick(5 * 60_000 + 1)
   await get('/sitemap.xml')
   assert.equal(fake.reads, 3)
+})
+
+test('many unknown sweets at the same moment cause one read, also when the list is over 30 seconds old', async t => {
+  t.mock.timers.enable({ apis: ['Date'], now: 1_000_000 })
+  const fake = fakeCatalog([mysorePak])
+  const get = await shop(t, fake.catalog)
+  await get('/products/mysore-pak')
+  t.mock.timers.tick(31_000)
+  const { page } = fake.catalog
+  // Slow enough that every request arrives while the read is still running.
+  fake.catalog.page = async (...query) => { await new Promise(resolve => setTimeout(resolve, 300)); return page(...query) }
+  const answers = await Promise.all(Array.from({ length: 50 }, (_, index) => get('/products/bot-' + index)))
+  assert.ok(answers.every(answer => answer.status === 404))
+  assert.equal(fake.reads, 2)
 })
 
 test('a catalogue longer than one read page is listed whole', async t => {
