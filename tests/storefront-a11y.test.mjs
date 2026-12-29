@@ -1327,11 +1327,12 @@ test('the admin Stock control: five labelled choices, the live value, a manual a
 
 test('every add-to-bag place asks isSoldOut for the chosen weight, and the Inventory panel is gone from the admin', () => {
   const read = path => readFileSync(new URL('../src/' + path, import.meta.url), 'utf8')
-  for (const path of ['App.tsx', 'components/ShoppingOverlays.tsx', 'pages/HomePage.tsx', 'pages/ProductDetailPage.tsx', 'pages/ProductPage.tsx', 'pages/CustomerCommerce.tsx']) {
+  for (const path of ['App.tsx', 'components/ShoppingOverlays.tsx', 'pages/HomePage.tsx', 'pages/ProductDetailPage.tsx', 'pages/ProductPage.tsx', 'components/MissingSweets.tsx']) {
     const source = read(path)
     assert.match(source, /isSoldOut\(/, path)
     assert.doesNotMatch(source, /inStock (===|!==) false/, path + ' still checks the whole product only')
   }
+  assert.match(read('pages/CustomerCommerce.tsx'), /unavailableLines\(bag\.cart\)/, 'the checkout gate')
   const admin = read('pages/AdminPage.tsx')
   assert.doesNotMatch(admin, /name: 'Inventory'|AdminInventory/)
   assert.match(admin, /<AdminProductRow key=\{p\.id\} product=\{p\}/)
@@ -1787,4 +1788,62 @@ test('an offer without a discount does not advertise 0% off', async () => {
   }))).replaceAll('<!-- -->', '')
   assert.deepEqual([...html.matchAll(/class="special-offer-kicker">([^<]*)</g)].map(match => match[1]), ['SPECIAL OFFER', 'SPECIAL OFFER · 10% OFF'])
   assert.doesNotMatch(html, /\b0% off/i)
+})
+
+const pak = { id: 1, name: 'Mysore Pak', category: 'Ghee sweets', image: '/a.webp', prices: { '250g': 180, '500g': 350, '1kg': 640 }, stockLeftGrams: 1000 }
+const sweet = (id, name, extra = {}) => ({ id, name, category: 'Ghee sweets', image: '/a.webp', prices: { '250g': 100, '500g': 200, '1kg': 400 }, ...extra })
+const line = (product, weight, quantity = 1) => ({ product, weight, quantity })
+
+test('the bag counts one sweet in grams across its weights and stops at what is left', async () => {
+  const stock = await vite.ssrLoadModule('/src/data/bagStock.ts')
+  const cart = [line(pak, '250g', 2), line(pak, '500g')]
+  assert.equal(stock.bagGrams(cart, 1), 1000)
+  assert.equal(stock.overStock(cart, pak, '250g'), true, 'one more pack would be more than is left')
+  assert.equal(stock.overStock([line(pak, '500g')], pak, '500g'), false, 'exactly what is left is allowed')
+  assert.equal(stock.overStock(cart, { id: 1, stockLeftGrams: null }, '1kg'), false, 'an unlimited sweet never stops')
+  assert.equal(stock.stockFullText(cart, pak), 'Only 1 kg of Mysore Pak is left, and it is already in your bag.')
+  assert.equal(stock.stockFullText([line(pak, '500g')], pak), 'Only 1 kg of Mysore Pak is left. You have 500 g in your bag.')
+})
+
+test('the missing sweets are read from the 409, and an old server keeps today\'s sentence', async () => {
+  const missing = await vite.ssrLoadModule('/src/components/MissingSweets.tsx')
+  const items = [{ sku: 'KS-1-1kg', leftGrams: 0 }]
+  const error = extra => Object.assign(new Error('x'), { code: 'STOCK_UNAVAILABLE', ...extra })
+  assert.deepEqual(missing.stockProblem(error({ items })), { items, heldByOrder: undefined })
+  assert.equal(missing.stockProblem(error({ items, heldByOrder: 'abc-1' })).heldByOrder, 'abc-1')
+  assert.equal(missing.stockProblem(error()), null)
+  assert.equal(missing.stockProblem(error({ items: [{ sku: 1 }] })), null)
+  assert.equal(missing.stockProblem(Object.assign(new Error('x'), { code: 'OTHER', items })), null)
+  assert.deepEqual(missing.unavailableLines([line(pak, '250g', 5), line(sweet(2, 'Laddu', { inStock: false }), '500g'), line(sweet(3, 'Jangiri'), '1kg')]),
+    [{ sku: 'KS-1-250g', leftGrams: 1000 }, { sku: 'KS-2-500g', leftGrams: 0 }])
+})
+
+test('the block names each missing sweet, offers more like it, and only what can be bought', async () => {
+  const missing = await vite.ssrLoadModule('/src/components/MissingSweets.tsx')
+  const laddu = sweet(2, 'Laddu', { category: 'Festival', bestSeller: true })
+  const products = [pak, sweet(3, 'Gone', { inStock: false }), sweet(4, 'Badusha'), laddu, sweet(5, 'In bag'), sweet(6, 'Other', { category: 'Festival' })]
+  const cart = [line(pak, '250g', 8), line(sweet(5, 'In bag'), '250g')]
+  const render = (problem, shop = {}) => renderToString(createElement(MemoryRouter, null, createElement(missing.Shop.Provider,
+    { value: { cart, products, addToCart() {}, updateQuantity() {}, ...shop } }, createElement(missing.MissingSweets, { problem }))))
+  const html = render({ items: [{ sku: 'KS-1-250g', leftGrams: 500 }], heldByOrder: '0b0e7c2e-1111-2222-3333-444455556666' })
+  const text = html.replace(/<!-- -->/g, '')
+  assert.match(text, />Only 500 g of Mysore Pak is left\. You have 2 kg in your bag\.</)
+  assert.match(text, /aria-label="Remove from bag: Mysore Pak"/)
+  assert.match(text, /href="\/cart"[^>]*>Change your bag</)
+  assert.match(text, /still holds this sweet/)
+  assert.match(text, /href="\/payment\/status\?order=0b0e7c2e-1111-2222-3333-444455556666"[^>]*>Open that order</)
+  assert.match(text, />Explore more sweets like this</)
+  assert.deepEqual([...text.matchAll(/aria-label="Add to bag: ([^,]+),/g)].map(found => found[1]), ['Badusha', 'Laddu'], 'same category first, then best sellers')
+  assert.match(render({ items: [{ sku: 'KS-1-250g', leftGrams: 0 }] }), /Mysore Pak \(250 g\) is sold out right now\./)
+  assert.doesNotMatch(render({ items: [{ sku: 'KS-1-250g', leftGrams: 0 }] }), /holds this sweet/)
+  assert.doesNotMatch(render({ items: [{ sku: 'KS-1-250g', leftGrams: 0 }] }, { products: [pak] }), /Explore more/, 'nothing to recommend')
+  assert.match(render(null, { cart: [] }), />Explore more sweets</, 'the empty bag shows best sellers')
+})
+
+test('a full bag line says so and its plus button does nothing more', () => {
+  const html = renderToString(createElement(MemoryRouter, null, createElement(shopping.CartDrawer, {
+    standalone: true, cart: [line(pak, '500g', 2)], cartCount: 2, cartTotal: 700, onClose: () => {}, onUpdateQuantity: () => {}, onBrowse: () => {},
+  })))
+  assert.match(html, /Only 1 kg of Mysore Pak is left, and it is already in your bag\./)
+  assert.match(html, /<button[^>]*aria-label="Add one Mysore Pak"[^>]*aria-disabled="true"/)
 })

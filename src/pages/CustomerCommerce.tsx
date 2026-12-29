@@ -3,7 +3,8 @@ import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react
 import { ArrowRight, Gift, Heart, MapPin, Package, Search } from 'lucide-react'
 import type { CartLine } from '../components/ShoppingOverlays'
 import { formatPrice } from '../data/storefront'
-import { isSoldOut } from '../data/catalogClient'
+import { MissingSweets, Shop, unavailableLines } from '../components/MissingSweets'
+import type { Product, Weight } from './ModulePages'
 import { COURIER_NOTE, paidToCourier } from '../data/courier'
 import { formatOfferPrice } from '../data/specialOfferClient'
 import TestPayment, { readCheckout } from './TestPayment'
@@ -29,7 +30,10 @@ import { QuoteCheckout, QuoteOrderStatus, QuotePlaced, QUOTE_WHATSAPP_LABEL, typ
 import './CustomerCommerce.css'
 
 const FirebaseAccount = lazy(() => import('./FirebaseAccount'))
-type Props = { page: string; cart: CartLine[]; cartTotal: number }
+type Props = {
+  page: string; cart: CartLine[]; cartTotal: number; products: Product[]
+  addToCart: (product: Product, weight: Weight) => unknown; updateQuantity: (productId: number, weight: Weight, change: number) => void
+}
 // Local delivery has timed slots (startsAt, endsAt); every other zone has one dispatch slot with its expected window.
 type DeliverySlot = { id: string; startsAt?: string; endsAt?: string; expectedFrom?: string; expectedTo?: string }
 export type DeliveryOptions = { date: string; chargePaise: number | null; slots: DeliverySlot[]; mode?: 'FIXED' | 'QUOTE' | 'CLOSED' }
@@ -177,12 +181,21 @@ function Checkout(bag: Bag) {
       window.removeEventListener('sks-refresh-checkout', refresh)
     }
   }, [retry])
+  const missing = unavailableLines(bag.cart)
+  // The empty and out-of-stock panels leave with their buttons once the bag is fine: focus goes to the page's content, not nowhere.
+  const blocked = !bag.cart.length || missing.length > 0
+  const wasBlocked = useRef(false)
+  useEffect(() => {
+    if (wasBlocked.current && !blocked && document.activeElement === document.body) document.getElementById('main-content')?.focus()
+    wasBlocked.current = blocked
+  }, [blocked])
   // A quote order empties the bag: its confirmation stays on screen.
   if (placed) return <QuotePlaced order={placed} />
-  if (!bag.cart.length) return <Panel title="Your bag is empty"><Link className="cc-link" to="/shop-all#catalog">Browse the shop</Link></Panel>
-  if (bag.cart.some(line => isSoldOut(line.product, line.weight))) return <Panel title="Some items are out of stock">
+  if (!bag.cart.length) return <Panel title="Your bag is empty"><Link className="cc-link" to="/shop-all#catalog">Browse the shop</Link>
+    <MissingSweets problem={null} /></Panel>
+  if (missing.length) return <Panel title="Some items are out of stock">
     <p>Remove out-of-stock items from your bag to continue.</p>
-    <Link className="cc-link" to="/cart">Return to your bag</Link>
+    <MissingSweets problem={{ items: missing }} />
   </Panel>
   if (failed) return <Panel title="Checkout is unavailable"><p>We couldn’t load your account details.</p>
     <button type="button" className="cc-link" onClick={() => setRetry(value => value + 1)}>Try again</button></Panel>
@@ -575,14 +588,14 @@ const accountTools = [
 ]
 
 const titles: Record<string, string> = { 'payment/status': 'Payment status', checkout: 'Checkout', account: 'Your account', 'account/orders': 'Order history', 'account/addresses': 'Address book', 'order-status': 'Order status', 'track-order': 'Track your order' }
-export function CustomerCommerce({ page, cart, cartTotal }: Props) {
+export function CustomerCommerce({ page, cart, cartTotal, products, addToCart, updateQuantity }: Props) {
   const { pathname } = useLocation()
   const accountOrderId = /^\/account\/orders\/([a-f0-9-]{36})\/?$/i.exec(pathname)?.[1]
   // The demo order pages are gone for signed-in shops: a confirmation link opens the order page, the rest the account's orders.
   const redirect = firebaseSignInEnabled ? oldOrderPageTarget(pathname) : null
   return <div className="customer-commerce module-content-wrap" data-clarity-mask="True" data-account-page={page === 'account' && firebaseSignInEnabled || undefined}><header><Link className="cc-link" to={page.startsWith('account/') ? '/account' : '/shop-all#catalog'}>{page.startsWith('account/') ? 'Back to account' : 'Back to shop'}</Link>
     <h1>{titles[page]}</h1></header>
-    {page === 'checkout' && <CheckoutGate><Checkout cart={cart} cartTotal={cartTotal} /></CheckoutGate>}
+    {page === 'checkout' && <Shop.Provider value={{ cart, products, addToCart, updateQuantity }}><CheckoutGate><Checkout cart={cart} cartTotal={cartTotal} /></CheckoutGate></Shop.Provider>}
     {page === 'account' && (firebaseSignInEnabled ? <Suspense fallback={<StoreLoading inline />}><FirebaseAccount /></Suspense> : <>
       <p className="cc-account-intro">Your demo orders, addresses and favourites are saved in this browser.</p>
       <nav aria-label="Account tools" className="cc-hub">

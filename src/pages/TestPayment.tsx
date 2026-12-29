@@ -26,7 +26,9 @@ export async function readCheckout<T>(url: string, init?: RequestInit): Promise<
   // The server's own short text is a ServerMessage, which screens may show as it is; anything else is not.
   if (!response.ok) {
     const message = serverMessage(body)
-    throw Object.assign(message ? new ServerMessage(message) : new Error('Checkout is unavailable.'), { code: body?.error?.code as string | undefined })
+    // STOCK_UNAVAILABLE also names the missing sweets, and the customer's own unpaid order that holds them.
+    const { code, items, heldByOrder } = body?.error ?? {}
+    throw Object.assign(message ? new ServerMessage(message) : new Error('Checkout is unavailable.'), { code: code as string | undefined, items: items as unknown, heldByOrder: heldByOrder as unknown })
   }
   if (!body || !Object.prototype.hasOwnProperty.call(body, 'data')) throw new Error('Checkout could not connect to the payment server.')
   return body.data

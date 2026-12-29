@@ -14,7 +14,8 @@ type Props = {
   product: Product
   weight: Weight
   onWeightChange: (weight: Weight) => void
-  onAdd: () => void
+  /** false: the bag took nothing (all that is left is already in it). */
+  onAdd: () => unknown
 }
 
 export function ProductDetailPage(props: Props) {
@@ -28,7 +29,7 @@ function ProductDetails({ product, weight, onWeightChange, onAdd }: Props) {
   useEffect(() => () => window.clearTimeout(timer.current), [])
 
   function handleAdd() {
-    onAdd()
+    if (onAdd() === false) return
     setJustAdded(true)
     window.clearTimeout(timer.current)
     timer.current = window.setTimeout(() => setJustAdded(false), 1400)

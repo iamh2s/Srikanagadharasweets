@@ -19,3 +19,4 @@
   .cart-drawer .quantity-control button { width: 36px; height: 40px; }
   .shopping-dialog .icon-button { min-width: 44px; min-height: 44px; }
 }
+.quantity-control button[aria-disabled="true"] { opacity: .35; cursor: not-allowed; }

@@ -30,6 +30,7 @@ import {
 
 import { StoreWelcome } from './components/StoreWelcome'
 import { AddedToBagMessage, addedToBagText, type BagMessage } from './components/AddedToBagMessage'
+import { overStock, stockFullText } from './data/bagStock'
 import { SiteFooter } from './components/SiteFooter'
 import { catalogSlug } from '../shared/catalogSlug'
 import { fetchSpecialOffers, offerCartProduct, type StorefrontOffers } from './data/specialOfferClient'
@@ -411,8 +412,15 @@ function App() {
     const currentProduct = product.id < 0
       ? offerFeed.items.flatMap(offer => offerCartProduct(offer) ?? []).find(item => item.id === product.id)
       : products.find(item => item.id === product.id)
-    if (!currentProduct || isSoldOut(currentProduct, weight)) return
+    if (!currentProduct || isSoldOut(currentProduct, weight)) return false
+    // The bag already holds all that is left of a limited sweet: say so instead of adding.
+    if (overStock(cart, currentProduct, weight)) {
+      setBagMessage(current => ({ id: (current?.id ?? 0) + 1, text: stockFullText(cart, currentProduct), refused: true }))
+      setActiveProduct(null)
+      return false
+    }
     setCart(current => {
+      if (overStock(current, currentProduct, weight)) return current
       const existing = current.find(
         line =>
           line.product.id === product.id &&
@@ -443,6 +451,7 @@ function App() {
     // The bag no longer opens on add (its modal drawer would cover the message); the nav bag button opens it.
     setBagMessage(current => ({ id: (current?.id ?? 0) + 1, text: addedToBagText(currentProduct, weight) }))
     setActiveProduct(null)
+    return true
   }
 
   // =====================================
@@ -459,7 +468,7 @@ function App() {
         .map(line =>
           line.product.id === productId &&
           line.weight === weight &&
-          (change < 0 || !isSoldOut(line.product, weight))
+          (change < 0 || (!isSoldOut(line.product, weight) && !overStock(current, line.product, weight)))
             ? {
                 ...line,
                 quantity: line.quantity + change,
@@ -604,6 +613,9 @@ function App() {
               page={page}
               cart={cart}
               cartTotal={cartTotal}
+              products={products}
+              addToCart={addToCart}
+              updateQuantity={updateQuantity}
             />
           ) : infoRoutes.includes(page) ? (
             <InfoPage page={page} />

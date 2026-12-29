@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
-import { Check, X } from 'lucide-react'
+import { Check, CircleAlert, X } from 'lucide-react'
 import type { Product, Weight } from '../pages/ModulePages'
 import './AddedToBagMessage.css'
 
 // docs/added-to-bag-message-spec.md. One dark message with a green tick after a successful add. It sits outside every
 // dialog (the bag drawer is modal and would cover it), so adding no longer opens the bag.
 
-export type BagMessage = { id: number; text: string }
+/** refused: nothing was added, and the text says why. */
+export type BagMessage = { id: number; text: string; refused?: boolean }
 
 /** Same name and weight the bag line shows. An offer box (id < 0) is added with a placeholder weight, so it shows none. */
 export const addedToBagText = (product: Pick<Product, 'id' | 'name'>, weight: Weight) =>
@@ -27,7 +28,7 @@ function belowHeader() {
   return Math.max(0, Math.ceil(Math.max(bar.getBoundingClientRect().bottom, logo)) + 8)
 }
 
-function Box({ text, onClose }: { text: string; onClose: () => void }) {
+function Box({ text, refused, onClose }: { text: string; refused?: boolean; onClose: () => void }) {
   const [over, setOver] = useState(false)
   const [inside, setInside] = useState(false)
   const [top, setTop] = useState<number | null>(null)
@@ -96,7 +97,7 @@ function Box({ text, onClose }: { text: string; onClose: () => void }) {
     onBlur={event => { if (!box.current?.contains(event.relatedTarget as Node | null)) setInside(false) }}
     onKeyDown={event => { if (event.key === 'Escape') { event.stopPropagation(); dismiss() } }}
   >
-    <Check className="atb-tick" size={20} aria-hidden="true" />
+    {refused ? <CircleAlert className="atb-tick" size={20} aria-hidden="true" /> : <Check className="atb-tick" size={20} aria-hidden="true" />}
     {/* Read from the status region, so this copy is hidden from screen readers. */}
     <span className="atb-text" aria-hidden="true">{text}</span>
     <button type="button" className="atb-close" aria-label="Close message" onClick={dismiss}><X size={20} aria-hidden="true" /></button>
@@ -109,6 +110,6 @@ export function AddedToBagMessage({ message, onClose }: { message: BagMessage | 
   // announced again; the key on the box restarts the time.
   return <div className="atb-region">
     <p className="sr-only" role="status">{message && <span key={message.id}>{message.text}</span>}</p>
-    {message && <Box key={message.id} text={message.text} onClose={onClose} />}
+    {message && <Box key={message.id} text={message.text} refused={message.refused} onClose={onClose} />}
   </div>
 }

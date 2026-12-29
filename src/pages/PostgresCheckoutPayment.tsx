@@ -8,6 +8,7 @@ import { readCheckout } from './TestPayment'
 import { COUPON_REFUSALS, CouponLine, intentKey, type OrderCoupon } from './CouponCheckout'
 import { OFFER_UNAVAILABLE, OfferUnavailable, isOfferSku } from './OfferCheckout'
 import { openPayment } from './openPayment'
+import { MissingSweets, stockProblem, type StockProblem } from '../components/MissingSweets'
 
 export const postgresCheckoutEnabled = import.meta.env.VITE_POSTGRES_CHECKOUT === '1'
 export type OrderInput = {
@@ -39,6 +40,7 @@ export function PostgresCheckoutPayment({ input, reserve, csrfToken, couponProbl
   const [error, setError] = useState('')
   const [closed, setClosed] = useState(false)
   const [offerGone, setOfferGone] = useState(false)
+  const [stock, setStock] = useState<StockProblem | null>(null)
   const [understood, setUnderstood] = useState(false)
   const blocked = (courier && !understood) || Boolean(whatsAppBlock)
   const errorLine = useRef<HTMLParagraphElement>(null)
@@ -56,6 +58,7 @@ export function PostgresCheckoutPayment({ input, reserve, csrfToken, couponProbl
     reserve(true)
     setError('')
     setOfferGone(false)
+    setStock(null)
     try {
       const saved = await readCheckout<Order>('/orders', {
         method: 'POST', headers: authWrite(csrfToken, { 'Idempotency-Key': intentKey(key, input) }), body: JSON.stringify(input),
@@ -71,6 +74,7 @@ export function PostgresCheckoutPayment({ input, reserve, csrfToken, couponProbl
       }
       setClosed((err as { code?: string }).code === 'DELIVERY_UNAVAILABLE')
       setOfferGone(code === OFFER_UNAVAILABLE)
+      setStock(stockProblem(err))
       setError(code === 'WHATSAPP_NOT_VERIFIED' ? VERIFY_LINE : err instanceof Error ? err.message : 'Could not reserve this order.')
     }
     finally { setBusy(false) }
@@ -115,5 +119,6 @@ export function PostgresCheckoutPayment({ input, reserve, csrfToken, couponProbl
         <Link className="cc-link" to={orderStatus}>Check order status</Link>
       </>}
     {error && <p role="alert" ref={errorLine} tabIndex={-1}>{closed ? <DeliveryClosed /> : offerGone ? <OfferUnavailable message={error} /> : error}</p>}
+    {stock && <MissingSweets problem={stock} />}
   </div>
 }

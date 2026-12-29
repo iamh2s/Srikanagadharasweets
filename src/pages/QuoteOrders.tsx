@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { MissingSweets, stockProblem, type StockProblem } from '../components/MissingSweets'
 import { Link } from 'react-router-dom'
 import { formatPrice } from '../data/storefront'
 import { CouponLine, type OrderCoupon } from './CouponCheckout'
@@ -34,6 +35,7 @@ export function QuoteCheckout({ subtotalPaise, email, whatsApp, whatsAppBox, cou
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [offerGone, setOfferGone] = useState(false)
+  const [stock, setStock] = useState<StockProblem | null>(null)
   const errorLine = useRef<HTMLParagraphElement>(null)
   useEffect(() => { if (error) errorLine.current?.focus() }, [error])
   async function submit() {
@@ -41,7 +43,9 @@ export function QuoteCheckout({ subtotalPaise, email, whatsApp, whatsAppBox, cou
     setBusy(true)
     setError('')
     setOfferGone(false)
+    setStock(null)
     try { await place() } catch (err) {
+      setStock(stockProblem(err))
       setOfferGone((err as { code?: string }).code === OFFER_UNAVAILABLE)
       setError(err instanceof Error ? err.message : 'Your order could not be placed. Try again.')
     }
@@ -56,6 +60,7 @@ export function QuoteCheckout({ subtotalPaise, email, whatsApp, whatsAppBox, cou
     <button className="button button-primary" type="button" disabled={busy} aria-busy={busy} onClick={() => void submit()}>
       {busy ? 'Placing your order…' : 'Place order (no payment now)'}</button>
     {error && <p role="alert" ref={errorLine} tabIndex={-1}>{offerGone ? <OfferUnavailable message={error} /> : error}</p>}
+    {stock && <MissingSweets problem={stock} />}
   </div>
 }
 

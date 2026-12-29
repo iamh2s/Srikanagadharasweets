@@ -1,0 +1,15 @@
+.ks-missing { display: grid; gap: 12px; justify-items: start; }
+.ks-missing h3, .ks-missing p { margin: 0; }
+.ks-missing-lines, .ks-more { list-style: none; margin: 0; padding: 0; width: 100%; }
+.ks-missing-lines { display: grid; gap: 8px; }
+.ks-missing-lines li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding-block-end: 8px; border-block-end: 1px solid #e7dbcf; }
+.ks-missing-lines span { flex: 1 1 180px; font-weight: 700; }
+.ks-missing .button { min-height: 44px; }
+.ks-missing .cc-link { display: inline-flex; align-items: center; min-height: 44px; }
+.ks-more { display: grid; grid-template-columns: repeat(auto-fill, minmax(108px, 1fr)); gap: 12px; }
+.ks-more li { display: grid; grid-template-rows: auto 1fr auto auto; gap: 4px; min-width: 0; padding: 8px; border: 1px solid #e7dbcf; border-radius: 12px; }
+.ks-more img { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 8px; }
+.ks-more a { display: inline-flex; align-items: center; min-height: 44px; font-weight: 700; color: var(--cocoa, #3b2924); text-decoration: underline; overflow-wrap: anywhere; }
+.ks-more span { font-size: .85rem; }
+.ks-more .button { width: 100%; padding-inline: 6px; }
+.ks-more .button[aria-disabled="true"] { opacity: .6; cursor: default; }

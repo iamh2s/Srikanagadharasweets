@@ -3,6 +3,8 @@ import { ArrowRight, Minus, Plus, ShoppingBag, X } from 'lucide-react'
 import { storeContactEmail, storeEmailLink } from '../data/storeContact'
 import { Link } from 'react-router-dom'
 import { isSoldOut, productSlug, soldOutLabel } from '../data/catalogClient'
+import { overStock, stockFullText } from '../data/bagStock'
+import { StockLeft } from './StockLeft'
 import { formatOfferPrice } from '../data/specialOfferClient'
 import { formatPrice } from '../data/storefront'
 import type { Product, Weight } from '../pages/ModulePages'
@@ -18,7 +20,8 @@ export type CartLine = {
 export function cartStatusText(cart: CartLine[], changed: { id: number; weight: Weight; name: string } | null, cartTotal: number) {
   if (!changed) return ''
   const line = cart.find(item => item.product.id === changed.id && item.weight === changed.weight)
-  return (line ? `${changed.name}, quantity ${line.quantity}.` : `${changed.name} removed.`) + ` Subtotal ${formatPrice(cartTotal)}.`
+  const full = line && overStock(cart, line.product, line.weight) ? ` ${stockFullText(cart, line.product)}` : ''
+  return (line ? `${changed.name}, quantity ${line.quantity}.` : `${changed.name} removed.`) + ` Subtotal ${formatPrice(cartTotal)}.` + full
 }
 
 type CartDrawerProps = {
@@ -124,6 +127,8 @@ export function CartDrawer({
                     <strong>{line.product.name}</strong>
                     {isSoldOut(line.product, line.weight) && <span>{soldOutLabel(line.product, line.weight)}</span>}
                     <span>{line.weight} · {formatPrice(line.product.prices[line.weight])}</span>
+                    {!isSoldOut(line.product, line.weight) && overStock(cart, line.product, line.weight)
+                      ? <p className="ks-stock-left">{stockFullText(cart, line.product)}</p> : <StockLeft product={line.product} />}
                     <div className="quantity-control">
                       <button
                         aria-label={`Remove one ${line.product.name}`}
@@ -135,7 +140,8 @@ export function CartDrawer({
                       <button
                         aria-label={`Add one ${line.product.name}`}
                         disabled={isSoldOut(line.product, line.weight)}
-                        onClick={() => change(line, 1)}
+                        aria-disabled={overStock(cart, line.product, line.weight) || undefined}
+                        onClick={() => { if (!overStock(cart, line.product, line.weight)) change(line, 1) }}
                       >
                         <Plus size={13} />
                       </button>
