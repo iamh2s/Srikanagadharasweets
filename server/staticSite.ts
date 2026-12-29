@@ -16,7 +16,7 @@ const headers = {
 
 // shortcut: copied from vercel.json; change both until the Hostinger switch deletes vercel.json.
 const rewrites: [RegExp, string][] = [
-  [/^\/(?:adminofkanagadhara(?:\/.*)?|account(?:\/(?:orders(?:\/[^/]+)?|addresses|wishlist))?|cart|checkout|payment\/status|order-status|track-order|orders\/[^/]+\/confirmation|search|maintenance|500)\/?$/, 'private.html'],
+  [/^\/(?:adminofkanagadhara(?:\/.*)?|account(?:\/(?:orders(?:\/[^/]+)?|addresses|wishlist))?|cart|checkout|payment\/status|order-status|track-order|orders\/[^/]+\/confirmation|search|received|maintenance|500)\/?$/, 'private.html'],
   [/^\/(?:products\/[a-z0-9-]+|sweets\/[a-z0-9-]+(?:\/[a-z0-9-]+)?)\/?$/, 'private.html'],
   [/^\/festival\/[^/]+\/?$/, 'festival-preorders/index.html'],
 ]
@@ -40,6 +40,8 @@ export function staticSite(directory: string, catalog?: LiveCatalog) {
     .use((req, res, next) => {
       if ((req.method !== 'GET' && req.method !== 'HEAD') || /^\/api(?:\/|$)/.test(req.path)) return next('router')
       res.set(headers).set('Cache-Control', 'no-cache')
+      // The link to this page carries a key.
+      if (/^\/received\/?$/.test(req.path)) res.set('Referrer-Policy', 'no-referrer')
       if (['q', 'sort', 'wishlist'].some(key => key in req.query)) res.set('X-Robots-Tag', 'noindex, follow')
       next()
     })

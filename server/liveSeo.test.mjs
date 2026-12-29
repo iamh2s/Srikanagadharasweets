@@ -168,10 +168,11 @@ test('while the database does not answer, every path is served as it was built',
   const get = await shop(t, fake.catalog)
   const asBuilt = async () => {
     for (const [path, body] of [['/products/kaju-katli', 'BUILT KAJU KATLI'], ['/products/kaju-katli/', 'BUILT KAJU KATLI'],
-      ['/products/palkova', files['private.html']], ['/sweets/new-kind', files['private.html']], ['/sitemap.xml', files['sitemap.xml']]]) {
+      ['/products/palkova', files['private.html']], ['/sweets/new-kind', files['private.html']], ['/received', files['private.html']], ['/sitemap.xml', files['sitemap.xml']]]) {
       const page = await get(path)
       assert.equal(page.status, 200, path)
       assert.equal(page.body, body, path)
+      assert.equal(page.headers['referrer-policy'], path === '/received' ? 'no-referrer' : 'strict-origin-when-cross-origin', path)
     }
   }
   fake.fail = () => { throw new Error('down') }

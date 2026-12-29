@@ -17,7 +17,7 @@ import { turnstile } from './security/turnstile.js'
 import { postgresAdminRoutes } from './infrastructure/postgresAdmin.js'
 import { postgresEnquiries } from './infrastructure/postgresEnquiries.js'
 import { announcementStore } from './infrastructure/announcements.js'
-import { giftRoutes } from './infrastructure/couponStore.js'
+import { giftRoutes, receiptRoutes } from './infrastructure/couponStore.js'
 import { deliveryZoneStore } from './infrastructure/deliveryZoneStore.js'
 import { postgresCatalog } from './infrastructure/postgresCatalog.js'
 import { customerOrderRoutes } from './infrastructure/customerOrders.js'
@@ -25,7 +25,6 @@ import { commercePaymentRoutes } from './infrastructure/commercePayments.js'
 import { startReferenceNotifications } from './referenceNotifications.js'
 import { originLock } from './security/originLock.js'
 import { readQuoteMessages, readWhatsAppConfig, startWhatsAppLoop, whatsAppSender } from './infrastructure/whatsapp.js'
-import { payoutCodes, shopMailer } from './infrastructure/payoutCodes.js'
 import { formWhatsAppCodes, readVerifyLimits, verifiedWhatsApp, whatsappVerifyRoutes } from './infrastructure/whatsappVerify.js'
 
 // ======================================================
@@ -282,15 +281,14 @@ const lock = env.ORIGIN_LOCK_SECRET
   : undefined
 if (lock) setInterval(lock.flush, 15 * 60_000).unref()
 
-const mailer = shopMailer(process.env)
 const persistentManagement = foundation && identity && env.POSTGRES_ADMIN_ENABLED === '1' && env.AUTH_ORIGIN
   ? { admin: postgresAdminRoutes(foundation.prisma, catalog.specialOffers(), identity.adminOnly, undefined, googleDirectory, {
         catalogSource: env.CATALOG_SOURCE, checkoutMode: enableTestPayments || env.CHECKOUT_MODE === 'staging' ? 'razorpay_test'
           : env.CHECKOUT_MODE === 'live' ? 'razorpay_live' : closing ? 'closing' : 'disabled',
       }, firebaseAccounts && customerErasureRoutes(foundation.prisma, foundation.redis, firebaseAccounts, identity.adminOnly, rateLimitStore), Date.now,
-        Boolean(whatsapp && quoteMessages), mailer && payoutCodes(foundation.redis, mailer)),
+        Boolean(whatsapp && quoteMessages)),
       enquiries: postgresEnquiries(foundation.prisma, Boolean(whatsapp && quoteMessages)), origin: env.AUTH_ORIGIN,
-      gift: giftRoutes(foundation.prisma, rateLimitStore),
+      gift: giftRoutes(foundation.prisma, rateLimitStore), receipt: receiptRoutes(foundation.prisma, env.AUTH_ORIGIN, rateLimitStore),
       ...(whatsapp && quoteMessages && { whatsappCodes: formWhatsAppCodes(foundation.redis, whatsapp, otpTemplate, readVerifyLimits()) }) }
   : undefined
 

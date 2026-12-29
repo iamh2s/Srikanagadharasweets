@@ -140,7 +140,9 @@ The share is counted only in the database, so there is one place for it. Only sw
 - an archived order still counts, so tidying the order list never changes what the shop owes
 - `POST /coupons/:code/payouts { amountPaise }`: locks the coupon row, counts again, 409 `PAYOUT_CHANGED` when "to pay" is not that amount. So a double press or two admins can't pay twice.
 - `DELETE /coupons/:code/payouts/:id` voids a wrong press and keeps the row
-- "Has the money arrived?": with `SHOP_MAIL_USER` and `SHOP_MAIL_APP_PASSWORD` set (the shop's Gmail and an app password) and an e-mail for the person, "I paid" sends a code like SKS-482913 (`payoutCodes.ts`). The person tells it to the shop once the money is there, and the owner types it in. A confirmed payment can't be taken back. Without the settings everything else works the same.
+- "Has the money arrived?": after "I paid" the owner sends an e-mail from the shop's own Gmail with a link that carries the payment's id; our server sends no mail
+- the person opens the link and presses "Yes, I got the money", which sets `verifiedAt` once (`POST /receipt/confirm`); opening the page changes nothing
+- a confirmed payment can't be taken back, and a payment that was taken back has no working link
 - a code with orders or payouts can't be deleted (409 `COUPON_IN_USE`), only turned off
 
 **Store owner only**: a code with a person, a change of the person, `GET /coupons/:code/bank` and both payout writes. Every admin keeps the list (last 4 digits of the account only), normal coupons, on/off and delete. The audit log says "Bank details viewed", "changed" (old and new last 4 digits of the account) or "removed", never a full number, a name, an e-mail or a UPI ID.
