@@ -25,7 +25,7 @@ import { AdminProductRow } from '../components/AdminProductRow'
 import { AnnouncementsAdmin } from './AdminAnnouncements'
 import { AdminCourierCharge, CourierRefund, courierPanelShows } from './AdminCourierCharge'
 import { AdminWhatsAppPanel, type WhatsAppMessages } from './AdminWhatsAppPanel'
-import { AdminCancelRefund } from './AdminCancelRefund'
+import { AdminCancelRefund, ConfirmedLink } from './AdminCancelRefund'
 import { orderNumberIn } from '../data/orderNumber'
 import { CouponsAdmin } from './AdminCoupons'
 import { orderCoupon } from './CouponCheckout'
@@ -599,6 +599,13 @@ function SpecialOffersAdmin({ csrfToken }: { csrfToken: string }) {
   </section>
 }
 
+/** The WhatsApp chat that answers a customer's message, sent from the shop's own phone. */
+const replyChat = ({ name, phone, message }: Inquiry) => {
+  const order = orderNumberIn(message)
+  const text = `Hello ${name.trim().split(/\s+/)[0] || 'there'}, thank you for your message to Sri Kanagadhara Sweets${order ? ` about your order ${order}` : ''}. `
+  return `https://wa.me/${phone?.replace(/\D/g, '')}?text=${encodeURIComponent(text)}`
+}
+
 export function Queue({ items, stages, update, remove, restore, pending, archived, edit, extra, notice, openOrder }: {
   items: Inquiry[]; stages: readonly string[]; update: (id: string, stage: string) => void
   remove: (id: string) => void; restore: (id: string) => void; pending: boolean; archived: boolean
@@ -627,6 +634,7 @@ export function Queue({ items, stages, update, remove, restore, pending, archive
       <div className="ks-admin-record-actions">
         {archived ? <button className="ks-admin-edit" type="button" disabled={pending}
           onClick={() => restore(item.id)}>Restore</button> : <>
+        {item.phone && <a className="ks-admin-edit" href={replyChat(item)} target="_blank" rel="noopener noreferrer" aria-label={`Reply on WhatsApp to ${item.name}`}>Reply on WhatsApp</a>}
         {edit && item.source === 'admin' && <button className="ks-admin-edit" type="button" disabled={pending} onClick={() => edit(item)}>Edit</button>}
         <select className="ks-control" name={`inquiry-status-${item.id}`} value={item.status} disabled={pending} aria-label={`Status for ${item.subject}`} onChange={(e) => update(item.id, e.target.value)}>{stages.map((s) => <option key={s}>{s}</option>)}</select>
         <button className="ks-admin-edit ks-admin-remove" type="button" disabled={pending}
@@ -1092,6 +1100,8 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
           order={{ reference: order.reference, recipient: order.quote?.customer?.recipient, contact: order.quote?.customer?.contact, deliveryChargeStatus: order.deliveryChargeStatus, deliveryChargePaise: order.deliveryChargePaise, deliveryLinkUrl: order.deliveryLinkUrl }}
           changed={update => setOrders(items => items.map(item => item.reference === order.reference ? { ...item, ...update } : item))} />}
         {orderRoutes && persistent && section === ordersSection && !orderArchived && <AdminWhatsAppPanel order={order} csrfToken={csrfToken} refresh={() => setOrderRefresh(value => value + 1)} />}
+        {orderRoutes && persistent && section === ordersSection && !orderArchived && order.orderStatus === 'Paid' && <ConfirmedLink
+          order={{ ...order, totalPaise: order.amountPaise, recipient: order.quote?.customer?.recipient, contact: order.quote?.customer?.contact }} />}
         {orderRoutes && persistent && section === ordersSection && !orderArchived && order.orderStatus === 'Paid' && order.refunds && <AdminCancelRefund csrfToken={csrfToken}
           order={{ ...order, totalPaise: order.amountPaise, recipient: order.quote?.customer?.recipient, contact: order.quote?.customer?.contact }}
           changed={() => setOrderRefresh(value => value + 1)} />}

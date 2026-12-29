@@ -1,6 +1,8 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { REFUND_BUSINESS_DAYS, suggestedRefund, type CancelledBy } from '../../shared/cancelRule'
+import { internationalPhone } from '../../shared/storeLocation'
 import type { AdminOrderStageFields, AdminRefund, RefundRequest } from '../../shared/orderStages'
+import { paidToCourier } from '../data/courier'
 import { decimalOnly } from '../data/numberInput'
 import { formatPrice } from '../data/storefront'
 import { authWrite } from './PostgresCheckoutPayment'
@@ -57,6 +59,43 @@ export function cancelledChat({ reference, recipient = '', contact = '', totalPa
     refundPaise ? `We send ${rupees(refundPaise)} back to the account or card you paid with, within ${REFUND_BUSINESS_DAYS} business days.` : '',
   ].filter(Boolean).join(' ')
   return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`
+}
+
+export type ConfirmedOrder = Pick<Partial<AdminOrderStageFields>, 'stage' | 'sentAt' | 'cancel'> & {
+  reference: string; totalPaise: number; recipient?: string; contact?: string
+  quote?: { deliveryPaise?: number; slot?: { startsAt?: string }; lines?: { name: string; weight: string; quantity: number }[] } | null
+  deliveryChargeStatus?: 'NONE' | 'SENT' | 'PAID'
+  whatsappMessages?: { enabled: boolean; allowed: { order_confirmed: boolean }; status: { order_confirmed?: string } }
+}
+
+/**
+ * The WhatsApp chat that tells the buyer their paid order is confirmed, sent from the shop's own phone. Null without a
+ * number, once the order is sent or cancelled, and when the automatic message has gone or can still go.
+ */
+export function confirmedChat({ reference, recipient = '', contact = '', totalPaise, quote, stage, sentAt, cancel, deliveryChargeStatus, whatsappMessages: auto }: ConfirmedOrder) {
+  const digits = contact.replace(/\D/g, '')
+  // With automatic messages off, the server's "queued" means nothing: nothing will send it.
+  const automatic = auto && (auto.status.order_confirmed === 'sent' || (auto.enabled && (auto.allowed.order_confirmed || auto.status.order_confirmed === 'queued')))
+  if (!digits || automatic || cancel || stage === 'cancelled' || sentAt) return null
+  const lines = quote?.lines ?? []
+  const items = lines.slice(0, 5).map(line => `${line.quantity} × ${line.name} (${line.weight})`).join(', ') + (lines.length > 5 ? ` and ${lines.length - 5} more` : '')
+  const sendOn = new Date(quote?.slot?.startsAt || NaN)
+  const text = [`Hello ${recipient.trim().split(/\s+/)[0] || 'there'}, thank you for your order at Sri Kanagadhara Sweets!`,
+    `Your order ${number(reference)} is confirmed.`,
+    `You paid ${rupees(totalPaise)}.`,
+    lines.length ? `Your sweets: ${items}.` : '',
+    Number.isNaN(sendOn.getTime()) ? '' : `We send them on ${day.format(sendOn)}.`,
+    paidToCourier(quote?.deliveryPaise) && (deliveryChargeStatus ?? 'NONE') === 'NONE' ? 'The courier charge comes in a separate message with a payment link.' : '',
+    `Questions? Call ${internationalPhone.replace(/^(\+91)(\d{5})/, '$1 $2 ')}. Thank you!`,
+  ].filter(Boolean).join(' ')
+  return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`
+}
+
+export function ConfirmedLink({ order }: { order: ConfirmedOrder }) {
+  const chat = confirmedChat(order)
+  return chat && <div className="ks-admin-record-actions">
+    <a href={chat} className="ks-admin-edit ks-courier-link" target="_blank" rel="noopener noreferrer">Tell the customer: order confirmed</a>
+  </div>
 }
 
 /** "Cancelled on 29 December 2026. ₹800 is on its way back. You keep ₹200." */

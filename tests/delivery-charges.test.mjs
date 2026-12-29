@@ -1129,3 +1129,25 @@ test('the courier reminder carries the "Courier charge refunded" button, and onl
   const done = draw({ courierRefundDue: false, courierRefundedAt: '2026-12-29T10:00:00.000Z' })
   assert.ok(done.replaceAll('<!-- -->', '').includes('Courier charge refunded on 29 December 2026.') && !done.includes('<button'))
 })
+
+test('the hand-sent "order confirmed" message carries the order, and hides when it should not be sent', async () => {
+  const { confirmedChat } = await cancelModule()
+  const lines = count => Array.from({ length: count }, (_, i) => ({ name: 'Sweet ' + (i + 1), weight: '250g', quantity: 1 }))
+  const order = extra => paidOrder({ totalPaise: 90000, stage: 'confirmed', sentAt: null,
+    quote: { deliveryPaise: 0, slot: { startsAt: '2026-12-30' }, lines: lines(1) }, ...extra })
+  const text = extra => decodeURIComponent(confirmedChat(order(extra)).split('text=')[1])
+  assert.ok(confirmedChat(order()).startsWith('https://wa.me/919876543210?text='))
+  assert.equal(text(), 'Hello Priya, thank you for your order at Sri Kanagadhara Sweets! Your order ABCDEF12 is confirmed. You paid ₹900. Your sweets: 1 × Sweet 1 (250g). We send them on 30 December 2026. The courier charge comes in a separate message with a payment link. Questions? Call +91 76039 45699. Thank you!')
+  // Delivery paid with the order: no courier sentence. No date: no date sentence.
+  const paid = text({ quote: { deliveryPaise: 7000, slot: { startsAt: '' }, lines: lines(7) } })
+  assert.doesNotMatch(paid, /courier|We send them/)
+  assert.match(paid, /1 × Sweet 5 \(250g\) and 2 more\./)
+  assert.doesNotMatch(paid, /Sweet 6/)
+  assert.doesNotMatch(text({ deliveryChargeStatus: 'PAID' }), /courier/)
+  const auto = (enabled, allowed, status) => ({ whatsappMessages: { enabled, allowed: { order_confirmed: allowed }, status: { order_confirmed: status } } })
+  for (const hidden of [{ contact: '' }, { stage: 'sent', sentAt: '2026-12-30T05:00:00.000Z' }, { stage: 'cancelled' },
+    auto(true, true), auto(true, false, 'queued'), auto(false, false, 'sent')]) assert.equal(confirmedChat(order(hidden)), null)
+  // Automatic messages off: the server still says "queued", but nothing will send it.
+  assert.ok(confirmedChat(order(auto(false, false, 'queued'))))
+  assert.ok(confirmedChat(order(auto(true, false, 'failed'))))
+})
