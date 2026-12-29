@@ -62,7 +62,7 @@ export const ownerFields = (owner: CodeOwner, percentOff: number): OwnerFields =
 const whole = (text: string, most: number) => /^\d{1,2}$/.test(text) && Number(text) >= 1 && Number(text) <= most
 
 /** What to send, or the box to fix and why. bank is null when all its boxes are empty.
- *  needEmail is false only for a person who never had an address. */
+ *  A new code needs an e-mail address; "Change the person" may empty it, which clears it on the server. */
 export function ownerInput({ name, phone, email, percentOff, percent, ...bank }: OwnerFields, needEmail = true):
   { owner: { name: string; phone: string; email: string | null; percent: number }; percentOff: number; bank: CodeBank | null } | { field: string; problem: string } {
   if (!name.trim() || name.trim().length > 80) return { field: 'owner-name', problem: 'Enter the person’s name.' }
@@ -83,9 +83,6 @@ export function ownerInput({ name, phone, email, percentOff, percent, ...bank }:
     bank: holder || upi ? { holder: holder || null, account: account || null, ifsc: ifsc || null, upi: upi || null } : null,
   }
 }
-
-/** The person as a change sends them: the server takes an e-mail address or none, never an empty one. */
-export const sentOwner = <T extends { email: string | null }>({ email, ...owner }: T): Omit<T, 'email'> & { email?: string } => email ? { ...owner, email } : owner
 
 /** "The customer pays ₹900, the person gets ₹45, the shop keeps ₹855.", or '' while a percent is not usable. */
 export function exampleLine(percentOff: string, percent: string) {
@@ -112,8 +109,8 @@ const BANK: Box[] = [
 const boxName = (field: string) => 'owner-' + (field === 'percentOff' ? 'percent-off' : field)
 
 /** The person's boxes and the example, shared by "add" and "change". `children` goes first in the row. */
-function OwnerBoxes({ fields, change, busy, bankBusy = false, children }: { fields: OwnerFields; change: (next: OwnerFields) => void; busy: boolean; bankBusy?: boolean; children?: ReactNode }) {
-  const boxes = (list: Box[], off: boolean) => list.map(({ field, label, hint, max, only, mode }) => <Field key={field} label={label} hint={hint}>
+function OwnerBoxes({ fields, change, busy, bankBusy = false, emailHint, children }: { fields: OwnerFields; change: (next: OwnerFields) => void; busy: boolean; bankBusy?: boolean; emailHint?: string; children?: ReactNode }) {
+  const boxes = (list: Box[], off: boolean) => list.map(({ field, label, hint, max, only, mode }) => <Field key={field} label={label} hint={field === 'email' && emailHint ? emailHint : hint}>
     <input name={boxName(field)} inputMode={mode} maxLength={max} autoComplete="off" spellCheck={false} value={fields[field]} disabled={off}
       onChange={e => change({ ...fields, [field]: only ? only(e.target.value) : e.target.value })} />
   </Field>)
@@ -185,24 +182,23 @@ function useBank(code: string, wanted: boolean) {
   return answer
 }
 
-type OwnerChange = { percentOff: number; owner: { email?: string; bank?: CodeBank | null } }
+type OwnerChange = { percentOff: number; owner: { email: string | null; bank?: CodeBank | null } }
 
 /** "Change the person": its own boxes, which go when it closes. An untouched bank part is not sent, so the server keeps it. */
-function ChangeOwner({ code, owner, percentOff, busy, save }: { code: string; owner: CodeOwner; percentOff: number; busy: boolean; save: (change: OwnerChange) => void }) {
+export function ChangeOwner({ code, owner, percentOff, busy, save }: { code: string; owner: CodeOwner; percentOff: number; busy: boolean; save: (change: OwnerChange) => void }) {
   const [fields, setFields] = useState(() => ownerFields(owner, percentOff))
   const answer = useBank(code, owner.hasBank)
   useEffect(() => { if (answer?.bank) setFields(current => ({ ...current, ...bankFields(answer.bank!) })) }, [answer])
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const result = ownerInput(fields, Boolean(owner.email))
+    const result = ownerInput(fields, false)
     if ('problem' in result) return reportFieldError(event.currentTarget, result.field, result.problem)
     const before = answer?.bank ? bankFields(answer.bank) : NO_BANK
     const touched = (['holder', 'account', 'ifsc', 'upi'] as const).some(key => fields[key] !== before[key])
-    const person = sentOwner(result.owner)
-    save({ percentOff: result.percentOff, owner: touched ? { ...person, bank: result.bank } : person })
+    save({ percentOff: result.percentOff, owner: touched ? { ...result.owner, bank: result.bank } : result.owner })
   }
   return <form className="ks-form ks-code-form" onSubmit={submit} noValidate aria-label={`Change the person of ${code}`}>
-    <OwnerBoxes fields={fields} change={setFields} busy={busy} bankBusy={owner.hasBank && !answer} />
+    <OwnerBoxes fields={fields} change={setFields} busy={busy} bankBusy={owner.hasBank && !answer} emailHint="Without an e-mail you can’t send money." />
     {answer?.error && <p role="alert">{answer.error}</p>}
     <button type="submit" className="ks-admin-primary" disabled={busy}>Save</button>
   </form>
