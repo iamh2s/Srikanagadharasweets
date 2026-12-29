@@ -281,13 +281,13 @@ test('the FAQ answers the questions people ask, and its data matches the visible
   const visible = [...html.matchAll(/<section[^>]*><h2>([^<]+)<\/h2><p>([^<]+)<\/p><\/section>/g)].map(match => [unescapeHtml(match[1]), unescapeHtml(match[2])])
   const faq = node(graphOf(html), 'FAQPage').mainEntity
   assert.deepEqual(faq.map(item => [item.name, item.acceptedAnswer.text]), visible)
-  assert.equal(visible[0][0], 'Do you deliver all over Tamil Nadu?')
+  assert.equal(visible[0][0], 'Do you deliver all over Tamil Nadu and India?')
   assert.ok((await htmlFor('/shipping')).includes('We deliver all over Tamil Nadu and the rest of India.'))
   const answer = question => visible.find(([asked]) => asked === question)?.[1] ?? ''
   for (const [question, words] of [
     ['Where is the shop?', ['No. 3, Gandhi Road, Krishnapuram', 'Ambur']],
     ['How do I order?', ['7603-945699', 'Contact page', 'when online payment is open']],
-    ['Do you deliver all over Tamil Nadu?', ['every district', 'all over India', '₹50 to ₹90', 'not in the price']],
+    ['Do you deliver all over Tamil Nadu and India?', ['every district', 'all over India', '₹50 to ₹90', 'not in the price']],
     ['Which sweets do you sell?', ['Mysore Pak', 'Kaju Katli', 'Kalakand', 'Sonpapdi', 'Dry Fruit Halwa']],
     ['Do you take orders for weddings and offices?', ['Yes', 'Bulk enquiries']],
     ['What is the 1 kg assorted box?', ['₹750', 'Kaju Katli and Kaju Roll are not included']],
@@ -455,7 +455,9 @@ const cities = ['Chennai', 'Coimbatore', 'Madurai', 'Tiruchirappalli', 'Salem', 
 
 test('one landing page tells all of Tamil Nadu how to get the sweets', async () => {
   const html = await htmlFor(deliveryPath)
-  assert.match(html, /<h1>Sweets Delivered All Over Tamil Nadu<\/h1>/)
+  assert.match(html, /<h1>Sweets Delivered All Over Tamil Nadu and India<\/h1>/)
+  assert.match(html, /<title>Sweets Delivery in Tamil Nadu and India \| Sri Kanagadhara Sweets<\/title>/)
+  assert.match(html, /<p lang="ta">[^<]*தமிழ்நாடு மற்றும் இந்தியா முழுவதும்/)
   const paths = await sitemapPaths()
   assert.ok(paths.includes(deliveryPath))
   for (const words of [...cities, '7603-945699', 'when online payment is open', '₹50 to ₹90', 'PIN code']) assert.ok(html.includes(words), words)
@@ -464,13 +466,13 @@ test('one landing page tells all of Tamil Nadu how to get the sweets', async () 
   // The site's number style, and a pack stays on one line with its price.
   assert.ok(html.includes('250g\u00a0₹160 · 500g\u00a0₹300 · 1kg\u00a0₹600'))
   assert.ok(html.includes('1kg\u00a0₹1,200'))
-  const order = ['<h1>', 'lang="ta"', 'What we send', 'How to order', 'Delivery cost and time', 'every district of Tamil Nadu?</h2>']
+  const order = ['<h1>', 'lang="ta"', 'What we send', 'How to order', 'Delivery cost and time', 'Do you send sweets all over India?</h2>']
   const found = order.map(words => html.indexOf(words, html.indexOf('<div id="root">')))
   assert.deepEqual([...found].sort((a, b) => a - b), found, 'sweets come before how to order')
   const questions = [...html.matchAll(/<section><h2>([^<]+\?)<\/h2><p>([^<]+)<\/p><\/section>/g)].map(match => [unescapeHtml(match[1]), unescapeHtml(match[2])])
   assert.ok(questions.length >= 4 && questions.length <= 5, questions.length + ' questions')
   assert.deepEqual(node(graphOf(html), 'FAQPage').mainEntity.map(item => [item.name, item.acceptedAnswer.text]), questions)
-  assert.deepEqual(node(graphOf(html), 'BreadcrumbList').itemListElement.map(item => item.name), ['Home', 'Sweets Delivered All Over Tamil Nadu'])
+  assert.deepEqual(node(graphOf(html), 'BreadcrumbList').itemListElement.map(item => item.name), ['Home', 'Sweets Delivered All Over Tamil Nadu and India'])
   for (const from of ['/', '/shipping']) assert.ok((await htmlFor(from)).includes('href="' + deliveryPath + '"'), from)
   // One page only: a copy for each city would be a doorway page, which search engines treat as spam.
   assert.deepEqual(paths.filter(path => cities.some(city => path.includes(city.toLowerCase()))), [])
@@ -488,7 +490,7 @@ test('the live delivery page lists the live sweets, and the footer and shipping 
   const delivery = (products, status = 'ready') => render(createElement(DeliveryPage, { products, status, weights: {}, wishlist: [],
     onWeightChange() {}, onAddToCart() {}, onToggleWishlist() {} })).replaceAll('<!-- -->', '')
   const page = delivery([product, gone])
-  assert.match(page, /<h1>Sweets Delivered All Over Tamil Nadu<\/h1>/)
+  assert.match(page, /<h1>Sweets Delivered All Over Tamil Nadu and India<\/h1>/)
   // The same cards as /shop-all: picture, name, price, weight choice, add to bag and sold out.
   assert.match(page, /class="shop-listing[\s"]/)
   assert.equal(page.match(/<article class="module-product /g).length, 2)

@@ -447,7 +447,7 @@ export function HomePage({
           <div className="center-heading" data-aos="fade-up">
             <p className="eyebrow"><span /> The Kanagadhara way <span /></p>
             <h2>Good things, <em>from the heart.</em></h2>
-            <p><a href="/tamil-nadu-sweets-delivery" className="text-link" onClick={event => { event.preventDefault(); navigate('tamil-nadu-sweets-delivery') }}>Sweets delivered all over Tamil Nadu <ArrowRight size={15} /></a></p>
+            <p><a href="/tamil-nadu-sweets-delivery" className="text-link" onClick={event => { event.preventDefault(); navigate('tamil-nadu-sweets-delivery') }}>Sweets delivered all over Tamil Nadu and India <ArrowRight size={15} /></a></p>
           </div>
           <div className="reasons-grid">
             <article className="reason-card" data-aos="fade-up">

@@ -320,7 +320,7 @@ export function InfoPage({ page }: { page: string }) {
           <h2 id={'info-' + page + '-title'} tabIndex={-1}>{topic.title}</h2>
           <p>{topic.intro}</p>
           {page === 'privacy' && <p><Link to="/cookies">Read the cookie policy</Link></p>}
-          {page === 'shipping' && <p><Link to="/tamil-nadu-sweets-delivery">Sweets delivered all over Tamil Nadu</Link></p>}
+          {page === 'shipping' && <p><Link to="/tamil-nadu-sweets-delivery">Sweets delivered all over Tamil Nadu and India</Link></p>}
           {topic.entries.map(([heading, copy, id]) => <div key={heading}><h3 id={id} tabIndex={id ? -1 : undefined}>{heading}</h3><p>{copy}</p></div>)}
           {page === 'cookies' && <p><button type="button" className="button button-primary"
             onClick={() => window.dispatchEvent(new Event('sks-cookie-settings'))}>Change cookie settings</button></p>}

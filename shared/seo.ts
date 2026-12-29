@@ -42,7 +42,7 @@ const informationPages = [
   { ...page('/gift-boxes', 'Sweet Gift Boxes', `Gifts for festivals, weddings and offices, with a 1 kg assorted sweets box for ₹750. Sent ${sentence}`), title: catalogTitle('Sweet Gift Boxes') },
   page('/special-offers', 'Special Offers', 'ASSORTED SWEETS: a 1 kg box of sweets of your choice for ₹750 at Sri Kanagadhara Sweets. Kaju Katli and Kaju Roll are not included.'),
   page('/our-story', 'Our Story', 'Meet Sri Kanagadhara Sweets and discover the textures, flavours and gifting traditions behind a shared box of Indian sweets.', '/brand/laddu-maker.webp'),
-  page(deliveryPage.path, deliveryPage.heading, deliveryPage.description),
+  { ...page(deliveryPage.path, deliveryPage.heading, deliveryPage.description), title: `Sweets Delivery in Tamil Nadu and India | ${brand}` },
   page('/contact', 'Contact the Ambur Shop', 'Contact Sri Kanagadhara Sweets in Ambur for questions about products, gift boxes, bulk quantities, pre-booking and orders.'),
   page('/stores', 'Visit Our Shop in Ambur', 'Find Sri Kanagadhara Sweets on Gandhi Road in Krishnapuram, Ambur, Tamil Nadu. ' + storeHoursText + '. Get the address and the map.'),
   page('/faq', 'Frequently Asked Questions', 'Find answers about choosing sweets, selecting pack sizes, saving favourites and getting help from Sri Kanagadhara Sweets.'),
