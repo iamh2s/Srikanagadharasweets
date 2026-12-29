@@ -28,8 +28,7 @@ export async function couponRequest<T = unknown>(method: 'POST' | 'PATCH' | 'DEL
 const TDS_LIMIT_PAISE = 2_000_000
 const FLAG_WORDS: Record<ShareFlag, string> = {
   OWNER: 'the person’s own number, no commission',
-  SAME_CONTACT: 'this number was used before with this code',
-  SAME_ADDRESS: 'this address was used before',
+  SAME_ADDRESS: 'this is the person’s own address',
 }
 export const flagLine = (flags: ShareFlag[]) => flags.length ? 'Please check: ' + flags.map(flag => FLAG_WORDS[flag]).join('; ') + '.' : ''
 
