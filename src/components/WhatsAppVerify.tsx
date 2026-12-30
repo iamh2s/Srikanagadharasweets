@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Field } from './Field'
 import './WhatsAppVerify.css'
 import { digitsOnly } from '../data/numberInput'
@@ -30,8 +30,9 @@ export function WhatsAppVerify({ phone, csrfToken = '', verified, onVerified, ap
   useEffect(() => { if (!verified) { setSent(false); setCode(''); setWait(0) } }, [verified])
   // A different number needs its own code.
   useEffect(() => { setSent(false); setCode(''); setMessage(''); setWait(0) }, [phone])
-  // A number checked before needs no code: ask once it is complete, and again when it changes.
-  useEffect(() => {
+  // A number checked before needs no code: ask once it is complete, and again when it changes. Before paint, so the
+  // wait line never flashes up while the answer is coming.
+  useLayoutEffect(() => {
     if (!ask || verified || !calls.known || !indianMobileOk(phone)) return
     let current = true
     setAsking(true)
@@ -82,6 +83,6 @@ export function WhatsAppVerify({ phone, csrfToken = '', verified, onVerified, ap
         <button type="button" className="button" disabled={busy || !canStart || wait > 0} onClick={() => void send()}>{wait > 0 ? `Resend code in ${wait}s` : 'Resend code'}</button>
       </div>
     </>}
-    <p aria-live="polite" className={verified ? 'ks-wa-verified' : 'ks-field-hint'}>{verified ? '✓ WhatsApp number verified' : message || (!canStart && indianMobileOk(phone) ? waitText : '')}</p>
+    <p aria-live="polite" className={verified ? 'ks-wa-verified' : 'ks-field-hint'}>{verified ? '✓ WhatsApp number verified' : message || (!canStart && !asking && indianMobileOk(phone) ? waitText : '')}</p>
   </div>
 }

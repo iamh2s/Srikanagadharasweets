@@ -1,7 +1,10 @@
 /* The code box's own rules, loaded with the component: a help page never loads the checkout's stylesheet. */
 /* As high with only the ✓ line as with only the button, so a number already checked moves nothing below it. */
 .ks-wa-verify { display: grid; gap: 10px; margin-top: 8px; min-height: 54px; align-content: start; }
-.ks-wa-verify > p { margin: 0; }
+/* The attribute outweighs the checkout's paragraph margins (9 and 17 px), which made the two states 80 and 70 px high.
+   Their room below is kept, outside the box. */
+.ks-wa-verify > p[aria-live] { margin: 0; }
+.customer-commerce .ks-wa-verify { margin-bottom: 17px; }
 .ks-wa-verify .button { min-height: 44px; justify-self: start; }
 .ks-wa-verify-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .ks-wa-verify input { min-height: 44px; letter-spacing: 0.3em; }

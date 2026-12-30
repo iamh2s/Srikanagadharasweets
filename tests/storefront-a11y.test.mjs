@@ -1615,7 +1615,11 @@ test('a number checked before needs no code: asked once it is complete, and only
   assert.match(box, /if \(status === 'verified'\) \{ onVerified\(\); return \}/, 'a known number is sent no code')
   assert.match(read('pages/InfoPage.tsx'), /known: knownEnquiryNumber/)
   assert.match(read('pages/CustomerCommerce.tsx'), /whatsAppRefused=\{\(\) => \{ setRefusedPhone\(contact\); setVerifiedPhone\(''\) \}\}/, 'a refused order takes the tick away')
-  assert.match(read('components/WhatsAppVerify.css'), /min-height: 54px/)
+  // Button or tick line, the box is as high: the checkout's paragraph margins don't reach into it, and no wait line shows while asking.
+  const css = read('components/WhatsAppVerify.css')
+  assert.match(css, /min-height: 54px/)
+  assert.match(css, /\.ks-wa-verify > p\[aria-live\] \{ margin: 0; \}/)
+  assert.match(box, /!canStart && !asking && /)
   const { topics } = await vite.ssrLoadModule('/shared/supportTopics.ts')
   const words = topic => topics[topic].entries.map(entry => entry[1]).join(' ')
   for (const piece of ['__Host-sks_wa_device', 'strictly necessary', 'Kept for 180 days.']) assert.ok(words('cookies').includes(piece), piece)
