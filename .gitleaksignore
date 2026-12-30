@@ -7,3 +7,5 @@
 a69d5332fe875f5068857037c92010df9f1ecf7d:.github/workflows/release-vps.yml:private-key:160
 # productionAdmin.postgres.test.mjs line 1216 (commit 68cd8ef) compares two made-up sign-in words of the test; no real value is stored.
 68cd8efb8a42164822acdbdfbb3d3457e06eca62:server/productionAdmin.postgres.test.mjs:generic-api-key:1216
+# couponStore.ts line 174 (commit 78f47e8) reads the field row.ownerEmailVerifiedAt into an answer field called "key"; no value is stored.
+78f47e8ece4fb1705b5ae22ad295955926185959:server/infrastructure/couponStore.ts:generic-api-key:174
