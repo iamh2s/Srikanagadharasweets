@@ -6,7 +6,7 @@ import { once } from 'node:events'
 import { createHash, randomUUID } from 'node:crypto'
 import express from 'express'
 import { createClient } from 'redis'
-import { customerOwner, FORM_CODES_PER_DAY, FORM_CODES_PER_PHONE_DAY, formWhatsAppCodes, knownEnquiryKey, knownKey, knownNumbers, readVerifyLimits, verifiedWhatsApp, whatsappVerifyRoutes } from './dist/server/infrastructure/whatsappVerify.js'
+import { codesToday, customerOwner, FORM_CODES_PER_DAY, FORM_CODES_PER_PHONE_DAY, formWhatsAppCodes, knownEnquiryKey, knownKey, knownNumbers, readVerifyLimits, verifiedWhatsApp, whatsappVerifyRoutes } from './dist/server/infrastructure/whatsappVerify.js'
 import { inquiryRoutes } from './dist/server/inquiries.js'
 
 // A fake token shape only; never a real one.
@@ -223,6 +223,7 @@ test('WhatsApp number check: codes, tries, sessions, phones and caps', { skip: !
   assert.deepEqual((await call(roomy, '/start', randomUUID(), { phone: phone() }, buyer)).slice(0, 2), [429, 'TOO_MANY_CODES'])
   assert.equal((await call(roomy, '/start', randomUUID(), { phone: phone() }))[0], 202)
   assert.equal(await redis.get('sks:wa-cap:day'), '11', 'a refused code uses up nothing of the day')
+  assert.deepEqual(await codesToday(redis, 170)(), { today: 11, limit: 170 })
   assert.equal((await redis.keys('sks:wa-cap:customer-day:*' + buyer + '*')).length, 0)
   await redis.del('sks:wa-cap:day')
 
@@ -405,6 +406,15 @@ test('enquiry forms: WhatsApp code by verification id, one enquiry per proof, ke
   assert.equal(sent.length, before)
 
   for (const line of logs) for (const secret of [code, phone.slice(3), verificationId]) assert.ok(!line.includes(secret), line)
+})
+
+test('the count of today never fails or holds up its caller', async () => {
+  const count = get => codesToday({ get }, 170)()
+  assert.deepEqual(await count(async () => null), { today: 0, limit: 170 }, 'no code yet')
+  assert.equal(await count(async () => { throw new Error('down') }), undefined)
+  const started = Date.now()
+  assert.equal(await count(() => new Promise(() => {})), undefined, 'no answer')
+  assert.ok(Date.now() - started < 1500)
 })
 
 // Owner, 30 Dec: the same number needs no second code; a new customer, a new number or a new device does.

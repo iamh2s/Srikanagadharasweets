@@ -25,7 +25,7 @@ import { commercePaymentRoutes } from './infrastructure/commercePayments.js'
 import { startReferenceNotifications } from './referenceNotifications.js'
 import { originLock } from './security/originLock.js'
 import { readQuoteMessages, readWhatsAppConfig, startWhatsAppLoop, whatsAppSender } from './infrastructure/whatsapp.js'
-import { formWhatsAppCodes, readVerifyLimits, verifiedWhatsApp, whatsappVerifyRoutes } from './infrastructure/whatsappVerify.js'
+import { codesToday, formWhatsAppCodes, readVerifyLimits, verifiedWhatsApp, whatsappVerifyRoutes } from './infrastructure/whatsappVerify.js'
 
 // ======================================================
 // ENVIRONMENT CONFIGURATION
@@ -286,7 +286,7 @@ const persistentManagement = foundation && identity && env.POSTGRES_ADMIN_ENABLE
         catalogSource: env.CATALOG_SOURCE, checkoutMode: enableTestPayments || env.CHECKOUT_MODE === 'staging' ? 'razorpay_test'
           : env.CHECKOUT_MODE === 'live' ? 'razorpay_live' : closing ? 'closing' : 'disabled',
       }, firebaseAccounts && customerErasureRoutes(foundation.prisma, foundation.redis, firebaseAccounts, identity.adminOnly, rateLimitStore), Date.now,
-        Boolean(whatsapp && quoteMessages)),
+        Boolean(whatsapp && quoteMessages), whatsapp && codesToday(foundation.redis, readVerifyLimits().perDay)),
       enquiries: postgresEnquiries(foundation.prisma, Boolean(whatsapp && quoteMessages)), origin: env.AUTH_ORIGIN,
       gift: giftRoutes(foundation.prisma, rateLimitStore), receipt: googleDirectory && receiptRoutes(foundation.prisma, identity.customerOnly, googleDirectory, rateLimitStore),
       ...(whatsapp && quoteMessages && { whatsappCodes: formWhatsAppCodes(foundation.redis, whatsapp, otpTemplate, readVerifyLimits(), fetch, identity.customerUid) }) }
