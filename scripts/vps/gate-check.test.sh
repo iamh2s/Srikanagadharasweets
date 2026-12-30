@@ -205,5 +205,12 @@ pin "What did the earlier tries of this run do?" "steps.tip.outputs.go == 'true'
 pin "Stop, an earlier try did not end well (nothing was sent by this try)" "steps.earlier.outputs.verdict == 'stop'"
 u="$(step_line "RESULT: unreachable")"; s="$(step_line "Send it to the server")"
 chk "workflow: the unreachable marker sits before the Send step" bash -c '[[ -n "$1" && -n "$2" && "$1" -lt "$2" ]]' _ "${u}" "${s}"
+# RR-I1: a failed port-22 try says which runner address it came from and when; the step holds no secret and says nothing about our server.
+unreach_body() { awk '/^      - name: "RESULT: unreachable"/{on=1;next} on && /^      - name:/{exit} on' <<<"${wfc}"; }
+chk "workflow: the unreachable step prints the runner's own address and a UTC time" bash -c 'b="$(cat)"; grep -qF "https://api.ipify.org" <<<"$b" && grep -qF "date -u +%Y-%m-%dT%H:%M:%SZ" <<<"$b" && grep -qF "RR-I1: this runner" <<<"$b"' < <(unreach_body)
+chk "workflow: the unreachable step reads no secret, no variable of ours, nothing of the server" bash -c '! grep -qiE "secrets\.|VPS_|known_hosts|DEPLOY_KEY|github\.token|ip4|ssh " <<<"$(cat)"' < <(unreach_body)
+chk "workflow: the unreachable step cannot fail the try (the outside look is guarded, one curl only)" bash -c 'b="$(cat)"; [[ "$(grep -c "curl " <<<"$b")" -eq 1 ]] && grep -q "ip=\"\$(curl -4 -fsS --max-time 10 .* || true)\"" <<<"$b"' < <(unreach_body)
+chk "workflow: only an IPv4 look-alike is printed (no log injection)" bash -c 'grep -qF "[[ \"\${ip}\" =~ ^[0-9]{1,3}(\\.[0-9]{1,3}){3}\$ ]]" <<<"$(cat)"' < <(unreach_body)
+chk "workflow: the outside address service is named once in the whole file" bash -c '[[ "$(grep -c "api.ipify.org" <<<"$1")" -eq 1 ]]' _ "${wfc}"
 [[ "${fails}" -eq 0 ]] || { echo "gate-check: ${fails} failed"; exit 1; }
 echo "gate-check: all checks passed"
