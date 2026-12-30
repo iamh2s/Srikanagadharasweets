@@ -307,10 +307,14 @@ test('the wedding, festival and sweet pages carry the words people search for', 
     assert.ok(html.includes(words), path)
     assert.ok(!html.includes(old), path)
   }
-  for (const [slug, line] of [['baatusha', 'Also called Badusha.'], ['laddu', 'Also spelled Laddoo or Ladoo.'], ['sonpapdi', 'Also called Soan Papdi.']]) {
-    assert.ok((await htmlFor('/products/' + slug)).includes(`<p>${line}</p>`), slug)
+  for (const [slug, line] of [['baatusha', 'Also called Badusha.'], ['laddu', 'Also spelled Laddoo or Ladoo.'], ['sonpapdi', 'Also called Soan Papdi.'],
+    ['ghee-mysore-pak', 'Made only with ghee. We do not add oil or vanaspati.'],
+    ['mysore-pak', 'Made with ghee and oil. Want it made only with ghee? See our <a href="/products/ghee-mysore-pak">Ghee Mysore Pak</a>.']]) {
+    const html = await htmlFor('/products/' + slug)
+    assert.ok(html.includes(`<p>${line}</p>`), slug)
+    assert.ok(!html.match(/name="description" content="([^"]+)"/)[1].includes(line.slice(0, 12)), slug + ': the meta description stays short')
   }
-  assert.doesNotMatch(await htmlFor('/products/mysore-pak'), /Also (called|spelled)/)
+  assert.doesNotMatch(await htmlFor('/products/kalakand'), /Also (called|spelled)|Made (only )?with/)
 })
 
 test('titles name Tamil Nadu and stay short, the same when the page is live', async t => {

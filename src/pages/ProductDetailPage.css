@@ -26,6 +26,7 @@
 .product-detail-page .modal-product-copy h1 {margin:0 0 14px;color:var(--pd-dark);font-family:var(--serif,Georgia,serif);font-size:clamp(34px,4.3vw,58px);line-height:1.09;font-weight:600;letter-spacing:-.035em;overflow-wrap:anywhere;perspective:600px}
 .product-detail-page .word {display:inline-block;margin-right:.19em;transform-origin:bottom;animation:pd-word .32s ease both;animation-delay:calc(var(--w,0)*35ms)}
 .product-detail-page .modal-product-copy .product-description {margin:0 0 22px;min-height:0;max-width:none;color:var(--pd-muted);font-size:15px;line-height:1.75;display:block;animation:pd-enter .35s ease both}
+.product-detail-page .product-description a {text-decoration:underline;text-underline-offset:3px}
 .product-detail-page .pd-price-panel {padding:15px 18px;margin-bottom:22px;background:#f2f5ec;border:1px solid #d7e0cb;border-radius:12px}
 .product-detail-page .pd-price-label {display:block;color:var(--pd-muted);font-size:12px;margin-bottom:4px}
 .product-detail-page .pd-price-row {display:flex;align-items:baseline;gap:9px;color:var(--pd-green);font-variant-numeric:tabular-nums}

@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 import { loadEnv, type Plugin } from 'vite'
 import { assortedSweetsOffer, catalogProducts, categories } from '../shared/catalog'
 import { catalogSlug } from '../shared/catalogSlug'
-import { getSeoPage, otherNames, publicPages, seoAliases } from '../shared/seo'
+import { getSeoPage, publicPages, seoAliases, sweetLines } from '../shared/seo'
 import { defaultSiteOrigin, getHeadFields } from '../shared/seoHead'
 import { legalLine, storeAddress, storeEmail, storeHoursText, storeMapUrl, storePhone, internationalPhone } from '../shared/storeLocation'
 import { topics } from '../shared/supportTopics'
@@ -78,8 +78,9 @@ function renderBody(page: Page) {
   } else if (product) {
     const packs = Object.entries(product.prices).map(([weight, price]) =>
       `<li>${escape(weight)} — ₹${price}</li>`).join('')
-    const otherName = otherNames[catalogSlug(product.name)]
-    details = `${otherName ? `<p>${escape(otherName)}</p>` : ''}<h2>Pack sizes and indicative prices</h2><ul>${packs}</ul>`
+    const line = sweetLines[catalogSlug(product.name)]
+    const more = line?.link ? ` ${link(productPath(line.link), line.link)}.` : ''
+    details = `${line ? `<p>${escape(line.text)}${more}</p>` : ''}<h2>Pack sizes and indicative prices</h2><ul>${packs}</ul>`
   } else if (page.path === '/gift-boxes') {
     details = `<h2>${escape(assortedSweetsOffer.title)}</h2><p>${escape(assortedSweetsOffer.description)}</p><p>₹${
       assortedSweetsOffer.price} · ${link('/special-offers', 'See the offer')} · ${link('tel:' + internationalPhone, 'Call ' + storePhone)}</p>`

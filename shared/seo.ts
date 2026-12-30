@@ -30,11 +30,15 @@ export const productDescription = (name: string, description: string) =>
 export const categoryDescription = (name: string, examples = '') =>
   `Explore our ${name.toLowerCase()}${examples && ', including ' + examples}. Sent ${sentence}`
 
-// Other spellings people search for, by the sweet's slug: a line under its description, on the page and in the built HTML.
-export const otherNames: Partial<Record<string, string>> = {
-  baatusha: 'Also called Badusha.',
-  laddu: 'Also spelled Laddoo or Ladoo.',
-  sonpapdi: 'Also called Soan Papdi.',
+// One more line under a sweet's description, by its slug, on the page and in the built HTML: other spellings people search for,
+// and what the owner says is in it (30 Dec 2026). The meta description stays without it, so it stays short.
+export const sweetLines: Partial<Record<string, { text: string, link?: string }>> = {
+  baatusha: { text: 'Also called Badusha.' },
+  'ghee-mysore-pak': { text: 'Made only with ghee. We do not add oil or vanaspati.' },
+  laddu: { text: 'Also spelled Laddoo or Ladoo.' },
+  // The text ends in a link to the other sweet.
+  'mysore-pak': { text: 'Made with ghee and oil. Want it made only with ghee? See our', link: 'Ghee Mysore Pak' },
+  sonpapdi: { text: 'Also called Soan Papdi.' },
 }
 
 function page(path: string, heading: string, description: string, image = defaultImage): SeoPage {
