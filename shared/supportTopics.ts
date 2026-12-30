@@ -2,6 +2,7 @@ import { assortedSweetsOffer, catalogProducts } from './catalog.js'
 import { CANCEL_FEE_PERCENT, DELIVERY_REFUSED, REFUND_BUSINESS_DAYS } from './cancelRule.js'
 import { EARN_NOTE } from './codeGift.js'
 import { storeAddress, storeEmail, storePhone, storeHoursText } from './storeLocation.js'
+import { kitchenLine } from './sweetIngredients.js'
 
 export type Topic = {
   title: string
@@ -32,7 +33,7 @@ export const topics: Record<string, Topic> = {
       ['Do prices include GST?', 'Yes, prices are in Indian rupees and include GST. The delivery charge is not in the price.'],
       ['How do I choose a pack size?', 'Open a product, choose its weight and check the displayed price before adding it to your bag. Different weights appear as separate items.'],
       ['Where can I see my favourites?', 'Select the heart on a product, then open the wishlist from the navigation bar. Your saved selection is specific to this browser.'],
-      ['Can I check ingredients or allergens?', 'Ask the shop about the exact sweet, pack size and batch before ordering if you need ingredient or allergen information.'],
+      ['Can I check ingredients or allergens?', `Yes. The page of each sweet lists its ingredients and what it contains. ${kitchenLine} If you have an allergy, please ask the shop before you order.`],
       ['How do I arrange gifts for an event?', 'Use Bulk enquiries to share the number of boxes, your preferred selection and the date you need them.'],
     ],
   },

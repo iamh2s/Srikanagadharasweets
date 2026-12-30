@@ -1117,6 +1117,22 @@ test('the bulk enquiry quantity is a digits-only text box, not a number box that
   assert.match(html, /About: <b>Bulk enquiries<\/b>/)
 })
 
+test('every sweet lists its ingredients, and names each allergen that is in them', async () => {
+  const [{ ingredientLines }, { catalogProducts }, { catalogSlug }, { ProductDetailPage }] = await Promise.all(['/shared/sweetIngredients.ts', '/shared/catalog.ts', '/shared/catalogSlug.ts', '/src/pages/ProductDetailPage.tsx'].map(file => vite.ssrLoadModule(file)))
+  for (const { name } of catalogProducts) {
+    const [ingredients, contains] = ingredientLines(catalogSlug(name))
+    assert.match(ingredients, /^Ingredients: [a-z].*\.$/, name)
+    const named = contains.match(/^Contains: (.+)\.$/)[1].split(', ').sort()
+    const expected = [['milk', /milk|ghee|khoya/], ['nuts', /cashew|almond|pista/], ['wheat', /wheat/]].filter(([, words]) => words.test(ingredients)).map(([allergen]) => allergen)
+    assert.deepEqual(named, expected, name)
+  }
+  // A sweet added in the admin has no list yet: it says so and never shows another sweet's list.
+  assert.deepEqual(ingredientLines('a-new-sweet'), ['Verified label information is pending for this product. Please confirm dietary requirements with the shop before ordering.'])
+  const html = renderToString(createElement(MemoryRouter, null, createElement(ProductDetailPage, { product: { id: 1, name: 'Special Laddoo', description: 'Fixture.',
+    category: 'Traditional Sweets', image: '/products/fixture.webp', prices: { '250g': 220, '500g': 430, '1kg': 840 } }, weight: '250g', onWeightChange() {}, onAdd() {} })))
+  assert.match(html, /Ingredients and allergens<\/span>[\s\S]*<p>Ingredients: gram flour, sugar, ghee, a little cashew\.<\/p><p><strong>Contains: nuts, milk\.<\/strong><\/p><p>All our sweets are made in the same kitchen/)
+})
+
 test('a sweet names its other spelling or its ghee and oil under the description', async () => {
   const { ProductDetailPage } = await vite.ssrLoadModule('/src/pages/ProductDetailPage.tsx')
   const page = name => renderToString(createElement(MemoryRouter, null, createElement(ProductDetailPage, { product: { id: 1, name, description: 'Fixture.',

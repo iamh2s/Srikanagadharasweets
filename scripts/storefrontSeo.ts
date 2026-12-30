@@ -7,6 +7,7 @@ import { getSeoPage, publicPages, seoAliases, sweetLines } from '../shared/seo'
 import { defaultSiteOrigin, getHeadFields } from '../shared/seoHead'
 import { legalLine, storeAddress, storeEmail, storeHoursText, storeMapUrl, storePhone, internationalPhone } from '../shared/storeLocation'
 import { topics } from '../shared/supportTopics'
+import { ingredientLines } from '../shared/sweetIngredients'
 import { deliveryPage } from '../shared/deliveryPage'
 import { cloudinaryMedia, firstHomeSlide, heroImageSources } from '../shared/cloudinaryMedia'
 import { loaderLine } from '../shared/loaderLine'
@@ -80,7 +81,8 @@ function renderBody(page: Page) {
       `<li>${escape(weight)} — ₹${price}</li>`).join('')
     const line = sweetLines[catalogSlug(product.name)]
     const more = line?.link ? ` ${link(productPath(line.link), line.link)}.` : ''
-    details = `${line ? `<p>${escape(line.text)}${more}</p>` : ''}<h2>Pack sizes and indicative prices</h2><ul>${packs}</ul>`
+    details = `${line ? `<p>${escape(line.text)}${more}</p>` : ''}<h2>Pack sizes and indicative prices</h2><ul>${packs}</ul>` +
+      '<h2>Ingredients and allergens</h2>' + ingredientLines(catalogSlug(product.name)).map(text => `<p>${escape(text)}</p>`).join('')
   } else if (page.path === '/gift-boxes') {
     details = `<h2>${escape(assortedSweetsOffer.title)}</h2><p>${escape(assortedSweetsOffer.description)}</p><p>₹${
       assortedSweetsOffer.price} · ${link('/special-offers', 'See the offer')} · ${link('tel:' + internationalPhone, 'Call ' + storePhone)}</p>`
