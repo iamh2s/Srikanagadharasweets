@@ -807,9 +807,11 @@ test('email links use Firebase’s own page: no in-app code handling, and the co
   assert.deepEqual([link.pathname, [...link.searchParams.keys()]], ['/account', ['next']])
 })
 
-test('the privacy text says Firebase holds the password in hashed form and the shop never sees it', async () => {
+test('the privacy text names only Google sign-in, the one way that is on in the real shop', async () => {
   const { topics } = await vite.ssrLoadModule('/shared/supportTopics.ts')
-  assert.match(JSON.stringify(topics), /Firebase \(Google\) handles sign-in, with your Google account or with your email and a password\. Firebase keeps your password in protected \(hashed\) form; the shop never sees it\./)
+  const words = JSON.stringify(topics.privacy)
+  assert.match(words, /Firebase \(Google\) handles sign-in, with your Google account; the shop never sees your Google password\./)
+  assert.doesNotMatch(words, /email and a password|hashed/)
 })
 
 test('no committed build setting turns email sign-in on: production and Vercel builds ship only the sign-in security check', async () => {
