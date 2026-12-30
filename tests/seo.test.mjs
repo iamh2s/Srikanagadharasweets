@@ -494,7 +494,9 @@ test('the page of a sweet added after the build is the page the build would have
 
   const live = await (await get('/products/new-pak')).text()
   const built = (await htmlFor('/products/mysore-pak')).replaceAll('Mysore Pak', 'New Pak').replaceAll('/products/mysore-pak"', '/products/new-pak"')
-  assert.equal(live, built.replace(/<h2>Pack sizes[\s\S]*?(?=<\/main>)/, ''))
+  // A new sweet has no line of its own, no prices and no ingredient list in the server's HTML.
+  assert.match(built, /<p>Made with oil[\s\S]*<h2>Pack sizes[\s\S]*<h2>Ingredients/)
+  assert.equal(live, built.replace(/<p>Made with oil[\s\S]*?(?=<\/main>)/, ''))
   assert.equal((await get('/products/mysore-pak')).status, 404)
   assert.equal((await get('/sweets/traditional-sweets')).status, 200)
   const paths = [...(await (await get('/sitemap.xml')).text()).matchAll(/<loc>([^<]+)<\/loc>/g)].map(match => new URL(match[1]).pathname)

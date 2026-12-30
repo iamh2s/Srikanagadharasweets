@@ -1499,15 +1499,18 @@ test('the contact page has no list of topic links, and each topic opens alone on
   globalThis.window = { location: { hostname: 'shop.test' } }
   const { InfoPage } = await vite.ssrLoadModule('/src/pages/InfoPage.tsx').finally(() => { delete globalThis.window })
   const { topics } = await vite.ssrLoadModule('/shared/supportTopics.ts')
+  const { getSeoPage } = await vite.ssrLoadModule('/shared/seo.ts')
   const page = route => renderToString(createElement(MemoryRouter, null, createElement(InfoPage, { page: route })))
+  // These two pages show the words people search for; the topic's title stays the subject of the enquiry.
+  const heading = (route, topic) => ['bulk-enquiry', 'festival-preorders'].includes(route) ? getSeoPage(route).heading : topic.title
   const contact = page('contact')
   assert.doesNotMatch(contact, /<details|ks-info-help/)
   assert.equal(contact.match(/<nav aria-label="On this page"[\s\S]*?<\/nav>/)[0].match(/<a /g).length, 1 + Object.keys(topics).length, 'the buttons above stay')
   assert.match(contact, /Have a question about an order, a gift box or a bulk order\? Send us a message or call the shop\./)
   for (const [route, topic] of Object.entries(topics)) {
     const html = page(route)
-    assert.match(html, new RegExp('<section[^>]* id="info-' + route + '"[^>]*>\\s*<h2[^>]*>' + topic.title.replace(/[()?]/g, '\\$&') + '</h2>'), route)
-    for (const other of Object.values(topics).filter(t => t !== topic)) assert.doesNotMatch(html, new RegExp('<h2[^>]*>' + other.title + '</h2>'), route + ' shows only its own topic')
+    assert.match(html, new RegExp('<section[^>]* id="info-' + route + '"[^>]*>\\s*<h2[^>]*>' + heading(route, topic).replace(/[()?]/g, '\\$&') + '</h2>'), route)
+    for (const [key, other] of Object.entries(topics).filter(([key]) => key !== route)) assert.doesNotMatch(html, new RegExp('<h2[^>]*>' + heading(key, other) + '</h2>'), route + ' shows only its own topic')
     for (const [, , id] of topic.entries.filter(entry => entry[2])) assert.match(html, new RegExp('<h3 id="' + id + '"'), route + ' keeps its #' + id + ' link target')
   }
 })
