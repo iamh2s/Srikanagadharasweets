@@ -166,8 +166,10 @@ export function receiptRoutes(db: PrismaClient, customerOnly: RequestHandler, di
   }
   type IsTheirs = Awaited<ReturnType<typeof visitorOf>>
   // Compared here and not in SQL, because the same Gmail has many spellings; there are at most MAX_COUPONS rows.
+  const codesOf = async (isTheirs: IsTheirs, where?: Prisma.CouponWhereInput) => (await db.coupon.findMany({ where: { ownerEmail: { not: null }, ...where },
+    take: MAX_COUPONS, select: { code: true, ownerEmail: true } })).filter(row => isTheirs(row.ownerEmail)).map(row => row.code)
   async function mine(isTheirs: IsTheirs): Promise<MyCodes> {
-    const rows = (await db.coupon.findMany({ where: { ownerEmail: { not: null } }, take: MAX_COUPONS, orderBy: { code: 'asc' }, select: { code: true, percentOff: true, active: true,
+    const rows = (await db.coupon.findMany({ where: { code: { in: await codesOf(isTheirs) } }, orderBy: { code: 'asc' }, select: { code: true, percentOff: true, active: true,
       ownerName: true, ownerEmail: true, ownerEmailVerifiedAt: true, ownerPercent: true,
       payouts: { where: { voidedAt: null }, orderBy: [{ paidAt: 'desc' }, { id: 'desc' }], take: 12, select: payoutFields } } })).filter(row => isTheirs(row.ownerEmail))
     return { name: rows[0]?.ownerName!.split(/\s/)[0] ?? null, codes: rows.map(row => ({ code: row.code, percentOff: row.percentOff, percent: row.ownerPercent!,
@@ -177,8 +179,7 @@ export function receiptRoutes(db: PrismaClient, customerOnly: RequestHandler, di
   // The sign-in itself confirms the address of each of their codes, once. Locked and compared again, so an address that changed
   // since the first look stays unconfirmed.
   async function verify(isTheirs: IsTheirs, requestId: string) {
-    const waiting = await db.coupon.findMany({ where: { ownerEmail: { not: null }, ownerEmailVerifiedAt: null }, take: MAX_COUPONS, select: { code: true, ownerEmail: true } })
-    const codes = waiting.filter(row => isTheirs(row.ownerEmail)).map(row => row.code)
+    const codes = await codesOf(isTheirs, { ownerEmailVerifiedAt: null })
     if (codes.length) await db.$transaction(async tx => {
       const locked = await tx.$queryRaw<{ code: string, ownerEmail: string | null }[]>`SELECT "code", "ownerEmail" FROM "Coupon"
         WHERE "code" IN (${Prisma.join(codes)}) AND "ownerEmailVerifiedAt" IS NULL ORDER BY "code" FOR UPDATE`
