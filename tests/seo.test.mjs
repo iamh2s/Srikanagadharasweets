@@ -289,6 +289,7 @@ test('the FAQ answers the questions people ask, and its data matches the visible
     ['How do I order?', ['pay online', '7603-945699', 'Contact page']],
     ['Do you deliver all over Tamil Nadu and India?', ['every district', 'all over India', 'on WhatsApp', 'not in the price']],
     ['Which sweets do you sell?', ['Mysore Pak', 'Kaju Katli', 'Kalakand', 'Sonpapdi', 'Dry Fruit Halwa']],
+    ['Which sweets are made only with ghee?', ['Ghee Mysore Pak and Special Laddoo.', 'oil and a little ghee']],
     ['Do you take orders for weddings and offices?', ['Yes', 'Bulk enquiries']],
     ['What is the 1 kg assorted box?', ['₹750', 'Kaju Katli and Kaju Roll are not included']],
     ['Can I cancel my order?', ['until we send it', '20%', '80%']],
@@ -308,8 +309,8 @@ test('the wedding, festival and sweet pages carry the words people search for', 
     assert.ok(!html.includes(old), path)
   }
   for (const [slug, line] of [['baatusha', 'Also called Badusha.'], ['laddu', 'Also spelled Laddoo or Ladoo.'], ['sonpapdi', 'Also called Soan Papdi.'],
-    ['ghee-mysore-pak', 'Made only with ghee. We do not add oil or vanaspati.'],
-    ['mysore-pak', 'Made with ghee and oil. Want it made only with ghee? See our <a href="/products/ghee-mysore-pak">Ghee Mysore Pak</a>.']]) {
+    ['ghee-mysore-pak', 'Made only with ghee. We do not add oil or vanaspati.'], ['special-laddoo', 'Made only with ghee. We do not add oil or vanaspati.'],
+    ['mysore-pak', 'Made with oil and a little ghee. Want it made only with ghee? See our <a href="/products/ghee-mysore-pak">Ghee Mysore Pak</a>.']]) {
     const html = await htmlFor('/products/' + slug)
     assert.ok(html.includes(`<p>${line}</p>`), slug)
     assert.ok(!html.match(/name="description" content="([^"]+)"/)[1].includes(line.slice(0, 12)), slug + ': the meta description stays short')

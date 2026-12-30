@@ -1122,7 +1122,7 @@ test('a sweet names its other spelling or its ghee and oil under the description
   const page = name => renderToString(createElement(MemoryRouter, null, createElement(ProductDetailPage, { product: { id: 1, name, description: 'Fixture.',
     category: 'Traditional Sweets', image: '/products/fixture.webp', prices: { '250g': 140, '500g': 270, '1kg': 520 } }, weight: '250g', onWeightChange() {}, onAdd() {} }))).replaceAll('<!-- -->', '')
   assert.match(page('Sonpapdi'), /Fixture\.<\/p><p class="product-description">Also called Soan Papdi\.<\/p>/)
-  assert.match(page('Mysore Pak'), /Made with ghee and oil\. Want it made only with ghee\? See our <a href="\/products\/ghee-mysore-pak"[^>]*>Ghee Mysore Pak<\/a>\.<\/p>/)
+  assert.match(page('Mysore Pak'), /Made with oil and a little ghee\. Want it made only with ghee\? See our <a href="\/products\/ghee-mysore-pak"[^>]*>Ghee Mysore Pak<\/a>\.<\/p>/)
   assert.match(page('Ghee Mysore Pak'), /Made only with ghee\. We do not add oil or vanaspati\.<\/p>/)
   assert.doesNotMatch(page('Kalakand'), /Also (called|spelled)|Made (only )?with/)
 })

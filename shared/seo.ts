@@ -37,8 +37,9 @@ export const sweetLines: Partial<Record<string, { text: string, link?: string }>
   'ghee-mysore-pak': { text: 'Made only with ghee. We do not add oil or vanaspati.' },
   laddu: { text: 'Also spelled Laddoo or Ladoo.' },
   // The text ends in a link to the other sweet.
-  'mysore-pak': { text: 'Made with ghee and oil. Want it made only with ghee? See our', link: 'Ghee Mysore Pak' },
+  'mysore-pak': { text: 'Made with oil and a little ghee. Want it made only with ghee? See our', link: 'Ghee Mysore Pak' },
   sonpapdi: { text: 'Also called Soan Papdi.' },
+  'special-laddoo': { text: 'Made only with ghee. We do not add oil or vanaspati.' },
 }
 
 function page(path: string, heading: string, description: string, image = defaultImage): SeoPage {

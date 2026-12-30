@@ -25,6 +25,7 @@ export const topics: Record<string, Topic> = {
       ['Where is the shop?', `Our shop is at ${storeAddress}. ${storeHoursText}. Call us on ${storePhone}.`],
       ['How do I order?', `Choose your sweets on this site and pay online. You can also call us on ${storePhone} or send a message from our Contact page. We confirm every order on WhatsApp.`],
       ['Which sweets do you sell?', `We sell sweets only, including ${sweetList}. Each sweet’s page shows its pack sizes and prices.`],
+      ['Which sweets are made only with ghee?', 'Ghee Mysore Pak and Special Laddoo. Our other sweets are made with oil and a little ghee.'],
       ['Do you take orders for weddings and offices?', 'Yes. Send your preferred sweets, the approximate quantity and the date you need them from our Bulk enquiries page. An enquiry becomes a booking only after we confirm the price and availability.'],
       ['What is the 1 kg assorted box?', `It is a ${assortedSweetsOffer.description} After you order, call or WhatsApp us with your choice of sweets.`],
       ['Can I cancel my order?', `Yes, until we send it. Call us on ${storePhone} or use the form on this page, with your order number. When we approve it, ${cancelFee}. ${DELIVERY_REFUSED} After we send your order, it can’t be cancelled.`],
