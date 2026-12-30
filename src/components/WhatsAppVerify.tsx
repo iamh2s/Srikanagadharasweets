@@ -70,8 +70,10 @@ export function WhatsAppVerify({ phone, csrfToken = '', verified, onVerified, ap
     finally { setBusy(false) }
   }
 
+  // The "tick the security check" line keeps its room once the tick is made, so nothing below moves at that moment.
+  const waiting = !asking && indianMobileOk(phone) ? waitText : ''
   return <div className="ks-wa-verify" ref={box}>
-    {!verified && !sent && <button type="button" className="button" disabled={busy || asking || !canStart || !indianMobileOk(phone)} aria-busy={busy || asking} onClick={() => void send()}>Send code on WhatsApp</button>}
+    {!verified && !sent && <button type="button" className="button button-primary" disabled={busy || asking || !canStart || !indianMobileOk(phone)} aria-busy={busy || asking} onClick={() => void send()}>Send code on WhatsApp</button>}
     {!verified && sent && <>
       <Field label="WhatsApp code" hint="The 6 digits we sent you on WhatsApp">
         <input name="whatsapp-code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} pattern="[0-9]{6}" value={code}
@@ -80,10 +82,10 @@ export function WhatsAppVerify({ phone, csrfToken = '', verified, onVerified, ap
       </Field>
       <div className="ks-wa-verify-actions">
         <button type="button" className="button button-primary" disabled={busy || code.length !== 6} onClick={() => void check()}>Verify</button>
-        <button type="button" className="button" disabled={busy || !canStart || wait > 0} onClick={() => void send()}>{wait > 0 ? `Resend code in ${wait}s` : 'Resend code'}</button>
+        <button type="button" className="button button-outline" disabled={busy || !canStart || wait > 0} onClick={() => void send()}>{wait > 0 ? `Resend code in ${wait}s` : 'Resend code'}</button>
       </div>
     </>}
     {security && !verified && !asking && indianMobileOk(phone) && <div className="ks-wa-security">{security}</div>}
-    <p aria-live="polite" className={verified ? 'ks-wa-verified' : 'ks-field-hint'}>{verified ? '✓ WhatsApp number verified' : message || (!canStart && !asking && indianMobileOk(phone) ? waitText : '')}</p>
+    <p aria-live="polite" className={verified ? 'ks-wa-verified' : canStart && !message && waiting ? 'ks-field-hint ks-wa-held' : 'ks-field-hint'}>{verified ? '✓ WhatsApp number verified' : message || waiting}</p>
   </div>
 }

@@ -15,7 +15,10 @@
 .ks-wa-security { margin-top: -10px; min-width: 0; }
 .ks-wa-security:has(.ks-captcha-status:not(:empty)) { margin-top: 0; }
 .ks-wa-security .ks-captcha-status { margin: 0; }
-.ks-wa-verify .button { min-height: 44px; justify-self: start; }
+.ks-wa-verify .button { min-height: 44px; margin: 0; justify-self: start; }
+.ks-wa-verify .button:disabled { opacity: .55; cursor: not-allowed; transform: none; }
+.ks-wa-verify .button-outline:disabled:hover { border-color: #bba98e; background: transparent; color: var(--maroon); }
+.ks-wa-held { visibility: hidden; }
 .ks-wa-verify-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .ks-wa-verify input { min-height: 44px; letter-spacing: 0.3em; }
 .ks-wa-verified { margin: 0; min-height: 44px; display: flex; align-items: center; font-weight: 650; color: #174a39; }

@@ -1619,11 +1619,26 @@ test('a number checked before needs no code: asked once it is complete, and only
   const css = read('components/WhatsAppVerify.css')
   assert.match(css, /min-height: 54px/)
   assert.match(css, /\.ks-wa-verify > p\[aria-live\] \{ margin: 0; \}/)
-  assert.match(box, /!canStart && !asking && /)
+  assert.match(box, /const waiting = !asking && indianMobileOk\(phone\) \? waitText : ''/)
   const { topics } = await vite.ssrLoadModule('/shared/supportTopics.ts')
   const words = topic => topics[topic].entries.map(entry => entry[1]).join(' ')
   for (const piece of ['__Host-sks_wa_device', 'strictly necessary', 'Kept for 180 days.']) assert.ok(words('cookies').includes(piece), piece)
   assert.match(words('privacy'), /we remember that check for 180 days, so we don’t ask you again/)
+})
+
+test('the code buttons look like buttons, and the security check line keeps its room after the tick', async () => {
+  const { WhatsAppVerify } = await vite.ssrLoadModule('/src/components/WhatsAppVerify.tsx')
+  const view = props => renderToString(createElement(WhatsAppVerify, { phone: '9000000000', verified: false, onVerified() {}, waitText: 'Tick the security check below, then send the code.', ...props }))
+  for (const [canStart, held] of [[false, false], [true, true]]) {
+    const html = view({ canStart })
+    assert.match(html, /<button type="button" class="button button-primary"/)
+    assert.ok(html.includes('Tick the security check below, then send the code.'), 'the line is there in both states')
+    assert.equal(html.includes('ks-wa-held'), held, 'and only out of sight once the check has passed')
+  }
+  assert.ok(!view({ phone: '90000', canStart: true }).includes('Tick the security check'))
+  const read = path => readFileSync(new URL('../src/components/' + path, import.meta.url), 'utf8')
+  assert.match(read('WhatsAppVerify.tsx'), /className="button button-outline" disabled=\{busy \|\| !canStart \|\| wait > 0\}/, 'Resend code has a frame')
+  assert.match(read('WhatsAppVerify.css'), /\.ks-wa-held \{ visibility: hidden; \}/)
 })
 
 test('while WhatsApp is on only a buyer with a checked number can order: everyone sees the check, with the call line always there', async () => {
