@@ -417,7 +417,7 @@ test('checkout asks each customer once per number, and sends nothing for a known
   const request = async (_target, init) => { sent.push(JSON.parse(init.body)); return Response.json({ messages: [{ id: 'wamid.known' }] }) }
   const customer = (req, res, next) => { res.locals.customerUid = req.get('X-Uid'); res.locals.customerSession = req.get('X-Session'); next() }
   const server = express().use('/verify', whatsappVerifyRoutes(redis, customer, readWhatsAppConfig(full), 'sks_whatsapp_code', undefined,
-    { ...readVerifyLimits({}), perSession: 50, perPhone: 50 }, request)).listen(0, '127.0.0.1')
+    { ...readVerifyLimits({}), perSession: 50, perPhone: 50 }, request, undefined)).listen(0, '127.0.0.1')
   await once(server, 'listening')
   t.after(() => server.close())
   const call = async (path, uid, body) => {
