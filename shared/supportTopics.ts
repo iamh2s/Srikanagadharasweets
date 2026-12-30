@@ -35,6 +35,9 @@ export const topics: Record<string, Topic> = {
       ['Where can I see my favourites?', 'Select the heart on a product, then open the wishlist from the navigation bar. Your saved selection is specific to this browser.'],
       ['Can I check ingredients or allergens?', `Yes. The page of each sweet lists its ingredients and what it contains. ${kitchenLine} If you have an allergy, please ask the shop before you order.`],
       ['How do I arrange gifts for an event?', 'Use Bulk enquiries to share the number of boxes, your preferred selection and the date you need them.'],
+      ['What is the difference between Mysore Pak and Ghee Mysore Pak?', 'The difference is the ghee. Our Ghee Mysore Pak has only three ingredients: gram flour, sugar and ghee. It is rich, aromatic and melts in your mouth. Our regular Mysore Pak is made with oil and a little ghee, so it costs less. Choose Ghee Mysore Pak for a special gift, and regular Mysore Pak for everyday sweetness.'],
+      ['What is the difference between Chandrakala and Suryakala?', 'The shape and the name. Chandrakala is named after the moon and looks like a half moon. Suryakala is named after the sun and is round. Inside, both have the same rich filling of khoya and cashew.'],
+      ['Which sweets have khoya inside?', 'Three of our sweets have a khoya and cashew filling: Chandrakala, shaped like a half moon; Suryakala, round like the sun; and Khoya Samosa, a sweet pastry. They contain wheat, milk and nuts.'],
     ],
   },
   shipping: {

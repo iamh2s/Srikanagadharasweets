@@ -168,7 +168,9 @@ test('About opens its own page, and the contact and help page no longer carries 
   // The Kaju Katli making story opens the page; the family note follows it.
   assert.match(about, /<h1 id="kitchen-title">How Kaju Katli <em>comes together.<\/em><\/h1>/)
   assert.match(about, /<h2>Some recipes carry <em>memories.<\/em><\/h2>/)
-  assert.deepEqual(about.match(/<h[1-6]/g).map(tag => Number(tag[2])), [1, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 2, 2, 2], 'one h1, no skipped levels')
+  assert.deepEqual(about.match(/<h[1-6]/g).map(tag => Number(tag[2])), [1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 2, 2, 2], 'one h1, no skipped levels')
+  // The owner's words on what the shop sells come straight after the film, before the family note.
+  assert.match(about, /<\/ol>.*<h2 id="about-sweets-title">The sweets of Ambur, sent to your home<\/h2><p>Every celebration in Tamil Nadu[^<]+SHAKSHA GROUP LLP\.<\/p>.*A note from our family/s)
   assert.match(about, /<h2 id="about-india-title">We send our sweets <em>all over India\.<\/em><\/h2>/)
   assert.match(about, /href="\/tamil-nadu-sweets-delivery"/)
   // The kitchen story reads as six chapters on its own; the footage only loads in the browser, hidden from screen readers.

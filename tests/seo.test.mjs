@@ -293,6 +293,14 @@ test('the FAQ answers the questions people ask, and its data matches the visible
   ]) for (const word of words) assert.ok(answer(question).includes(word), question + ' → ' + word)
 })
 
+test('Our Story says what the shop sells without JavaScript, and the FAQ has the three sweet questions', async () => {
+  for (const path of ['/our-story', '/about']) assert.match(await htmlFor(path),
+    /<\/h1><p>[^<]+<\/p><h2>The sweets of Ambur, sent to your home<\/h2><p>Every celebration in Tamil Nadu begins with something sweet\.[^<]+a unit of SHAKSHA GROUP LLP\.<\/p><\/main>/, path)
+  const asked = node(graphOf(await htmlFor('/faq')), 'FAQPage').mainEntity.map(item => item.name)
+  assert.deepEqual(asked.slice(-3), ['What is the difference between Mysore Pak and Ghee Mysore Pak?',
+    'What is the difference between Chandrakala and Suryakala?', 'Which sweets have khoya inside?'])
+})
+
 test('the wedding, festival and sweet pages carry the words people search for', async () => {
   for (const [path, heading, words, old] of [
     ['/bulk-enquiry', 'Wedding and Bulk Sweets in Tamil Nadu', 'Your order is booked only after we confirm it.', 'Planning gifts for a wedding, celebration'],
@@ -386,6 +394,7 @@ test('the sitemap lists product and category pictures, with no made-up dates', a
 test('llms.txt says who and where the shop is, how to order, and lists its pages and sweets', async () => {
   const text = await artifact('llms.txt')
   assert.match(text, /^# Sri Kanagadhara Sweets\n/)
+  assert.match(text, /\nDo you have a shop I can visit\? No\. We sell online only/)
   for (const words of ['Kanagadhara Sweets', 'No. 3, Gandhi Road, Krishnapuram', '7603-945699', 'srikanagadharasweets@gmail.com',
     'How to order', 'all over India', 'on WhatsApp', 'Prices can change']) assert.ok(text.includes(words), words)
   // CI builds with its own address, so the links are checked against the one the build used.

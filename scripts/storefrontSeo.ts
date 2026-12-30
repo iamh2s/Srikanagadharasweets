@@ -9,6 +9,7 @@ import { legalLine, phoneHoursText, storeAddress, storeEmail, storePhone, intern
 import { topics } from '../shared/supportTopics'
 import { ingredientLines } from '../shared/sweetIngredients'
 import { deliveryPage } from '../shared/deliveryPage'
+import { sweetsStory } from '../shared/storyPage'
 import { cloudinaryMedia, firstHomeSlide, heroImageSources } from '../shared/cloudinaryMedia'
 import { loaderLine } from '../shared/loaderLine'
 
@@ -41,10 +42,11 @@ function pictureOf(path: string) {
 function llmsText(origin: string) {
   const url = (path: string) => new URL(path, origin).href
   const answer = (question: string) => topics.faq.entries.find(([asked]) => asked === question)![1]
+  const shopQuestion = 'Do you have a shop I can visit?'
   return [
     '# Sri Kanagadhara Sweets', '',
     `> Traditional Indian sweets from Ambur, Tamil Nadu, delivered all over Tamil Nadu and India by courier. Also called Kanagadhara Sweets. ${legalLine}`, '',
-    '## Contact', '', answer('Do you have a shop I can visit?'), '', `- Business address: ${storeAddress}`, `- ${phoneHoursText}`, `- Phone: ${storePhone}`, `- Email: ${storeEmail}`, '',
+    '## Contact', '', `${shopQuestion} ${answer(shopQuestion)}`, '', `- Business address: ${storeAddress}`, `- ${phoneHoursText}`, `- Phone: ${storePhone}`, `- Email: ${storeEmail}`, '',
     '## How to order', '', answer('How do I order?'), '',
     '## Delivery', '', answer('Do you deliver all over Tamil Nadu and India?'), '',
     '## Sweets', '', 'Pack sizes are listed here. Prices can change: see the page of each sweet.', '',
@@ -71,6 +73,8 @@ function renderBody(page: Page) {
     const shop = `<address>Business address: ${escape(storeAddress)}<br>${link('tel:' + internationalPhone, 'Call ' + storePhone)}</address><p>${escape(phoneHoursText)}</p>`
     // On the home page only the description may become the text under a Google result; data-nosnippet counts on div, span and section.
     details = page.path === '/' ? `<div data-nosnippet>${shop}</div>` : shop
+  } else if (page.path === '/our-story') {
+    details = `<h2>${escape(sweetsStory.heading)}</h2><p>${escape(sweetsStory.text)}</p>`
   } else if (topic) {
     const sections = topic.entries.map(([heading, text, id]) => `<section${id ? ` id="${id}"` : ''}><h2>${escape(heading)}</h2><p>${escape(text)}</p></section>`)
     const delivery = page.path === '/shipping' ? `<p>${link(deliveryPage.path, deliveryPage.heading)}</p>` : ''
