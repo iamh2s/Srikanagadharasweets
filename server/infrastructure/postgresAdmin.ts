@@ -106,11 +106,13 @@ function whatsAppMessages(row: OrderRow, enabled: boolean) {
   const automatic = rows.get('WHATSAPP')
   const back = orderMoney(row)?.refundPaise ?? 0
   const over = Boolean(row.cancelledAt) || back >= row.totalPaise
-  const status: Partial<Record<AdminMessage, 'queued' | 'sent' | 'failed'>> = {
+  const status: Partial<Record<AdminMessage | 'order_on_its_way', 'queued' | 'sent' | 'failed'>> = {
     // No row yet on a paid, opted-in order: the automatic confirmation may still come (or gave up), as the old field shows.
     order_confirmed: messageStatus(automatic ?? (row.paymentState === 'PAID' && row.whatsappOptInAt ? unqueuedWhatsApp(row).state : undefined)),
     order_cancelled: messageStatus(rows.get('WA_CANCELLED')),
     delivery_charge: messageStatus(row.deliveryLinkId ? rows.get(courierChannel(row.deliveryLinkId)) : undefined),
+    // Automatic with "Mark as sent"; the admin can't send it from here.
+    order_on_its_way: messageStatus(rows.get('WA_DISPATCH')),
   }
   const consent = (message: AdminMessage) => Boolean(row.whatsappOptInAt)
     && (message === 'order_confirmed' || UPDATE_OPT_IN_LABELS.has(row.whatsappOptInLabel ?? ''))

@@ -1689,9 +1689,11 @@ test('admin WhatsApp messages: the shop sends the confirmed, cancelled and deliv
     const parcel = await paidOrder()
     const presses = await Promise.all([1, 2].map(() => dispatch(parcel.id, { courier: 'Speed Post', tracking: 'EE123456789IN' })))
     assert.deepEqual(presses.map(({ status }) => status).sort(), [200, 409])
+    assert.equal((await shown(parcel.id)).status.order_on_its_way, 'queued')
     assert.deepEqual(await onItsWay(), [['Quote', parcel.id, 'Speed Post', 'EE123456789IN']])
     assert.deepEqual(calls.find(call => call.template.name === 'sks_order_on_the_way').template.components.map(part => part.type), ['body'])
     assert.deepEqual([await onItsWay(), await outcome(parcel.id)], [[], [['SENT', null]]])
+    assert.equal((await shown(parcel.id)).status.order_on_its_way, 'sent')
     // Without courier details, and with a part of the money sent back: it still goes.
     const plain = await paidOrder()
     assert.equal((await refund({ orderId: plain.id, amountPaise: 5000, reason: 'CUSTOMER_REQUEST' })).status, 201)
@@ -1701,13 +1703,14 @@ test('admin WhatsApp messages: the shop sends the confirmed, cancelled and deliv
     for (const label of ['wa-v1', null]) {
       const quiet = await paidOrder(label)
       assert.equal((await dispatch(quiet.id)).status, 200)
-      assert.deepEqual([await onItsWay(), await outcome(quiet.id)], [[], []], String(label))
+      assert.deepEqual([await onItsWay(), await outcome(quiet.id), (await shown(quiet.id)).status.order_on_its_way], [[], [], undefined], String(label))
     }
     // Cancelled or refunded in full before it went, or a day late: nothing is sent.
     const stopped = await paidOrder()
     assert.equal((await dispatch(stopped.id)).status, 200)
     await db.commerceOrder.update({ where: { id: stopped.id }, data: { cancelledAt: new Date(now), cancelReason: 'customer' } })
     assert.deepEqual([await onItsWay(), await outcome(stopped.id)], [[], [['FAILED', 'NOT_ELIGIBLE']]])
+    assert.equal((await shown(stopped.id)).status.order_on_its_way, 'failed')
     const refunded = await paidOrder()
     assert.equal((await dispatch(refunded.id)).status, 200)
     assert.equal((await refund({ orderId: refunded.id, amountPaise: refunded.totalPaise, reason: 'CUSTOMER_REQUEST' })).status, 201)
