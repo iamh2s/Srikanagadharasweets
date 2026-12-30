@@ -79,6 +79,9 @@ export function takeReceiptKey(place: { hash: string; pathname: string }, entry:
   return key
 }
 
+/** Is this "#…" the key of another e-mail link? "#main" and the like are not. */
+export const opensAnotherLink = (hash: string) => /^#[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(hash)
+
 /** Before the sign-in: nothing about the person, the code or an amount. */
 export function SignInFirst({ panel }: { panel: ReactNode }) {
   return <section className="module-content-wrap ks-received" data-clarity-mask="True">
@@ -117,6 +120,12 @@ function SignedReceipt({ id, csrfToken, signOut, busy: signingOut }: { id: strin
 /** The page behind the link in the shop's e-mails: only the Gmail the e-mail went to gets past the sign-in. */
 export function ReceivedPage() {
   const [id] = useState(() => takeReceiptKey(location, history))
+  // A second link opened in this tab changes only the part after "#", so the page would keep showing the first one.
+  useEffect(() => {
+    const changed = () => { if (opensAnotherLink(location.hash)) location.reload() }
+    window.addEventListener('hashchange', changed)
+    return () => window.removeEventListener('hashchange', changed)
+  }, [])
   const nothing = () => {}
   // No key, no sign-in: the dead-link words at once.
   if (!id || !firebaseSignInEnabled) return <ReceivedView state={id ? { error: 'Sign-in is not available here. Please call us.' } : { gone: true }} busy={false} confirm={nothing} retry={nothing} signOut={nothing} />
