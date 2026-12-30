@@ -316,7 +316,7 @@ test('the wedding, festival and sweet pages carry the words people search for', 
     assert.ok(!html.match(/name="description" content="([^"]+)"/)[1].includes(line.slice(0, 12)), slug + ': the meta description stays short')
   }
   assert.doesNotMatch(await htmlFor('/products/kalakand'), /Also (called|spelled)|Made (only )?with/)
-  assert.ok((await htmlFor('/products/kaju-katli')).includes('<h2>Ingredients and allergens</h2><p>Ingredients: cashew, sugar, oil, a little ghee, silver leaf.</p><p>Contains: nuts, milk.</p>'))
+  assert.ok((await htmlFor('/products/kaju-katli')).includes('<h2>Ingredients and allergens</h2><p>Ingredients: cashew, sugar, sunflower oil, a little ghee, silver leaf.</p><p>Contains: nuts, milk.</p>'))
 })
 
 test('titles name Tamil Nadu and stay short, the same when the page is live', async t => {
