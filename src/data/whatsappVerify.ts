@@ -4,13 +4,18 @@ export const INDIA_ONLY_TEXT = 'WhatsApp updates work only for Indian (+91) numb
 
 type Details = { retryAfterSeconds?: number; triesLeft?: number }
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+// A wait as a person would say it: minutes up to an hour and a half, then whole hours.
+const waitText = (seconds: number) => {
+  const minutes = Math.max(1, Math.ceil(seconds / 60))
+  return minutes <= 90 ? count(minutes, 'minute', 'minutes') : `about ${Math.round(minutes / 60)} hours`
+}
 
 // The plain sentence for a refusal code; undefined for a code this page does not know (the server's own message is shown then).
 export function verifyErrorText(code: string | undefined, details: Details = {}): string | undefined {
   switch (code) {
     case 'INVALID_PHONE': return 'Check the phone number.'
     case 'TOO_MANY_CODES': return typeof details.retryAfterSeconds === 'number'
-      ? `Too many codes. Try again in ${count(Math.max(1, Math.ceil(details.retryAfterSeconds / 60)), 'minute', 'minutes')}.` : 'Too many codes. Try again later.'
+      ? `Too many codes. Try again in ${waitText(details.retryAfterSeconds)}.` : 'Too many codes. Try again later.'
     case 'WHATSAPP_OFF': return 'WhatsApp messages are not available right now. Untick the box to continue.'
     case 'WHATSAPP_SEND_FAILED': return 'We could not send the code. Check that this number uses WhatsApp.'
     case 'WRONG_CODE': return typeof details.triesLeft === 'number' ? `Wrong code. ${count(details.triesLeft, 'try', 'tries')} left.` : 'Wrong code.'

@@ -45,6 +45,8 @@
 /* The enquiry forms */
 /* Hold the security check's room before it loads, so the help topics below it do not move after the page opens at one. */
 .ks-info-captcha { container-type: inline-size; min-height: 65px; }
+/* The check's status line keeps its room once the check passes, so Send does not jump up under a finger. */
+.ks-info-captcha .ks-captcha-status { min-height: 1lh; }
 @container (max-width: 299px) { .ks-info-captcha .store-captcha { min-height: 140px; } }
 .ks-support-form p { margin: 0; }
 .ks-support-draft { display: grid; gap: 12px; margin-top: 20px; padding: 16px; border: 1px solid var(--line, #dacbb9); }
