@@ -185,7 +185,7 @@ export function StoreWelcome({ page }: { page: string }) {
   }, [shown])
   if (!shown) return null
   return <aside ref={panel} className="store-welcome" aria-label="Shopping and cookie preferences">
-    {gift && <section className="welcome-gift" aria-labelledby="welcome-gift">
+    {gift && <section data-nosnippet="" className="welcome-gift" aria-labelledby="welcome-gift">
       <h2 id="welcome-gift">{gift}% off your sweets</h2>
       <p>Your code {code} is filled in at checkout.</p>
       <div className="welcome-actions">
@@ -193,7 +193,7 @@ export function StoreWelcome({ page }: { page: string }) {
       </div>
     </section>}
     {/* Cookie settings, asked for from the footer or the cookie policy, come before the account invite. */}
-    {invite && !settings && <section aria-labelledby="welcome-account">
+    {invite && !settings && <section data-nosnippet="" aria-labelledby="welcome-account">
       <h2 id="welcome-account">Account verification</h2>
       <p>You can look around without signing in. To order, please sign in.</p>
       <div className="welcome-actions">
@@ -201,7 +201,7 @@ export function StoreWelcome({ page }: { page: string }) {
         <button type="button" onClick={dismiss}>Look around</button>
       </div>
     </section>}
-    {(settings || (!invite && !choice)) && <section aria-labelledby="welcome-cookies">
+    {(settings || (!invite && !choice)) && <section data-nosnippet="" aria-labelledby="welcome-cookies">
       <h2 id="welcome-cookies" ref={heading} tabIndex={-1}>Cookie preferences</h2>
       <p>
         Essential storage runs sign-in, your bag and checkout.

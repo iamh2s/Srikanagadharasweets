@@ -108,7 +108,7 @@ export function AddedToBagMessage({ message, onClose }: { message: BagMessage | 
   // The status region is always mounted, so the first message is announced, and it holds only the text: the close button
   // sits in the visible box beside it, or it would be read with every add. The key on the text makes the same words
   // announced again; the key on the box restarts the time.
-  return <div className="atb-region">
+  return <div className="atb-region" data-nosnippet="">
     <p className="sr-only" role="status">{message && <span key={message.id}>{message.text}</span>}</p>
     {message && <Box key={message.id} text={message.text} refused={message.refused} onClose={onClose} />}
   </div>

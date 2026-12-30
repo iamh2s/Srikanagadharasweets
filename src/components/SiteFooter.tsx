@@ -14,6 +14,8 @@ export function SiteFooter({ onNavigate }: SiteFooterProps) {
 
   return (
     <footer className="site-footer" id="footer">
+      {/* Never the text under a Google result. The attribute counts on div, span and section only, not on footer. */}
+      <div data-nosnippet="">
       <div className="footer-main">
         <div className="footer-brand">
           <BrandMark light onNavigate={() => onNavigate('home')} />
@@ -46,6 +48,7 @@ export function SiteFooter({ onNavigate }: SiteFooterProps) {
       <div className="footer-bottom">
         <span>© {new Date().getFullYear()} Sri Kanagadhara Sweets. Made with a little sweetness.</span>
         <div><button type="button" onClick={() => window.dispatchEvent(new Event('sks-cookie-settings'))}>Cookie settings</button><Link to="/privacy">Privacy</Link><Link to="/cookies">Cookies</Link><Link to="/terms">Terms</Link><button type="button" onClick={() => window.scrollTo({top:0})}>Back to top ↑</button></div>
+      </div>
       </div>
     </footer>
   )

@@ -556,3 +556,17 @@ test('the opening hours in the JSON-LD and the visible words come from the same 
     assert.doesNotMatch(await readFile(new URL('../' + file, import.meta.url), 'utf8'), /visiting hours/i, file)
   }
 })
+
+// Google showed the footer, glued together, as the text under the shop's result (30 December).
+test('the footer, the cookie and sign-in box and the added-to-bag message never become the text under a Google result', async t => {
+  // The shop's contact details read window when they load.
+  globalThis.window = { location: { hostname: 'shop.test' } }
+  const [{ SiteFooter }, { AddedToBagMessage }] = await fromSource(t, '/src/components/SiteFooter.tsx', '/src/components/AddedToBagMessage.tsx')
+    .finally(() => { delete globalThis.window })
+  const footer = renderToString(createElement(MemoryRouter, null, createElement(SiteFooter, { onNavigate() {} })))
+  // Everything in the footer sits in one marked div: the footer tag itself would not count.
+  assert.match(footer, /^<footer [^>]*><div data-nosnippet="">[\s\S]*<\/div><\/footer>$/)
+  assert.match(renderToString(createElement(AddedToBagMessage, { message: null, onClose() {} })), /^<div class="atb-region" data-nosnippet="">/)
+  const welcome = await readFile(new URL('../src/components/StoreWelcome.tsx', import.meta.url), 'utf8')
+  assert.equal(welcome.match(/<section data-nosnippet=""/g).length, welcome.match(/<section\b/g).length, 'every section of the box')
+})
