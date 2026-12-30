@@ -142,7 +142,7 @@ The share is counted only in the database, so there is one place for it. Only sw
 - `DELETE /coupons/:code/payouts/:id` voids a wrong press and keeps the row
 - "Has the money arrived?": the person opens one fixed page, /my-code, and signs in with Google (owner, 30 December: nothing may depend on a message that arrives). Any message only carries that address; our server sends none
 - only the Gmail decides what the page shows (`GET /receipt`): every code whose address saved now is the visitor's, with its payments; no admin session counts, so no admin can confirm for them. A new address must be a Gmail, and every change of it has an audit row
-- the first sign-in with that Gmail confirms the address (the page sends `ownerEmailKey` by itself), and again after a new address; `POST /coupons/:code/payouts` answers 409 `EMAIL_NOT_VERIFIED` until then; the code works for customers from the start
+- the first sign-in with that Gmail confirms the address (the page calls `POST /receipt/verify` by itself), and again after a new address; `POST /coupons/:code/payouts` answers 409 `EMAIL_NOT_VERIFIED` until then; the code works for customers from the start
 - "Yes, I got the money" sets `verifiedAt` once (`POST /receipt/confirm` with the payment's id)
 - a confirmed payment can't be taken back, and a payment that was taken back is not on the page
 - a code with orders or payouts can't be deleted (409 `COUPON_IN_USE`), only turned off

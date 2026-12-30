@@ -169,6 +169,7 @@ export const inventory = {
   'POST /api/v1/inquiries/whatsapp/check': { kind: 'enquiry-code', limits: ['whatsapp-code-check'], body: 1 },
   // Counted per visitor before the sign-in, so nobody can try ids without end.
   'POST /api/v1/receipt/confirm': { ...customer(1), limits: ['receipt', 'customer-writes'], first: 'receipt', tooLarge: 404 },
+  'POST /api/v1/receipt/verify': { ...customer(1), limits: ['receipt', 'customer-writes'], first: 'receipt', tooLarge: 404 },
   'POST /api/v1/orders': { kind: 'customer', limits: ['customer-writes', 'coupons'], body: 8 },
   'POST /api/v1/orders/:id/cancel': customer(0),
   'POST /api/v1/payments/attempts': customer(4),
@@ -282,11 +283,11 @@ test('every write route refuses missing credentials uncounted, checks origin and
   }
 })
 
-test('a visitor reads and confirms on the page for codes 30 times per 15 minutes, both together', async t => {
+test('a visitor reads and confirms on the page for codes 30 times per 15 minutes, all together', async t => {
   const h = await productionApp(t, { lock: true })
   const visit = (path, address) => path ? h.call('POST', '/api/v1/receipt' + path, { headers: signed(address), body: {} }) : h.call('GET', '/api/v1/receipt', { headers: signed(address) })
-  for (let i = 0; i < 30; i++) assert.equal((await visit(i % 2 ? '' : '/confirm', '198.51.100.30')).status, 401)
-  assert.deepEqual([(await visit('', '198.51.100.30')).status, (await visit('/confirm', '198.51.100.30')).status, (await visit('', '198.51.100.31')).status], [429, 429, 401])
+  for (let i = 0; i < 30; i++) assert.equal((await visit(['', '/verify', '/confirm'][i % 3], '198.51.100.30')).status, 401)
+  assert.deepEqual([(await visit('', '198.51.100.30')).status, (await visit('/verify', '198.51.100.30')).status, (await visit('/confirm', '198.51.100.30')).status, (await visit('', '198.51.100.31')).status], [429, 429, 429, 401])
 })
 
 test('a person with a code needs a Gmail address', async t => {
@@ -306,7 +307,7 @@ test('a person with a code needs a Gmail address', async t => {
 test('an administrator session alone never reads or confirms on the page for codes', async t => {
   const h = await productionApp(t)
   const auth = await h.signIn('fixture-owner-link', 'admin')
-  for (const [method, path, body] of [['GET', ''], ['POST', '/confirm', { id: randomUUID() }]]) {
+  for (const [method, path, body] of [['GET', ''], ['POST', '/verify', {}], ['POST', '/confirm', { id: randomUUID() }]]) {
     const response = await h.call(method, '/api/v1/receipt' + path, { headers: auth, body })
     assert.deepEqual([response.status, (await response.json()).error.code], [401, 'SIGN_IN_REQUIRED'])
   }

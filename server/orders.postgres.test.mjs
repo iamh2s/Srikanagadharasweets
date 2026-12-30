@@ -2520,21 +2520,24 @@ test('codes for people: the discount, the share, the bank details, the statement
     headers: { 'X-Order-Test-Actor': 'fixture-person', 'Content-Type': 'application/json', ...headers }, body: body === undefined || typeof body === 'string' ? body : JSON.stringify(body) })
     const { requestId, ...answer } = await response.json()
     return [response.status, response.headers.get('cache-control'), answer] }
-  const page = (key, verifiedAt, payouts = []) => [200, 'private, no-store', { data: { name: 'Fixture', codes: [{ code: 'RAVI5', percentOff: 10, percent: 5, active: true, key, verifiedAt, payouts }] } }]
+  const page = (verifiedAt, payouts = []) => [200, 'private, no-store', { data: { name: 'Fixture', codes: [{ code: 'RAVI5', percentOff: 10, percent: 5, active: true, verifiedAt, payouts }] } }]
   const nobody = [200, 'private, no-store', { data: { name: null, codes: [] } }]
   const dead = [404, 'private, no-store', { error: { code: 'NOT_FOUND', message: 'This is not here any more. Please open the page again.' } }]
   const otherGmail = [403, 'private, no-store', { error: { code: 'OTHER_GMAIL', message: 'This page is for another Gmail. Please sign in with the Gmail that you gave the shop.' } }]
   const keyNow = async () => (await db.coupon.findUniqueOrThrow({ where: { code: 'RAVI5' } })).ownerEmailKey
-  // Nobody else sees a code or confirms anything, not even with the id. Without Google nothing opens.
-  const locked = async id => {
+  const verifications = () => db.adminAuditEvent.count({ where: { action: 'E-mail verified by the code\'s person' } })
+  // Nobody else sees a code or confirms anything, not even with a payment's id. Without Google nothing opens.
+  const locked = async (id = randomUUID(), refused = dead) => {
     for (const actor of ['fixture-other', 'fixture-unverified', 'fixture-unknown', storeOwner.firebaseUid]) {
       const headers = { 'X-Order-Test-Actor': actor }
-      assert.deepEqual([await visit('', undefined, headers), await visit('/confirm', { id }, headers), await visit('/confirm', { id: randomUUID() }, headers)], [nobody, otherGmail, dead], actor)
+      assert.deepEqual([await visit('', undefined, headers), await visit('/verify', {}, headers), await visit('/confirm', { id }, headers), await visit('/confirm', { id: randomUUID() }, headers)],
+        [nobody, nobody, refused, dead], actor)
     }
     google.down = true
-    const closed = [await visit(''), await visit('/confirm', { id })]
+    const closed = [await visit(''), await visit('/verify', {})]
+    if (refused !== dead) closed.push(await visit('/confirm', { id }))
     google.down = false
-    assert.deepEqual(closed.map(([status, , answer]) => [status, answer.error?.code, answer.data]), Array(2).fill([503, 'DEPENDENCY_UNAVAILABLE', undefined]))
+    assert.deepEqual(closed.map(([status, , answer]) => [status, answer.error?.code, answer.data]), Array(closed.length).fill([503, 'DEPENDENCY_UNAVAILABLE', undefined]))
   }
   const versionNow = async () => (await admin('GET', '/coupons'))[1].find(coupon => coupon.code === 'RAVI5').version
   const save = async owner => (await admin('PATCH', '/coupons/RAVI5', { owner: { ...person, ...owner }, version: await versionNow() }))
@@ -2542,27 +2545,35 @@ test('codes for people: the discount, the share, the bank details, the statement
   const firstKey = await keyNow()
   assert.match(firstKey, /^[0-9a-f-]{36}$/)
   await unpaid()
-  await locked(firstKey)
-  assert.equal((await ravi()).emailVerifiedAt, null)
-  assert.deepEqual(await visit(''), page(firstKey, null))
+  await locked()
+  // Reading writes nothing, and the key is no id.
+  assert.deepEqual([await visit(''), await visit('/confirm', { id: firstKey })], [page(null), dead])
+  assert.deepEqual([(await ravi()).emailVerifiedAt, await verifications()], [null, 0])
   // The same address keeps its key; another address ends it, also when the person signs in at the same moment.
   assert.equal((await save({ email: ' Fixture.Ravi@gmail.com' }))[0], 200)
   assert.equal(await keyNow(), firstKey)
-  let confirmations = 0
   for (let round = 0; round < 8; round++) {
     const id = await keyNow()
     const version = await versionNow()
     google.accounts['fixture-person'] = (await ravi()).email
-    const calls = [() => visit('/confirm', { id }), () => admin('PATCH', '/coupons/RAVI5', { owner: { ...person, email: 'fixture.' + round + '@gmail.com' }, version })]
+    const calls = [() => visit('/verify', {}), () => admin('PATCH', '/coupons/RAVI5', { owner: { ...person, email: 'fixture.' + round + '@gmail.com' }, version })]
     const answers = await Promise.all((round % 2 ? calls.reverse() : calls).map(call => call()))
     const [yes, changed] = round % 2 ? answers.reverse() : answers
-    assert.ok([200, 404].includes(yes[0]))
-    if (yes[0] === 200) confirmations++
-    assert.deepEqual([changed[0], changed[1].owner.emailVerifiedAt], [200, null])
+    assert.deepEqual([yes[0], changed[0], changed[1].owner.emailVerifiedAt], [200, 200, null])
     assert.notEqual(await keyNow(), id)
-    assert.deepEqual([await visit(''), await visit('/confirm', { id })], [nobody, dead])
+    assert.deepEqual([await visit(''), await visit('/verify', {})], [nobody, nobody])
     assert.equal((await ravi()).emailVerifiedAt, null)
   }
+  // The address changes after the person was found and before the row is locked: the new one stays unconfirmed.
+  google.accounts['fixture-person'] = (await ravi()).email
+  let confirmations = await verifications()
+  const waiting = await db.$transaction(async tx => {
+    await tx.coupon.update({ where: { code: 'RAVI5' }, data: { ownerEmail: 'fixture.late@gmail.com', ownerEmailKey: randomUUID() } })
+    const call = visit('/verify', {})
+    while (!(await tx.$queryRaw`SELECT 1 FROM pg_locks l JOIN pg_database d ON d."datname" = current_database() WHERE NOT l."granted" AND (l."database" IS NULL OR l."database" = d."oid")`).length) await new Promise(done => setTimeout(done, 20))
+    return { call }
+  }, { timeout: 10_000 })
+  assert.deepEqual([await waiting.call, (await ravi()).emailVerifiedAt, await verifications()], [nobody, null, confirmations])
   await unpaid()
   // A code from before addresses were needed: no address, no payment, and the first address gets its key.
   await db.coupon.update({ where: { code: 'RAVI5' }, data: { ownerEmail: null, ownerEmailKey: null } })
@@ -2575,15 +2586,15 @@ test('codes for people: the discount, the share, the bank details, the statement
   const key = await keyNow()
   // The same mailbox with other dots, capitals or a +tag.
   google.accounts['fixture-person'] = 'FixtureRavi+shop@gmail.com'
-  assert.deepEqual(await visit(''), page(key, null))
+  assert.deepEqual(await visit(''), page(null))
   const since = new Date(now).toISOString()
-  const known = page(null, since)
-  assert.deepEqual(await Promise.all([1, 2].map(() => visit('/confirm', { id: key }))), [known, known])
+  const known = page(since)
+  assert.deepEqual(await Promise.all([1, 2].map(() => visit('/verify', {}))), [known, known])
   confirmations++
   now += 60_000
-  assert.deepEqual([await visit('/confirm', { id: key }), await visit('')], [known, known])
+  assert.deepEqual([await visit('/verify', {}), await visit(''), await visit('/confirm', { id: key })], [known, known, dead])
   now -= 60_000
-  assert.equal((await ravi()).emailVerifiedAt, since)
+  assert.deepEqual([(await ravi()).emailVerifiedAt, await verifications()], [since, confirmations])
   assert.equal((await save({}))[1].owner.emailVerifiedAt, new Date(now).toISOString())
 
   // "I paid ₹40": only the exact amount, once, even when two admins press together. A wrong press is taken back once.
@@ -2607,15 +2618,15 @@ test('codes for people: the discount, the share, the bank details, the statement
   // On the page: every payment that isn't taken back. Looking changes nothing; "Yes, I got the money" counts once.
   const payout = id => '/coupons/RAVI5/payouts/' + id
   const open = { id: kept.id, amountPaise: 4000, paidAt: kept.paidAt, verifiedAt: null }
-  for (let look = 0; look < 2; look++) assert.deepEqual(await visit(''), page(null, since, [open]))
-  await locked(kept.id)
+  for (let look = 0; look < 2; look++) assert.deepEqual(await visit(''), page(since, [open]))
+  await locked(kept.id, otherGmail)
   assert.equal((await ravi()).lastPayout.verifiedAt, null)
   for (const body of [{ id: randomUUID() }, { id: paid.id }, { id: 'fixture' }, { id: kept.id, extra: true }, {}, [], 'not json', { id: kept.id, pad: 'x'.repeat(1024) }]) {
     assert.deepEqual(await visit('/confirm', body), dead, JSON.stringify(body).slice(0, 60))
   }
   assert.deepEqual(await visit('/confirm', { id: kept.id }, { 'Content-Type': 'text/plain' }), dead)
   assert.equal((await db.couponPayout.findUniqueOrThrow({ where: { id: kept.id } })).verifiedAt, null)
-  const confirmed = page(null, since, [{ ...open, verifiedAt: new Date(now).toISOString() }])
+  const confirmed = page(since, [{ ...open, verifiedAt: new Date(now).toISOString() }])
   assert.deepEqual(await Promise.all([1, 2].map(() => visit('/confirm', { id: kept.id }))), [confirmed, confirmed])
   now += 60_000
   assert.deepEqual([await visit('/confirm', { id: kept.id }), await visit('')], [confirmed, confirmed])
@@ -2667,7 +2678,7 @@ test('codes for people: the discount, the share, the bank details, the statement
   assert.deepEqual([removed.email, removed.emailVerifiedAt], [null, null])
   assert.deepEqual(await db.coupon.findUnique({ where: { code: 'RAVI5' }, select: { ownerEmail: true, ownerEmailKey: true, ownerEmailVerifiedAt: true } }),
     { ownerEmail: null, ownerEmailKey: null, ownerEmailVerifiedAt: null })
-  assert.deepEqual([await visit(''), await visit('/confirm', { id: key })], [nobody, dead])
+  assert.deepEqual([await visit(''), await visit('/verify', {})], [nobody, nobody])
   await unpaid()
   // The address changed after the payment: the new Gmail counts, also when it changes while Google is asked.
   const moved = await db.couponPayout.create({ data: { code: 'RAVI5', amountPaise: 810, paidAt: new Date(now), paidBy: 'fixture-admin' } })
@@ -2683,7 +2694,7 @@ test('codes for people: the discount, the share, the bank details, the statement
   // First the new address itself, then the payment.
   assert.deepEqual(await visit('/confirm', { id: moved.id }), [409, 'private, no-store', { error: { code: 'EMAIL_NOT_VERIFIED', message: 'Please open the page again.' } }])
   assert.equal(await shown(), null)
-  assert.equal((await visit('/confirm', { id: (await visit(''))[2].data.codes[0].key }))[0], 200)
+  assert.equal(await shown(visit('/verify', {})), null)
   confirmations++
   assert.equal(await shown(visit('/confirm', { id: moved.id })), new Date(now).toISOString())
   await db.couponPayout.delete({ where: { id: moved.id } })
@@ -2696,7 +2707,11 @@ test('codes for people: the discount, the share, the bank details, the statement
   await db.couponPayout.delete({ where: { id: early.id } })
   const newKey = await keyNow()
   google.accounts['fixture-person'] = 'fixture.new@gmail.com'
-  assert.equal((await visit('/confirm', { id: newKey }))[0], 200)
+  // Also when it changes while Google is asked: the old Gmail confirms nothing.
+  google.during = async () => { google.during = undefined; assert.equal((await save({ percent: 10, email: 'fixture.brief@gmail.com' }))[0], 200) }
+  assert.deepEqual([await visit('/verify', {}), (await ravi()).emailVerifiedAt], [nobody, null])
+  assert.equal((await save({ percent: 10, email: 'fixture.new@gmail.com' }))[0], 200)
+  assert.equal((await visit('/verify', {}))[0], 200)
   confirmations++
 
   // The month, by India's day the parcel was sent: numbers and sums only. 00:30 on 1 December in India is still November in UTC.
@@ -2728,9 +2743,12 @@ test('codes for people: the discount, the share, the bank details, the statement
   assert.deepEqual(await admin('DELETE', '/coupons/RAVI5'), [409, 'COUPON_IN_USE'])
   // Two codes for one Gmail, spelled differently: both on the page, also the one that is off, each with its own payments.
   assert.equal((await admin('POST', '/coupons', { code: 'ONCE5', percentOff: 7, owner: { ...person, email: 'fixturenew+two@gmail.com' } }))[1].owner.hasBank, false)
-  const { ownerEmailKey: onceKey } = await db.coupon.update({ where: { code: 'ONCE5' }, data: { active: false } })
-  assert.deepEqual((await visit(''))[2].data.codes.map(({ code, active, key, payouts }) => [code, active, key, payouts.map(row => row.id)]),
-    [['ONCE5', false, onceKey, []], ['RAVI5', true, null, [kept.id]]])
+  await db.coupon.update({ where: { code: 'ONCE5' }, data: { active: false } })
+  const both = async answer => (await answer)[2].data.codes.map(({ code, active, verifiedAt, payouts }) => [code, active, verifiedAt, payouts.map(row => row.id)])
+  assert.deepEqual(await both(visit('')), [['ONCE5', false, null, []], ['RAVI5', true, since, [kept.id]]])
+  now += 60_000
+  assert.deepEqual(await both(visit('/verify', {})), [['ONCE5', false, new Date(now).toISOString(), []], ['RAVI5', true, since, [kept.id]]])
+  now -= 60_000
   assert.deepEqual(await staff('DELETE', '/coupons/ONCE5'), [204, null])
   const audit = await db.adminAuditEvent.findMany({ where: { reference: { in: ['RAVI5', 'ONCE5'] } }, orderBy: { occurredAt: 'asc' } })
   assert.ok(!/Fixture|9000000200|34567890|76543210|TEST0|@upi|example|gmail/.test(JSON.stringify(audit)))
@@ -2738,9 +2756,9 @@ test('codes for people: the discount, the share, the bank details, the statement
     [['₹40', '₹40'], ['₹40', '₹1']])
   assert.deepEqual(audit.filter(row => row.action === 'Payment confirmed by the code\'s person').map(row => [row.actor, row.detail]), [['person', '₹40']])
   assert.deepEqual(audit.filter(row => row.action === 'E-mail verified by the code\'s person').map(row => [row.actor, row.reference, row.detail]),
-    Array(confirmations).fill(['person', 'RAVI5', null]))
-  // 8 changes in the rounds, then a first Gmail, one saved again after a removal, and two new ones.
-  assert.deepEqual(['E-mail address changed', 'E-mail address removed'].map(action => audit.filter(row => row.action === action).map(row => row.detail)), [Array(12).fill(null), [null]])
+    [...Array(confirmations).fill(['person', 'RAVI5', null]), ['person', 'ONCE5', null]])
+  // 8 changes in the rounds, then a first Gmail, one saved again after a removal, and four new ones.
+  assert.deepEqual(['E-mail address changed', 'E-mail address removed'].map(action => audit.filter(row => row.action === action).map(row => row.detail)), [Array(14).fill(null), [null]])
   assert.ok(![paid.id, kept.id, firstKey, key, newKey].some(id => JSON.stringify(audit).includes(id)))
   assert.equal(audit.find(row => row.action === 'Coupon added' && row.reference === 'RAVI5').detail,
     '10%, share 5%')

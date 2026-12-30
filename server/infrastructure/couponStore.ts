@@ -11,7 +11,7 @@ import { rupees } from './whatsapp.js'
 // Admin coupon codes (docs/coupon-codes-spec.md), managed by any active admin as prices are. Shoppers never see this
 // list; an order keeps its own copy of a code, so a change or a delete never touches one.
 const fields = { code: true, percentOff: true, active: true, version: true, updatedAt: true,
-  ownerName: true, ownerPhone: true, ownerEmail: true, ownerEmailKey: true, ownerEmailVerifiedAt: true, ownerPercent: true,
+  ownerName: true, ownerPhone: true, ownerEmail: true, ownerEmailVerifiedAt: true, ownerPercent: true,
   bankAccount: true, bankUpi: true } satisfies Prisma.CouponSelect
 type Coupon = Prisma.CouponGetPayload<{ select: typeof fields }>
 const MAX_COUPONS = 100
@@ -153,8 +153,8 @@ export function giftRoutes(db: Pick<PrismaClient, 'coupon'>, stores?: LimitStore
 }
 
 // The page /my-code for a code's person. Only the sign-in decides what it shows: the visitor must be a customer with the Google
-// account of the address saved now, so no administrator can press "Yes" for the person. An id is not a secret that opens
-// anything; everything but a payment that still counts or the key of an address saved now gets one and the same 404.
+// account of the address saved now, so no administrator can press "Yes" for the person. A payment's id is not a
+// secret that opens anything; everything but a payment that still counts gets one and the same 404.
 export function receiptRoutes(db: PrismaClient, customerOnly: RequestHandler, directory: Pick<GoogleDirectory, 'byUid'>, stores?: LimitStores, now = Date.now) {
   const router = Router()
   const gone = (res: Response) => adminFailure(res, 404, 'NOT_FOUND', 'This is not here any more. Please open the page again.')
@@ -166,41 +166,53 @@ export function receiptRoutes(db: PrismaClient, customerOnly: RequestHandler, di
   }
   type IsTheirs = Awaited<ReturnType<typeof visitorOf>>
   // Compared here and not in SQL, because the same Gmail has many spellings; there are at most MAX_COUPONS rows.
+  const codesOf = async (isTheirs: IsTheirs, where?: Prisma.CouponWhereInput) => (await db.coupon.findMany({ where: { ownerEmail: { not: null }, ...where },
+    take: MAX_COUPONS, select: { code: true, ownerEmail: true } })).filter(row => isTheirs(row.ownerEmail)).map(row => row.code)
   async function mine(isTheirs: IsTheirs): Promise<MyCodes> {
-    const rows = (await db.coupon.findMany({ where: { ownerEmail: { not: null } }, take: MAX_COUPONS, orderBy: { code: 'asc' }, select: { code: true, percentOff: true, active: true,
-      ownerName: true, ownerEmail: true, ownerEmailKey: true, ownerEmailVerifiedAt: true, ownerPercent: true,
+    const rows = (await db.coupon.findMany({ where: { code: { in: await codesOf(isTheirs) } }, orderBy: { code: 'asc' }, select: { code: true, percentOff: true, active: true,
+      ownerName: true, ownerEmail: true, ownerEmailVerifiedAt: true, ownerPercent: true,
       payouts: { where: { voidedAt: null }, orderBy: [{ paidAt: 'desc' }, { id: 'desc' }], take: 12, select: payoutFields } } })).filter(row => isTheirs(row.ownerEmail))
     return { name: rows[0]?.ownerName!.split(/\s/)[0] ?? null, codes: rows.map(row => ({ code: row.code, percentOff: row.percentOff, percent: row.ownerPercent!,
-      active: row.active, key: row.ownerEmailVerifiedAt ? null : row.ownerEmailKey, verifiedAt: row.ownerEmailVerifiedAt?.toISOString() ?? null,
+      active: row.active, verifiedAt: row.ownerEmailVerifiedAt?.toISOString() ?? null,
       payouts: row.payouts.map(payout => { const { id, amountPaise, paidAt, verifiedAt } = describePayout(payout); return { id, amountPaise, paidAt, verifiedAt } }) })) }
   }
-  async function find(tx: Prisma.TransactionClient, id: string) {
-    const owner = { code: true, ownerEmail: true, ownerEmailVerifiedAt: true } satisfies Prisma.CouponSelect
-    const payout = await tx.couponPayout.findFirst({ where: { id, voidedAt: null }, select: { amountPaise: true, verifiedAt: true, coupon: { select: owner } } })
-    const coupon = payout?.coupon ?? await tx.coupon.findUnique({ where: { ownerEmailKey: id }, select: owner })
-    return coupon?.ownerEmail ? { ...coupon, payout, done: (payout ?? { verifiedAt: coupon.ownerEmailVerifiedAt }).verifiedAt !== null } : null
+  // The sign-in itself confirms the address of each of their codes, once. Locked and compared again, so an address that changed
+  // since the first look stays unconfirmed.
+  async function verify(isTheirs: IsTheirs, requestId: string) {
+    const codes = await codesOf(isTheirs, { ownerEmailVerifiedAt: null })
+    if (codes.length) await db.$transaction(async tx => {
+      const locked = await tx.$queryRaw<{ code: string, ownerEmail: string | null }[]>`SELECT "code", "ownerEmail" FROM "Coupon"
+        WHERE "code" IN (${Prisma.join(codes)}) AND "ownerEmailVerifiedAt" IS NULL ORDER BY "code" FOR UPDATE`
+      for (const { code } of locked.filter(row => isTheirs(row.ownerEmail))) {
+        await tx.coupon.update({ where: { code }, data: { ownerEmailVerifiedAt: new Date(now()) } })
+        await tx.adminAuditEvent.create({ data: { actor: 'person', requestId, reference: code, action: "E-mail verified by the code's person" } })
+      }
+    })
   }
-  // Once: a second time, or one at the same moment, writes nothing.
+  const find = (tx: Prisma.TransactionClient, id: string) => tx.couponPayout.findFirst({ where: { id, voidedAt: null, coupon: { ownerEmail: { not: null } } },
+    select: { code: true, amountPaise: true, verifiedAt: true, coupon: { select: { ownerEmail: true, ownerEmailVerifiedAt: true } } } })
+  // "Yes, I got the money", once: a second press, or one at the same moment, writes nothing.
   const confirm = (id: string, code: string, isTheirs: IsTheirs, requestId: string) => db.$transaction(async tx => {
     // Locked, so the address compared here is still the saved one when this writes.
     await tx.$queryRaw`SELECT 1 FROM "Coupon" WHERE "code" = ${code} FOR UPDATE`
     const found = await find(tx, id)
     if (!found) return 'NOT_FOUND'
-    if (!isTheirs(found.ownerEmail)) return 'OTHER_GMAIL'
-    if (found.done) return 'DONE'
-    if (found.payout && !found.ownerEmailVerifiedAt) return 'EMAIL_NOT_VERIFIED'
-    const verifiedAt = new Date(now())
+    if (!isTheirs(found.coupon.ownerEmail)) return 'OTHER_GMAIL'
+    if (found.verifiedAt) return 'DONE'
+    if (!found.coupon.ownerEmailVerifiedAt) return 'EMAIL_NOT_VERIFIED'
     // Guarded again, because "Take back" doesn't wait for the lock above.
-    const { count } = found.payout
-      ? await tx.couponPayout.updateMany({ where: { id, voidedAt: null, verifiedAt: null }, data: { verifiedAt } })
-      : await tx.coupon.updateMany({ where: { ownerEmailKey: id, ownerEmailVerifiedAt: null }, data: { ownerEmailVerifiedAt: verifiedAt } })
-    if (!count) return await find(tx, id) ? 'DONE' : 'NOT_FOUND'
-    await tx.adminAuditEvent.create({ data: { actor: 'person', requestId, reference: code, ...(found.payout
-      ? { action: "Payment confirmed by the code's person", detail: '₹' + rupees(found.payout.amountPaise) } : { action: "E-mail verified by the code's person" }) } })
+    const { count } = await tx.couponPayout.updateMany({ where: { id, voidedAt: null, verifiedAt: null }, data: { verifiedAt: new Date(now()) } })
+    if (!count) return 'NOT_FOUND'
+    await tx.adminAuditEvent.create({ data: { actor: 'person', requestId, reference: code, action: "Payment confirmed by the code's person", detail: '₹' + rupees(found.amountPaise) } })
     return 'DONE'
   })
   router.use(noStore, formLimit(stores, { name: 'receipt', limit: 30, windowMs: 15 * 60_000 }), customerOnly, json({ limit: '1kb', inflate: false }))
   router.get('/', async (_req, res) => { res.json({ data: await mine(await visitorOf(res)) }) })
+  router.post('/verify', async (_req, res) => {
+    const isTheirs = await visitorOf(res)
+    await verify(isTheirs, res.locals.requestId as string)
+    res.json({ data: await mine(isTheirs) })
+  })
   router.post('/confirm', async (req, res) => {
     const id = receiptInput.safeParse(req.body).data?.id
     const found = id ? await find(db, id) : null
