@@ -24,10 +24,14 @@ export function WhatsAppVerify({ phone, csrfToken = '', verified, onVerified, ap
   const [message, setMessage] = useState('')
   const [wait, setWait] = useState(0)
   const box = useRef<HTMLDivElement>(null)
+  // Set by the button that got the number verified: it disappears, so focus moves to the ✓ line.
+  const passed = useRef(false)
+  const line = useRef<HTMLParagraphElement>(null)
   const full = '+91' + phone
 
   // A number that stops being verified (the server dropped the proof) starts again at Send code.
   useEffect(() => { if (!verified) { setSent(false); setCode(''); setWait(0) } }, [verified])
+  useEffect(() => { if (verified && passed.current) { passed.current = false; line.current?.focus() } }, [verified])
   // A different number needs its own code.
   useEffect(() => { setSent(false); setCode(''); setMessage(''); setWait(0) }, [phone])
   // A number checked before needs no code: ask once it is complete, and again when it changes. Before paint, so the
@@ -54,7 +58,7 @@ export function WhatsAppVerify({ phone, csrfToken = '', verified, onVerified, ap
     setBusy(true); setMessage('')
     try {
       const { resendInSeconds, status } = await calls.start(full)
-      if (status === 'verified') { onVerified(); return }
+      if (status === 'verified') { passed.current = true; onVerified(); return }
       setSent(true); setCode(''); setWait(Math.max(0, Number(resendInSeconds) || 0))
       setMessage('We sent a 6-digit code to your WhatsApp.')
       requestAnimationFrame(() => box.current?.querySelector('input')?.focus())
@@ -65,7 +69,7 @@ export function WhatsAppVerify({ phone, csrfToken = '', verified, onVerified, ap
   async function check() {
     if (busy || code.length !== 6) return
     setBusy(true); setMessage('')
-    try { await calls.check(full, code); onVerified() }
+    try { await calls.check(full, code); passed.current = true; onVerified() }
     catch (err) { setMessage(err instanceof Error ? err.message : 'The code could not be checked.') }
     finally { setBusy(false) }
   }
@@ -86,6 +90,6 @@ export function WhatsAppVerify({ phone, csrfToken = '', verified, onVerified, ap
       </div>
     </>}
     {security && !verified && !asking && indianMobileOk(phone) && <div className="ks-wa-security">{security}</div>}
-    <p aria-live="polite" className={verified ? 'ks-wa-verified' : canStart && !message && waiting ? 'ks-field-hint ks-wa-held' : 'ks-field-hint'}>{verified ? '✓ WhatsApp number verified' : message || waiting}</p>
+    <p ref={line} tabIndex={verified ? -1 : undefined} aria-live="polite" className={verified ? 'ks-wa-verified' : canStart && !message && waiting ? 'ks-field-hint ks-wa-held' : 'ks-field-hint'}>{verified ? '✓ WhatsApp number verified' : message || waiting}</p>
   </div>
 }
