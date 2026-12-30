@@ -92,7 +92,6 @@ const supportRoutes = [
 const infoRoutes = ['contact', ...supportRoutes]
 
 const serviceRoutes = [
-  'stores',
   'maintenance',
   '500',
 ]
@@ -101,6 +100,7 @@ const aliases = new Map([
   ['about', 'our-story'],
   ['bulk-orders', 'bulk-enquiry'],
   ['savouries', 'sweets'], // the shop sells only sweets
+  ['stores', 'contact'], // nobody can visit the shop
   ['search', 'shop-all'],
   ['account/wishlist', 'shop-all'],
   ['policies/shipping', 'shipping'],

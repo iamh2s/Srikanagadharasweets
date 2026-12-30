@@ -37,7 +37,7 @@ export function SiteFooter({ onNavigate }: SiteFooterProps) {
         </div>
         <div className="footer-contact">
           <h3>Say hello</h3>
-          <Link to="/stores">{storeAddress}</Link>
+          <Link to="/contact">Business address: {storeAddress}</Link>
           <a href={storePhoneHref}>Call {storePhone}</a>
           <a href="/contact" onClick={(event) => navigate(event, 'contact')}>Open the contact page</a>
           <a href={`mailto:${storeEmail}`}>{storeEmail}</a>

@@ -3,7 +3,6 @@ import { CANCEL_FEE_PERCENT } from './cancelRule.js'
 import { catalogProducts, categories } from './catalog.js'
 import { catalogSlug } from './catalogSlug.js'
 import { deliveryPage } from './deliveryPage.js'
-import { storeHoursText } from './storeLocation.js'
 
 export type SeoPage = {
   path: string
@@ -24,7 +23,7 @@ export function catalogTitle(name: string) {
   return title.length <= 65 ? title : `${name} in Tamil Nadu | ${brand}`
 }
 // Where the sweets are made is not something the shop has said yet, so these only say where they are sent from.
-const sentence = 'from our shop in Ambur by courier all over Tamil Nadu and India.'
+const sentence = 'from Ambur by courier all over Tamil Nadu and India.'
 export const productDescription = (name: string, description: string) =>
   `${description.trim().replace(/([^.!?])$/, '$1.')} ${name} is sent ${sentence}`
 export const categoryDescription = (name: string, examples = '') =>
@@ -56,8 +55,7 @@ const informationPages = [
   page('/special-offers', 'Special Offers', 'ASSORTED SWEETS: a 1 kg box of sweets of your choice for ₹750 at Sri Kanagadhara Sweets. Kaju Katli and Kaju Roll are not included.'),
   page('/our-story', 'Our Story', 'Meet Sri Kanagadhara Sweets and discover the textures, flavours and gifting traditions behind a shared box of Indian sweets.', '/brand/laddu-maker.webp'),
   { ...page(deliveryPage.path, deliveryPage.heading, deliveryPage.description), title: `Sweets Delivery in Tamil Nadu and India | ${brand}` },
-  page('/contact', 'Contact the Ambur Shop', 'Contact Sri Kanagadhara Sweets in Ambur for questions about products, gift boxes, bulk quantities, pre-booking and orders.'),
-  page('/stores', 'Visit Our Shop in Ambur', 'Find Sri Kanagadhara Sweets on Gandhi Road in Krishnapuram, Ambur, Tamil Nadu. ' + storeHoursText + '. Get the address and the map.'),
+  page('/contact', 'Contact Us', 'Contact Sri Kanagadhara Sweets in Ambur for questions about products, gift boxes, bulk quantities, pre-booking and orders.'),
   page('/faq', 'Frequently Asked Questions', 'Find answers about choosing sweets, selecting pack sizes, saving favourites and getting help from Sri Kanagadhara Sweets.'),
   page('/shipping', 'Shipping and Delivery', 'Sri Kanagadhara Sweets delivers all over India. Delivery is by courier only. After you order, we WhatsApp you the courier charge and a payment link.'),
   page('/returns', 'Cancellation and Refunds', `How to cancel an order, the ${CANCEL_FEE_PERCENT}% cancellation fee, how to report damaged or wrong items, and when your money comes back.`),
@@ -66,7 +64,7 @@ const informationPages = [
   page('/terms', 'Terms of Purchase', 'Prices with GST, online payment through Razorpay, order confirmation and the other terms for buying from Sri Kanagadhara Sweets.'),
   page('/grievance', 'Raise a Concern', 'Tell Sri Kanagadhara Sweets about a product, delivery or shopping concern. We acknowledge every concern within 48 hours.'),
   page('/bulk-enquiry', 'Wedding and Bulk Sweets in Tamil Nadu', 'Planning wedding gifts or sweets for the office? Enquire about quantities, preferred sweets and a quote from Sri Kanagadhara Sweets in Ambur.'),
-  page('/festival-preorders', 'Festival Sweets for Pongal and Diwali', 'Ask about festival gift boxes, seasonal selections, booking dates and collection options from our Ambur shop.'),
+  page('/festival-preorders', 'Festival Sweets for Pongal and Diwali', 'Ask about festival gift boxes, seasonal sweets and booking dates. We send sweets by courier from Ambur.'),
 ]
 
 const collectionPages = categories.filter(category => category.route !== 'gift-boxes').map(category => {
@@ -92,6 +90,7 @@ export const seoAliases: Record<string, string> = {
   '/about': '/our-story',
   '/bulk-orders': '/bulk-enquiry',
   '/savouries': '/sweets', // the shop sells only sweets (owner, 11 Dec 2026)
+  '/stores': '/contact', // nobody can visit the shop (owner, 30 Dec 2026)
   '/policies/shipping': '/shipping',
   '/policies/returns': '/returns',
   '/policies/privacy': '/privacy',

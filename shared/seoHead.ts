@@ -1,5 +1,5 @@
 import { getSeoPage, publicPages, type SeoPage } from './seo.js'
-import { postalAddress, internationalPhone, storeEmail, storeHours, storeMapUrl } from './storeLocation.js'
+import { postalAddress, internationalPhone, storeEmail } from './storeLocation.js'
 import { catalogProducts, categories } from './catalog.js'
 import { catalogSlug } from './catalogSlug.js'
 import { topics } from './supportTopics.js'
@@ -9,11 +9,10 @@ import { cloudinaryMedia } from './cloudinaryMedia.js'
 export const defaultSiteOrigin = 'https://srikanagadharasweets.shakshagroupllp.in'
 const businessName = 'Sri Kanagadhara Sweets'
 const shortName = 'Kanagadhara Sweets'
-const weekDays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
 const canonicalPaths = new Set(publicPages.map(page => page.path))
 
 // One pack of a live product. The static pages carry none: the admin can change prices and stock.
-export type LiveOffer = { weight: string; price: number; availability: 'InStock' | 'InStoreOnly' | 'OutOfStock' }
+export type LiveOffer = { weight: string; price: number; availability: 'InStock' | 'OutOfStock' }
 
 // The sweets a static list page names: every one on /shop-all, the category's own on a category page.
 function listedProducts(path: string) {
@@ -28,13 +27,11 @@ function graphFor(page: SeoPage, origin: string, canonical: string, image: strin
   const storeId = origin + '/#store'
   const logo = url(cloudinaryMedia('/brand/sri-kanagadhara-logo.webp'))
   const graph: Record<string, unknown>[] = []
-  if (['/', '/stores', '/contact'].includes(page.path)) {
+  if (['/', '/contact'].includes(page.path)) {
     graph.push({
-      '@type': 'Store', '@id': storeId, name: businessName, alternateName: shortName, url: url('/'), logo, image: logo,
+      '@type': 'OnlineStore', '@id': storeId, name: businessName, alternateName: shortName, url: url('/'), logo, image: logo,
       email: storeEmail, telephone: internationalPhone, address: { '@type': 'PostalAddress', ...postalAddress },
-      areaServed: [{ '@type': 'State', name: 'Tamil Nadu' }, { '@type': 'Country', name: 'India' }], currenciesAccepted: 'INR',
-      hasMap: storeMapUrl, sameAs: [storeMapUrl],
-      openingHoursSpecification: [{ '@type': 'OpeningHoursSpecification', dayOfWeek: weekDays, ...storeHours }],
+      areaServed: [{ '@type': 'State', name: 'Tamil Nadu' }, { '@type': 'Country', name: 'India' }],
       parentOrganization: { '@type': 'Organization', name: 'SHAKSHA GROUP LLP' },
     })
   }
@@ -50,7 +47,7 @@ function graphFor(page: SeoPage, origin: string, canonical: string, image: strin
       ...(offers?.length && { offers: offers.map(offer => ({
         '@type': 'Offer', name: offer.weight, price: offer.price, priceCurrency: 'INR',
         availability: 'https://schema.org/' + offer.availability, url: canonical,
-        seller: { '@type': 'Store', '@id': storeId, name: businessName },
+        seller: { '@type': 'OnlineStore', '@id': storeId, name: businessName },
       })) }),
     })
   }

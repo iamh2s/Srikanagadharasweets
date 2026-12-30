@@ -5,7 +5,7 @@ import { assortedSweetsOffer, catalogProducts, categories } from '../shared/cata
 import { catalogSlug } from '../shared/catalogSlug'
 import { getSeoPage, publicPages, seoAliases, sweetLines } from '../shared/seo'
 import { defaultSiteOrigin, getHeadFields } from '../shared/seoHead'
-import { legalLine, storeAddress, storeEmail, storeHoursText, storeMapUrl, storePhone, internationalPhone } from '../shared/storeLocation'
+import { legalLine, phoneHoursText, storeAddress, storeEmail, storePhone, internationalPhone } from '../shared/storeLocation'
 import { topics } from '../shared/supportTopics'
 import { ingredientLines } from '../shared/sweetIngredients'
 import { deliveryPage } from '../shared/deliveryPage'
@@ -43,8 +43,8 @@ function llmsText(origin: string) {
   const answer = (question: string) => topics.faq.entries.find(([asked]) => asked === question)![1]
   return [
     '# Sri Kanagadhara Sweets', '',
-    `> Traditional Indian sweets from our shop in Ambur, Tamil Nadu, delivered all over Tamil Nadu and India by courier. Also called Kanagadhara Sweets. ${legalLine}`, '',
-    '## Where and contact', '', `- Address: ${storeAddress}`, `- ${storeHoursText}`, `- Map: ${storeMapUrl}`, `- Phone: ${storePhone}`, `- Email: ${storeEmail}`, '',
+    `> Traditional Indian sweets from Ambur, Tamil Nadu, delivered all over Tamil Nadu and India by courier. Also called Kanagadhara Sweets. ${legalLine}`, '',
+    '## Contact', '', answer('Do you have a shop I can visit?'), '', `- Business address: ${storeAddress}`, `- ${phoneHoursText}`, `- Phone: ${storePhone}`, `- Email: ${storeEmail}`, '',
     '## How to order', '', answer('How do I order?'), '',
     '## Delivery', '', answer('Do you deliver all over Tamil Nadu and India?'), '',
     '## Sweets', '', 'Pack sizes are listed here. Prices can change: see the page of each sweet.', '',
@@ -67,11 +67,10 @@ function renderBody(page: Page) {
       section('How to order and pay', text(deliveryPage.order) + `<p>${link('tel:' + internationalPhone, 'Call ' + storePhone)} · ${link('/contact', 'Contact the shop')}</p>`) +
       section('Delivery', text(deliveryPage.delivery) + text(deliveryPage.time) + text(deliveryPage.cities) + `<p>${link('/shipping', 'Delivery details')}</p>`) +
       deliveryPage.questions.map(([question, answer]) => section(question, text(answer))).join('')
-  } else if (['/contact', '/stores', '/'].includes(page.path)) {
-    const shop = `<address>${escape(storeAddress)}<br>${link('tel:' + internationalPhone, 'Call ' + storePhone)}</address><p>${escape(storeHoursText)}</p>`
+  } else if (['/contact', '/'].includes(page.path)) {
+    const shop = `<address>Business address: ${escape(storeAddress)}<br>${link('tel:' + internationalPhone, 'Call ' + storePhone)}</address><p>${escape(phoneHoursText)}</p>`
     // On the home page only the description may become the text under a Google result; data-nosnippet counts on div, span and section.
-    details = page.path === '/' ? `<div data-nosnippet>${shop}</div>`
-      : shop + `<p><a href="${escape(storeMapUrl)}" target="_blank" rel="noopener noreferrer">Find us on Google Maps</a></p>`
+    details = page.path === '/' ? `<div data-nosnippet>${shop}</div>` : shop
   } else if (topic) {
     const sections = topic.entries.map(([heading, text, id]) => `<section${id ? ` id="${id}"` : ''}><h2>${escape(heading)}</h2><p>${escape(text)}</p></section>`)
     const delivery = page.path === '/shipping' ? `<p>${link(deliveryPage.path, deliveryPage.heading)}</p>` : ''
@@ -97,7 +96,7 @@ function renderBody(page: Page) {
   }
 
   const navigation = page.path === '/' ? publicPages.filter(item => !item.path.startsWith('/products/')) :
-    publicPages.filter(item => ['/', '/shop-all', '/contact', '/stores'].includes(item.path) && item.path !== page.path)
+    publicPages.filter(item => ['/', '/shop-all', '/contact'].includes(item.path) && item.path !== page.path)
   return `<main><h1>${escape(page.heading)}</h1><p>${escape(page.description)}</p>${details}</main><div data-nosnippet><nav aria-label="Explore Sri Kanagadhara Sweets">${linkList(navigation)}</nav></div>`
 }
 

@@ -1,9 +1,8 @@
 import { hashAnchorId } from '../data/hashAnchor'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { ArrowRight, Clock3, Copy, Mail, MapPin, Phone } from 'lucide-react'
-import { legalLine, storeAddress, storeContactEmail, storeEmail, storeEmailLink, storeHoursText, storePhone, storePhoneHref } from '../data/storeContact'
-import { MapLink } from '../components/MapLink'
+import { ArrowRight, Copy, Mail, MapPin, Phone } from 'lucide-react'
+import { legalLine, phoneHoursText, storeAddress, storeContactEmail, storeEmail, storeEmailLink, storePhone, storePhoneHref } from '../data/storeContact'
 import './InfoPage.css'
 import { getSeoPage } from '../../shared/seo'
 import { topics, type Topic } from '../../shared/supportTopics'
@@ -374,11 +373,10 @@ export function InfoPage({ page }: { page: string }) {
           <h2 id="info-contact-title" tabIndex={-1}>Contact us</h2>
           <p>Have a question about an order, a gift box or a bulk order? Send us a message or call the shop.</p>
           <ul className="ks-info-details">
-            <li><MapPin size={20} strokeWidth={1.5} aria-hidden="true" /><span><b>Visit our store</b><address>{storeAddress}</address><MapLink /><span className="ks-info-legal">{legalLine}</span></span></li>
-            <li><Phone size={20} strokeWidth={1.5} aria-hidden="true" /><span><b>Call the shop</b><a href={storePhoneHref}>{storePhone}</a></span></li>
+            <li><MapPin size={20} strokeWidth={1.5} aria-hidden="true" /><span><b>Business address</b><address>{storeAddress}</address><span className="ks-info-legal">{legalLine}</span></span></li>
+            <li><Phone size={20} strokeWidth={1.5} aria-hidden="true" /><span><b>{phoneHoursText}</b><a href={storePhoneHref}>{storePhone}</a></span></li>
             <li><Mail size={20} strokeWidth={1.5} aria-hidden="true" /><span><b>Email us</b><a href={`mailto:${storeEmail}`}>{storeEmail}</a>{storeContactEmail !== storeEmail && <a href={storeEmailLink('Shop enquiry')}>{storeContactEmail}</a>}</span></li>
             <li><ArrowRight size={20} strokeWidth={1.5} aria-hidden="true" /><span><b>Placed an order?</b><Link to="/track-order">Track an order</Link></span></li>
-            <li><Clock3 size={20} strokeWidth={1.5} aria-hidden="true" /><span><b>Opening hours</b>{storeHoursText}</span></li>
           </ul>
         </section>
         </div>

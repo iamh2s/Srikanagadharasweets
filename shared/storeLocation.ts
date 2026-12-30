@@ -7,11 +7,9 @@ export const postalAddress = {
 }
 export const storeAddress = `${postalAddress.streetAddress}, ${postalAddress.addressLocality}, Tirupathur, ${postalAddress.addressRegion} ${postalAddress.postalCode}`
 export const storePhone = '7603-945699'
-// The hours and the entry the owner put on Google Maps (29 Dec 2026). shortcut: whole hours only.
-export const storeHours = { opens: '08:00', closes: '22:00' }
-const clock = (time: string) => { const hour = Number(time.slice(0, 2)); return `${hour % 12 || 12} ${hour < 12 ? 'AM' : 'PM'}` }
-export const storeHoursText = `Open every day, ${clock(storeHours.opens)} to ${clock(storeHours.closes)}`
-export const storeMapUrl = 'https://www.google.com/maps?cid=466911530137772635'
+// The shop sells online only and nobody can visit it (owner, 30 Dec 2026): the address is the business address, the hours are
+// for phone calls, and there is no map.
+export const phoneHoursText = 'Call us: every day, 8 AM to 10 PM'
 // The owner gave the company name only: no registration, GST or registered address goes with it.
 export const legalLine = 'Sri Kanagadhara Sweets is a unit of SHAKSHA GROUP LLP.'
 export const storeEmail = 'srikanagadharasweets@gmail.com'

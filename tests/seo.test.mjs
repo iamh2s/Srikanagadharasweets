@@ -50,11 +50,11 @@ test('every sitemap URL has distinct, indexable HTML with its own canonical and 
 })
 
 test('product and local business details are available before JavaScript runs', async () => {
-  for (const [path, type] of [['/stores', 'Store'], ['/products/mysore-pak', 'Product']]) {
+  for (const [path, type] of [['/contact', 'OnlineStore'], ['/products/mysore-pak', 'Product']]) {
     const html = await htmlFor(path)
     const schema = node(graphOf(html), type)
     assert.ok(schema, path + ' ' + type)
-    const detail = type === 'Store' ? schema.address.postalCode : '250g'
+    const detail = type === 'OnlineStore' ? schema.address.postalCode : '250g'
     assert.ok(html.slice(html.indexOf('<body>')).includes(detail))
   }
 })
@@ -229,22 +229,18 @@ test('public pages carry their text in the root, private and 404 pages keep it i
   }
 })
 
-test('the home, stores and contact pages describe the shop, with nothing invented', async () => {
-  for (const path of ['/', '/stores', '/contact']) {
-    const store = node(graphOf(await htmlFor(path)), 'Store')
+test('the home and contact pages describe the online shop, with nothing invented', async () => {
+  for (const path of ['/', '/contact']) {
+    const store = node(graphOf(await htmlFor(path)), 'OnlineStore')
     assert.equal(store.name, 'Sri Kanagadhara Sweets', path)
     assert.equal(store.alternateName, 'Kanagadhara Sweets')
     assert.equal(store.email, 'srikanagadharasweets@gmail.com')
     assert.equal(store.telephone, '+917603945699')
     assert.equal(store.address.postalCode, '635802')
     assert.deepEqual(store.areaServed.map(area => [area['@type'], area.name]), [['State', 'Tamil Nadu'], ['Country', 'India']])
-    assert.equal(store.currenciesAccepted, 'INR')
     assert.match(store.logo, /^https:\/\/.+sri-kanagadhara-logo/)
-    // The shop's own Google Maps entry, and the hours the owner set in it.
-    assert.equal(store.hasMap, 'https://www.google.com/maps?cid=466911530137772635', path)
-    assert.deepEqual(store.sameAs, [store.hasMap], path)
-    assert.deepEqual(store.openingHoursSpecification.map(({ dayOfWeek, opens, closes }) => [dayOfWeek.join(' '), opens, closes]),
-      [['Monday Tuesday Wednesday Thursday Friday Saturday Sunday', '08:00', '22:00']], path)
+    // Nobody can visit it (owner, 30 Dec 2026).
+    assert.doesNotMatch(JSON.stringify(store), /map|openingHours/i, path)
     assert.equal(store.parentOrganization.name, 'SHAKSHA GROUP LLP')
   }
   const site = node(graphOf(await htmlFor('/')), 'WebSite')
@@ -285,7 +281,7 @@ test('the FAQ answers the questions people ask, and its data matches the visible
   assert.ok((await htmlFor('/shipping')).includes('We deliver all over Tamil Nadu and the rest of India.'))
   const answer = question => visible.find(([asked]) => asked === question)?.[1] ?? ''
   for (const [question, words] of [
-    ['Where is the shop?', ['No. 3, Gandhi Road, Krishnapuram', 'Ambur']],
+    ['Do you have a shop I can visit?', ['No. We sell online only', 'by courier from Ambur', '7603-945699']],
     ['How do I order?', ['pay online', '7603-945699', 'Contact page']],
     ['Do you deliver all over Tamil Nadu and India?', ['every district', 'all over India', 'on WhatsApp', 'not in the price']],
     ['Which sweets do you sell?', ['Mysore Pak', 'Kaju Katli', 'Kalakand', 'Sonpapdi', 'Dry Fruit Halwa']],
@@ -328,8 +324,7 @@ test('titles name Tamil Nadu and stay short, the same when the page is live', as
     assert.ok(title.length <= 65, title + ' is ' + title.length)
   }
   assert.match(await htmlFor('/'), /<title>Traditional Tamil Nadu Sweets Online \| Sri Kanagadhara Sweets<\/title>/)
-  // Google Maps needs the town: the shop's own pages keep Ambur.
-  for (const path of ['/stores', '/contact']) assert.match(await htmlFor(path), /<title>[^<]*Ambur[^<]*\| Sri Kanagadhara Sweets<\/title>/, path)
+  assert.match(await htmlFor('/contact'), /<title>Contact Us \| Sri Kanagadhara Sweets<\/title>/)
   const [{ livePage }, { catalogProducts }] = await fromSource(t, '/src/usePageMetadata.ts', '/shared/catalog.ts')
   const product = { id: 1, name: 'Mysore Pak', description: 'Fixture.', category: 'Traditional Sweets', image: '/products/mysore-pak.webp', prices: { '250g': 160 } }
   assert.equal(livePage('/products/mysore-pak', '', product).title, 'Mysore Pak Online in Tamil Nadu | Sri Kanagadhara Sweets')
@@ -346,15 +341,16 @@ test('a live product offers its pack prices, with the availability the shop real
   assert.equal(defaultSiteOrigin, 'https://srikanagadharasweets.shakshagroupllp.in')
   const product = { id: 1, name: 'Mysore Pak', description: 'Fixture.', category: 'Traditional Sweets', image: '/products/mysore-pak.webp',
     prices: { '250g': 170, '500g': 320, '1kg': 640 }, soldOut: ['1kg'] }
-  const availability = open => liveOffers(product, open).map(offer => [offer.weight, offer.price, offer.availability])
-  assert.deepEqual(availability(false), [['250g', 170, 'InStoreOnly'], ['500g', 320, 'InStoreOnly'], ['1kg', 640, 'OutOfStock']])
-  assert.deepEqual(availability(true), [['250g', 170, 'InStock'], ['500g', 320, 'InStock'], ['1kg', 640, 'OutOfStock']])
-  assert.ok(liveOffers({ ...product, inStock: false }, true).every(offer => offer.availability === 'OutOfStock'))
+  assert.deepEqual(liveOffers(product).map(offer => [offer.weight, offer.price, offer.availability]),
+    [['250g', 170, 'InStock'], ['500g', 320, 'InStock'], ['1kg', 640, 'OutOfStock']])
+  // While online payment is closed nobody can buy one: the page then gets no offer.
+  assert.match(await readFile(new URL('../src/usePageMetadata.ts', import.meta.url), 'utf8'), /if \(isOpen && !controller\.signal\.aborted\) applyHead\(page, liveCatalogPage, liveOffers\(product\)\)/)
+  assert.ok(liveOffers({ ...product, inStock: false }).every(offer => offer.availability === 'OutOfStock'))
   const page = livePage('/products/mysore-pak', '', product)
-  const schema = getHeadFields(page, 'https://shop.example', true, liveOffers(product, true)).schema['@graph']
+  const schema = getHeadFields(page, 'https://shop.example', true, liveOffers(product)).schema['@graph']
   assert.deepEqual(node(schema, 'Product').offers[0], { '@type': 'Offer', name: '250g', price: 170, priceCurrency: 'INR',
     availability: 'https://schema.org/InStock', url: 'https://shop.example/products/mysore-pak',
-    seller: { '@type': 'Store', '@id': 'https://shop.example/#store', name: 'Sri Kanagadhara Sweets' } })
+    seller: { '@type': 'OnlineStore', '@id': 'https://shop.example/#store', name: 'Sri Kanagadhara Sweets' } })
   assert.equal(node(getHeadFields(page, 'https://shop.example', true).schema['@graph'], 'Product').offers, undefined)
 })
 
@@ -366,8 +362,7 @@ test('the home, product and category descriptions say where the sweets are sent 
     assert.doesNotMatch(await htmlFor(path), /made in our/i, path)
     if (path !== '/' && !/^\/(products|sweets)\//.test(path) && !categories.includes(path)) continue
     const description = unescapeHtml((await htmlFor(path)).match(/<meta name="description" content="([^"]+)"/)[1])
-    assert.match(description, /from our shop in Ambur/i, path)
-    assert.match(description, /by courier all over Tamil Nadu and India/, path)
+    assert.match(description, /from Ambur by courier all over Tamil Nadu and India/, path)
   }
 })
 
@@ -553,33 +548,25 @@ test('the live delivery page has one shop button and no products, and the footer
   }
 })
 
-test('the opening hours in the JSON-LD and the visible words come from the same constant', async t => {
+// The owner, 30 Dec 2026: "No, online only". A visit word would send people to Ambur for nothing.
+test('no page asks anyone to visit the shop: a business address, phone hours and no map', async t => {
   globalThis.window = { location: { hostname: 'shop.test' } }
-  const [location, topicsModule, { InfoPage }, { ServicePage }] = await fromSource(t, '/shared/storeLocation.ts', '/shared/supportTopics.ts',
-    '/src/pages/InfoPage.tsx', '/src/pages/ServicePage.tsx').finally(() => { delete globalThis.window })
-  const { storeHours, storeHoursText, storeMapUrl } = location
-  assert.deepEqual(storeHours, { opens: '08:00', closes: '22:00' })
-  assert.equal(storeHoursText, 'Open every day, 8 AM to 10 PM')
-  for (const path of ['/', '/stores', '/contact']) {
-    const html = await htmlFor(path)
-    const [spec] = node(graphOf(html), 'Store').openingHoursSpecification
-    assert.deepEqual({ opens: spec.opens, closes: spec.closes }, storeHours, path)
-    assert.ok(html.split('<div id="root">')[1].includes(storeHoursText), path + ' shows the hours')
-  }
-  assert.ok((await htmlFor('/stores')).includes('content="Find Sri Kanagadhara Sweets') && (await htmlFor('/stores')).includes(storeHoursText))
-  assert.ok(topicsModule.topics.faq.entries.find(([question]) => question === 'Where is the shop?')[1].includes(storeHoursText))
-  for (const path of ['/contact', '/stores']) assert.ok((await htmlFor(path)).includes('<a href="' + storeMapUrl + '" target="_blank" rel="noopener noreferrer">Find us on Google Maps</a>'), path)
-  const llms = await artifact('llms.txt')
-  assert.ok(llms.includes(storeHoursText) && llms.includes(storeMapUrl))
+  const [{ phoneHoursText, storeAddress }, { InfoPage }, { SiteFooter }] = await fromSource(t, '/shared/storeLocation.ts',
+    '/src/pages/InfoPage.tsx', '/src/components/SiteFooter.tsx').finally(() => { delete globalThis.window })
+  assert.equal(phoneHoursText, 'Call us: every day, 8 AM to 10 PM')
+  const visit = /visit (our|the|us)|our shop (is )?(in|at)\b|ambur shop|opening hours|open every day|collection options|pick ?up|google maps|google\.com\/maps|InStoreOnly|\/stores/i
   const render = element => renderToString(createElement(MemoryRouter, null, element))
-  for (const element of [createElement(InfoPage, { page: 'contact' }), createElement(ServicePage, { page: 'stores' })]) {
-    assert.ok(render(element).includes(storeHoursText))
-    assert.match(render(element), new RegExp('<a href="' + storeMapUrl.replace('?', '\\?') + '" target="_blank" rel="noopener noreferrer"[^>]*min-height:44px[^>]*>Find us on Google Maps</a>'))
+  const contact = render(createElement(InfoPage, { page: 'contact' }))
+  const texts = [['llms.txt', await artifact('llms.txt')], ['sitemap.xml', await artifact('sitemap.xml')], ['contact page', contact],
+    ['footer', render(createElement(SiteFooter, { onNavigate() {} }))]]
+  for (const path of await sitemapPaths()) texts.push([path, await htmlFor(path)])
+  assert.ok(texts.length > 35)
+  for (const [name, text] of texts) assert.doesNotMatch(text, visit, name)
+  for (const text of [contact, await htmlFor('/'), await htmlFor('/contact'), await artifact('llms.txt')]) {
+    assert.ok(text.includes('Business address') && text.includes(storeAddress) && text.includes(phoneHoursText))
   }
-  // Nothing still asks the visitor to ring for the hours.
-  for (const file of ['shared/seo.ts', 'shared/supportTopics.ts', 'src/pages/InfoPage.tsx', 'src/pages/ServicePage.tsx']) {
-    assert.doesNotMatch(await readFile(new URL('../' + file, import.meta.url), 'utf8'), /visiting hours/i, file)
-  }
+  // The old address leads to Contact; the live shop sends a permanent redirect (server/liveSeo.test.mjs).
+  assert.match(await htmlFor('/stores'), /rel="canonical" href="[^"]+\/contact"/)
 })
 
 // Google showed the footer, glued together, as the text under the shop's result (30 December).

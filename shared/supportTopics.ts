@@ -1,7 +1,7 @@
 import { assortedSweetsOffer, catalogProducts } from './catalog.js'
 import { CANCEL_FEE_PERCENT, DELIVERY_REFUSED, REFUND_BUSINESS_DAYS } from './cancelRule.js'
 import { EARN_NOTE } from './codeGift.js'
-import { storeAddress, storeEmail, storePhone, storeHoursText } from './storeLocation.js'
+import { storeAddress, storeEmail, storePhone } from './storeLocation.js'
 import { kitchenLine } from './sweetIngredients.js'
 
 export type Topic = {
@@ -23,7 +23,7 @@ export const topics: Record<string, Topic> = {
     intro: 'Find help with choosing a pack, saving favourites and contacting the shop.',
     entries: [
       ['Do you deliver all over Tamil Nadu and India?', 'Yes, by courier to every district of Tamil Nadu and all over India. The delivery charge is not in the price of the sweets. After you order, we tell you the charge on WhatsApp and send you a payment link; the link adds a 3% online payment fee.'],
-      ['Where is the shop?', `Our shop is at ${storeAddress}. ${storeHoursText}. Call us on ${storePhone}.`],
+      ['Do you have a shop I can visit?', `No. We sell online only and send your sweets by courier from Ambur. For any question, call us on ${storePhone}.`],
       ['How do I order?', `Choose your sweets on this site and pay online. You can also call us on ${storePhone} or send a message from our Contact page. We confirm every order on WhatsApp.`],
       ['Which sweets do you sell?', `We sell sweets only, including ${sweetList}. Each sweet’s page shows its pack sizes and prices.`],
       ['Which sweets are made only with ghee?', 'Ghee Mysore Pak and Special Laddoo. Our other sweets are made with oil and a little ghee.'],

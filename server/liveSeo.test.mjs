@@ -106,6 +106,15 @@ test('a product added after the build has its own indexable page and a sitemap l
   assert.equal((await get('/products/photo.webp')).body, 'PHOTO')
 })
 
+test('the old page about visiting the shop moved to Contact for good', async t => {
+  const get = await shop(t, fakeCatalog([mysorePak]).catalog)
+  for (const path of ['/stores', '/stores/']) {
+    const moved = await get(path)
+    assert.equal(moved.status, 301, path)
+    assert.equal(moved.headers.location, '/contact', path)
+  }
+})
+
 test('a category added after the build has its own page that links to its sweets', async t => {
   const get = await shop(t, fakeCatalog([mysorePak, kajuKatli, product('ragi-laddu', 'Ragi Laddu', { categorySlug: 'millet-sweets' })],
     [milk, category('millet-sweets', 'Millet Sweets'), category('gift-boxes', 'Gift Boxes', 'gift-boxes')]).catalog)

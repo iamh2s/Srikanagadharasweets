@@ -19,10 +19,10 @@ export function livePage(pathname: string, search: string, product?: Product, ca
   return page
 }
 
-// A live product's packs. While online payment is closed, a pack in stock can be bought only from the shop.
-export const liveOffers = (product: Product, open: boolean): LiveOffer[] => (Object.entries(product.prices) as [Weight, number][])
+// A live product's packs. While online payment is closed nobody can buy one, so the page then carries no offer at all.
+export const liveOffers = (product: Product): LiveOffer[] => (Object.entries(product.prices) as [Weight, number][])
   .filter(([, price]) => price > 0)
-  .map(([weight, price]) => ({ weight, price, availability: isSoldOut(product, weight) ? 'OutOfStock' : open ? 'InStock' : 'InStoreOnly' }))
+  .map(([weight, price]) => ({ weight, price, availability: isSoldOut(product, weight) ? 'OutOfStock' : 'InStock' }))
 
 function applyHead(page: SeoPage, liveCatalogPage: boolean, offers?: LiveOffer[]) {
   const { canonical, meta, schema } = getHeadFields(page, import.meta.env.VITE_SITE_URL || defaultSiteOrigin, liveCatalogPage, offers)
@@ -80,7 +80,7 @@ export function usePageMetadata(pathname: string, search: string, product?: Prod
     const open = import.meta.env.VITE_POSTGRES_CHECKOUT === '1'
       ? fetch('/api/v1/checkout/status', { signal: controller.signal }).then(response => response.ok ? response.json() : null).then(checkoutIsOpen).catch(() => false)
       : Promise.resolve(false)
-    void open.then(isOpen => { if (!controller.signal.aborted) applyHead(page, liveCatalogPage, liveOffers(product, isOpen)) })
+    void open.then(isOpen => { if (isOpen && !controller.signal.aborted) applyHead(page, liveCatalogPage, liveOffers(product)) })
     return () => controller.abort()
   }, [pathname, search, product, category])
 }

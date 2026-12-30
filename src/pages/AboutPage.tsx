@@ -108,7 +108,7 @@ export function AboutPage() {
         <div className="ks-about-inner">
           <p className="ks-about-kicker">From Ambur to your door</p>
           <h2 id="about-india-title">We send our sweets <em>all over India.</em></h2>
-          <p>From our shop in Ambur, we send sweets by courier to every district of Tamil Nadu and all over India.
+          <p>From Ambur, we send sweets by courier to every district of Tamil Nadu and all over India.
             Wherever your family is, a box of our sweets can reach them.</p>
           <Link className="button button-outline" to="/tamil-nadu-sweets-delivery">How delivery works <ArrowRight size={17} aria-hidden="true" /></Link>
         </div>

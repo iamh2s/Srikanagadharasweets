@@ -7,7 +7,7 @@ import { topics } from './supportTopics.js'
 export const deliveryPage = {
   path: '/tamil-nadu-sweets-delivery',
   heading: 'Sweets Delivered All Over Tamil Nadu and India',
-  description: 'Order traditional sweets from our shop in Ambur, sent by courier to every district of Tamil Nadu and all over India. See how to order and pay.',
+  description: 'Order traditional sweets from Ambur, sent by courier to every district of Tamil Nadu and all over India. See how to order and pay.',
   // True both while online payment is closed and when it is open, so nothing changes here on the day it opens.
   order: `Choose your sweets, add them to your bag and pay online with Razorpay: UPI, card, net banking or wallet. When online payment is closed, order by phone on ${storePhone} or send a message from our Contact page.`,
   delivery: 'We deliver by courier only. The delivery charge depends on your address and is not in the price of the sweets. We send you the charge after you order.',

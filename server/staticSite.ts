@@ -43,6 +43,8 @@ export function staticSite(directory: string, catalog?: LiveCatalog) {
       if (['q', 'sort', 'wishlist'].some(key => key in req.query)) res.set('X-Robots-Tag', 'noindex, follow')
       next()
     })
+    // Nobody can visit the shop (owner, 30 Dec 2026), so its old page moved to Contact for good.
+    .get('/stores', (_req, res) => res.redirect(301, '/contact'))
     // Before the files: a built page of a removed sweet is still on the disk.
     .use(async (req, res, next) => {
       if (!live) return next()
