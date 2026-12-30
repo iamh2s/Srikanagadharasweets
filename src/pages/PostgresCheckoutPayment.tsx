@@ -1,5 +1,4 @@
 import { useEffect, useRef, useState } from 'react'
-import { VERIFY_LINE } from '../data/whatsappVerify'
 import { Link, useNavigate } from 'react-router-dom'
 import { formatPrice } from '../data/storefront'
 import { storePhone, storePhoneHref } from '../data/storeContact'
@@ -13,7 +12,7 @@ import { MissingSweets, stockProblem, type StockProblem } from '../components/Mi
 
 export const postgresCheckoutEnabled = import.meta.env.VITE_POSTGRES_CHECKOUT === '1'
 export type OrderInput = {
-  address: { recipient: string; contact: string; email?: string; street: string; city: string; state: string; country?: 'India'; pincode: string; giftMessage?: string }
+  address: { recipient: string; contact: string; email?: string; street: string; city: string; state: string; country?: 'India'; pincode: string; giftMessage?: string; receiverContact?: string }
   date: string; slotId: string; items: { sku: string; quantity: number }[]; whatsappOptIn: boolean
   /** R17: only the code; the server reads its percent and computes every amount. */
   couponCode?: string
@@ -26,12 +25,10 @@ export const authWrite = (csrfToken: string, extra?: Record<string, string>) => 
   'Content-Type': 'application/json', 'X-SKS-Auth': '1', 'X-CSRF-Token': csrfToken, ...extra,
 })
 
-export function PostgresCheckoutPayment({ input, reserve, csrfToken, couponProblem = '', couponRefused, courier = false, whatsAppBlock = '', whatsAppRefused, paying }: {
+export function PostgresCheckoutPayment({ input, reserve, csrfToken, couponProblem = '', couponRefused, courier = false, whatsAppRefused, paying }: {
   csrfToken: string; input: OrderInput; reserve: (locked: boolean) => void
   /** The delivery charge is 0: the courier is paid on arrival, so the customer must tick that they understand before reserving or paying. */
   courier?: boolean
-  /** The WhatsApp box is ticked but the number is not verified: the line that says why Pay is off, or '' when nothing blocks it. */
-  whatsAppBlock?: string
   /** The server no longer counts the number as verified. */
   whatsAppRefused?: () => void
   /** A typed code that can't be sent, and where a coupon refusal is shown (by the coupon box). */
@@ -47,7 +44,7 @@ export function PostgresCheckoutPayment({ input, reserve, csrfToken, couponProbl
   const [offerGone, setOfferGone] = useState(false)
   const [stock, setStock] = useState<StockProblem | null>(null)
   const [understood, setUnderstood] = useState(false)
-  const blocked = (courier && !understood) || Boolean(whatsAppBlock)
+  const blocked = courier && !understood
   const errorLine = useRef<HTMLParagraphElement>(null)
   // The error appears after a button press, so it takes focus and is read. reserveOrder() and pay() clear it first, so the same text again still moves focus.
   useEffect(() => { if (error) errorLine.current?.focus() }, [error])
@@ -81,7 +78,7 @@ export function PostgresCheckoutPayment({ input, reserve, csrfToken, couponProbl
       setClosed((err as { code?: string }).code === 'DELIVERY_UNAVAILABLE')
       setOfferGone(code === OFFER_UNAVAILABLE)
       setStock(stockProblem(err))
-      setError(code === 'WHATSAPP_NOT_VERIFIED' ? VERIFY_LINE : err instanceof Error ? err.message : 'Could not reserve this order.')
+      setError(err instanceof Error ? err.message : 'Could not reserve this order.')
     }
     finally { setBusy(false) }
   }
@@ -110,7 +107,6 @@ export function PostgresCheckoutPayment({ input, reserve, csrfToken, couponProbl
         onChange={event => setUnderstood(event.target.checked)} />{COURIER_TICK}</label>
       {blocked && <p id="courier-hint" className="ks-field-hint">{COURIER_TICK_HINT}</p>}
     </div>}
-    {whatsAppBlock && <p role="status" className="ks-field-hint">{whatsAppBlock}</p>}
     {!order ? <button className="button button-primary" type="button" disabled={busy || blocked} onClick={() => void reserveOrder()}>
           {busy ? (offerOnly ? 'Reserving your order…' : 'Reserving stock…') : (offerOnly ? 'Reserve your order and calculate total' : 'Reserve stock and calculate total')}
         </button>

@@ -2,7 +2,9 @@ import { useEffect, useState } from 'react'
 import LoginCaptcha, { CaptchaStatus } from './LoginCaptcha'
 import { inquiryInboxEnabled } from '../data/inquiryClient'
 
-export function useInquiryCaptcha() {
+// atCheckout: used whatever the forms' own switch says, and out of sight until there is something to do or to say.
+export function useInquiryCaptcha(atCheckout = false) {
+  const enabled = atCheckout || inquiryInboxEnabled
   const [siteKey, setSiteKey] = useState<string | null>()
   // Whether the server has WhatsApp messages on: the forms show their WhatsApp box only when it says so.
   const [whatsapp, setWhatsapp] = useState(false)
@@ -11,7 +13,7 @@ export function useInquiryCaptcha() {
   const [failed, setFailed] = useState(false)
   const [settingsAttempt, setSettingsAttempt] = useState(0)
   useEffect(() => {
-    if (!inquiryInboxEnabled) return
+    if (!enabled) return
     const controller = new AbortController()
     fetch('/api/v1/inquiries/captcha', { cache: 'no-store', signal: controller.signal }).then(async response => {
       if (!response.ok) throw new Error('Security check unavailable')
@@ -24,7 +26,7 @@ export function useInquiryCaptcha() {
 
   const [widgetFailed, setWidgetFailed] = useState(false)
   const [tick, setTick] = useState(false)
-  const ready = !inquiryInboxEnabled || siteKey === null || Boolean(token)
+  const ready = !enabled || siteKey === null || Boolean(token)
   const reset = () => { setToken(''); setAttempt(value => value + 1) }
   // Try again fetches the settings again if they failed, otherwise draws a new widget.
   const retry = () => { if (failed) { setFailed(false); setSettingsAttempt(value => value + 1) } else reset() }
@@ -35,8 +37,8 @@ export function useInquiryCaptcha() {
     reset,
     // The status line under the widget says why the send button waits, and what to do if the check fails.
     widget: <>
-      {siteKey && <LoginCaptcha key={attempt} action="inquiry" siteKey={siteKey} onToken={setToken} onFailed={setWidgetFailed} onTick={setTick} />}
-      <CaptchaStatus ready={ready} failed={failed || (Boolean(siteKey) && widgetFailed)} tick={tick} onRetry={retry} />
+      {siteKey && <LoginCaptcha key={attempt} action="inquiry" hidden={atCheckout} siteKey={siteKey} onToken={setToken} onFailed={setWidgetFailed} onTick={setTick} />}
+      <CaptchaStatus quiet={atCheckout} ready={ready} failed={failed || (Boolean(siteKey) && widgetFailed)} tick={tick} onRetry={retry} />
     </>,
   }
 }

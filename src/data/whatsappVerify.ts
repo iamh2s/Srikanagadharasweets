@@ -36,11 +36,13 @@ async function send<T>(url: string, headers: Record<string, string>, body: objec
 }
 
 // At checkout: a signed-in customer, so the admin-style headers and CSRF; a refused session asks the page for a fresh one.
-async function post<T>(path: string, body: object, csrfToken: string): Promise<T> {
-  try { return (await send<T>('/api/v1/whatsapp/verify/' + path, { 'X-SKS-Auth': '1', 'X-CSRF-Token': csrfToken }, body)).data }
+async function post<T>(path: string, body: object, csrfToken: string, captchaToken = ''): Promise<T> {
+  try { return (await send<T>('/api/v1/whatsapp/verify/' + path, { 'X-SKS-Auth': '1', 'X-CSRF-Token': csrfToken, ...(captchaToken ? { 'X-Captcha-Token': captchaToken } : {}) }, body)).data }
   catch (err) {
     const { code, status } = err as { code?: string; status?: number }
-    if (typeof window !== 'undefined' && (status === 401 || code === 'CSRF_DENIED')) window.dispatchEvent(new Event('sks-refresh-checkout'))
+    // Switched off while the page was open: there is no box to untick here, and a fresh profile takes the check away.
+    if (code === 'WHATSAPP_OFF') (err as Error).message = 'We can’t send codes right now. Please call us to order.'
+    if (typeof window !== 'undefined' && (status === 401 || code === 'CSRF_DENIED' || code === 'WHATSAPP_OFF')) window.dispatchEvent(new Event('sks-refresh-checkout'))
     throw err
   }
 }
@@ -51,7 +53,7 @@ export const knownNumber = (phone: string, csrfToken: string) => yes(post('known
 export const knownEnquiryNumber = (phone: string) => yes(inquiry('known', { phone }))
 
 // status "verified": the number was already known, and nothing was sent.
-export const startCode = (phone: string, csrfToken: string) => post<{ resendInSeconds?: number; status?: string }>('start', { phone }, csrfToken)
+export const startCode = (phone: string, csrfToken: string, captchaToken = '') => post<{ resendInSeconds?: number; status?: string }>('start', { phone }, csrfToken, captchaToken)
 export const checkCode = (phone: string, code: string, csrfToken: string) => post<{ verified?: boolean }>('check', { phone, code }, csrfToken)
 
 // On the Contact and help forms: a visitor, so the inquiry header. A security token works once: sending a code uses one, checking uses none.

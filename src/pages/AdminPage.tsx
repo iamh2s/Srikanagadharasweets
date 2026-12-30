@@ -89,7 +89,7 @@ type StoreOrder = Partial<AdminOrderStageFields> & {
     // The zone and expected window snapshotted when the order was placed; null on older orders, and the window on local ones.
     deliveryZoneName?: string | null; expectedFrom?: string | null; expectedTo?: string | null
     lines: { sku: string; name: string; weight: string; quantity: number; totalPaise: number }[]
-    customer?: { recipient: string; email?: string; contact: string; street: string; country?: string; state: string; city: string; giftMessage?: string }
+    customer?: { recipient: string; email?: string; contact: string; street: string; country?: string; state: string; city: string; giftMessage?: string; receiverContact?: string; whatsappChecked?: boolean }
   } | null
 }
 type Inquiry = {
@@ -603,6 +603,9 @@ function SpecialOffersAdmin({ csrfToken }: { csrfToken: string }) {
   </section>
 }
 
+/** The name a chat greets: it goes to the order's contact, which on a gift with a receiver's number is the buyer, not the receiver. */
+export const chatName = (customer?: { recipient?: string; receiverContact?: string } | null) => customer?.receiverContact ? undefined : customer?.recipient
+
 /** The WhatsApp chat that answers a customer's message, sent from the shop's own phone. */
 const replyChat = ({ name, phone, message }: Inquiry) => {
   const order = orderNumberIn(message)
@@ -1065,7 +1068,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
     const day = new Date(order.createdAt).toLocaleDateString('sv-SE', { timeZone: 'Asia/Kolkata' })
     const customer = order.quote?.customer
     return (!orderFrom || day >= orderFrom) && (!orderTo || day <= orderTo) &&
-      [order.reference, order.providerPaymentId, order.providerOrderId, customer?.recipient, customer?.contact,
+      [order.reference, order.providerPaymentId, order.providerOrderId, customer?.recipient, customer?.contact, customer?.receiverContact,
         customer?.email, customer?.city, order.quote?.pincode].some(value => value?.toLowerCase().includes(orderTerm))
   })
   const hasOrderFilters = section === ordersSection && Boolean(orderQuery.trim() || orderFrom || orderTo || orderPayment || orderStage)
@@ -1081,7 +1084,9 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
         <p>{new Date(order.createdAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST</p>
         {order.quote && <><dl className="ks-admin-order-details">
           <dt>Recipient</dt><dd>{order.quote.customer?.recipient ?? 'Unavailable'}</dd>
-          <dt>Phone number</dt><dd>{order.quote.customer?.contact ?? 'Unavailable'}</dd>
+          <dt>{order.quote.customer?.receiverContact ? 'Buyer’s phone number' : 'Phone number'}</dt>
+          <dd>{order.quote.customer?.contact ?? 'Unavailable'}{order.quote.customer?.whatsappChecked && <> · WhatsApp number checked</>}</dd>
+          {order.quote.customer?.receiverContact && <><dt>Receiver’s phone number</dt><dd>{order.quote.customer.receiverContact}</dd></>}
           {order.whatsapp !== undefined && <><dt>WhatsApp</dt><dd>{whatsAppLabel(order.whatsapp)}</dd></>}
           <dt>Email</dt><dd>{order.quote.customer?.email ?? 'Unavailable'}</dd>
           <dt>Delivery address</dt><dd>{order.quote.customer
@@ -1102,17 +1107,17 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
       </div><div className="ks-order-side">
         <AdminOrderMeta order={order} part="status" />
         {orderRoutes && persistent && section === ordersSection && !orderArchived && courierPanelShows(order) && <AdminCourierCharge csrfToken={csrfToken}
-          order={{ reference: order.reference, recipient: order.quote?.customer?.recipient, contact: order.quote?.customer?.contact, deliveryChargeStatus: order.deliveryChargeStatus, deliveryChargePaise: order.deliveryChargePaise, deliveryLinkUrl: order.deliveryLinkUrl }}
+          order={{ reference: order.reference, recipient: chatName(order.quote?.customer), contact: order.quote?.customer?.contact, deliveryChargeStatus: order.deliveryChargeStatus, deliveryChargePaise: order.deliveryChargePaise, deliveryLinkUrl: order.deliveryLinkUrl }}
           changed={update => setOrders(items => items.map(item => item.reference === order.reference ? { ...item, ...update } : item))} />}
         {orderRoutes && persistent && section === ordersSection && !orderArchived && order.orderStatus === 'Paid' && <MarkSent csrfToken={csrfToken}
-          order={{ ...order, recipient: order.quote?.customer?.recipient, contact: order.quote?.customer?.contact }}
+          order={{ ...order, recipient: chatName(order.quote?.customer), contact: order.quote?.customer?.contact }}
           // Changed in place: reading the list again would drop the card under a "Confirmed" filter, and the message with it.
           changed={sent => setOrders(items => items.map(item => item.reference === order.reference ? { ...item, ...sent, stage: 'sent' } : item))} />}
-        {orderRoutes && persistent && section === ordersSection && !orderArchived && <AdminWhatsAppPanel order={{ ...order, recipient: order.quote?.customer?.recipient, contact: order.quote?.customer?.contact }} csrfToken={csrfToken} refresh={() => setOrderRefresh(value => value + 1)} />}
+        {orderRoutes && persistent && section === ordersSection && !orderArchived && <AdminWhatsAppPanel order={{ ...order, recipient: chatName(order.quote?.customer), contact: order.quote?.customer?.contact }} csrfToken={csrfToken} refresh={() => setOrderRefresh(value => value + 1)} />}
         {orderRoutes && persistent && section === ordersSection && !orderArchived && order.orderStatus === 'Paid' && <ConfirmedLink
-          order={{ ...order, totalPaise: order.amountPaise, recipient: order.quote?.customer?.recipient, contact: order.quote?.customer?.contact }} />}
+          order={{ ...order, totalPaise: order.amountPaise, recipient: chatName(order.quote?.customer), contact: order.quote?.customer?.contact }} />}
         {orderRoutes && persistent && section === ordersSection && !orderArchived && order.orderStatus === 'Paid' && order.refunds && <AdminCancelRefund csrfToken={csrfToken}
-          order={{ ...order, totalPaise: order.amountPaise, recipient: order.quote?.customer?.recipient, contact: order.quote?.customer?.contact }}
+          order={{ ...order, totalPaise: order.amountPaise, recipient: chatName(order.quote?.customer), contact: order.quote?.customer?.contact }}
           changed={() => setOrderRefresh(value => value + 1)} />}
         <CourierRefund order={order} csrfToken={csrfToken}
           done={courierRefundedAt => setOrders(items => items.map(item => item.reference === order.reference ? { ...item, courierRefundDue: false, courierRefundedAt } : item))} />

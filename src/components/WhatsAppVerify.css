@@ -5,6 +5,16 @@
    Their room below is kept, outside the box. */
 .ks-wa-verify > p[aria-live] { margin: 0; }
 .customer-commerce .ks-wa-verify { margin-bottom: 17px; }
+/* The buyer's number check at checkout. */
+.customer-commerce .cc-number-check { display: grid; gap: 8px; margin: 4px 0 17px; padding: 14px; border: 1px solid #d9cbb2; border-radius: 10px; }
+.customer-commerce .cc-number-check > h3, .customer-commerce .cc-number-check > p { margin: 0; }
+.customer-commerce .cc-number-check .ks-wa-verify { margin: 0; }
+.cc-number-check a { display: inline-flex; align-items: center; min-height: 44px; white-space: nowrap; }
+.cc-number-problem { color: #9b1c1c; font-weight: 650; }
+/* An unseen check takes no room: the box's gap comes back only when it has something to say. */
+.ks-wa-security { margin-top: -10px; min-width: 0; }
+.ks-wa-security:has(.ks-captcha-status:not(:empty)) { margin-top: 0; }
+.ks-wa-security .ks-captcha-status { margin: 0; }
 .ks-wa-verify .button { min-height: 44px; justify-self: start; }
 .ks-wa-verify-actions { display: flex; flex-wrap: wrap; gap: 10px; }
 .ks-wa-verify input { min-height: 44px; letter-spacing: 0.3em; }

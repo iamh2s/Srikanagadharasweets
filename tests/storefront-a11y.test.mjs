@@ -1614,7 +1614,7 @@ test('a number checked before needs no code: asked once it is complete, and only
   assert.match(box, /if \(!ask \|\| verified \|\| !calls\.known \|\| !indianMobileOk\(phone\)\) return/)
   assert.match(box, /if \(status === 'verified'\) \{ onVerified\(\); return \}/, 'a known number is sent no code')
   assert.match(read('pages/InfoPage.tsx'), /known: knownEnquiryNumber/)
-  assert.match(read('pages/CustomerCommerce.tsx'), /whatsAppRefused=\{\(\) => \{ setRefusedPhone\(contact\); setVerifiedPhone\(''\) \}\}/, 'a refused order takes the tick away')
+  assert.match(read('pages/CustomerCommerce.tsx'), /function numberRefused\(\) \{\s+setRefusedPhone\(contact\)\s+setVerifiedPhone\(''\)/, 'a refused order takes the tick away')
   // Button or tick line, the box is as high: the checkout's paragraph margins don't reach into it, and no wait line shows while asking.
   const css = read('components/WhatsAppVerify.css')
   assert.match(css, /min-height: 54px/)
@@ -1626,22 +1626,53 @@ test('a number checked before needs no code: asked once it is complete, and only
   assert.match(words('privacy'), /we remember that check for 180 days, so we don’t ask you again/)
 })
 
-test('while the WhatsApp box is ticked and the number is not verified, Pay stays off with the line that says why', async () => {
-  const { PostgresCheckoutPayment } = await vite.ssrLoadModule('/src/pages/PostgresCheckoutPayment.tsx')
-  const { VERIFY_LINE } = await vite.ssrLoadModule('/src/data/whatsappVerify.ts')
-  const page = props => renderToString(createElement(MemoryRouter, null, createElement(PostgresCheckoutPayment, { csrfToken: 't', input: { items: [] }, reserve() {}, ...props })))
-  const off = page({ whatsAppBlock: VERIFY_LINE })
-  assert.match(off, /<button[^>]*disabled=""[^>]*>Reserve/, 'the first button is off')
-  assert.ok(off.includes(VERIFY_LINE))
-  const on = page({})
-  assert.doesNotMatch(on, /<button[^>]*disabled=""[^>]*>Reserve/)
-  assert.ok(!on.includes(VERIFY_LINE))
-  const commerce = readFileSync(new URL('../src/pages/CustomerCommerce.tsx', import.meta.url), 'utf8')
-  assert.match(commerce, /whatsAppBlock=\{/)
-  assert.match(commerce, /<WhatsAppVerify /)
-  assert.match(commerce, /verifiedPhone/)
-  const pay = readFileSync(new URL('../src/pages/PostgresCheckoutPayment.tsx', import.meta.url), 'utf8')
-  assert.match(pay, /WHATSAPP_NOT_VERIFIED/, 'the order refusal shows the same line')
+test('while WhatsApp is on only a buyer with a checked number can order: everyone sees the check, with the call line always there', async () => {
+  globalThis.window = { location: { hostname: 'shop.test' } }
+  const { BuyerNumberCheck, CHECK_FIRST } = await vite.ssrLoadModule('/src/components/BuyerNumberCheck.tsx').finally(() => { delete globalThis.window })
+  const view = props => renderToString(createElement(BuyerNumberCheck, { phone: '9000000000', csrfToken: 't', verified: false, onVerified() {}, ...props })).replaceAll('<!-- -->', '')
+  const waiting = view({})
+  assert.match(waiting, /<div class="cc-number-check" id="buyer-number-check" role="group" aria-labelledby="buyer-number-title" tabindex="-1">/)
+  assert.match(waiting, /<h3 id="buyer-number-title">Check your WhatsApp number<\/h3>/)
+  assert.ok(waiting.includes('We send you a code on WhatsApp. You need it only once for this number.'))
+  assert.match(waiting, /No WhatsApp\? Call us to order: <a href="tel:\+917603945699">7603-945699<\/a>/)
+  assert.match(waiting, /<button[^>]*disabled=""[^>]*>Send code on WhatsApp/, 'no code before the security check has passed')
+  assert.doesNotMatch(waiting, /role="alert"|type="checkbox"/, 'no tick, and no message before it is needed')
+  assert.match(view({ problem: CHECK_FIRST }), /<p role="alert" class="cc-number-problem">Check your WhatsApp number with the code first\.<\/p>/)
+  const done = view({ verified: true })
+  assert.ok(done.includes('✓ WhatsApp number verified') && done.includes('7603-945699'))
+  assert.doesNotMatch(done, /Send code on WhatsApp|ks-wa-security/)
+
+  const { startCode } = await vite.ssrLoadModule('/src/data/whatsappVerify.ts')
+  const realFetch = globalThis.fetch
+  let headers
+  globalThis.fetch = async (_url, options) => { headers = options.headers; return new Response(JSON.stringify({ data: { status: 'sent' } }), { status: 202 }) }
+  try {
+    await startCode('+919000000000', 'csrf-1', 'tok-9')
+    assert.equal(headers['X-Captcha-Token'], 'tok-9')
+  } finally { globalThis.fetch = realFetch }
+
+  const read = path => readFileSync(new URL('../src/' + path, import.meta.url), 'utf8')
+  const commerce = read('pages/CustomerCommerce.tsx')
+  assert.match(commerce, /if \(offerWhatsApp && !waVerified\) return askForNumber\(\)/, 'the order goes no further without the check')
+  assert.match(commerce, /\{offerWhatsApp && <BuyerNumberCheck /, 'gift or not, and nothing at all while WhatsApp is off')
+  assert.match(commerce, /code === 'WHATSAPP_NOT_VERIFIED'\) return numberRefused\(\)/, 'the shop-confirms order ends in the same place')
+  assert.match(commerce, /whatsAppRefused=\{numberRefused\}/)
+  assert.match(read('pages/PostgresCheckoutPayment.tsx'), /code === 'WHATSAPP_NOT_VERIFIED'\) whatsAppRefused\?\.\(\)/)
+  assert.doesNotMatch(commerce, /verify=\{/, 'the message tick is its own free choice')
+  assert.match(commerce, /const \[whatsApp, setWhatsApp\] = useState\(false\)/, 'and is never ticked for the buyer')
+  assert.match(commerce, /const needsReceiver = offerWhatsApp && gift/)
+  assert.match(commerce, /receiverContact: needsReceiver \? '\+91' \+ receiver : undefined/)
+  assert.match(commerce, /name="receiverContact" required/)
+  assert.match(commerce, /note="Give us this number only with the receiver’s permission\."/)
+  const admin = read('pages/AdminPage.tsx')
+  assert.match(admin, /whatsappChecked && <> · WhatsApp number checked<\/>/)
+  assert.match(admin, /<dt>Receiver’s phone number<\/dt>/)
+  globalThis.window = { location: { hostname: 'shop.test' } }
+  const { chatName } = await vite.ssrLoadModule('/src/pages/AdminPage.tsx').finally(() => { delete globalThis.window })
+  assert.equal(chatName({ recipient: 'Meena', receiverContact: '+919000000001' }), undefined, 'the chat goes to the buyer')
+  assert.equal(chatName({ recipient: 'Meena' }), 'Meena')
+  const { topics } = await vite.ssrLoadModule('/shared/supportTopics.ts')
+  assert.ok(topics.privacy.entries.some(([, words]) => words.includes('the receiver’s name, phone number and address, and use them only for the delivery')))
 })
 
 test('an enquiry with the WhatsApp box ticked and a non-+91 country says why and does not send', () => {

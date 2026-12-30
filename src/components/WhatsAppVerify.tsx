@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Field } from './Field'
 import './WhatsAppVerify.css'
 import { digitsOnly } from '../data/numberInput'
@@ -8,13 +8,13 @@ import { checkCode, indianMobileOk, knownNumber, startCode } from '../data/whats
 // api: the two calls to use; checkout's own (signed in, with csrfToken) when not given. canStart false holds the Send and Resend buttons
 // (a form waiting for its security check) and shows waitText instead.
 // known asks, without sending anything, whether the number needs a code at all. ask false: the server has just refused this
-// number, so don't ask again.
+// number, so don't ask again. security: the check a code needs first, drawn only once a number is waiting for a code.
 type CodeApi = {
   known?: (phone: string) => Promise<boolean>
   start: (phone: string) => Promise<{ resendInSeconds?: number; status?: string }>; check: (phone: string, code: string) => Promise<unknown>
 }
-export function WhatsAppVerify({ phone, csrfToken = '', verified, onVerified, api, canStart = true, waitText = '', ask = true }: {
-  phone: string; csrfToken?: string; verified: boolean; onVerified: () => void; api?: CodeApi; canStart?: boolean; waitText?: string; ask?: boolean
+export function WhatsAppVerify({ phone, csrfToken = '', verified, onVerified, api, canStart = true, waitText = '', ask = true, security }: {
+  phone: string; csrfToken?: string; verified: boolean; onVerified: () => void; api?: CodeApi; canStart?: boolean; waitText?: string; ask?: boolean; security?: ReactNode
 }) {
   const calls: CodeApi = api ?? { known: number => knownNumber(number, csrfToken), start: number => startCode(number, csrfToken), check: (number, entered) => checkCode(number, entered, csrfToken) }
   const [asking, setAsking] = useState(false)
@@ -83,6 +83,7 @@ export function WhatsAppVerify({ phone, csrfToken = '', verified, onVerified, ap
         <button type="button" className="button" disabled={busy || !canStart || wait > 0} onClick={() => void send()}>{wait > 0 ? `Resend code in ${wait}s` : 'Resend code'}</button>
       </div>
     </>}
+    {security && !verified && !asking && indianMobileOk(phone) && <div className="ks-wa-security">{security}</div>}
     <p aria-live="polite" className={verified ? 'ks-wa-verified' : 'ks-field-hint'}>{verified ? '✓ WhatsApp number verified' : message || (!canStart && !asking && indianMobileOk(phone) ? waitText : '')}</p>
   </div>
 }

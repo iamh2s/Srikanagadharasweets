@@ -14,9 +14,8 @@ import { arrivalWindow, deliveryDate } from '../data/deliveryText'
 import { storePhone, storePhoneHref } from '../data/storeContact'
 import { LocationFields } from '../components/LocationFields'
 import { PhoneField } from '../components/PhoneField'
-import { WhatsAppVerify } from '../components/WhatsAppVerify'
+import { BuyerNumberCheck, CHECK_FIRST } from '../components/BuyerNumberCheck'
 import { WhatsAppOptIn } from '../components/WhatsAppOptIn'
-import { VERIFY_LINE } from '../data/whatsappVerify'
 import { Field, RequiredNote } from '../components/Field'
 import { AddressBlock, SaveAs, composeStreet, isAddressLabel, streetTooLong, type AddressLabel } from '../components/CheckoutAddress'
 import StoreLoading from '../components/StoreLoading'
@@ -215,7 +214,7 @@ function Checkout(bag: Bag) {
 // What was typed at checkout, kept while the page stays open, so emptying or changing the bag doesn't lose it. Memory only,
 // never browser storage, and tied to the session's token so another account never sees it. The coupon, the delivery slot and
 // the WhatsApp tick are not kept: consent is given again.
-type Typed = { csrfToken: string; address: Address; area: string; label: AddressLabel | ''; contact: string; email: string; gift: boolean; message: string }
+type Typed = { csrfToken: string; address: Address; area: string; label: AddressLabel | ''; contact: string; email: string; gift: boolean; message: string; receiver: string }
 let typed: Typed | null = null
 export const keepTyped = (next: Typed) => { typed = next }
 export const forgetTyped = () => { typed = null }
@@ -234,17 +233,31 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
   const offerWhatsApp = postgresCheckoutEnabled && profile.whatsappOrderMessages === true
   const [whatsApp, setWhatsApp] = useState(false)
   const [gift, setGift] = useState(kept?.gift ?? false)
-  // The WhatsApp number a code was checked for; it stops counting when the phone changes or the box is unticked.
+  // The WhatsApp number a code was checked for; it stops counting when the phone changes.
   const [verifiedPhone, setVerifiedPhone] = useState('')
-  useEffect(() => { if (!whatsApp) setVerifiedPhone('') }, [whatsApp])
   // A number the order refused: its ✓ goes and it is not looked up again, so the code button shows.
   const [refusedPhone, setRefusedPhone] = useState('')
-  const needsCode = offerWhatsApp && whatsApp && !gift
   const waVerified = verifiedPhone !== '' && verifiedPhone === contact
-  const verifyBox = <WhatsAppVerify phone={contact} csrfToken={profile.csrfToken} verified={waVerified} onVerified={() => setVerifiedPhone(contact)} ask={refusedPhone !== contact} />
+  // While WhatsApp is on, only a buyer with a checked number can order, gift or not. askedPhone: the number the message is for.
+  const [askedPhone, setAskedPhone] = useState<string | null>(null)
+  const numberProblem = askedPhone === contact && !waVerified ? CHECK_FIRST : ''
+  function askForNumber() {
+    setAskedPhone(contact)
+    requestAnimationFrame(() => document.getElementById('buyer-number-check')?.focus())
+  }
+  // The server no longer counts the number: back to the box, which offers a new code.
+  function numberRefused() {
+    setRefusedPhone(contact)
+    setVerifiedPhone('')
+    setDelivery(null)
+    askForNumber()
+  }
+  // A gift's courier needs the receiver's own number; the number above stays the buyer's.
+  const needsReceiver = offerWhatsApp && gift
+  const [receiver, setReceiver] = useState(kept?.receiver ?? '')
   const [message, setMessage] = useState(kept?.message ?? '')
-  useEffect(() => keepTyped({ csrfToken: profile.csrfToken, address, area, label, contact, email, gift, message }),
-    [profile.csrfToken, address, area, label, contact, email, gift, message])
+  useEffect(() => keepTyped({ csrfToken: profile.csrfToken, address, area, label, contact, email, gift, message, receiver }),
+    [profile.csrfToken, address, area, label, contact, email, gift, message, receiver])
   const [delivery, setDelivery] = useState<DeliveryOptions | null>(null)
   const [closed, setClosed] = useState(false)
   const [slotId, setSlotId] = useState('')
@@ -267,6 +280,7 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
     recipient: address.name, contact: '+91' + contact, email: email.trim() || undefined,
     street: composeStreet(address.street, area), country: 'India' as const, city: address.city, state: address.state,
     giftMessage: gift ? message.trim() : undefined,
+    receiverContact: needsReceiver ? '+91' + receiver : undefined,
   }
 
   async function review(event: FormEvent<HTMLFormElement>) {
@@ -276,6 +290,7 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
     if (!validFormEmail(email.trim())) return reportFieldError(event.currentTarget, 'email', 'Enter an email address like name@example.com')
     const tooMany = offerQuantityProblem(cart)
     if (tooMany) { setClosed(false); return setError(tooMany) }
+    if (offerWhatsApp && !waVerified) return askForNumber()
     setBusy(true)
     setError('')
     setClosed(false)
@@ -318,6 +333,7 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
       })
     } catch (err) {
       const { code } = err as { code?: string }
+      if (code === 'WHATSAPP_NOT_VERIFIED') return numberRefused()
       if (!code || !COUPON_REFUSALS.includes(code)) throw err
       // A refused code placed nothing: it shows by the box (a new code gets a new key).
       return setCouponError(err instanceof Error ? err.message : 'This coupon code doesn’t work for this order.')
@@ -343,7 +359,8 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
     <div className="cc-stack">
     {delivery ? <Panel title={quote ? 'Review and place your order' : 'Review and pay'} focus>
       {detailsSaved && <p role="status">Contact and delivery details saved to your account.</p>}
-      <h3>Delivery address</h3><p>{addressText({ ...address, street: customer.street })}</p><h3>Contact number</h3><p>+91 {contact}</p>
+      <h3>Delivery address</h3><p>{addressText({ ...address, street: customer.street })}</p><h3>{needsReceiver ? 'Your WhatsApp number' : 'Contact number'}</h3><p>+91 {contact}</p>
+      {needsReceiver && <><h3>Receiver’s phone number</h3><p>+91 {receiver}</p></>}
       {customer.email && <><h3>Email</h3><p>{customer.email}</p></>}
       {gift && <><h3>Gift message</h3><p>{message.trim() || 'Gift packaging requested'}</p></>}
       {!reserved && <button type="button" className="cc-link" onClick={() => setDelivery(null)}>Edit details</button>}
@@ -351,9 +368,8 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
         whatsAppBox={<WhatsAppOptIn offered={offerWhatsApp} gift={gift} checked={whatsApp} change={setWhatsApp} label={QUOTE_WHATSAPP_LABEL} />}
         place={placeQuote} /> : <>
       <DeliveryChoice delivery={delivery} slotId={slotId} reserved={reserved} choose={setSlotId} />
-      {needsCode && !waVerified && !reserved && verifyBox}
-      {postgresCheckoutEnabled ? <PostgresCheckoutPayment key={slotId} csrfToken={profile.csrfToken} reserve={setReserved} courier={paidToCourier(delivery.chargePaise)} whatsAppBlock={needsCode && !waVerified ? VERIFY_LINE : ''}
-        whatsAppRefused={() => { setRefusedPhone(contact); setVerifiedPhone('') }}
+      {postgresCheckoutEnabled ? <PostgresCheckoutPayment key={slotId} csrfToken={profile.csrfToken} reserve={setReserved} courier={paidToCourier(delivery.chargePaise)}
+        whatsAppRefused={numberRefused}
         couponProblem={couponIssue} couponRefused={setCouponError} paying={forgetTyped}
         input={orderInput(customer, address.pin, { date: delivery.date, slotId }, cart, offerWhatsApp && whatsApp, coupon)} /> : <TestPayment key={slotId} csrfToken={profile.csrfToken} pincode={address.pin} cart={cart} date={delivery.date} slotId={slotId} customer={customer} />}
       </>}
@@ -366,8 +382,10 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
       </fieldset>
       <fieldset>
         <legend>Contact</legend>
-        <PhoneField label="Phone number" name="contact" required value={contact} onChange={setContact} pickCountry={false} />
-        <WhatsAppOptIn offered={offerWhatsApp} gift={gift} checked={whatsApp} change={setWhatsApp} verify={verifyBox} />
+        <PhoneField label={needsReceiver ? 'Your WhatsApp number' : 'Phone number'} name="contact" required value={contact} onChange={setContact} pickCountry={false} />
+        {offerWhatsApp && <BuyerNumberCheck phone={contact} csrfToken={profile.csrfToken} verified={waVerified} onVerified={() => setVerifiedPhone(contact)}
+          ask={refusedPhone !== contact} problem={numberProblem} />}
+        <WhatsAppOptIn offered={offerWhatsApp} gift={gift} checked={whatsApp} change={setWhatsApp} />
         <Field label="Full Name">
           <input name="name" autoComplete="name" required maxLength={120} pattern=".*\S.*" data-error="Enter your full name"
             value={address.name} onChange={e => setAddress({ ...address, name: e.target.value })} />
@@ -383,6 +401,8 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
         // A gift hides the WhatsApp box; if it comes back, the customer chooses again.
         if (e.target.checked) setWhatsApp(false)
       }} /><Gift size={17} aria-hidden="true" /> This is a gift</label>
+      {needsReceiver && <PhoneField label="Receiver’s phone number" name="receiverContact" required value={receiver} onChange={setReceiver} pickCountry={false}
+        note="Give us this number only with the receiver’s permission." />}
       {gift && <Field label="Gift message"><textarea name="gift-message" maxLength={240} value={message} onChange={e => setMessage(e.target.value)} /></Field>}
       <button className="button button-primary" type="submit" aria-busy={busy}>{busy ? 'Checking delivery…' : 'Review and pay'} <ArrowRight size={16} aria-hidden="true" /></button>
       </fieldset>

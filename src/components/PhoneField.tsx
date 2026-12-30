@@ -64,7 +64,8 @@ export function submittedPhone(form: HTMLFormElement, name = 'phone') {
 // or the form's own country when it has a dialling code, until the visitor picks one from the list. Another country takes
 // its national number after "+code"; with no code at all the field is the full international number. Controlled when value
 // is given, otherwise uncontrolled. pickCountry={false} keeps a fixed code with no list, for a form the server only takes Indian numbers on.
-export function PhoneField({ country, onCountry, label = 'Mobile number', name = 'phone', required, value, defaultValue, onChange, pickCountry = true }: {
+export function PhoneField({ country, onCountry, label = 'Mobile number', name = 'phone', required, value, defaultValue, onChange, pickCountry = true, note }: {
+  note?: string // said before the hint, and read with the field
   country?: string
   onCountry?: (country: Country) => void // the visitor picked a country on the button: a form with a Country box sets it
   pickCountry?: boolean
@@ -133,7 +134,7 @@ export function PhoneField({ country, onCountry, label = 'Mobile number', name =
 
   // The hint names the code, so screen readers hear it with the field.
   return <Field label={dial ? label : label + ' with country code'} className={pickCountry ? 'ks-phone-field' : undefined} prefix={pickCountry ? picker : dial ? '+' + dial : null}
-    hint={india ? '10 digits, after the fixed +91' : dial ? `Digits after the fixed +${dial}` : 'Start with + and the country code, digits only'}>
+    hint={(note ? note + ' ' : '') + (india ? '10 digits, after the fixed +91' : dial ? `Digits after the fixed +${dial}` : 'Start with + and the country code, digits only')}>
     {/* maxLength leaves room for a pasted line such as "Call me on +91 98765 43210" (the browser cuts a paste before the change handler can clean it); the handler keeps the digits. */}
     <input ref={box} name={name} type="tel" required={required} value={value} defaultValue={defaultValue} onChange={change} maxLength={40}
       inputMode={dial ? 'numeric' : undefined} autoComplete={dial ? 'tel-national' : 'tel'} data-dial={dial} {...rule} />

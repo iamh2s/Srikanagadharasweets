@@ -13,6 +13,7 @@ type Turnstile = {
     'before-interactive-callback': () => void
     'after-interactive-callback': () => void
     size: WidgetSize
+    appearance?: 'interaction-only'
   }) => string
   remove: (id: string) => void
 }
@@ -49,10 +50,11 @@ function loadTurnstile() {
 
 // Why the send button waits: a polite line while the check runs, and a way on if it fails or never loads.
 // The region is always there, empty once the check passes, so screen readers hear each change.
-export function CaptchaStatus({ ready, failed, tick = false, onRetry, help = <>, or call the shop on <a href={storePhoneHref}>{storePhone}</a></> }: {
+export function CaptchaStatus({ ready, failed, tick = false, quiet = false, onRetry, help = <>, or call the shop on <a href={storePhoneHref}>{storePhone}</a></> }: {
   ready: boolean
   failed: boolean
   tick?: boolean // Cloudflare is waiting for its box to be ticked
+  quiet?: boolean // say nothing while the check runs by itself
   onRetry: () => void
   help?: ReactNode
 }) {
@@ -73,12 +75,13 @@ export function CaptchaStatus({ ready, failed, tick = false, onRetry, help = <>,
     {ready ? null : failed ? <span>The security check didn’t load.{' '}
       {/* Retries in place, so nothing typed is lost; focus stays on this line as the button goes. */}
       <button ref={retryRef} type="button" onClick={() => { line.current?.focus(); onRetry() }}>Try again</button>{help}.
-    </span> : tick ? 'Tick the box above to continue.' : 'Waiting for the security check…'}
+    </span> : tick ? 'Tick the box above to continue.' : quiet ? null : 'Waiting for the security check…'}
   </p>
 }
 
 // The caller shows CaptchaStatus for onFailed and onTick, and remounts this widget (a new key) to try again.
-export default function LoginCaptcha({ siteKey, onToken, onFailed, onTick, action = 'login' }: {
+export default function LoginCaptcha({ siteKey, onToken, onFailed, onTick, action = 'login', hidden = false }: {
+  hidden?: boolean // nothing is drawn unless Cloudflare wants the box ticked
   siteKey: string
   onToken: (token: string) => void
   onFailed: (failed: boolean) => void
@@ -114,6 +117,7 @@ export default function LoginCaptcha({ siteKey, onToken, onFailed, onTick, actio
         sitekey: siteKey,
         action,
         size,
+        ...(hidden && { appearance: 'interaction-only' as const }),
         callback: token => { if (active) { setFailed(false); onTick(false); onToken(token) } },
         'expired-callback': () => { if (active) onToken('') },
         'error-callback': () => { if (active) { onToken(''); setFailed(true) } },
@@ -129,7 +133,7 @@ export default function LoginCaptcha({ siteKey, onToken, onFailed, onTick, actio
       window.clearTimeout(slow)
       if (widget !== undefined) turnstile?.remove(widget)
     }
-  }, [action, onTick, onToken, siteKey, size])
+  }, [action, hidden, onTick, onToken, siteKey, size])
 
   return <div ref={element} className="store-captcha" aria-label={action === 'inquiry' ? 'Enquiry security check' : 'Sign-in security check'} />
 }
