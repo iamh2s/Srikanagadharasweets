@@ -791,7 +791,7 @@ dialog.shopping-dialog::backdrop { background: transparent; }
   --module-cream: #fffaf0;
   color: #17302e;
   background-color: #fff7e8;
-  background-image: url("/brand/pattern.webp?w=1560");
+  background-image: url("/brand/pattern.webp?w=1040");
   background-size: 780px auto;
   background-repeat: repeat;
   background-position: center top;
@@ -2134,7 +2134,7 @@ body {
 
 /* Shared background: one layer for all storefront routes, on the whole shell so it also shows behind the
    see-through nav bar; main stays clear so the pattern runs on unbroken. */
-.site-shell { background: #fff7e8 url("/brand/pattern.webp?w=1560") repeat center top / 780px auto scroll !important; }
+.site-shell { background: #fff7e8 url("/brand/pattern.webp?w=1040") repeat center top / 780px auto scroll !important; }
 .site-shell > main,
 .site-shell:has(.ks-support) > main,
 .site-shell:has(.customer-commerce) > main {
