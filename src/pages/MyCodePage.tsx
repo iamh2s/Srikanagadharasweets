@@ -57,13 +57,13 @@ export function MyCodesView({ data, error, busy, confirm, retry, signOut }: View
         <p>Or call us: {call}</p>
       </> : <>
         <h1 ref={heading} tabIndex={-1}>{`Hello ${data.name}`}</h1>
-        {data.codes.every(code => code.verifiedAt) && <p className="ks-my-verified">✓ Your Gmail is verified</p>}
+        {data.codes.every(code => code.verifiedAt) && <p className="ks-my-verified">✓ Your Gmail is verified.</p>}
         {data.codes.map(code => <section key={code.code} aria-label={`Code ${code.code}`} className="ks-my-code">
           <h2>Your code: <strong>{code.code}</strong></h2>
           <p>{`${code.percentOff}% off for your friends, ${code.percent}% for you`}</p>
           {!code.active && <p>This code is off now.</p>}
           {code.payouts.map(payout => payout.verifiedAt
-            ? <p key={payout.id} ref={payout.id === pressed ? thanks : undefined} tabIndex={-1}>{`✓ ${rupees(payout.amountPaise)}, ${day.format(new Date(payout.paidAt))}`}</p>
+            ? <p key={payout.id} ref={payout.id === pressed ? thanks : undefined} tabIndex={-1}>{`✓ ${rupees(payout.amountPaise)} received, ${day.format(new Date(payout.paidAt))}`}</p>
             : <div key={payout.id} className="ks-my-money">
               <p className="ks-my-sum">We sent you <strong>{rupees(payout.amountPaise)}</strong></p>
               <p>{`on ${day.format(new Date(payout.paidAt))}. Please look in your bank account.`}</p>

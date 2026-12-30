@@ -1263,7 +1263,7 @@ test('the colour message is the design: the same page, amount and pictures, and 
     const pictures = [...mail.html.matchAll(/src="([^"]*)"/g)].map(match => new URL(match[1]))
     assert.ok(pictures.length && pictures.every(url => url.origin === origin && !url.search && /\/mail-[a-z-]+[\w-]*\.gif$/.test(url.pathname)), pictures.join())
   }
-  assert.equal(pictureAddress('mail-code.gif', 'https://srikanagadharasweets-staging.example.dev'), 'https://raw.githubusercontent.com/iamh2s/Srikanagadharasweets/main/src/assets/mail/mail-code.gif')
+  assert.equal(pictureAddress('mail-code.gif', 'https://srikanagadharasweets-staging.example.dev'), 'https://raw.githubusercontent.com/iamh2s/Srikanagadharasweets/b23be3f17aa993c60e78c50fbe12708ba30c7714/src/assets/mail/mail-code.gif')
   for (const name of ['mail-code.gif', 'mail-money.gif', 'mail-lights-row.gif', 'mail-lights-side.gif']) assert.equal(readFileSync(new URL('../src/assets/mail/' + name, import.meta.url)).subarray(0, 3).toString(), 'GIF', name)
 })
 
@@ -1339,13 +1339,13 @@ const myPage = async props => {
 
 test('/my-code shows the person’s codes and payments, with one button for each payment not confirmed', async () => {
   const asked = await myPage({ data: { name: 'Ravi', codes: [{ ...myCode, payouts: [sentMoney, { ...sentMoney, id: 'p-2', amountPaise: 720, paidAt: '2026-12-01T06:00:00.000Z', verifiedAt: '2026-12-02T06:00:00.000Z' }] }] } })
-  for (const words of ['Hello Ravi</h1>', 'RAVI10', '10% off for your friends, 5% for you', 'We sent you <strong>₹540</strong>', 'on 30 December 2026. Please look in your bank account.', '✓ Your Gmail is verified', 'Yes, I got the money', '✓ ₹7.20, 1 December 2026', 'Not there yet? Wait one day, or call us:', 'href="tel:+917603945699"', 'We will never ask for a bank or UPI code.', 'please write that you earn from it']) assert.ok(asked.includes(words), words + ' in ' + asked)
+  for (const words of ['Hello Ravi</h1>', 'RAVI10', '10% off for your friends, 5% for you', 'We sent you <strong>₹540</strong>', 'on 30 December 2026. Please look in your bank account.', '✓ Your Gmail is verified.', 'Yes, I got the money', '✓ ₹7.20 received, 1 December 2026', 'Not there yet? Wait one day, or call us:', 'href="tel:+917603945699"', 'We will never ask for a bank or UPI code.', 'please write that you earn from it']) assert.ok(asked.includes(words), words + ' in ' + asked)
   assert.equal(asked.split('Yes, I got the money').length, 2, asked)
   assert.ok(!asked.includes('Nothing to do now.'), asked)
   // The whole page is personal: masked, whatever tracker runs after a reload or Back.
   assert.match(asked, /^<section[^>]* data-clarity-mask="True"/)
   const first = await myPage({ data: { name: 'Ravi', codes: [{ ...myCode, active: false }] } })
-  for (const words of ['✓ Your Gmail is verified', 'Nothing to do now.', 'This code is off now.']) assert.ok(first.includes(words), words + ' in ' + first)
+  for (const words of ['✓ Your Gmail is verified.', 'Nothing to do now.', 'This code is off now.']) assert.ok(first.includes(words), words + ' in ' + first)
   assert.ok(!first.includes('<button'), first)
   const none = await myPage({ data: { name: null, codes: [] } })
   for (const words of ['This Gmail has no code.', 'Please use the Gmail that you gave to the shop.', 'Use another Gmail', 'call us']) assert.ok(none.includes(words), words + ' in ' + none)

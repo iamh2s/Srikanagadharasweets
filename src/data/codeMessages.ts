@@ -14,8 +14,8 @@ import sideGif from '../assets/mail/mail-lights-side.gif?url&no-inline'
 const files = { 'mail-code.gif': codeGif, 'mail-money.gif': moneyGif, 'mail-lights-row.gif': rowGif, 'mail-lights-side.gif': sideGif }
 export type MailPicture = keyof typeof files
 type Pictures = (name: MailPicture) => string
-// The test shop's gate also stops Google's picture fetcher: there the pictures come from the code's public copy.
-const TEST_SHOP = 'https://raw.githubusercontent.com/iamh2s/Srikanagadharasweets/main/src/assets/mail/'
+// The test shop's gate also stops Google's picture fetcher: there the pictures come from one pushed commit of the code.
+const TEST_SHOP = 'https://raw.githubusercontent.com/iamh2s/Srikanagadharasweets/b23be3f17aa993c60e78c50fbe12708ba30c7714/src/assets/mail/'
 // A fixed file name and no query: the development server adds one of its own.
 export const pictureAddress = (name: MailPicture, origin: string) =>
   origin.startsWith('https://srikanagadharasweets-staging') ? TEST_SHOP + name : origin + files[name].split('?')[0]
