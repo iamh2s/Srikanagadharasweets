@@ -172,8 +172,10 @@ test('permanent errors fail once with a fixed code, and a bad stored number neve
   assert.equal(calls.length, 1)
 
   const template = await placeOrder()
-  await whatsAppSender(db, config, graph([{ status: 400, body: { error: { code: 132001 } } }]).request).run()
-  assert.deepEqual((await rows(template.order.id)).map(row => [row.state, row.lastError]), [['FAILED', 'TEMPLATE_ERROR']])
+  const missing = graph([1, 2].map(() => ({ status: 400, body: { error: { code: 132001 } } })))
+  await whatsAppSender(db, config, missing.request).run()
+  assert.deepEqual((await rows(template.order.id)).map(row => [row.state, row.lastError, row.attempts]), [['FAILED', 'TEMPLATE_ERROR', 1]])
+  assert.equal(missing.calls.length, 2, 'with the picture and once without it')
 
   const badNumber = await placeOrder({ contact: '+911234567890' })
   const none = graph([])
@@ -182,6 +184,30 @@ test('permanent errors fail once with a fixed code, and a bad stored number neve
   assert.equal(none.calls.length, 0)
   clean(logs, notOnWhatsApp.contact)
   clean(logs, badNumber.contact)
+})
+
+// The template at Meta may have a picture header or a plain text one; nobody has to tell the shop which (owner, 30 Dec).
+test('a picture that the template refuses is left out at once; every other answer means one call', async t => {
+  captureLogs(t)
+  const refused = { status: 400, body: { error: { code: 132012 } } }
+  const parts = call => call.body.template.components.map(part => part.type)
+  for (const [answers, expected, state, lastError] of [
+    [[ok()], [['header', 'body']], 'SENT', null],
+    [[refused, ok()], [['header', 'body'], ['body']], 'SENT', null],
+    [[refused, { status: 500 }], [['header', 'body'], ['body']], 'QUEUED', 'PROVIDER_ERROR'],
+    [[{ status: 429 }], [['header', 'body']], 'QUEUED', 'RATE_LIMITED'],
+    [[Object.assign(new Error('slow'), { name: 'TimeoutError' })], [['header', 'body']], 'QUEUED', 'TIMEOUT'],
+    [[{ status: 400, body: { error: { code: 131026 } } }], [['header', 'body']], 'FAILED', 'NOT_WHATSAPP_USER'],
+  ]) {
+    await settle()
+    const { order } = await placeOrder()
+    const meta = graph(answers)
+    await whatsAppSender(db, config, meta.request).run()
+    assert.deepEqual([meta.calls.map(parts), (await rows(order.id)).map(row => [row.state, row.lastError, row.attempts])],
+      [expected, [[state, lastError, 1]]], lastError ?? state)
+    if (meta.calls[1]) assert.deepEqual(meta.calls[1].body.template.components[0], meta.calls[0].body.template.components[1], 'the same text')
+  }
+  await settle()
 })
 
 test('an auth error stays queued for 30 minutes with one warning code, and leaves attempts unchanged', async t => {

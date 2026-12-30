@@ -298,11 +298,15 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
 
   // The confirmed, cancelled and delivery charge templates carry the header picture; delivery charge also a Pay now button.
   async function post(contact: string, template: string, parameters: string[], extra: { header?: string, button?: string } = {}): Promise<Outcome> {
-    return sendTemplate(config, request, contact, template, [
-      ...extra.header ? [{ type: 'header', parameters: [{ type: 'image', image: { link: config.headerImageBase + extra.header } }] }] : [],
+    const rest = [
       { type: 'body', parameters: parameters.map(text => ({ type: 'text', text })) },
       ...extra.button ? [{ type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: extra.button }] }] : [],
-    ])
+    ]
+    if (!extra.header) return sendTemplate(config, request, contact, template, rest)
+    const outcome = await sendTemplate(config, request, contact, template,
+      [{ type: 'header', parameters: [{ type: 'image', image: { link: config.headerImageBase + extra.header } }] }, ...rest])
+    // Meta refuses the picture when the template has a plain text header, and sends nothing then: once more without it.
+    return outcome.kind === 'fail' && outcome.code === 'TEMPLATE_ERROR' ? sendTemplate(config, request, contact, template, rest) : outcome
   }
 
   // An erased order's contact is gone (docs/customer-data-deletion-spec.md §5 step 6): end the row and send nothing.
