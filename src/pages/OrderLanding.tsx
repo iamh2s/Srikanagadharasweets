@@ -8,7 +8,7 @@ import {
 import { ServerMessage } from '../data/serverMessage'
 import { openPayment } from './openPayment'
 import { CancelFeeLine, OrderCancelInfo, type CancelInfoOrder } from './OrderCancelInfo'
-import { COURIER_NOTE, COURIER_WHATSAPP, paidToCourier } from '../data/courier'
+import { COURIER_NOTE, paidToCourier } from '../data/courier'
 import { authWrite } from './PostgresCheckoutPayment'
 import { readCheckout } from './TestPayment'
 
@@ -41,7 +41,7 @@ export function OrderLandingView({ order, now, stalled, busy, error, pay, cancel
     case 'confirmed': return <Panel title="Order confirmed">
       {reference}
       <p>Amount {formatPrice(order.totalPaise / 100)}</p>
-      {paidToCourier(order.deliveryPaise) && <><p>{COURIER_NOTE}</p><p>{COURIER_WHATSAPP}</p></>}
+      {paidToCourier(order.deliveryPaise) && <p>{COURIER_NOTE}</p>}
       {details}
       <p><Link className="cc-link" to={'/account/orders/' + order.id}>View this order in your account</Link></p>
       <Link className="button button-primary" to="/shop-all#catalog">Continue shopping</Link>

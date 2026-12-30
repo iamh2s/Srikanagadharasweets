@@ -21,7 +21,7 @@ export const topics: Record<string, Topic> = {
     title: 'Frequently asked questions',
     intro: 'Find help with choosing a pack, saving favourites and contacting the shop.',
     entries: [
-      ['Do you deliver all over Tamil Nadu and India?', 'Yes, by courier to every district of Tamil Nadu and all over India. The courier charge is not in the price of the sweets; it is usually ₹50 to ₹90, depending on where you live. After you order, we send you the charge and a payment link on WhatsApp; the link adds a 3% online payment fee.'],
+      ['Do you deliver all over Tamil Nadu and India?', 'Yes, by courier to every district of Tamil Nadu and all over India. The delivery charge is not in the price of the sweets. After you order, we tell you the charge on WhatsApp and send you a payment link; the link adds a 3% online payment fee.'],
       ['Where is the shop?', `Our shop is at ${storeAddress}. ${storeHoursText}. Call us on ${storePhone}.`],
       ['How do I order?', `Call us on ${storePhone} or send a message from our Contact page, or order on this site when online payment is open. We confirm every order on WhatsApp.`],
       ['Which sweets do you sell?', `We sell sweets only, including ${sweetList}. Each sweet’s page shows its pack sizes and prices.`],
@@ -40,7 +40,7 @@ export const topics: Record<string, Topic> = {
     intro: 'Where we deliver, what it costs and how long it takes.',
     entries: [
       ['Delivery area', 'We deliver all over Tamil Nadu and the rest of India.'],
-      ['Delivery by courier only', 'We deliver by courier only. The delivery charge is not in the price of the sweets. After you order, we call the courier and send you the courier charge and a payment link on WhatsApp. The charge is usually ₹50 to ₹90, depending on where you live, and the link adds a 3% online payment fee. We send your sweets after you pay it.'],
+      ['Delivery by courier only', 'We deliver by courier only. The delivery charge is not in the price of the sweets. After you order, we call the courier, tell you the delivery charge on WhatsApp and send you a payment link. The link adds a 3% online payment fee. We send your sweets after you pay it.'],
       ['Order confirmation', 'We confirm every order on WhatsApp.'],
       ['Delivery time', 'How long delivery takes depends on the distance to your address. Ask us for the expected time for your PIN code before you order. We dispatch an order only after its payment is confirmed.'],
       ['Gifts and events', 'If you need the order by a set date, tell us the date before you order. We will confirm whether we can deliver in time.'],
@@ -95,7 +95,7 @@ export const topics: Record<string, Topic> = {
     entries: [
       ['Who we are', `Sri Kanagadhara Sweets, ${storeAddress}. Phone ${storePhone}. Email ${storeEmail}.`],
       ['Prices', 'Prices are in Indian rupees and include GST. The price is for the sweets only. You see the amount you pay on this site before you pay.'],
-      ['Delivery', 'We deliver by courier only. The delivery charge is not in the price. After you order, we send you the courier charge on WhatsApp with a payment link. The charge is usually ₹50 to ₹90, depending on where you live, and the link adds a 3% online payment fee. We send your sweets after you pay it. At checkout you confirm that you understand this. We confirm your order on WhatsApp.'],
+      ['Delivery', 'We deliver by courier only. The delivery charge is not in the price. After you order, we tell you the delivery charge on WhatsApp and send you a payment link. The link adds a 3% online payment fee. We send your sweets after you pay it. At checkout you confirm that you understand this. We confirm your order on WhatsApp.'],
       ['Payment', 'Payment is online only, through Razorpay. You can pay by UPI, card, net banking or wallet. Your order is confirmed only after your payment is confirmed.'],
       ['Gift codes', 'Some people share a gift code for this shop. It works on every order. It lowers the price of the sweets, not of offer boxes or delivery, and each order takes one code. You see the percent in your bag and what you save before you pay. The person who shared the code earns a commission on your order from us; you do not pay more because of that. We can turn a code off at any time. An order you have already placed keeps its price. ' + EARN_NOTE],
       ['Cancellation and refunds', `To cancel an order, call us or send us a message before we send it. When we approve it, ${cancelFee}. Our Cancellation and refunds page explains this, damaged items and refund times.`],

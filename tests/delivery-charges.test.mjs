@@ -802,7 +802,7 @@ test('a 429 shows the server\'s own text: the customer profile save and sign-out
 })
 
 // ---- Delivery is paid to the courier, not on the site (owner, 21 Dec) ----
-const COURIER_NOTE = 'Delivery charge is not included. After you order, we’ll WhatsApp you the courier charge with a payment link (usually ₹50–₹90 plus a 3% online payment fee).'
+const COURIER_NOTE = 'Delivery charge is not included. We will tell you the delivery charge later on WhatsApp and send you a payment link (it adds a 3% online payment fee).'
 const COURIER_TICK = 'I understand the delivery charge is paid separately by a link on WhatsApp.'
 
 test('a ₹0 delivery charge shows the courier line, never ₹0 or Free; a real charge shows its price', () => {
@@ -812,7 +812,7 @@ test('a ₹0 delivery charge shows the courier line, never ₹0 or Free; a real 
   assert.doesNotMatch(zero, /₹0|Free/i)
   const priced = choice({ date: '2026-12-12', chargePaise: 6000, slots })
   assert.match(priced, /<p>₹60<\/p>/)
-  assert.ok(!priced.includes('WhatsApp you the courier charge'), 'a charged zone keeps its price')
+  assert.ok(!priced.includes('tell you the delivery charge later'), 'a charged zone keeps its price')
 })
 
 test('the courier tick: Reserve (and so Pay) stays disabled with a message until it is ticked; without courier delivery there is no tick', () => {
@@ -838,23 +838,23 @@ test('the reserved order and the confirmed page say the delivery is paid to the 
   assert.deepEqual([6000, null, undefined].map(paidToCourier), [false, false, false])
   const confirmed = await landing({ stage: 'confirmed', status: 'PAID', deliveryPaise: 0 })
   assert.ok(confirmed.includes(COURIER_NOTE))
-  assert.match(confirmed, /We’ll WhatsApp you the courier charge and a payment link\./)
+  assert.equal(confirmed.split('on WhatsApp').length, 2, 'said once')
   const charged = await landing({ stage: 'confirmed', status: 'PAID', deliveryPaise: 6000 })
-  assert.ok(!charged.includes('WhatsApp you the courier charge'))
+  assert.ok(!charged.includes('tell you the delivery charge later'))
 })
 
-test('the policy pages say delivery is by courier only, not in the price, sent as a WhatsApp link (about ₹50 to ₹90, plus a 3% online payment fee), and a cancelled order is refunded in full; privacy names the courier', async () => {
+test('the policy pages say delivery is by courier only, not in the price, told later on WhatsApp with no amount named (owner, 30 December), paid by a link that adds a 3% online payment fee, and a cancelled order is refunded in full; privacy names the courier', async () => {
   const { topics } = await vite.ssrLoadModule('/shared/supportTopics.ts')
   const copy = topic => JSON.stringify(topics[topic].entries)
   for (const topic of ['terms', 'shipping', 'returns']) {
     const text = copy(topic)
     assert.match(text, /by courier only/, topic)
     assert.match(text, /not in the price/, topic)
-    assert.match(text, /courier charge/, topic)
+    assert.match(text, /(courier|delivery) charge/, topic)
   }
   for (const topic of ['terms', 'shipping']) {
     const text = copy(topic)
-    assert.match(text, /₹50 to ₹90/, topic)
+    assert.doesNotMatch(text, /₹ ?\d/, topic)
     assert.match(text, /adds a 3% online payment fee/, topic)
     assert.doesNotMatch(text, /about 3%|small payment fee/, topic)
     assert.match(text, /on WhatsApp/, topic)
@@ -1365,7 +1365,7 @@ test('the /received page also checks an e-mail address, only by its button', asy
 })
 
 test('the welcome box offers no guest order, and the two cookie buttons look the same', () => {
-  assert.ok(readFileSync(new URL('../src/pages/ProductDetailPage.tsx', import.meta.url), 'utf8').includes('(usually ₹50–₹90 plus a 3% online payment fee)'), 'the product page names the fee too')
+  assert.ok(readFileSync(new URL('../src/pages/ProductDetailPage.tsx', import.meta.url), 'utf8').includes('(it adds a 3% online payment fee)'), 'the product page names the fee too')
   const source = readFileSync(new URL('../src/components/StoreWelcome.tsx', import.meta.url), 'utf8')
   assert.ok(source.includes('<p>You can look around without signing in. To order, please sign in.</p>'))
   assert.ok(source.includes('<button type="button" onClick={dismiss}>Look around</button>') && !/guest/i.test(source))
