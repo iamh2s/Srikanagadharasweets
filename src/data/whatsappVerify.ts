@@ -45,11 +45,17 @@ async function post<T>(path: string, body: object, csrfToken: string): Promise<T
   }
 }
 
-export const startCode = (phone: string, csrfToken: string) => post<{ resendInSeconds: number }>('start', { phone }, csrfToken)
+// Has this customer or device checked this number before? Only a clear yes counts: any failure (429 too) shows the code button.
+const yes = (call: Promise<{ verified?: boolean }>) => call.then(data => data?.verified === true, () => false)
+export const knownNumber = (phone: string, csrfToken: string) => yes(post('known', { phone }, csrfToken))
+export const knownEnquiryNumber = (phone: string) => yes(inquiry('known', { phone }))
+
+// status "verified": the number was already known, and nothing was sent.
+export const startCode = (phone: string, csrfToken: string) => post<{ resendInSeconds?: number; status?: string }>('start', { phone }, csrfToken)
 export const checkCode = (phone: string, code: string, csrfToken: string) => post<{ verified?: boolean }>('check', { phone, code }, csrfToken)
 
 // On the Contact and help forms: a visitor, so the inquiry header. A security token works once: sending a code uses one, checking uses none.
 const inquiry = (path: string, body: object, captchaToken = '') =>
   send<any>('/api/v1/inquiries/whatsapp/' + path, { 'X-Inquiry-Request': '1', ...(captchaToken ? { 'X-Captcha-Token': captchaToken } : {}) }, body).then(result => result.data)
-export const startEnquiryCode = (phone: string, captchaToken: string): Promise<{ status: string; verificationId: string; resendInSeconds: number }> => inquiry('start', { phone }, captchaToken)
+export const startEnquiryCode = (phone: string, captchaToken: string): Promise<{ status: string; verificationId?: string; resendInSeconds?: number }> => inquiry('start', { phone }, captchaToken)
 export const checkEnquiryCode = (verificationId: string, phone: string, code: string): Promise<{ verified?: boolean }> => inquiry('check', { verificationId, phone, code })

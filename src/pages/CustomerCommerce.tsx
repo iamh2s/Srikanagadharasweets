@@ -237,9 +237,11 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
   // The WhatsApp number a code was checked for; it stops counting when the phone changes or the box is unticked.
   const [verifiedPhone, setVerifiedPhone] = useState('')
   useEffect(() => { if (!whatsApp) setVerifiedPhone('') }, [whatsApp])
+  // A number the order refused: its ✓ goes and it is not looked up again, so the code button shows.
+  const [refusedPhone, setRefusedPhone] = useState('')
   const needsCode = offerWhatsApp && whatsApp && !gift
   const waVerified = verifiedPhone !== '' && verifiedPhone === contact
-  const verifyBox = <WhatsAppVerify phone={contact} csrfToken={profile.csrfToken} verified={waVerified} onVerified={() => setVerifiedPhone(contact)} />
+  const verifyBox = <WhatsAppVerify phone={contact} csrfToken={profile.csrfToken} verified={waVerified} onVerified={() => setVerifiedPhone(contact)} ask={refusedPhone !== contact} />
   const [message, setMessage] = useState(kept?.message ?? '')
   useEffect(() => keepTyped({ csrfToken: profile.csrfToken, address, area, label, contact, email, gift, message }),
     [profile.csrfToken, address, area, label, contact, email, gift, message])
@@ -351,6 +353,7 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
       <DeliveryChoice delivery={delivery} slotId={slotId} reserved={reserved} choose={setSlotId} />
       {needsCode && !waVerified && !reserved && verifyBox}
       {postgresCheckoutEnabled ? <PostgresCheckoutPayment key={slotId} csrfToken={profile.csrfToken} reserve={setReserved} courier={paidToCourier(delivery.chargePaise)} whatsAppBlock={needsCode && !waVerified ? VERIFY_LINE : ''}
+        whatsAppRefused={() => { setRefusedPhone(contact); setVerifiedPhone('') }}
         couponProblem={couponIssue} couponRefused={setCouponError} paying={forgetTyped}
         input={orderInput(customer, address.pin, { date: delivery.date, slotId }, cart, offerWhatsApp && whatsApp, coupon)} /> : <TestPayment key={slotId} csrfToken={profile.csrfToken} pincode={address.pin} cart={cart} date={delivery.date} slotId={slotId} customer={customer} />}
       </>}

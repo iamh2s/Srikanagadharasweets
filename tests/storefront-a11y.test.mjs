@@ -1587,6 +1587,39 @@ test('the code box: Send code stays off until the phone is valid, the code field
     assert.ok(source.includes(piece), piece)
 })
 
+test('a number checked before needs no code: asked once it is complete, and only a clear yes counts', async () => {
+  const { knownNumber, knownEnquiryNumber } = await vite.ssrLoadModule('/src/data/whatsappVerify.ts')
+  const realFetch = globalThis.fetch, asked = []
+  const answer = (status, body) => { globalThis.fetch = async (url, options) => { asked.push([url, options.headers, options.body]); return new Response(JSON.stringify(body), { status }) } }
+  try {
+    answer(200, { data: { verified: true } })
+    assert.equal(await knownNumber('+919000000000', 'csrf-1'), true)
+    assert.equal(await knownEnquiryNumber('+919000000000'), true)
+    assert.deepEqual(asked.map(([url]) => url), ['/api/v1/whatsapp/verify/known', '/api/v1/inquiries/whatsapp/known'])
+    assert.equal(asked[0][1]['X-CSRF-Token'], 'csrf-1')
+    assert.equal(asked[1][1]['X-Inquiry-Request'], '1')
+    assert.equal(asked[1][2], '{"phone":"+919000000000"}')
+    for (const [status, body] of [[200, { data: { verified: false } }], [200, {}], [429, { error: { code: 'RATE_LIMITED' } }], [500, null]]) {
+      answer(status, body)
+      assert.equal(await knownNumber('+919000000000', 't'), false, String(status))
+      assert.equal(await knownEnquiryNumber('+919000000000'), false, String(status))
+    }
+    globalThis.fetch = async () => { throw new TypeError('offline') }
+    assert.equal(await knownEnquiryNumber('+919000000000'), false)
+  } finally { globalThis.fetch = realFetch }
+  const read = path => readFileSync(new URL('../src/' + path, import.meta.url), 'utf8')
+  const box = read('components/WhatsAppVerify.tsx')
+  assert.match(box, /if \(!ask \|\| verified \|\| !calls\.known \|\| !indianMobileOk\(phone\)\) return/)
+  assert.match(box, /if \(status === 'verified'\) \{ onVerified\(\); return \}/, 'a known number is sent no code')
+  assert.match(read('pages/InfoPage.tsx'), /known: knownEnquiryNumber/)
+  assert.match(read('pages/CustomerCommerce.tsx'), /whatsAppRefused=\{\(\) => \{ setRefusedPhone\(contact\); setVerifiedPhone\(''\) \}\}/, 'a refused order takes the tick away')
+  assert.match(read('components/WhatsAppVerify.css'), /min-height: 54px/)
+  const { topics } = await vite.ssrLoadModule('/shared/supportTopics.ts')
+  const words = topic => topics[topic].entries.map(entry => entry[1]).join(' ')
+  for (const piece of ['__Host-sks_wa_device', 'strictly necessary', 'Kept for 180 days.']) assert.ok(words('cookies').includes(piece), piece)
+  assert.match(words('privacy'), /we remember that check for 180 days, so we don’t ask you again/)
+})
+
 test('while the WhatsApp box is ticked and the number is not verified, Pay stays off with the line that says why', async () => {
   const { PostgresCheckoutPayment } = await vite.ssrLoadModule('/src/pages/PostgresCheckoutPayment.tsx')
   const { VERIFY_LINE } = await vite.ssrLoadModule('/src/data/whatsappVerify.ts')
