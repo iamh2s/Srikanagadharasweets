@@ -52,7 +52,7 @@ const mutation = (body?: unknown, csrfToken?: string): RequestInit => ({
 
 export default function FirebaseAccount({ admin = false, renderAdmin, renderCustomer, wrapSignIn }: {
   admin?: boolean
-  // A page only a signed-in customer may see (/received). Google only: the person's Gmail is what it checks.
+  // A page only a signed-in customer may see (/my-code). Google only: the person's Gmail is what it checks.
   renderCustomer?: (controls: { csrfToken: string; signOut: () => void; busy: boolean }) => ReactNode
   wrapSignIn?: (panel: ReactNode) => ReactNode
   renderAdmin?: (controls: { csrfToken: string; signOut: () => void; busy: boolean; photoUrl?: string }) => ReactNode

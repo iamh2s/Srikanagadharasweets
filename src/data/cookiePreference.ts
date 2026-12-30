@@ -54,11 +54,11 @@ let googleLoaded = false
 export function trackersLoaded() { return googleLoaded || clarityLoaded() || gtmLoaded() }
 
 // The dashboard, and the page from a payment e-mail: its address ends in the payment's id.
-const untracked = (pathname: string) => isAdminPath(pathname) || /^\/received\/?$/.test(pathname)
+const untracked = (pathname: string) => isAdminPath(pathname) || /^\/my-code\/?$/.test(pathname)
 
 /**
  * Apply the visitor's choice for the current page. Analytics never runs on
- * admin pages or /received. Neither tracker can be fully unloaded once started, so a
+ * admin pages or /my-code. Neither tracker can be fully unloaded once started, so a
  * withdrawal or a move into admin reloads the page without them.
  */
 export function configureAnalytics(pathname = window.location.pathname) {

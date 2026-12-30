@@ -96,9 +96,9 @@ export function StoreWelcome({ page }: { page: string }) {
   // The gift of a shared link shows in this same box, once, even to someone who already chose their cookies.
   // After the cookie choice: with both in the box, the cookie buttons fell below a small phone's screen.
   const gift = choice && !settings && !giftSeen && !NO_GIFT_PAGES.includes(page) ? giftPercent : null
-  // /received asks for one thing, its own button: no sign-in, cookie or gift box there unless someone asks for the settings.
+  // /my-code asks for one thing, its own sign-in and button: no sign-in, cookie or gift box there unless someone asks for the settings.
   const shown = !waitingForAccount && !verificationInProgress
-    && (settings || (page !== 'received' && (Boolean(gift) || !(page === 'privacy' || page === 'cookies' || page === 'payment/status' || (choice && !invite)))))
+    && (settings || (page !== 'my-code' && (Boolean(gift) || !(page === 'privacy' || page === 'cookies' || page === 'payment/status' || (choice && !invite)))))
   // Settings someone asked for take focus to their heading, so a keyboard or screen reader user lands on them.
   // Not if the shopper moved on while the panel was held back (an account check): only from the opener or nowhere.
   useEffect(() => {

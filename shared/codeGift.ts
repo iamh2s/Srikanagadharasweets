@@ -36,5 +36,5 @@ export type CodeStatement = {
   payouts: CodePayout[]
 }
 
-/** A person who earns from a code must say so when sharing it: in the e-mail, on the page after the yes, and in the Terms. */
+/** A person who earns from a code must say so when sharing it: in the message, on /my-code and in the Terms. */
 export const EARN_NOTE = 'When you share your code, please write that you earn from it, for example #ad.'

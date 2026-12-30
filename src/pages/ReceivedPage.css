@@ -1,5 +1,0 @@
-/* One short message and one button, for a phone first. */
-.ks-received { display: grid; gap: 16px; justify-items: start; padding-block: 40px 56px; }
-.ks-received :is(h1, p) { margin: 0; }
-.ks-received a { display: inline-block; padding-block: 10px; }
-.ks-received .cc-account-card { justify-self: stretch; max-width: 30rem; }

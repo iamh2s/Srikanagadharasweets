@@ -64,12 +64,12 @@ export function AddCoupon({ csrfToken, added }: { csrfToken: string; added: (cou
   </form>
 }
 
-/** Waits for a person to press the button behind a link: a payment or an e-mail address not confirmed yet. */
+/** Waits for a person to do their part on /my-code: a payment to confirm, or a Gmail not signed in with yet. */
 export const waitsForPerson = (owner: CodeOwner | null | undefined) =>
-  Boolean(owner && ((owner.lastPayout && !owner.lastPayout.verifiedAt) || (owner.emailKey && !owner.emailVerifiedAt)))
+  Boolean(owner && ((owner.lastPayout && !owner.lastPayout.verifiedAt) || (owner.email && !owner.emailVerifiedAt)))
 
 /** One code: change its percent, turn it off or on, or delete it after one question. */
-export function CouponRow({ coupon, csrfToken, check, changed }: { coupon: Coupon; csrfToken: string; check?: boolean; changed: (text: string, quiet?: boolean, check?: string) => void }) {
+export function CouponRow({ coupon, csrfToken, check, storeOwner = false, changed }: { coupon: Coupon; csrfToken: string; check?: boolean; storeOwner?: boolean; changed: (text: string, quiet?: boolean, check?: string) => void }) {
   const { code, owner } = coupon
   const [percent, setPercent] = useState(String(coupon.percentOff))
   const [busy, setBusy] = useState(false)
@@ -109,7 +109,7 @@ export function CouponRow({ coupon, csrfToken, check, changed }: { coupon: Coupo
       <span className="ks-admin-pill">{coupon.percentOff}% off{owner && ' · Person’s code'} · {coupon.active ? 'On' : 'Off'}</span>
     </div>
     {/* A person's code changes its percent with the person, under "Change the person". */}
-    {owner ? <OwnerPanel code={code} version={coupon.version} percentOff={coupon.percentOff} owner={owner} check={check} csrfToken={csrfToken} changed={changed} /> : <form className="ks-form ks-admin-zone-fields" onSubmit={savePercent} noValidate>
+    {owner ? <OwnerPanel code={code} version={coupon.version} percentOff={coupon.percentOff} owner={owner} storeOwner={storeOwner} check={check} csrfToken={csrfToken} changed={changed} /> : <form className="ks-form ks-admin-zone-fields" onSubmit={savePercent} noValidate>
       <Field label={<>Change %<span className="sr-only"> for {code}</span></>}>
         <input name={`coupon-${code}-percent`} inputMode="numeric" maxLength={20} autoComplete="off" value={percent} disabled={busy}
           onChange={event => setPercent(digitsOnly(event.target.value, 2))} />
@@ -137,8 +137,13 @@ export function CouponsAdmin({ csrfToken }: { csrfToken: string }) {
   const [status, setStatus] = useState('')
   const [announce, setAnnounce] = useState(0)
   const statusLine = useRef<HTMLParagraphElement>(null)
-  // The code whose e-mail address was just typed: its card shows the two steps until another change.
+  // The code whose Gmail was just typed: the focus goes to its box.
   const [toCheck, setToCheck] = useState('')
+  // Only the store owner may write to a code's person.
+  const [storeOwner, setStoreOwner] = useState(false)
+  useEffect(() => {
+    fetch('/api/v1/admin/administrators', { cache: 'no-store' }).then(async response => setStoreOwner((await response.json())?.data?.canManage === true)).catch(() => {})
+  }, [])
   useEffect(() => { if (announce) statusLine.current?.focus() }, [announce])
   useEffect(() => {
     const request = new AbortController()
@@ -179,7 +184,7 @@ export function CouponsAdmin({ csrfToken }: { csrfToken: string }) {
       {coupons && !coupons.length && <p>No coupons yet.</p>}
       {/* Keyed by version: a row reloads with the newest values after any change. */}
       {coupons && <ol>{coupons.map(coupon => <li key={coupon.code + ':' + coupon.version}>
-        <CouponRow coupon={coupon} csrfToken={csrfToken} check={toCheck === coupon.code} changed={changed} />
+        <CouponRow coupon={coupon} csrfToken={csrfToken} check={toCheck === coupon.code} storeOwner={storeOwner} changed={changed} />
       </li>)}</ol>}
     </div>
   </section>

@@ -94,7 +94,7 @@ test('Clarity and Tag Manager start only after consent, never on admin pages, an
   assert.notEqual(renderAdmin(), '', 'the admin page renders while no tracker is loaded')
 
   // The page from a payment e-mail has the payment's id after "#": no tracker may read that address.
-  consent.configureAnalytics('/received')
+  consent.configureAnalytics('/my-code')
   assert.equal(clarityScripts().length + gtmScripts().length, 0, 'the receipt page stays untracked')
 
   consent.configureAnalytics('/shop-all')

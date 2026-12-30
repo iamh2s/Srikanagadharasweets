@@ -1,0 +1,8 @@
+/* A few short lines and one button at a time, for a phone first. */
+.ks-received { display: grid; gap: 16px; justify-items: start; padding-block: 40px 56px; }
+.ks-received :is(h1, p) { margin: 0; }
+.ks-received a { display: inline-block; padding-block: 10px; }
+.ks-received .cc-account-card { justify-self: stretch; max-width: 30rem; }
+.ks-my-code, .ks-my-money { display: grid; gap: 12px; justify-items: start; }
+.ks-my-code { border: 1px solid rgb(0 0 0 / 15%); border-radius: 12px; padding: 16px; justify-self: stretch; max-width: 30rem; }
+.ks-received h2 { margin: 0; overflow-wrap: anywhere; }
