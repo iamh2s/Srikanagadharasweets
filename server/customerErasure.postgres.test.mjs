@@ -20,6 +20,7 @@ import { foundationSpecialOfferStore } from './dist/server/infrastructure/founda
 import { postgresAdminRoutes } from './dist/server/infrastructure/postgresAdmin.js'
 import { postgresEnquiries } from './dist/server/infrastructure/postgresEnquiries.js'
 import { QUOTE_OPT_IN_LABEL, whatsAppSender } from './dist/server/infrastructure/whatsapp.js'
+import { customerOwner, knownEnquiryKey, knownKey, knownNumbers } from './dist/server/infrastructure/whatsappVerify.js'
 import { identityRoutes } from './dist/server/security/identity.js'
 import { customerErasureRoutes, erasureFollowUp, erasureLedgerKey, erasurePreview, erasureStartup, erasureSweep, syncErasureLedger }
   from './dist/server/infrastructure/customerErasure.js'
@@ -625,6 +626,23 @@ test('14. ten erasures a day across all admins, counted under the shop-wide lock
   const [left, right] = await Promise.all(answers.map(r => r.json()))
   assert.equal(left.data.ref, right.data.ref)
   assert.equal((await h.erasures()).length, 1)
+})
+
+test('8b. an erasure forgets the WhatsApp numbers the customer proved and the device behind an erased enquiry; others keep theirs', async () => {
+  const h = await harness()
+  const staff = await h.admin()
+  const gone = await h.customer({ email: 'gone@example.com' })
+  const kept = await h.customer({ email: 'kept@example.com' })
+  const enquiry = await h.enquiry({ email: 'gone@example.com' })
+  const numbers = knownNumbers(redis), phone = '+919000091111'
+  const [customer, stays, device, elsewhere] = [customerOwner(gone.uid), customerOwner(kept.uid), 'device:' + randomUUID(), 'device:' + randomUUID()]
+  for (const owner of [customer, stays, device, elsewhere]) await numbers.remember(owner, phone)
+  await redis.set(knownEnquiryKey(enquiry), knownKey(device))
+  const answer = (await (await h.erase(staff, 'gone@example.com', await h.preview(staff, 'gone@example.com'))).json()).data
+  assert.equal(answer.followUp, 'done')
+  assert.deepEqual(await Promise.all([customer, stays, device, elsewhere].map(owner => numbers.has(owner, phone))), [false, true, false, true])
+  assert.equal(await redis.exists(knownEnquiryKey(enquiry)), 0)
+  await redis.del([knownKey(stays), knownKey(elsewhere)])
 })
 
 test('15. a failed session delete keeps the follow-up pending even after Firebase succeeds, and the old session is refused', async () => {

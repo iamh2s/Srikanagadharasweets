@@ -359,5 +359,7 @@ export function identityRoutes(
     res.sendStatus(204)
   })
   router.use(handleBody)
-  return { router, customerOnly, adminOnly }
+  // Who is signed in, for the public forms; it neither renews the session nor refuses anyone.
+  const customerUid = async (req: Request) => (await current(req, 'customer', false))?.uid
+  return { router, customerOnly, adminOnly, customerUid }
 }

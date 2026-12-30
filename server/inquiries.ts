@@ -163,17 +163,31 @@ export function inquiryRoutes(store: { create: (id: string, fields: PublicEnquir
   }
   const small = json({ limit: '1kb', inflate: false })
   const badInput = { status: 422, code: 'INVALID_INPUT', message: 'Provide your phone number and code.' }
+  const secure = exactOrigin?.startsWith('https:') ?? false
+  const phoneOnly = z.strictObject({ phone: z.string().max(20) })
+  // Whether this customer or device already proved this number; the page asks before it offers a code. Sends nothing.
+  router.post('/whatsapp/known', guard, small, (req, res, next) => {
+    if (!codes) return sendFailure(res, whatsappCodeOff)
+    const body = phoneOnly.safeParse(req.body)
+    if (!body.success) return sendFailure(res, badInput)
+    const problem = codes.phoneProblem(body.data.phone)
+    if (problem) return sendFailure(res, problem)
+    res.locals.whatsappPhone = body.data.phone
+    next()
+  }, formLimit(stores, { name: 'whatsapp-known', limit: 120, windowMs: 60 * 60_000, message: 'Too many tries. Please try again later.' }), async (req, res) =>
+    res.json({ data: { verified: await codes!.known(req, secure, res.locals.whatsappPhone) } }))
   // Header, off, body, phone and security check come before the per-address count; the code caps are counted after it.
   router.post('/whatsapp/start', guard, small, async (req, res, next) => {
     if (!codes) return sendFailure(res, whatsappCodeOff)
-    const body = z.strictObject({ phone: z.string().max(20) }).safeParse(req.body)
+    const body = phoneOnly.safeParse(req.body)
     if (!body.success) return sendFailure(res, badInput)
     const problem = codes.phoneProblem(body.data.phone)
     if (problem) return sendFailure(res, problem)
     if (!await human(req, res)) return
     res.locals.whatsappPhone = body.data.phone
     next()
-  }, codes ? codes.perAddress(stores) : (_req, _res, next) => next(), async (_req, res) => {
+  }, codes ? codes.perAddress(stores) : (_req, _res, next) => next(), async (req, res) => {
+    if (await codes!.known(req, secure, res.locals.whatsappPhone)) return res.json({ data: { status: 'verified' } })
     const result = await codes!.start(res.locals.whatsappPhone, res.locals.requestId)
     if ('status' in result) return sendFailure(res, result)
     return res.status(202).json({ data: { status: 'sent', ...result } })
@@ -189,10 +203,11 @@ export function inquiryRoutes(store: { create: (id: string, fields: PublicEnquir
     if (problem) return sendFailure(res, problem)
     res.locals.whatsappCheck = body.data
     next()
-  }, checks, async (_req, res) => {
+  }, checks, async (req, res) => {
     const { verificationId, phone, code } = res.locals.whatsappCheck as { verificationId: string, phone: string, code: string }
     const failure = await codes!.check(verificationId, phone, code)
     if (failure) return sendFailure(res, failure)
+    await codes!.proved(req, secure, phone)
     return res.json({ data: { verified: true } })
   })
   // Origin, body, input and security check come before the limiter, so only checked enquiries count: mobile networks
@@ -210,14 +225,17 @@ export function inquiryRoutes(store: { create: (id: string, fields: PublicEnquir
     if (!await human(req, res)) return
     res.locals.enquiry = { id: id.data, fields: fields.data, proof: proof.data }
     next()
-  }, ...dailyLimits, perAddress, perEmail, perPhone, async (_req, res) => {
+  }, ...dailyLimits, perAddress, perEmail, perPhone, async (req, res) => {
     const { id, fields, proof } = res.locals.enquiry as { id: string, fields: PublicEnquiry, proof?: string }
-    // With WhatsApp on, the tick needs a code proof for this phone, spent on this enquiry only (a retry of it passes).
-    if (codes && fields.whatsappOptIn && !(proof && await codes.spend(proof, fields.phone!, id))) {
+    // With WhatsApp on, the tick needs a known number, or a code proof for this phone, spent on this enquiry only (a retry of
+    // it passes).
+    const fresh = Boolean(codes && fields.whatsappOptIn && proof && await codes.spend(proof, fields.phone!, id))
+    if (codes && fields.whatsappOptIn && !fresh && !await codes.known(req, secure, fields.phone!)) {
       return fail(res, 409, 'WHATSAPP_NOT_VERIFIED', 'Confirm your WhatsApp number with the code first, or untick WhatsApp messages.')
     }
     const result = await store.create(id, fields)
     if (result === 'conflict') return fail(res, 409, 'INQUIRY_CHANGED', 'The enquiry changed. Please try again.')
+    if (codes && fields.whatsappOptIn) await codes.accepted(req, res, secure, fields.phone!, id, fresh)
     res.status(result === 'created' ? 201 : 200).json({ data: { reference: id, whatsappQueued: await store.whatsappQueued?.(id) ?? false } })
   })
   const bodyError: ErrorRequestHandler = (error, _req, res, next) => {

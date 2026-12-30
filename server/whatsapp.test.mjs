@@ -5,7 +5,7 @@ import { once } from 'node:events'
 import { createHash, randomUUID } from 'node:crypto'
 import express from 'express'
 import { createClient } from 'redis'
-import { FORM_CODES_PER_DAY, FORM_CODES_PER_PHONE_DAY, formWhatsAppCodes, readVerifyLimits, verifiedWhatsApp, whatsappVerifyRoutes } from './dist/server/infrastructure/whatsappVerify.js'
+import { customerOwner, FORM_CODES_PER_DAY, FORM_CODES_PER_PHONE_DAY, formWhatsAppCodes, knownEnquiryKey, knownKey, knownNumbers, readVerifyLimits, verifiedWhatsApp, whatsappVerifyRoutes } from './dist/server/infrastructure/whatsappVerify.js'
 import { inquiryRoutes } from './dist/server/inquiries.js'
 
 // A fake token shape only; never a real one.
@@ -173,7 +173,7 @@ test('WhatsApp number check: codes, tries, sessions, phones and caps', { skip: !
   const sent = []
   const request = async (_target, init) => { sent.push(JSON.parse(init.body)); return answer() }
   // A signed-in customer whose session key comes from a header; without one, no session.
-  const customer = (req, res, next) => { res.locals.customerSession = req.get('X-Session') ?? ''; next() }
+  const customer = (req, res, next) => { res.locals.customerSession = res.locals.customerUid = req.get('X-Session') ?? ''; next() }
   const serve = async (configured, limits) => {
     const server = express().use('/verify', whatsappVerifyRoutes(redis, customer, configured, 'sks_whatsapp_code', undefined,
       { ...readVerifyLimits({}), ...limits }, request)).listen(0, '127.0.0.1')
@@ -223,8 +223,9 @@ test('WhatsApp number check: codes, tries, sessions, phones and caps', { skip: !
   assert.deepEqual((await call(base, '/check', randomUUID(), { phone: mine, code })).slice(0, 2), [410, 'CODE_EXPIRED'])
   assert.deepEqual((await call(base, '/check', session, { phone: mine, code })).slice(0, 2), [200, { data: { verified: true } }])
   assert.deepEqual((await call(base, '/check', session, { phone: mine, code })).slice(0, 2), [410, 'CODE_EXPIRED'], 'no replay')
-  assert.equal(await verifiedWhatsApp(redis)({ locals: { customerSession: session } }), mine)
-  assert.equal(await verifiedWhatsApp(redis)({ locals: { customerSession: randomUUID() } }), undefined)
+  assert.equal(await verifiedWhatsApp(redis)({ locals: { customerUid: session } }, mine), true)
+  assert.equal(await verifiedWhatsApp(redis)({ locals: { customerUid: session } }, other), false)
+  assert.equal(await verifiedWhatsApp(redis)({ locals: { customerUid: randomUUID() } }, mine), false)
 
   // A resend replaces the code; 5 wrong tries lock it, even for the right code after.
   const again = randomUUID(), number = phone()
@@ -326,7 +327,7 @@ test('enquiry forms: WhatsApp code by verification id, one enquiry per proof, ke
   assert.deepEqual((await call(base + '/whatsapp/check', { verificationId, phone, code })).slice(0, 2), [200, { data: { verified: true } }])
   assert.deepEqual((await call(base + '/whatsapp/check', { verificationId, phone, code }))[1], 'CODE_EXPIRED', 'single use')
   // A form proof never counts for checkout; Redis holds the id only as a hash.
-  assert.equal(await verifiedWhatsApp(redis)({ locals: { customerSession: verificationId } }), undefined)
+  assert.equal(await verifiedWhatsApp(redis)({ locals: { customerUid: verificationId } }, phone), false)
   assert.equal((await redis.keys('*' + verificationId + '*')).length, 0)
   // Five wrong codes lock a form code, even for the right code after.
   const [, again] = await call(base + '/whatsapp/start', { phone })
@@ -351,7 +352,7 @@ test('enquiry forms: WhatsApp code by verification id, one enquiry per proof, ke
 
   // A checkout proof never counts for a form, even with an id of the same shape.
   const session = 'C'.repeat(43)
-  await redis.set('sks:wa-verified:' + session, JSON.stringify({ phone, at: Date.now() }), { EX: 60 })
+  await knownNumbers(redis).remember(customerOwner(session), phone)
   assert.equal(await codes.spend(session, phone, randomUUID()), false)
 
   // At most 30 form codes a day; a refused form code uses up none of the shared day.
@@ -361,7 +362,7 @@ test('enquiry forms: WhatsApp code by verification id, one enquiry per proof, ke
   assert.deepEqual([capped, cappedCode], [429, 'TOO_MANY_CODES'])
   assert.ok(cappedError.details.retryAfterSeconds > 0)
   assert.equal(await redis.get('sks:wa-cap:day'), dayBefore)
-  await redis.del(['sks:wa-cap:form-day', 'sks:wa-verified:' + session])
+  await redis.del(['sks:wa-cap:form-day', knownKey(customerOwner(session))])
   // At most 5 form codes a day to one number.
   const busy = '+919000061114'
   const hashed = createHash('sha256').update('sks:wa-phone:' + busy).digest('hex').slice(0, 32)
@@ -376,4 +377,176 @@ test('enquiry forms: WhatsApp code by verification id, one enquiry per proof, ke
   assert.equal(sent.length, before)
 
   for (const line of logs) for (const secret of [code, phone.slice(3), verificationId]) assert.ok(!line.includes(secret), line)
+})
+
+// Owner, 30 Dec: the same number needs no second code; a new customer, a new number or a new device does.
+test('checkout asks each customer once per number, and sends nothing for a known one', { skip: !redisUrl && 'requires disposable Redis' }, async t => {
+  const redis = createClient({ url: redisUrl })
+  await redis.connect()
+  t.after(() => redis.quit())
+  await redis.del('sks:wa-cap:day')
+  let sent = []
+  const request = async (_target, init) => { sent.push(JSON.parse(init.body)); return Response.json({ messages: [{ id: 'wamid.known' }] }) }
+  const customer = (req, res, next) => { res.locals.customerUid = req.get('X-Uid'); res.locals.customerSession = req.get('X-Session'); next() }
+  const server = express().use('/verify', whatsappVerifyRoutes(redis, customer, readWhatsAppConfig(full), 'sks_whatsapp_code', undefined,
+    { ...readVerifyLimits({}), perSession: 50, perPhone: 50 }, request)).listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => server.close())
+  const call = async (path, uid, body) => {
+    const response = await fetch('http://127.0.0.1:' + server.address().port + '/verify' + path, { method: 'POST', body: JSON.stringify(body),
+      headers: { 'Content-Type': 'application/json', 'X-Uid': uid, 'X-Session': randomSession(uid) } })
+    const json = await response.json()
+    return [response.status, json.data ?? json.error.code]
+  }
+  // Every sign-in has its own session; the memory belongs to the customer.
+  let signIn = 0
+  const randomSession = uid => uid + '-' + signIn
+  const [one, two, mine, other] = ['uid-' + randomUUID(), 'uid-' + randomUUID(), '+919000071111', '+919000071112']
+  const prove = async (uid, phone) => {
+    assert.equal((await call('/start', uid, { phone }))[0], 202)
+    assert.equal((await call('/check', uid, { phone, code: sent.at(-1).template.components[0].parameters[0].text }))[0], 200)
+  }
+  const order = (uid, phone) => verifiedWhatsApp(redis)({ locals: { customerUid: uid } }, phone)
+
+  assert.deepEqual(await call('/known', one, { phone: mine }), [200, { verified: false }], 'a new customer is asked')
+  assert.equal(await order(one, mine), false)
+  await prove(one, mine)
+  signIn++
+  sent = []
+  const day = await redis.get('sks:wa-cap:day')
+  assert.deepEqual(await call('/known', one, { phone: mine }), [200, { verified: true }])
+  assert.deepEqual(await call('/start', one, { phone: mine }), [200, { status: 'verified' }])
+  assert.equal(await order(one, mine), true)
+  assert.deepEqual([sent.length, await redis.get('sks:wa-cap:day')], [0, day], 'no message and no cap used')
+  // Another number, and another customer with the same number, are asked.
+  assert.deepEqual([await call('/known', one, { phone: other }), await order(one, other)], [[200, { verified: false }], false])
+  assert.deepEqual([await call('/known', two, { phone: mine }), await order(two, mine)], [[200, { verified: false }], false])
+  assert.equal((await call('/start', two, { phone: mine }))[0], 202)
+  // Both numbers of one customer stay known.
+  await prove(one, other)
+  assert.deepEqual([await order(one, mine), await order(one, other)], [true, true])
+  assert.deepEqual(await call('/known', one, { phone: '98765' }), [422, 'INVALID_PHONE'])
+  assert.deepEqual(await call('/known', one, { phone: mine, extra: 1 }), [422, 'INVALID_INPUT'])
+
+  // Only hashes, for 180 days from the right code: use never renews it, and an older one is asked again and dropped.
+  const key = knownKey(customerOwner(one)), dayMs = 86_400_000
+  const stored = await redis.zRangeWithScores(key, 0, -1)
+  assert.equal(stored.length, 2)
+  for (const text of [key, ...stored.map(item => item.value)]) assert.ok(!text.includes(one) && !text.includes(mine.slice(3)), text)
+  assert.ok(await redis.ttl(key) > 179 * 86_400)
+  const [first] = stored
+  await redis.zAdd(key, { value: first.value, score: Date.now() - 179 * dayMs })
+  assert.deepEqual([await order(one, mine), await call('/start', one, { phone: mine })], [true, [200, { status: 'verified' }]])
+  assert.ok(await redis.zScore(key, first.value) < Date.now() - 178 * dayMs)
+  await redis.zAdd(key, { value: first.value, score: Date.now() - 181 * dayMs })
+  assert.deepEqual([await order(one, mine), await redis.zScore(key, first.value)], [false, null])
+  // Redis lost it, or the customer was deleted: asked again, and a late use does not bring it back.
+  await redis.del(key)
+  assert.deepEqual([await call('/known', one, { phone: other }), await order(one, other), await redis.exists(key)], [[200, { verified: false }], false, 0])
+  const down = { zRemRangeByScore: async () => { throw new Error('redis unavailable') } }
+  assert.equal(await verifiedWhatsApp(down)({ locals: { customerUid: one } }, mine), false, 'Redis down: asked again')
+  // At most 20 numbers each, the newest.
+  for (let i = 0; i < 22; i++) await knownNumbers(redis).remember(customerOwner(one), '+9190000720' + String(i).padStart(2, '0'))
+  assert.equal(await redis.zCard(key), 20)
+  assert.deepEqual([await order(one, '+919000072000'), await order(one, '+919000072021')], [false, true])
+  await redis.del(key)
+})
+
+test('forms ask a visitor once per device, a signed-in customer once per account, and never trust a typed number', { skip: !redisUrl && 'requires disposable Redis' }, async t => {
+  const redis = createClient({ url: redisUrl })
+  await redis.connect()
+  t.after(() => redis.quit())
+  await redis.del(['sks:wa-cap:day', 'sks:wa-cap:form-day'])
+  let sent = []
+  const request = async (_target, init) => { sent.push(JSON.parse(init.body)); return Response.json({ messages: [{ id: 'wamid.device' }] }) }
+  let human = true
+  const store = { create: () => 'created' }
+  const fail = (res, status, code, message) => res.status(status).json({ error: { code, message } })
+  // The request limits have their own tests; here every count is the first.
+  const roomy = () => ({ init() {}, increment: async () => ({ totalHits: 1, resetTime: new Date(Date.now() + 60_000) }), decrement() {}, resetKey() {} })
+  const signedIn = async req => { if (req.get('X-Uid') === 'broken') throw new Error('sign-in unavailable'); return req.get('X-Uid') }
+  const serve = async origin => {
+    const codes = formWhatsAppCodes(redis, readWhatsAppConfig(full), 'sks_whatsapp_code', { ...readVerifyLimits({}), perPhone: 50 }, request, signedIn)
+    // The day's count per number is not under test either.
+    await redis.del([phone, other].map(number => 'sks:wa-cap:form-phone-day:' + createHash('sha256').update('sks:wa-phone:' + number).digest('hex').slice(0, 32)))
+    const server = express().use('/inquiries', inquiryRoutes(store, fail, { siteKey: 'fixture', verify: async () => human }, roomy, origin, codes))
+      .listen(0, '127.0.0.1')
+    await once(server, 'listening')
+    t.after(() => server.close())
+    return 'http://127.0.0.1:' + server.address().port + '/inquiries'
+  }
+  const phone = '+919000081111', other = '+919000081112'
+  const [base, secure] = [await serve(), await serve('https://shop.example.test')]
+  const call = async (path, body, headers = {}, target = base) => {
+    const response = await fetch(target + path, { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json',
+      'X-Inquiry-Request': '1', 'X-Captcha-Token': 'fixture', 'Idempotency-Key': randomUUID(), ...headers } })
+    const json = await response.json()
+    return { status: response.status, data: json.data ?? json.error.code, cookies: response.headers.getSetCookie() }
+  }
+  const prove = async (number, headers, target) => {
+    const { data } = await call('/whatsapp/start', { phone: number }, headers, target)
+    const done = await call('/whatsapp/check', { verificationId: data.verificationId, phone: number,
+      code: sent.at(-1).template.components[0].parameters[0].text }, headers, target)
+    assert.deepEqual([done.status, done.cookies], [200, []], 'a code alone sets no cookie')
+    return data.verificationId
+  }
+  const known = async (number, headers) => (await call('/whatsapp/known', { phone: number }, headers)).data
+  const enquiry = (number, headers, whatsappVerification, target) => call('', { type: 'contact', name: 'Test Guest', phone: number, message: 'Please call me.',
+    whatsappOptIn: true, whatsappVerification }, headers, target)
+  // A code, then the enquiry it was for: the visitor's device is remembered only then.
+  const proveAndSend = async (number, headers, target) => {
+    const { status, cookies } = await enquiry(number, headers, await prove(number, headers, target), target)
+    assert.equal(status, 201)
+    return cookies
+  }
+
+  assert.deepEqual(await known(phone), { verified: false })
+  const [cookie, ...more] = await proveAndSend(phone)
+  assert.equal(more.length, 0)
+  assert.match(cookie, /^sks_wa_device_dev=[A-Za-z0-9_-]{43}; Max-Age=15552000; Path=\/; .*HttpOnly; SameSite=Lax$/)
+  const device = { Cookie: cookie.split(';')[0] }
+  sent = []
+  assert.deepEqual(await known(phone, device), { verified: true })
+  const start = await call('/whatsapp/start', { phone }, device)
+  assert.deepEqual([start.status, start.data, sent.length], [200, { status: 'verified' }, 0])
+  // Known on this device: each new enquiry passes without a proof; use renews neither the number nor the cookie.
+  for (let i = 0; i < 2; i++) {
+    const { status, cookies } = await enquiry(phone, device)
+    assert.deepEqual([status, cookies], [201, []])
+  }
+  // The security check stays, for the code and for the enquiry.
+  human = false
+  assert.equal((await call('/whatsapp/start', { phone }, device)).data, 'CAPTCHA_REQUIRED')
+  assert.equal((await enquiry(phone, device)).data, 'CAPTCHA_REQUIRED')
+  human = true
+  // No cookie, another or a malformed device, another number: asked.
+  for (const headers of [{}, { Cookie: 'sks_wa_device_dev=' + 'x'.repeat(43) }, { Cookie: 'sks_wa_device_dev=' }]) {
+    assert.deepEqual([await known(phone, headers), (await enquiry(phone, headers)).data], [{ verified: false }, 'WHATSAPP_NOT_VERIFIED'])
+  }
+  assert.deepEqual([await known(other, device), (await enquiry(other, device)).data], [{ verified: false }, 'WHATSAPP_NOT_VERIFIED'])
+  // A second number on the same device keeps the device id.
+  assert.equal((await proveAndSend(other, device))[0].split(';')[0], device.Cookie)
+  assert.deepEqual([await known(phone, device), await known(other, device)], [{ verified: true }, { verified: true }])
+  assert.equal((await redis.keys('*' + device.Cookie.split('=')[1] + '*')).length, 0, 'the device id is kept only as a hash')
+
+  // Signed in: the customer's memory, shared with checkout, never the device's.
+  const uid = 'uid-' + randomUUID(), shopper = { ...device, 'X-Uid': uid }
+  assert.deepEqual([await known(phone, shopper), (await enquiry(phone, shopper)).data], [{ verified: false }, 'WHATSAPP_NOT_VERIFIED'])
+  await prove(phone, { 'X-Uid': uid })
+  assert.equal(await verifiedWhatsApp(redis)({ locals: { customerUid: uid } }, phone), true)
+  const own = randomUUID(), used = await enquiry(phone, { ...device, 'X-Uid': uid, 'Idempotency-Key': own })
+  assert.deepEqual([await known(phone, { 'X-Uid': uid }), used.status, used.cookies, await redis.exists(knownEnquiryKey(own))], [{ verified: true }, 201, [], 0],
+    'no device entry for a customer')
+  // The sign-in can't be read: nothing counts as known and nothing is remembered.
+  assert.deepEqual([await known(phone, { ...device, 'X-Uid': 'broken' }), await proveAndSend(phone, { ...device, 'X-Uid': 'broken' })], [{ verified: false }, []])
+
+  // Erasing an enquiry can find the device that sent it.
+  const id = randomUUID()
+  await enquiry(phone, { ...device, 'Idempotency-Key': id })
+  assert.equal(await redis.get(knownEnquiryKey(id)), knownKey('device:' + device.Cookie.split('=')[1]))
+  assert.ok(await redis.ttl(knownEnquiryKey(id)) > 179 * 86_400)
+  // Over https the cookie is host-bound and secure.
+  assert.match((await proveAndSend(phone, { Origin: 'https://shop.example.test' }, secure))[0], /^__Host-sks_wa_device=.*Path=\/; .*HttpOnly; Secure; SameSite=Lax$/)
+  assert.equal((await call('/whatsapp/known', { phone }, {}, secure)).data, 'ORIGIN_DENIED')
+  await redis.del(knownKey(customerOwner(uid)))
 })

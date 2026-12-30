@@ -166,6 +166,7 @@ export const inventory = {
   'POST /api/v1/inquiries': { kind: 'enquiry', limits: ['inquiries', 'inquiry-email', 'inquiry-phone'], body: 8 },
   // The forms' WhatsApp code: the form guard, then 409 while WhatsApp is off; on, the security check and the shared code limit.
   'POST /api/v1/inquiries/whatsapp/start': { kind: 'enquiry-code', limits: ['whatsapp-code'], body: 1 },
+  'POST /api/v1/inquiries/whatsapp/known': { kind: 'enquiry-code', limits: ['whatsapp-known'], body: 1 },
   'POST /api/v1/inquiries/whatsapp/check': { kind: 'enquiry-code', limits: ['whatsapp-code-check'], body: 1 },
   // Counted per visitor before the sign-in, so nobody can try ids without end.
   'POST /api/v1/receipt/confirm': { ...customer(1), limits: ['receipt', 'customer-writes'], first: 'receipt', tooLarge: 404 },

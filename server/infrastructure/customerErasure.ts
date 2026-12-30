@@ -9,6 +9,7 @@ import { adminFailure, recheckAdmin, recordAction } from './adminCatalog.js'
 import type { createFoundation } from './foundation.js'
 import { missingRefund } from './orderStage.js'
 import { canonicalGmail } from './superAdminManagement.js'
+import { customerOwner, knownEnquiryKey, knownKey } from './whatsappVerify.js'
 
 // Customer data deletion (docs/customer-data-deletion-spec.md). Nothing here logs, stores or hashes the identifier.
 export const erasureLedgerKey = 'sks:erasure:ledger'
@@ -253,6 +254,11 @@ export async function erasureFollowUp(db: PrismaClient, redis: Redis, auth: Fire
   try {
     const ids = ledgerIds(erasure.erasedIds)
     if (ids.length) await redis.sAdd(erasureLedgerKey, ids)
+    // The device that sent an erased enquiry forgets the WhatsApp numbers it proved.
+    for (const enquiry of ids.flatMap(value => value.startsWith('enquiry:') ? [knownEnquiryKey(value.slice(8))] : [])) {
+      const device = await redis.get(enquiry)
+      if (device) await redis.del([device, enquiry])
+    }
     ledger = true
   } catch { /* retried by the sweep */ }
   const uids = erasure.accounts.flatMap(account => account.firebaseUid ? [account.firebaseUid] : [])
@@ -267,7 +273,7 @@ export async function erasureFollowUp(db: PrismaClient, redis: Redis, auth: Fire
         const owner = 'sks:auth:owner:' + sha(uid)
         const digest = await redis.get(owner)
         if (digest) await redis.del('sks:auth:session:' + digest)
-        await redis.del(owner)
+        await redis.del([owner, knownKey(customerOwner(uid))])
         await db.customerErasureAccount.update({ where, data: { sessionsCleared: true } })
         account.sessionsCleared = true
       } catch { /* retried by the sweep */ }

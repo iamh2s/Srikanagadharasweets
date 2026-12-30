@@ -318,7 +318,7 @@ test('order create stores the opt-in only while the feature is on and never for 
   // The phone this session proved with a WhatsApp code (the code routes have their own tests).
   let verified = '+919000099999'
   const servers = await Promise.all([true, false].map(async whatsapp => {
-    const orders = customerOrderRoutes(db, fixtureCustomer, () => at, true, undefined, whatsapp, false, undefined, false, async () => verified)
+    const orders = customerOrderRoutes(db, fixtureCustomer, () => at, true, undefined, whatsapp, false, undefined, false, async (_res, phone) => phone === verified)
     const server = createApp(undefined, catalog, false, undefined, async () => true, undefined, undefined, orders, payments).listen(0, '127.0.0.1')
     await once(server, 'listening')
     return server

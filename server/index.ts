@@ -289,7 +289,7 @@ const persistentManagement = foundation && identity && env.POSTGRES_ADMIN_ENABLE
         Boolean(whatsapp && quoteMessages)),
       enquiries: postgresEnquiries(foundation.prisma, Boolean(whatsapp && quoteMessages)), origin: env.AUTH_ORIGIN,
       gift: giftRoutes(foundation.prisma, rateLimitStore), receipt: googleDirectory && receiptRoutes(foundation.prisma, identity.customerOnly, googleDirectory, rateLimitStore),
-      ...(whatsapp && quoteMessages && { whatsappCodes: formWhatsAppCodes(foundation.redis, whatsapp, otpTemplate, readVerifyLimits()) }) }
+      ...(whatsapp && quoteMessages && { whatsappCodes: formWhatsAppCodes(foundation.redis, whatsapp, otpTemplate, readVerifyLimits(), fetch, identity.customerUid) }) }
   : undefined
 
 const app = createApp(

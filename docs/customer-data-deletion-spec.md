@@ -60,6 +60,8 @@ replaced. "Keep" means unchanged.
 | `sks:auth:owner:<sha256(uid)>` (customer scope) | The live session's digest | **Erase**, after reading the digest. |
 | `sks:auth:session:<digest>` | The session: uid, role, expiry, and the Google photo URL (`identity.ts:216-217`) | **Erase**. |
 | `sks:erasure:ledger` (new; a set with **no expiry**) | Ids only: `customer:<uuid>`, `enquiry:<uuid>`, `order:<uuid>` for every erased row. No names, emails or phones. | **Write**, after the commit (§5 step 8). It lets an erasure survive a database restore (§9). A move of Redis (Upstash, Hostinger) must copy this key. |
+| `sks:wa-known:<hash of the owner>` | The WhatsApp numbers a customer or a visitor's device proved, as hashes that include the owner, 180 days from the right code | **Erase** the customer's by uid, and a device's through an erased enquiry (next row). A failure keeps the follow-up pending. |
+| `sks:wa-known-enquiry:<enquiry id>` | Which device key sent the enquiry, 180 days | **Erase**, after reading it. A device is remembered only when its enquiry is accepted, so every device has one. |
 | `sks:csrf:*`, `sks:rate:api:*`, `sks:rate:inquiries:*`, `sks:auth:rate:*` | Tokens and counters keyed by session hash or IP, expiring within 15 minutes | **Leave to expire**. They hold no name, email or phone and can't be found by them. |
 
 Guest carts: `server/guestCart.ts` (`test_guest_carts`) exists only in the test build. The live saved bag is in the

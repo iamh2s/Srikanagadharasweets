@@ -1,16 +1,18 @@
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
-import { Router, json, type RequestHandler, type Response } from 'express'
+import { Router, json, type Request, type RequestHandler, type Response } from 'express'
 import type { createFoundation } from './foundation.js'
 import { z } from 'zod'
 import { formLimit, type LimitStores } from '../security/writeLimits.js'
 import { sendTemplate, type WhatsAppConfig } from './whatsapp.js'
 
 // The WhatsApp number check before the checkout tick counts (owner, 21 Dec). The code is kept only as an HMAC, bound to the
-// session and the phone, for as long as Meta keeps the message (5 minutes); a right code marks the phone verified for that
-// session for 30 minutes, and the order route re-reads it. Logs carry codes only: never the phone or the code.
+// session and the phone, for as long as Meta keeps the message (5 minutes); a right code makes the number known for that
+// customer (knownNumbers below), and the order route reads it again. Logs carry codes only: never the phone or the code.
 type Redis = ReturnType<typeof createFoundation>['redis']
 export const CODE_TTL_SECONDS = 300
 export const VERIFIED_TTL_SECONDS = 30 * 60
+const KNOWN_TTL_SECONDS = 180 * 86_400
+const KNOWN_NUMBERS = 20
 const MAX_ATTEMPTS = 5
 const RESEND_SECONDS = 60
 const hourMs = 60 * 60_000
@@ -22,10 +24,9 @@ const mac = (session: string, phone: string, code: string) => createHmac('sha256
 const phoneHash = (phone: string) => createHash('sha256').update('sks:wa-phone:' + phone).digest('hex').slice(0, 32)
 // Checkout codes are keyed by the sign-in session, form codes by a random verification id. The prefixes differ, so a code
 // or a proof from one can never be used for the other.
-type Scope = { code: string, verified: string }
-const CHECKOUT: Scope = { code: 'sks:wa-code:', verified: 'sks:wa-verified:' }
-const FORM: Scope = { code: 'sks:wa-form-code:', verified: 'sks:wa-form-verified:' }
-const verifiedKey = (session: string) => CHECKOUT.verified + session
+const CHECKOUT = 'sks:wa-code:'
+const FORM = 'sks:wa-form-code:'
+const formProof = (id: string) => 'sks:wa-form-verified:' + formKey(id)
 // Form codes come out of the shared daily budget, at most this many a day, so the forms can never use up checkout's codes.
 export const FORM_CODES_PER_DAY = 30
 // And at most this many form codes a day to one number.
@@ -66,13 +67,36 @@ export function readVerifyLimits(env: Record<string, string | undefined> = proce
     perDay: read(env.WHATSAPP_OTP_PER_DAY, 100), perAddress: read(env.WHATSAPP_OTP_PER_IP_HOUR, 10) }
 }
 
-// The phone this session proved, if within 30 minutes; the order route calls it inside its transaction.
-export const verifiedWhatsApp = (redis: Redis) => async (res: Response) => {
-  const session = res.locals.customerSession as string | undefined
-  const stored = session ? await redis.get(verifiedKey(session)) : null
-  const value = stored ? JSON.parse(stored) as { phone: string, at: number } : undefined
-  return value && Date.now() - value.at < VERIFIED_TTL_SECONDS * 1000 ? value.phone : undefined
+// The numbers a customer or a visitor's device has proved, so the same one needs no second code (owner, 30 Dec): a sorted set
+// per owner, scored by the time of the right code, for 180 days; use never renews it, because numbers get new owners. The
+// owner is part of every hash and is never stored or logged, so Redis alone shows neither owner nor phone.
+const sha = (text: string) => createHash('sha256').update(text).digest('hex')
+export const customerOwner = (uid: string) => 'customer:' + uid
+export const knownKey = (owner: string) => 'sks:wa-known:' + sha('sks:wa-known-owner:' + owner)
+// The device that sent a form, by enquiry, so erasing the enquiry can forget that device too.
+export const knownEnquiryKey = (id: string) => 'sks:wa-known-enquiry:' + id
+const knownMember = (owner: string, phone: string) => sha('sks:wa-known-phone:' + owner + '\n' + phone)
+export function knownNumbers(redis: Redis) {
+  return {
+    // Redis down or the entry gone: not known, so the code is asked again.
+    async has(owner: string, phone: string) {
+      const key = knownKey(owner)
+      try {
+        await redis.zRemRangeByScore(key, 0, Date.now() - KNOWN_TTL_SECONDS * 1000)
+        return await redis.zScore(key, knownMember(owner, phone)) !== null
+      } catch { return false }
+    },
+    async remember(owner: string, phone: string) {
+      const key = knownKey(owner)
+      await redis.multi().zAdd(key, { value: knownMember(owner, phone), score: Date.now() })
+        .zRemRangeByRank(key, 0, -KNOWN_NUMBERS - 1).expire(key, KNOWN_TTL_SECONDS).exec()
+    },
+  }
 }
+
+// Whether this customer proved this number; the order route calls it inside its transaction.
+export const verifiedWhatsApp = (redis: Redis) => async (res: Response, phone: string) =>
+  knownNumbers(redis).has(customerOwner(res.locals.customerUid as string), phone)
 
 type Failure = { status: number, code: string, message: string, details?: object }
 const tooMany = (retryAfterSeconds: number): Failure =>
@@ -88,7 +112,7 @@ export const sendFailure = (res: Response, failure: Failure) => res.status(failu
 // The shared steps: count the caps, make, keep and send a code, and check a code. Used by checkout and by the forms.
 function codeSteps(redis: Redis, config: WhatsAppConfig, template: string, request: typeof fetch) {
   return {
-    async send(scope: Scope, id: string, phone: string, caps: (readonly [string, number, number])[], requestId: unknown): Promise<Failure | undefined> {
+    async send(scope: string, id: string, phone: string, caps: (readonly [string, number, number])[], requestId: unknown): Promise<Failure | undefined> {
       const [open, full, ttl] = await redis.eval(count, { keys: caps.map(([name]) => 'sks:wa-cap:' + name),
         arguments: [...caps.map(([, limit]) => String(limit)), ...caps.map(([, , windowMs]) => String(windowMs))] }) as [number, number?, number?]
       if (!open) {
@@ -96,7 +120,7 @@ function codeSteps(redis: Redis, config: WhatsAppConfig, template: string, reque
         return tooMany(Math.max(1, Math.ceil(ttl! / 1000)))
       }
       const code = String(randomInt(0, 1_000_000)).padStart(6, '0')
-      const key = scope.code + id
+      const key = scope + id
       // A new code replaces the old one, with fresh tries.
       await redis.multi().del(key).hSet(key, { mac: mac(key, phone, code).toString('hex'), attempts: '0' }).expire(key, CODE_TTL_SECONDS).exec()
       const outcome = await sendTemplate(config, request, phone, template, [
@@ -110,8 +134,8 @@ function codeSteps(redis: Redis, config: WhatsAppConfig, template: string, reque
       return { status: 502, code: 'WHATSAPP_SEND_FAILED', message: 'We could not send the code. Please try again.' }
     },
     // Undefined when the code is right; the caller then records the proof.
-    async check(scope: Scope, id: string, phone: string, code: string): Promise<Failure | undefined> {
-      const key = scope.code + id
+    async check(scope: string, id: string, phone: string, code: string): Promise<Failure | undefined> {
+      const key = scope + id
       const [state, tries, stored] = await redis.eval(attempt, { keys: [key], arguments: [String(MAX_ATTEMPTS)] }) as [number, number?, string?]
       if (state === 0) return { status: 410, code: 'CODE_EXPIRED', message: 'The code expired. Ask for a new one.' }
       if (state === 2) return tooManyAttempts
@@ -135,6 +159,7 @@ export function whatsappVerifyRoutes(redis: Redis, customerOnly: RequestHandler,
   stores?: LimitStores, limits = readVerifyLimits({}), request: typeof fetch = fetch) {
   const router = Router()
   const steps = config && codeSteps(redis, config, template, request)
+  const known = knownNumbers(redis)
   const input = z.strictObject({ phone: z.string().max(20), code: z.string().regex(/^\d{6}$/).optional() })
   // Off, the body, the phone: the cheap checks come before any limit counts.
   const checked: RequestHandler = (req, res, next) => {
@@ -151,9 +176,14 @@ export function whatsappVerifyRoutes(redis: Redis, customerOnly: RequestHandler,
   }
   router.use(customerOnly, json({ limit: '1kb', inflate: false }))
 
+  // The page asks this to show the number as verified; it sends nothing and answers only for the caller's own numbers.
+  router.post('/known', checked, async (_req, res) => res.json({ data: {
+    verified: await known.has(customerOwner(res.locals.customerUid), res.locals.whatsappVerify.phone) } }))
+
   router.post('/start', checked, perAddressLimit(stores, limits), async (_req, res) => {
     const session: string = res.locals.customerSession
     const { phone } = res.locals.whatsappVerify as { phone: string }
+    if (await known.has(customerOwner(res.locals.customerUid), phone)) return res.json({ data: { status: 'verified' } })
     const failure = await steps!.send(CHECKOUT, session, phone, [['session:' + session, limits.perSession, hourMs],
       ['phone:' + phoneHash(phone), limits.perPhone, hourMs], ['day', limits.perDay, 24 * hourMs]], res.locals.requestId)
     if (failure) return sendFailure(res, failure)
@@ -165,20 +195,56 @@ export function whatsappVerifyRoutes(redis: Redis, customerOnly: RequestHandler,
     const { phone, code } = res.locals.whatsappVerify as { phone: string, code: string }
     const failure = await steps!.check(CHECKOUT, session, phone, code)
     if (failure) return sendFailure(res, failure)
-    await redis.set(verifiedKey(session), JSON.stringify({ phone, at: Date.now() }), { EX: VERIFIED_TTL_SECONDS })
+    await known.remember(customerOwner(res.locals.customerUid), phone)
     return res.json({ data: { verified: true } })
   })
   return router
 }
 
 // The enquiry forms (22 Dec): no sign-in, so each code gets a random verification id. The enquiry route checks the form's
-// guards and captcha first, then calls these.
+// guards and captcha first, then calls these. A proved number is known for the signed-in customer at once, or else for the
+// device, by a random cookie, once an enquiry with that number was accepted (30 Dec).
 const verificationId = z.string().regex(/^[A-Za-z0-9_-]{43}$/)
 export function formWhatsAppCodes(redis: Redis, config: WhatsAppConfig, template: string, limits = readVerifyLimits({}),
-  request: typeof fetch = fetch) {
+  request: typeof fetch = fetch, customerUid?: (req: Request) => Promise<string | undefined>) {
   const steps = codeSteps(redis, config, template, request)
+  const known = knownNumbers(redis)
+  const cookieName = (secure: boolean) => secure ? '__Host-sks_wa_device' : 'sks_wa_device_dev'
+  // The customer when signed in, never the device then; undefined when the sign-in can't be read, so nothing is known or kept.
+  async function visitor(req: Request, secure: boolean): Promise<{ owner?: string, device?: string } | undefined> {
+    let uid: string | undefined
+    try { uid = await customerUid?.(req) } catch { return undefined }
+    if (uid) return { owner: customerOwner(uid) }
+    const name = cookieName(secure) + '='
+    const device = verificationId.safeParse(req.headers.cookie?.split(';').map(value => value.trim()).find(value => value.startsWith(name))?.slice(name.length)).data
+    return device ? { owner: 'device:' + device, device } : {}
+  }
   return {
     phoneProblem: wrongPhone,
+    async known(req: Request, secure: boolean, phone: string) {
+      const owner = (await visitor(req, secure))?.owner
+      return owner !== undefined && known.has(owner, phone)
+    },
+    // After a right code: a signed-in customer's number is known at once. A visitor's waits for the enquiry (accepted).
+    async proved(req: Request, secure: boolean, phone: string) {
+      const found = await visitor(req, secure)
+      if (found?.owner && !found.device) await known.remember(found.owner, phone)
+    },
+    // A ticked enquiry was stored. It notes the visitor's device, so that erasing the enquiry forgets it, and a number that
+    // came with a code is known on that device from now on. The enquiry is already saved, so a failure here only means that
+    // the code is asked again.
+    async accepted(req: Request, res: Response, secure: boolean, phone: string, enquiryId: string, fresh: boolean) {
+      const found = await visitor(req, secure)
+      if (!found || (found.owner && !found.device)) return
+      const device = found.device ?? randomBytes(32).toString('base64url')
+      const owner = 'device:' + device
+      try {
+        await redis.set(knownEnquiryKey(enquiryId), knownKey(owner), { EX: KNOWN_TTL_SECONDS })
+        if (!fresh) return
+        await known.remember(owner, phone)
+        res.cookie(cookieName(secure), device, { httpOnly: true, secure, sameSite: 'lax', path: '/', maxAge: KNOWN_TTL_SECONDS * 1000 })
+      } catch { /* asked again */ }
+    },
     perAddress: (stores?: LimitStores) => perAddressLimit(stores, limits),
     async start(phone: string, requestId: unknown): Promise<Failure | { verificationId: string, resendInSeconds: number }> {
       const id = randomBytes(32).toString('base64url')
@@ -191,14 +257,14 @@ export function formWhatsAppCodes(redis: Redis, config: WhatsAppConfig, template
     async check(id: string, phone: string, code: string): Promise<Failure | undefined> {
       if (!verificationId.safeParse(id).success) return { status: 410, code: 'CODE_EXPIRED', message: 'The code expired. Ask for a new one.' }
       const failure = await steps.check(FORM, formKey(id), phone, code)
-      const proof = FORM.verified + formKey(id)
+      const proof = formProof(id)
       if (!failure) await redis.multi().hSet(proof, { phone: phoneHash(phone) }).expire(proof, VERIFIED_TTL_SECONDS).exec()
       return failure
     },
     // True when the id proved this phone in the last 30 minutes and serves no other enquiry.
     async spend(id: string, phone: string, enquiryId: string) {
       return verificationId.safeParse(id).success
-        && await redis.eval(spend, { keys: [FORM.verified + formKey(id)], arguments: [phoneHash(phone), enquiryId] }) === 1
+        && await redis.eval(spend, { keys: [formProof(id)], arguments: [phoneHash(phone), enquiryId] }) === 1
     },
   }
 }

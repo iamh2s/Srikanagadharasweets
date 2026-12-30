@@ -70,8 +70,8 @@ export function customerOrderRoutes(
   prisma: PrismaClient, customerOnly: RequestHandler, now = Date.now, allowCheckout = true,
   localHistory?: ReturnType<typeof testPaymentStore>['customerHistory'], whatsapp = false, shopAlert = false, couponStore?: Store,
   closing = false,
-  // With WhatsApp on, the tick counts only for the number this session proved with a code (21 Dec).
-  whatsappVerified?: (res: Response) => Promise<string | undefined>,
+  // With WhatsApp on, the tick counts only for a number this customer proved with a code (21 and 30 Dec).
+  whatsappVerified?: (res: Response, phone: string) => Promise<boolean>,
 ) {
   const router = Router()
   const fail = (res: Response, status: number, code: string, message: string, details = {}) =>
@@ -111,9 +111,9 @@ export function customerOrderRoutes(
         where: { customerId_idempotencyKey: { customerId: owner.id, idempotencyKey: key.data } }, include: orderLines,
       })
       if (prior) return prior.intentHash === hash ? { order: prior, created: false } as const : { error: 'ORDER_CHANGED' } as const
-      // Re-read inside the transaction: the verified phone must be this order's contact, and still within its 30 minutes.
+      // Read inside the transaction: this customer must have proved this order's contact with a code.
       if (optIn && whatsapp && whatsappVerified && address.giftMessage === undefined
-        && await whatsappVerified(res) !== address.contact) return { error: 'WHATSAPP_NOT_VERIFIED' } as const
+        && !await whatsappVerified(res, address.contact)) return { error: 'WHATSAPP_NOT_VERIFIED' } as const
 
       const sweets = items.filter(item => item.sku.startsWith('KS-'))
       const boxes = items.filter(item => item.sku.startsWith('OFFER-')).map(item => ({ id: Number(item.sku.slice(6)), quantity: item.quantity }))
