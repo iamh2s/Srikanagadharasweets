@@ -606,13 +606,14 @@ function SpecialOffersAdmin({ csrfToken }: { csrfToken: string }) {
 /** The name a chat greets: it goes to the order's contact, which on a gift with a receiver's number is the buyer, not the receiver. */
 export const chatName = (customer?: { recipient?: string; receiverContact?: string } | null) => customer?.receiverContact ? undefined : customer?.recipient
 
-/** How many WhatsApp codes went out today. Amber from 100 on: when all are used, new customers can't check a number. */
+/** How many WhatsApp codes the last 24 hours used (the count starts with the first code, not at midnight). Amber from 100 on:
+ * when all are used, new customers can't check a number. */
 export function codesTodayLine(codes?: { today: number; limit: number }) {
   if (!codes) return null
   const { today, limit } = codes
-  if (today >= limit) return { warn: true, text: `All ${limit} WhatsApp codes for today are used. New customers must call to order until tomorrow.` }
+  if (today >= limit) return { warn: true, text: `All ${limit} WhatsApp codes are used. New customers must call to order. Codes start again within 24 hours.` }
   const warn = today >= 100
-  return { warn, text: `WhatsApp codes today: ${today} of ${limit}${warn ? '. When all are used, new customers must call to order.' : ''}` }
+  return { warn, text: `WhatsApp codes used in 24 hours: ${today} of ${limit}${warn ? '. When all are used, new customers must call to order.' : ''}` }
 }
 
 /** The WhatsApp chat that answers a customer's message, sent from the shop's own phone. */

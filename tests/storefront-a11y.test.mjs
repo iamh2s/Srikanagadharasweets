@@ -1673,14 +1673,14 @@ test('the code buttons look like buttons, and the security check line keeps its 
   assert.match(read('WhatsAppVerify.css'), /\.ks-wa-held \{ visibility: hidden; \}/)
 })
 
-test('the order page says how many WhatsApp codes went out today, and warns in amber from 100', async () => {
+test('the order page says how many WhatsApp codes the last 24 hours used, and warns in amber from 100', async () => {
   globalThis.window = { location: { hostname: 'shop.test' } }
   const { codesTodayLine } = await vite.ssrLoadModule('/src/pages/AdminPage.tsx').finally(() => { delete globalThis.window })
   assert.equal(codesTodayLine(undefined), null, 'WhatsApp off, or the count unreadable: no line')
-  assert.deepEqual(codesTodayLine({ today: 12, limit: 170 }), { warn: false, text: 'WhatsApp codes today: 12 of 170' })
+  assert.deepEqual(codesTodayLine({ today: 12, limit: 170 }), { warn: false, text: 'WhatsApp codes used in 24 hours: 12 of 170' })
   assert.equal(codesTodayLine({ today: 99, limit: 170 }).warn, false)
-  for (const today of [100, 104]) assert.deepEqual(codesTodayLine({ today, limit: 170 }), { warn: true, text: `WhatsApp codes today: ${today} of 170. When all are used, new customers must call to order.` })
-  for (const today of [170, 171]) assert.deepEqual(codesTodayLine({ today, limit: 170 }), { warn: true, text: 'All 170 WhatsApp codes for today are used. New customers must call to order until tomorrow.' })
+  for (const today of [100, 104]) assert.deepEqual(codesTodayLine({ today, limit: 170 }), { warn: true, text: `WhatsApp codes used in 24 hours: ${today} of 170. When all are used, new customers must call to order.` })
+  for (const today of [170, 171]) assert.deepEqual(codesTodayLine({ today, limit: 170 }), { warn: true, text: 'All 170 WhatsApp codes are used. New customers must call to order. Codes start again within 24 hours.' })
   const admin = readFileSync(new URL('../src/pages/AdminPage.tsx', import.meta.url), 'utf8')
   assert.match(admin, /\{codesLine && <p /)
   assert.match(admin, /setCodesToday\(whatsappCodes\)/)
