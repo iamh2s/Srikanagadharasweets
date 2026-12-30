@@ -1,6 +1,6 @@
 import { json, Router, type ErrorRequestHandler, type Request, type RequestHandler, type Response } from 'express'
 import { formLimit, hashedKey, type LimitStores } from './security/writeLimits.js'
-import type { turnstile } from './security/turnstile.js'
+import { humanCheck, type turnstile } from './security/turnstile.js'
 import type { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { locationInput } from './locations.js'
@@ -150,17 +150,7 @@ export function inquiryRoutes(store: { create: (id: string, fields: PublicEnquir
     }
     next()
   }
-  // False when the security check failed (the answer is sent).
-  const human = async (req: Request, res: Response) => {
-    if (!captcha) return true
-    const token = z.string().min(1).max(2048).safeParse(req.get('X-Captcha-Token'))
-    if (!token.success) return fail(res, 403, 'CAPTCHA_REQUIRED', 'Please complete the security check.'), false
-    let valid: boolean
-    try { valid = await captcha.verify(token.data, 'inquiry') }
-    catch { return fail(res, 503, 'CAPTCHA_UNAVAILABLE', 'The security check is unavailable. Please try again.'), false }
-    if (!valid) return fail(res, 403, 'CAPTCHA_REQUIRED', 'Please complete a new security check.'), false
-    return true
-  }
+  const human = humanCheck(captcha, fail)
   const small = json({ limit: '1kb', inflate: false })
   const badInput = { status: 422, code: 'INVALID_INPUT', message: 'Provide your phone number and code.' }
   const secure = exactOrigin?.startsWith('https:') ?? false

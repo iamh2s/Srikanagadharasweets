@@ -20,7 +20,9 @@ const orderInput = z.strictObject({
     street: requiredText(180), city: requiredText(80), state: requiredText(80),
     country: z.literal('India').optional(), email: z.string().trim().max(254).pipe(z.email()).optional(),
     pincode: z.string().regex(/^[1-9]\d{5}$/), giftMessage: z.string().trim().max(240).optional(),
-  }),
+    // A gift only: the receiver's phone for the courier. `contact` is the buyer's own number then.
+    receiverContact: z.string().regex(/^\+91[6-9]\d{9}$/).optional(),
+  }).refine(address => address.receiverContact === undefined || address.giftMessage !== undefined),
   date: z.iso.date(),
   slotId: z.enum(['morning', 'afternoon', 'dispatch', 'quote']),
   // An offer box is OFFER-<SpecialOffer.id>, at most 10 per order (docs/offer-checkout-spec.md §1).
@@ -70,7 +72,7 @@ export function customerOrderRoutes(
   prisma: PrismaClient, customerOnly: RequestHandler, now = Date.now, allowCheckout = true,
   localHistory?: ReturnType<typeof testPaymentStore>['customerHistory'], whatsapp = false, shopAlert = false, couponStore?: Store,
   closing = false,
-  // With WhatsApp on, the tick counts only for a number this customer proved with a code (21 and 30 Dec).
+  // Given only while WhatsApp is on: then only a customer who proved the order's number with a code can order (30 Dec).
   whatsappVerified?: (res: Response, phone: string) => Promise<boolean>,
 ) {
   const router = Router()
@@ -111,9 +113,11 @@ export function customerOrderRoutes(
         where: { customerId_idempotencyKey: { customerId: owner.id, idempotencyKey: key.data } }, include: orderLines,
       })
       if (prior) return prior.intentHash === hash ? { order: prior, created: false } as const : { error: 'ORDER_CHANGED' } as const
-      // Read inside the transaction: this customer must have proved this order's contact with a code.
-      if (optIn && whatsapp && whatsappVerified && address.giftMessage === undefined
-        && !await whatsappVerified(res, address.contact)) return { error: 'WHATSAPP_NOT_VERIFIED' } as const
+      // Read inside the transaction, for every new order: this customer must have proved this order's contact with a code.
+      if (whatsappVerified) {
+        if (!await whatsappVerified(res, address.contact)) return { error: 'WHATSAPP_NOT_VERIFIED' } as const
+        if (address.giftMessage !== undefined && !address.receiverContact) return { error: 'RECEIVER_PHONE_REQUIRED' } as const
+      }
 
       const sweets = items.filter(item => item.sku.startsWith('KS-'))
       const boxes = items.filter(item => item.sku.startsWith('OFFER-')).map(item => ({ id: Number(item.sku.slice(6)), quantity: item.quantity }))
@@ -193,7 +197,7 @@ export function customerOrderRoutes(
       if (subtotalPaise > 2_147_483_647 || totalPaise > 2_147_483_647) return { error: 'ORDER_LIMIT' } as const
       const order = await tx.commerceOrder.create({
         data: { customerId: owner.id, idempotencyKey: key.data, intentHash: hash, dispatchDate,
-          deliverySlot: slotId, deliveryAddress: address, subtotalPaise, deliveryPaise: delivery.chargePaise, totalPaise,
+          deliverySlot: slotId, deliveryAddress: { ...address, ...(whatsappVerified && { whatsappChecked: true }) }, subtotalPaise, deliveryPaise: delivery.chargePaise, totalPaise,
           deliveryZone: delivery.zone, deliveryMinDays: delivery.minDays, deliveryMaxDays: delivery.maxDays,
           // A quote order holds stock while the shop sets its charge; the quote then moves both times (§2).
           ...(delivery.awaitsQuote
@@ -202,8 +206,8 @@ export function customerOrderRoutes(
           createdAt: new Date(instant), lines: { create: lines }, offerPaise, offerLines: { create: offerLines },
           ...(coupon && { couponCode, couponPercent: coupon.percentOff, discountPaise }),
           // The person earns nothing on an own order.
-          ...(coupon && coupon.ownerPercent !== null && { couponSharePercent: [address.contact, owner.phone].includes(coupon.ownerPhone) ? 0 : coupon.ownerPercent }),
-          // The WhatsApp opt-in counts only while the feature is on, and never for a gift (the contact may be the receiver).
+          ...(coupon && coupon.ownerPercent !== null && { couponSharePercent: [address.contact, address.receiverContact, owner.phone].includes(coupon.ownerPhone) ? 0 : coupon.ownerPercent }),
+          // The WhatsApp opt-in counts only while the feature is on, and never for a gift.
           // A quote order's box has its own text, which covers the charge, the link and dispatch updates (§7).
           ...(optIn && whatsapp && address.giftMessage === undefined && { whatsappOptInAt: new Date(instant),
             whatsappOptInLabel: delivery.awaitsQuote ? QUOTE_OPT_IN_LABEL : WHATSAPP_OPT_IN_LABEL }) },
@@ -215,7 +219,8 @@ export function customerOrderRoutes(
     if ('error' in result && result.error) {
       const descriptions = {
         ACCOUNT_UNAVAILABLE: 'Customer access is unavailable.', ORDER_CHANGED: 'This request key belongs to another order.',
-        WHATSAPP_NOT_VERIFIED: 'Confirm your WhatsApp number with the code first, or untick WhatsApp messages.',
+        WHATSAPP_NOT_VERIFIED: 'Confirm your WhatsApp number with the code first.',
+        RECEIVER_PHONE_REQUIRED: "Enter the receiver's phone number for this gift.",
         STOCK_UNAVAILABLE: 'One or more items are unavailable in the requested quantity.',
         SLOT_UNAVAILABLE: 'Choose an available delivery date and slot.', ORDER_LIMIT: 'Order total exceeds the allowed limit.',
         DELIVERY_UNAVAILABLE: 'Delivery to this PIN code is not open yet. Please call the shop to order.',

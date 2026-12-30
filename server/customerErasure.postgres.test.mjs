@@ -310,6 +310,10 @@ test('3. matching folds Gmail only, normalizes both sides, and finds gift receiv
   assert.deepEqual((await refs('gone@example.com')).customers, [])
   assert.deepEqual(await refs('9000000001'), { customers: [], giftOrders: [gift], enquiries: [] })
   assert.deepEqual(await refs('kavya@example.com'), { customers: [], giftOrders: [gift], enquiries: [] })
+  // A gift with both phones: the receiver's own field finds it, and the masked phone is the receiver's.
+  const both = await h.order(buyer.id, { address: { receiverContact: '+919000000033', giftMessage: '' } })
+  assert.deepEqual(await refs('90000 00033'), { customers: [], giftOrders: [both], enquiries: [] })
+  assert.equal((await erasurePreview(h.db, '9000000033')).giftOrders[0].maskedPhone, '******0033')
 })
 
 test('4. an erasure leaves no seeded name, email, phone, street, note, tracking or link anywhere', async () => {

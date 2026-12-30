@@ -173,16 +173,16 @@ test('WhatsApp number check: codes, tries, sessions, phones and caps', { skip: !
   const sent = []
   const request = async (_target, init) => { sent.push(JSON.parse(init.body)); return answer() }
   // A signed-in customer whose session key comes from a header; without one, no session.
-  const customer = (req, res, next) => { res.locals.customerSession = res.locals.customerUid = req.get('X-Session') ?? ''; next() }
-  const serve = async (configured, limits) => {
+  const customer = (req, res, next) => { res.locals.customerSession = req.get('X-Session') ?? ''; res.locals.customerUid = req.get('X-Uid') || res.locals.customerSession; next() }
+  const serve = async (configured, limits, captcha) => {
     const server = express().use('/verify', whatsappVerifyRoutes(redis, customer, configured, 'sks_whatsapp_code', undefined,
-      { ...readVerifyLimits({}), ...limits }, request)).listen(0, '127.0.0.1')
+      { ...readVerifyLimits({}), ...limits }, request, captcha)).listen(0, '127.0.0.1')
     await once(server, 'listening')
     t.after(() => server.close())
     return 'http://127.0.0.1:' + server.address().port + '/verify'
   }
-  const call = async (base, path, session, body) => {
-    const response = await fetch(base + path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Session': session },
+  const call = async (base, path, session, body, uid = '') => {
+    const response = await fetch(base + path, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Session': session, 'X-Uid': uid, 'X-Captcha-Token': 'fixture' },
       body: JSON.stringify(body) })
     const json = await response.json()
     return [response.status, json.error ? json.error.code : json, json.error]
@@ -196,6 +196,28 @@ test('WhatsApp number check: codes, tries, sessions, phones and caps', { skip: !
   const [dayStatus, dayCode, dayError] = await call(capped, '/start', randomUUID(), { phone: phone() })
   assert.deepEqual([dayStatus, dayCode], [429, 'TOO_MANY_CODES'])
   assert.ok(dayError.details.retryAfterSeconds > 0)
+  await redis.del('sks:wa-cap:day')
+  // A code needs the security check, as on the forms; asking for a known number or checking a code does not.
+  let human = false
+  const guarded = await serve(config, { perSession: 50, perAddress: 100 }, { siteKey: 'fixture', verify: async (token, action) => human && token === 'fixture' && action === 'inquiry' })
+  const before = sent.length
+  assert.deepEqual((await call(guarded, '/start', 'guard', { phone: phone() })).slice(0, 2), [403, 'CAPTCHA_REQUIRED'])
+  assert.deepEqual([(await call(guarded, '/known', 'guard', { phone: phone() }))[0], sent.length], [200, before])
+  human = true
+  // At most 40 a day from one address, whoever signs in there.
+  for (let i = 0; i < 40; i++) assert.equal((await call(guarded, '/start', randomUUID(), { phone: phone() }))[0], 202, String(i))
+  assert.deepEqual((await call(guarded, '/start', randomUUID(), { phone: phone() })).slice(0, 2), [429, 'RATE_LIMITED'])
+  assert.equal(sent.length, before + 40)
+  await redis.del('sks:wa-cap:day')
+
+  // One account can't use up the shop's day: at most 10 codes in 24 hours, also after a new sign-in; others go on.
+  const buyer = randomUUID()
+  const roomy = await serve(config, { perSession: 1, perAddress: 100 })
+  for (let i = 0; i < 10; i++) assert.equal((await call(roomy, '/start', randomUUID(), { phone: phone() }, buyer))[0], 202)
+  assert.deepEqual((await call(roomy, '/start', randomUUID(), { phone: phone() }, buyer)).slice(0, 2), [429, 'TOO_MANY_CODES'])
+  assert.equal((await call(roomy, '/start', randomUUID(), { phone: phone() }))[0], 202)
+  assert.equal(await redis.get('sks:wa-cap:day'), '11', 'a refused code uses up nothing of the day')
+  assert.equal((await redis.keys('sks:wa-cap:customer-day:*' + buyer + '*')).length, 0)
   await redis.del('sks:wa-cap:day')
 
   const base = await serve(config, {})
@@ -312,13 +334,12 @@ test('enquiry forms: WhatsApp code by verification id, one enquiry per proof, ke
   human = true
   assert.equal(sent.length, 0)
 
-  const day = Number(await redis.get('sks:wa-cap:day') ?? 0)
   const [status, started] = await call(base + '/whatsapp/start', { phone })
   assert.equal(status, 202)
   const { verificationId } = started.data
   assert.match(verificationId, /^[A-Za-z0-9_-]{43}$/)
   assert.deepEqual(started.data, { status: 'sent', verificationId, resendInSeconds: 60 })
-  assert.equal(Number(await redis.get('sks:wa-cap:day')), day + 1, 'counted in the shared day')
+  assert.deepEqual([await redis.get('sks:wa-cap:day'), await redis.get('sks:wa-cap:form-day')], [null, '1'], 'counted in the forms\' own day')
   const code = lastCode()
   const wrong = code === '000000' ? '000001' : '000000'
   assert.deepEqual((await call(base + '/whatsapp/check', { verificationId, phone, code: wrong }))[2].details, { triesLeft: 4 })
@@ -355,14 +376,15 @@ test('enquiry forms: WhatsApp code by verification id, one enquiry per proof, ke
   await knownNumbers(redis).remember(customerOwner(session), phone)
   assert.equal(await codes.spend(session, phone, randomUUID()), false)
 
-  // At most 30 form codes a day; a refused form code uses up none of the shared day.
+  // The forms have their own day: a full checkout day stops no form code, and no form code counts for checkout.
+  await redis.set('sks:wa-cap:day', '100000', { PX: 60_000 })
+  assert.equal((await call(base + '/whatsapp/start', { phone: '+919000061115' }))[0], 202)
+  assert.equal(await redis.get('sks:wa-cap:day'), '100000')
   await redis.set('sks:wa-cap:form-day', String(FORM_CODES_PER_DAY), { PX: 60_000 })
-  const dayBefore = await redis.get('sks:wa-cap:day')
   const [capped, cappedCode, cappedError] = await call(base + '/whatsapp/start', { phone: '+919000061113' })
   assert.deepEqual([capped, cappedCode], [429, 'TOO_MANY_CODES'])
   assert.ok(cappedError.details.retryAfterSeconds > 0)
-  assert.equal(await redis.get('sks:wa-cap:day'), dayBefore)
-  await redis.del(['sks:wa-cap:form-day', knownKey(customerOwner(session))])
+  await redis.del(['sks:wa-cap:day', 'sks:wa-cap:form-day', knownKey(customerOwner(session))])
   // At most 5 form codes a day to one number.
   const busy = '+919000061114'
   const hashed = createHash('sha256').update('sks:wa-phone:' + busy).digest('hex').slice(0, 32)

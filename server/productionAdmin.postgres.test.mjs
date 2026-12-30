@@ -263,13 +263,18 @@ test('persistent admin enforces production identity and edits only PostgreSQL re
   const dispatchDate = new Date('2026-12-04')
   const order = await db.commerceOrder.create({ data: {
     customerId, idempotencyKey: randomUUID(), intentHash: '0'.repeat(64), dispatchDate, deliverySlot: 'morning',
-    deliveryAddress: { recipient: 'Fixture holder', pincode: '600001' }, subtotalPaise: 18000, deliveryPaise: 5000, totalPaise: 23000,
+    deliveryAddress: { recipient: 'Fixture holder', pincode: '600001', contact: '+919000099991', giftMessage: '', receiverContact: '+919000099992', whatsappChecked: true },
+    subtotalPaise: 18000, deliveryPaise: 5000, totalPaise: 23000,
     heldUntil: new Date(Date.now() + 60000), expiresAt: new Date(Date.now() + 120000),
     lines: { create: { variantId: variant, sku: row.variants[0].sku, productName: product.name, weightGrams: 250,
       quantity: 2, unitPricePaise: 9000, lineTotalPaise: 18000 } },
   } })
   assert.equal((await change('PUT', '/admin/inventory/' + variant, { date: '2026-12-04', stock: 1 })).status, 409)
   assert.equal((await data(await get('/admin/orders?state=UNPAID&q=600001')))[0].reference, order.id)
+  // A gift is found by the receiver's phone too, and shows both phones and that the buyer's was checked.
+  const [gift] = await data(await get('/admin/orders?q=9000099992'))
+  assert.deepEqual([gift.reference, gift.quote.customer.contact, gift.quote.customer.receiverContact, gift.quote.customer.whatsappChecked],
+    [order.id, '+919000099991', '+919000099992', true])
   assert.equal((await data(await get('/admin/orders/' + order.id))).whatsapp, null, 'null means only: not opted in')
   await db.commerceOrder.update({ where: { id: order.id }, data: { whatsappOptInAt: new Date(), whatsappOptInLabel: 'wa-v1' } })
   assert.deepEqual((await data(await get('/admin/orders/' + order.id))).whatsapp, { state: 'QUEUED', lastError: null },
