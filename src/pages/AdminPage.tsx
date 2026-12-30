@@ -606,6 +606,15 @@ function SpecialOffersAdmin({ csrfToken }: { csrfToken: string }) {
 /** The name a chat greets: it goes to the order's contact, which on a gift with a receiver's number is the buyer, not the receiver. */
 export const chatName = (customer?: { recipient?: string; receiverContact?: string } | null) => customer?.receiverContact ? undefined : customer?.recipient
 
+/** How many WhatsApp codes went out today. Amber from 100 on: when all are used, new customers can't check a number. */
+export function codesTodayLine(codes?: { today: number; limit: number }) {
+  if (!codes) return null
+  const { today, limit } = codes
+  if (today >= limit) return { warn: true, text: `All ${limit} WhatsApp codes for today are used. New customers must call to order until tomorrow.` }
+  const warn = today >= 100
+  return { warn, text: `WhatsApp codes today: ${today} of ${limit}${warn ? '. When all are used, new customers must call to order.' : ''}` }
+}
+
 /** The WhatsApp chat that answers a customer's message, sent from the shop's own phone. */
 const replyChat = ({ name, phone, message }: Inquiry) => {
   const order = orderNumberIn(message)
@@ -903,6 +912,8 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
   const [orderStage, setOrderStage] = useState('')
   const [orderArchived, setOrderArchived] = useState(false)
   const [orderEdit, setOrderEdit] = useState<StoreOrder | null>(null)
+  // Sent with the order list while WhatsApp is on.
+  const [codesToday, setCodesToday] = useState<{ today: number; limit: number }>()
   useEffect(() => {
     if (section !== ordersSection && section !== 'Overview') return
     const controller = new AbortController()
@@ -919,8 +930,9 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
     }
     const timer = window.setTimeout(() => fetch('/api/v1/admin/orders?' + params, { signal: controller.signal, cache: 'no-store' }).then(async response => {
       if (!response.ok) throw new Error('Orders unavailable')
-      const { data, nextCursor } = await response.json()
+      const { data, nextCursor, whatsappCodes } = await response.json()
       if (!controller.signal.aborted) {
+        setCodesToday(whatsappCodes)
         setNextOrders(nextCursor ?? null)
         setOrders(data)
         setOrderStatus('ready')
@@ -1072,6 +1084,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
         customer?.email, customer?.city, order.quote?.pincode].some(value => value?.toLowerCase().includes(orderTerm))
   })
   const hasOrderFilters = section === ordersSection && Boolean(orderQuery.trim() || orderFrom || orderTo || orderPayment || orderStage)
+  const codesLine = codesTodayLine(codesToday)
   const catalogEmpty = catalog.length ? 'No products match these filters.' : archived ? 'No archived products.' : 'The managed catalog has no products yet.'
   const checkoutStatus = operating.checkoutMode === 'disabled' ? 'Online checkout is disabled in this environment.'
     : operating.checkoutMode === 'razorpay_test' ? 'Razorpay Test Mode is enabled. Payments in this environment are not real sales.' : undefined
@@ -1223,6 +1236,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
           <button type="button" className="ks-admin-edit" onClick={() => { setOrderCursor(null); setOrderPayment(''); setOrderStage(''); setOrderQuery(''); setOrderFrom(''); setOrderTo(''); setOrderArchived(false) }}>Clear filters</button>
         </AdminFilters>
         {orderStatus === 'failed' && <p role="status">Orders are unavailable.</p>}
+        {codesLine && <p className={codesLine.warn ? 'ks-admin-codes-warn' : 'ks-admin-note'}>{codesLine.text}</p>}
         {orderRows(filteredOrders)}
         {persistent && orderCursor && <button className="ks-admin-edit" onClick={() => setOrderCursor(null)}>First page</button>}
         {persistent && nextOrders && <button className="ks-admin-edit" onClick={() => setOrderCursor(nextOrders)}>Next page</button>}

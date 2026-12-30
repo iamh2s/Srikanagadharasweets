@@ -256,3 +256,4 @@
 .gd-app button.cc-link, .gd-app a.cc-link { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; padding: 0 18px; border: 0; border-radius: 999px; background: var(--gd-card); color: var(--gd-ink); box-shadow: 0 0 0 1px var(--gd-chart-3); font-weight: 750; text-decoration: none; cursor: pointer; }
 .gd-app button.cc-link:hover:not(:disabled) { background: var(--gd-track); }
 .gd-app button.cc-link:disabled { background: var(--gd-track); color: var(--gd-muted); box-shadow: none; cursor: not-allowed; }
+.gd-app .ks-admin-codes-warn { padding: 10px 14px; margin: 0 0 16px; border-radius: 16px; background: var(--gd-amber-bg); color: var(--gd-amber-ink); font-weight: 650; }
