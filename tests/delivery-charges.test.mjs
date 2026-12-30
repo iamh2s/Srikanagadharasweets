@@ -1498,10 +1498,8 @@ test('a paid order can be marked as sent once, and the hand-sent message carries
   assert.equal(text('DTDC', 'X123'), 'Hello Ravi, your Sri Kanagadhara Sweets order 3F2B8C1E is on its way. Courier: DTDC. Tracking number: X123. Questions? Call +91 76039 45699. Thank you!')
   assert.equal(text(null, null), 'Hello Ravi, your Sri Kanagadhara Sweets order 3F2B8C1E is on its way. Questions? Call +91 76039 45699. Thank you!')
   assert.equal(sentChat({ ...order, contact: '' }, 'DTDC', null), null)
-  // Automatic messages on for this customer: the server sends its own, so no second one by hand.
-  const auto = (enabled, optedIn) => sentChat({ ...order, whatsappMessages: { enabled, optedIn } }, null, null)
-  assert.equal(auto(true, true), null)
-  assert.ok(auto(true, false) && auto(false, true))
+  // The button stays whatever the automatic setting: the server's own "on its way" message does not go out for today's orders.
+  for (const [enabled, optedIn] of [[true, true], [true, false], [false, true]]) assert.ok(sentChat({ ...order, whatsappMessages: { enabled, optedIn } }, null, null))
   const show = extra => renderToString(createElement(MarkSent, { order: { ...order, ...extra }, csrfToken: 't', changed: () => {} }))
   assert.match(show({ sentAt: null, cancel: null }), />Mark as sent</)
   assert.equal(show({ sentAt: '2026-12-30T05:00:00.000Z' }), '')

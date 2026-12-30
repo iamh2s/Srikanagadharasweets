@@ -94,7 +94,8 @@ export function StoreWelcome({ page }: { page: string }) {
   const waitingForAccount = accountGate === 'checking' && !dismissed && !accountPage
   const verificationInProgress = accountPage && firebaseSignInEnabled && accountGate !== 'complete'
   // The gift of a shared link shows in this same box, once, even to someone who already chose their cookies.
-  const gift = !settings && !giftSeen && !NO_GIFT_PAGES.includes(page) ? giftPercent : null
+  // After the cookie choice: with both in the box, the cookie buttons fell below a small phone's screen.
+  const gift = choice && !settings && !giftSeen && !NO_GIFT_PAGES.includes(page) ? giftPercent : null
   // /received asks for one thing, its own button: no sign-in, cookie or gift box there unless someone asks for the settings.
   const shown = !waitingForAccount && !verificationInProgress
     && (settings || (page !== 'received' && (Boolean(gift) || !(page === 'privacy' || page === 'cookies' || page === 'payment/status' || (choice && !invite)))))

@@ -80,11 +80,11 @@ export function CourierRefund({ order, csrfToken, done }: {
 
 type SentChatOrder = { reference: string; recipient?: string; contact?: string; whatsappMessages?: { enabled: boolean; optedIn: boolean } }
 
-/** The WhatsApp chat saying the parcel is on its way, sent from the shop's own phone. Null without a phone number,
- *  and when automatic messages are on for this customer: the server then sends its own. */
-export function sentChat({ reference, recipient = '', contact = '', whatsappMessages }: SentChatOrder, courier: string | null, tracking: string | null) {
+/** The WhatsApp chat saying the parcel is on its way, sent from the shop's own phone. Null without a phone number.
+ *  Always offered: the server's own "on its way" message does not go out for today's orders. */
+export function sentChat({ reference, recipient = '', contact = '' }: SentChatOrder, courier: string | null, tracking: string | null) {
   const digits = contact.replace(/\D/g, '')
-  if (!digits || (whatsappMessages?.enabled && whatsappMessages.optedIn)) return null
+  if (!digits) return null
   const phone = storePhone.replace(/\D/g, '')
   const text = [`Hello ${recipient.trim().split(/\s+/)[0] || 'there'}, your Sri Kanagadhara Sweets order ${reference.slice(0, 8).toUpperCase()} is on its way.`,
     courier && `Courier: ${courier}.`, tracking && `Tracking number: ${tracking}.`,

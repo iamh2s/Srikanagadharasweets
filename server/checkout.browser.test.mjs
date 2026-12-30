@@ -784,6 +784,41 @@ test('the welcome panel lifts a focused control clear of it, then leaves wheel s
     `during the slide the page moved ${openSliding.travel} px with the panel open, ${closedSliding.travel} px with it closed`)
 })
 
+// A code link must not push the cookie buttons off a small phone: the gift note waits for the choice.
+test('after opening a code link the cookie buttons show at 320x640, and the gift note follows the choice', { timeout: 60_000 }, async t => {
+  assert.ok(process.env.SKS_TEST_CHROME)
+  const dist = resolve('server/data/checkout-browser-dist')
+  const web = express()
+  web.get('/api/v1/gift/RAVI10', (_req, res) => res.json({ data: { percentOff: 10 } }))
+  web.get('/api/v1/auth/me', (_req, res) => res.json({ data: null }))
+  web.use(express.static(dist))
+  web.get(/.*/, (_req, res) => res.sendFile(join(dist, 'index.html')))
+  const server = web.listen(0, '127.0.0.1')
+  await once(server, 'listening')
+  t.after(() => new Promise(resolve => {
+    server.close(resolve)
+    server.closeAllConnections()
+  }))
+  const { send, run, wait } = await openChrome(t, { limit: 15_000 })
+  await send('Emulation.setDeviceMetricsOverride', { width: 320, height: 640, deviceScaleFactor: 1, mobile: true })
+  await send('Page.navigate', { url: 'http://127.0.0.1:' + server.address().port + '/?code=RAVI10' })
+  const click = text => run(`[...document.querySelectorAll('.store-welcome button')].find(button => button.textContent === '${text}').click()`)
+  await wait("Boolean(document.querySelector('.store-welcome a[href*=account]'))")
+  await click('Look around')
+  await wait("Boolean(document.querySelector('#welcome-cookies'))")
+  await delay(1000) // the gift's percent has arrived by now
+  const seen = await run(`(() => {
+    const panel = document.querySelector('.store-welcome'), box = panel.getBoundingClientRect()
+    const buttons = [...panel.querySelectorAll('[aria-labelledby="welcome-cookies"] button')].map(button => button.getBoundingClientRect())
+    return { count: buttons.length, visible: buttons.every(b => b.top >= box.top && b.bottom <= Math.min(box.bottom, innerHeight)), scrolled: panel.scrollTop }
+  })()`)
+  // A build without analytics settings has the one button; with them there are two.
+  assert.ok(seen.count >= 1 && seen.visible && seen.scrolled === 0, JSON.stringify(seen))
+  assert.equal(await run("document.querySelector('.welcome-gift') === null"), true, 'no gift note before the choice')
+  await click('Essential only')
+  await wait("document.querySelector('.welcome-gift')?.textContent.includes('RAVI10')")
+})
+
 test('the cookie policy opens uncovered, offers the cookie settings, and is linked from the footer', { timeout: 60_000 }, async t => {
   assert.ok(process.env.SKS_TEST_CHROME)
   const dist = resolve('server/data/checkout-browser-dist')
