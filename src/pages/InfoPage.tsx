@@ -15,7 +15,7 @@ import { PhoneField, isIndia, submittedPhone } from '../components/PhoneField'
 import { Field, RequiredNote } from '../components/Field'
 import { WhatsAppTick } from '../components/WhatsAppTick'
 import { WhatsAppVerify } from '../components/WhatsAppVerify'
-import { INDIA_ONLY_TEXT, VERIFY_LINE, checkEnquiryCode, startEnquiryCode } from '../data/whatsappVerify'
+import { INDIA_ONLY_TEXT, VERIFY_LINE, checkEnquiryCode, knownEnquiryNumber, startEnquiryCode } from '../data/whatsappVerify'
 
 // Both forms start in India, so the phone field opens with the fixed +91.
 const startLocation: LocationValues = { country: 'India', state: '', city: '', pincode: '' }
@@ -71,14 +71,16 @@ function useEnquiryCode(captcha: ReturnType<typeof useInquiryCaptcha>, phone: st
   useEffect(() => { if (!wa) { setVerifiedPhone(''); id.current = '' } }, [wa])
   const verified = wa && verifiedPhone !== '' && verifiedPhone === phone
   const api = {
+    known: knownEnquiryNumber,
     start: async (full: string) => {
-      try { const result = await startEnquiryCode(full, captcha.token); id.current = result.verificationId; return result } finally { captcha.reset() }
+      try { const result = await startEnquiryCode(full, captcha.token); id.current = result.verificationId ?? ''; return result } finally { captcha.reset() }
     },
     check: (full: string, entered: string) => checkEnquiryCode(id.current, full, entered),
   }
   const box = <WhatsAppVerify phone={phone} verified={verified} onVerified={() => setVerifiedPhone(phone)} api={api}
     canStart={captcha.ready} waitText="Tick the security check below, then send the code." />
-  return { verified, id: verified ? id.current : '', box, clear: () => { setVerifiedPhone(''); id.current = '' } }
+  // A number already known has no id, and the form goes without one.
+  return { verified, id: (verified && id.current) || undefined, box, clear: () => { setVerifiedPhone(''); id.current = '' } }
 }
 
 function EnquiryForm({ topic }: { topic: Topic }) {

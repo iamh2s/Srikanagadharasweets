@@ -26,12 +26,14 @@ export const authWrite = (csrfToken: string, extra?: Record<string, string>) => 
   'Content-Type': 'application/json', 'X-SKS-Auth': '1', 'X-CSRF-Token': csrfToken, ...extra,
 })
 
-export function PostgresCheckoutPayment({ input, reserve, csrfToken, couponProblem = '', couponRefused, courier = false, whatsAppBlock = '', paying }: {
+export function PostgresCheckoutPayment({ input, reserve, csrfToken, couponProblem = '', couponRefused, courier = false, whatsAppBlock = '', whatsAppRefused, paying }: {
   csrfToken: string; input: OrderInput; reserve: (locked: boolean) => void
   /** The delivery charge is 0: the courier is paid on arrival, so the customer must tick that they understand before reserving or paying. */
   courier?: boolean
   /** The WhatsApp box is ticked but the number is not verified: the line that says why Pay is off, or '' when nothing blocks it. */
   whatsAppBlock?: string
+  /** The server no longer counts the number as verified. */
+  whatsAppRefused?: () => void
   /** A typed code that can't be sent, and where a coupon refusal is shown (by the coupon box). */
   couponProblem?: string; couponRefused?: (message: string) => void
   /** The customer started paying for the reserved order. */
@@ -75,6 +77,7 @@ export function PostgresCheckoutPayment({ input, reserve, csrfToken, couponProbl
         couponRefused(err instanceof Error ? err.message : 'This coupon code doesn’t work for this order.')
         return
       }
+      if (code === 'WHATSAPP_NOT_VERIFIED') whatsAppRefused?.()
       setClosed((err as { code?: string }).code === 'DELIVERY_UNAVAILABLE')
       setOfferGone(code === OFFER_UNAVAILABLE)
       setStock(stockProblem(err))
