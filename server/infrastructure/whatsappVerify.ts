@@ -161,7 +161,9 @@ const perAddressLimit = (stores: LimitStores | undefined, limits: VerifyLimits) 
   limit: limits.perAddress, windowMs: hourMs, message: 'Too many codes. Please try again later.' })
 
 export function whatsappVerifyRoutes(redis: Redis, customerOnly: RequestHandler, config: WhatsAppConfig | undefined, template: string,
-  stores?: LimitStores, limits = readVerifyLimits({}), request: typeof fetch = fetch, captcha?: ReturnType<typeof turnstile>) {
+  stores: LimitStores | undefined, limits: VerifyLimits, request: typeof fetch,
+  // Required, so a caller can't forget it; undefined only where no security check is configured.
+  captcha: ReturnType<typeof turnstile> | undefined) {
   const router = Router()
   const human = humanCheck(captcha, (res, status, code, message) => sendFailure(res, { status, code, message }))
   // Checkout only: many accounts at one address can't use up the buyers' day. Mobile networks share addresses, so it is roomy.
