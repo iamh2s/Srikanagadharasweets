@@ -200,6 +200,7 @@ export function AdminCancelRefund({ order, csrfToken, changed, startOpen = false
           <input type="radio" name={id + 'choice'} value={value} checked={choice === value} onChange={() => { setChoice(value); setTyped(null) }} />{label}
         </label>)}
       </fieldset>
+      {choice === 'customer' && <p className="ks-field-hint">Did the customer say no to the delivery charge? Then choose “Our shop cancels”: all the money goes back.</p>}
       <div className="ks-courier-field">
         <label htmlFor={id}>Send back (₹)</label>
         <div className="ks-courier-input"><span aria-hidden="true">₹</span>

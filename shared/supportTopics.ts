@@ -1,5 +1,5 @@
 import { assortedSweetsOffer, catalogProducts } from './catalog.js'
-import { CANCEL_FEE_PERCENT, REFUND_BUSINESS_DAYS } from './cancelRule.js'
+import { CANCEL_FEE_PERCENT, DELIVERY_REFUSED, REFUND_BUSINESS_DAYS } from './cancelRule.js'
 import { EARN_NOTE } from './codeGift.js'
 import { storeAddress, storeEmail, storePhone, storeHoursText } from './storeLocation.js'
 
@@ -21,13 +21,13 @@ export const topics: Record<string, Topic> = {
     title: 'Frequently asked questions',
     intro: 'Find help with choosing a pack, saving favourites and contacting the shop.',
     entries: [
-      ['Do you deliver all over Tamil Nadu and India?', 'Yes, by courier to every district of Tamil Nadu and all over India. The courier charge is not in the price of the sweets; it is usually ₹50 to ₹90, depending on where you live. After you order, we send you the charge and a payment link on WhatsApp; the link adds a 3% online payment fee.'],
+      ['Do you deliver all over Tamil Nadu and India?', 'Yes, by courier to every district of Tamil Nadu and all over India. The delivery charge is not in the price of the sweets. After you order, we tell you the charge on WhatsApp and send you a payment link; the link adds a 3% online payment fee.'],
       ['Where is the shop?', `Our shop is at ${storeAddress}. ${storeHoursText}. Call us on ${storePhone}.`],
       ['How do I order?', `Call us on ${storePhone} or send a message from our Contact page, or order on this site when online payment is open. We confirm every order on WhatsApp.`],
       ['Which sweets do you sell?', `We sell sweets only, including ${sweetList}. Each sweet’s page shows its pack sizes and prices.`],
       ['Do you take orders for weddings and offices?', 'Yes. Send your preferred sweets, the approximate quantity and the date you need them from our Bulk enquiries page. An enquiry becomes a booking only after we confirm the price and availability.'],
       ['What is the 1 kg assorted box?', `It is a ${assortedSweetsOffer.description} After you order, call or WhatsApp us with your choice of sweets.`],
-      ['Can I cancel my order?', `Yes, until we send it. Call us on ${storePhone} or use the form on this page, with your order number. When we approve it, ${cancelFee}. After we send your order, it can’t be cancelled.`],
+      ['Can I cancel my order?', `Yes, until we send it. Call us on ${storePhone} or use the form on this page, with your order number. When we approve it, ${cancelFee}. ${DELIVERY_REFUSED} After we send your order, it can’t be cancelled.`],
       ['Do prices include GST?', 'Yes, prices are in Indian rupees and include GST. The delivery charge is not in the price.'],
       ['How do I choose a pack size?', 'Open a product, choose its weight and check the displayed price before adding it to your bag. Different weights appear as separate items.'],
       ['Where can I see my favourites?', 'Select the heart on a product, then open the wishlist from the navigation bar. Your saved selection is specific to this browser.'],
@@ -40,7 +40,7 @@ export const topics: Record<string, Topic> = {
     intro: 'Where we deliver, what it costs and how long it takes.',
     entries: [
       ['Delivery area', 'We deliver all over Tamil Nadu and the rest of India.'],
-      ['Delivery by courier only', 'We deliver by courier only. The delivery charge is not in the price of the sweets. After you order, we call the courier and send you the courier charge and a payment link on WhatsApp. The charge is usually ₹50 to ₹90, depending on where you live, and the link adds a 3% online payment fee. We send your sweets after you pay it.'],
+      ['Delivery by courier only', `We deliver by courier only. The delivery charge is not in the price of the sweets. After you order, we call the courier, tell you the delivery charge on WhatsApp and send you a payment link. The link adds a 3% online payment fee. We send your sweets after you pay it. ${DELIVERY_REFUSED}`],
       ['Order confirmation', 'We confirm every order on WhatsApp.'],
       ['Delivery time', 'How long delivery takes depends on the distance to your address. Ask us for the expected time for your PIN code before you order. We dispatch an order only after its payment is confirmed.'],
       ['Gifts and events', 'If you need the order by a set date, tell us the date before you order. We will confirm whether we can deliver in time.'],
@@ -53,7 +53,7 @@ export const topics: Record<string, Topic> = {
       ['Cancel an order', `You can’t cancel a paid order yourself on this website. Call us on ${storePhone} or use the form on this page, with your order number. We check every request and tell you our answer. When we approve it, ${cancelFee}. After we send your order, it can’t be cancelled.`],
       ['When the shop cancels', 'If we cancel your order, we refund everything you paid, including the delivery charge.'],
       ['Returns', 'Sweets are perishable, so we do not accept returns or exchanges.'],
-      ['Delivery charge', 'We deliver by courier only, and the courier charge is not in the price of the sweets: we send it to you on WhatsApp as a separate payment link. If your order is cancelled before we send it, you get the whole delivery charge back.'],
+      ['Delivery charge', `We deliver by courier only, and the delivery charge is not in the price of the sweets: we send it to you on WhatsApp as a separate payment link. ${DELIVERY_REFUSED} If your order is cancelled before we send it, you get the whole delivery charge back.`],
       ['Damaged, wrong or missing items', `Tell us within 24 hours of delivery. Email your order reference and photos of the items and packaging to ${storeEmail}, or call us on ${storePhone}. We will replace the affected items or refund them in full, without a fee.`],
       ['When refunds arrive', `After we approve a refund, the money goes back to the bank account, UPI or card you paid with, within ${REFUND_BUSINESS_DAYS} business days.`],
       ['Failed payments', `If money was debited but your order was not placed, we refund it in full to your original payment method within ${REFUND_BUSINESS_DAYS} business days. If it has not arrived by then, call us on ${storePhone}.`],
@@ -95,7 +95,7 @@ export const topics: Record<string, Topic> = {
     entries: [
       ['Who we are', `Sri Kanagadhara Sweets, ${storeAddress}. Phone ${storePhone}. Email ${storeEmail}.`],
       ['Prices', 'Prices are in Indian rupees and include GST. The price is for the sweets only. You see the amount you pay on this site before you pay.'],
-      ['Delivery', 'We deliver by courier only. The delivery charge is not in the price. After you order, we send you the courier charge on WhatsApp with a payment link. The charge is usually ₹50 to ₹90, depending on where you live, and the link adds a 3% online payment fee. We send your sweets after you pay it. At checkout you confirm that you understand this. We confirm your order on WhatsApp.'],
+      ['Delivery', `We deliver by courier only. The delivery charge is not in the price. After you order, we tell you the delivery charge on WhatsApp and send you a payment link. The link adds a 3% online payment fee. We send your sweets after you pay it. ${DELIVERY_REFUSED} At checkout you confirm that you understand this. We confirm your order on WhatsApp.`],
       ['Payment', 'Payment is online only, through Razorpay. You can pay by UPI, card, net banking or wallet. Your order is confirmed only after your payment is confirmed.'],
       ['Gift codes', 'Some people share a gift code for this shop. It works on every order. It lowers the price of the sweets, not of offer boxes or delivery, and each order takes one code. You see the percent in your bag and what you save before you pay. The person who shared the code earns a commission on your order from us; you do not pay more because of that. We can turn a code off at any time. An order you have already placed keeps its price. ' + EARN_NOTE],
       ['Cancellation and refunds', `To cancel an order, call us or send us a message before we send it. When we approve it, ${cancelFee}. Our Cancellation and refunds page explains this, damaged items and refund times.`],

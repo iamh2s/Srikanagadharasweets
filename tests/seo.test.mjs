@@ -287,7 +287,7 @@ test('the FAQ answers the questions people ask, and its data matches the visible
   for (const [question, words] of [
     ['Where is the shop?', ['No. 3, Gandhi Road, Krishnapuram', 'Ambur']],
     ['How do I order?', ['7603-945699', 'Contact page', 'when online payment is open']],
-    ['Do you deliver all over Tamil Nadu and India?', ['every district', 'all over India', '₹50 to ₹90', 'not in the price']],
+    ['Do you deliver all over Tamil Nadu and India?', ['every district', 'all over India', 'on WhatsApp', 'not in the price']],
     ['Which sweets do you sell?', ['Mysore Pak', 'Kaju Katli', 'Kalakand', 'Sonpapdi', 'Dry Fruit Halwa']],
     ['Do you take orders for weddings and offices?', ['Yes', 'Bulk enquiries']],
     ['What is the 1 kg assorted box?', ['₹750', 'Kaju Katli and Kaju Roll are not included']],
@@ -369,7 +369,7 @@ test('llms.txt says who and where the shop is, how to order, and lists its pages
   const text = await artifact('llms.txt')
   assert.match(text, /^# Sri Kanagadhara Sweets\n/)
   for (const words of ['Kanagadhara Sweets', 'No. 3, Gandhi Road, Krishnapuram', '7603-945699', 'srikanagadharasweets@gmail.com',
-    'How to order', 'all over India', '₹50 to ₹90', 'Prices can change']) assert.ok(text.includes(words), words)
+    'How to order', 'all over India', 'on WhatsApp', 'Prices can change']) assert.ok(text.includes(words), words)
   // CI builds with its own address, so the links are checked against the one the build used.
   const origin = new URL((await artifact('sitemap.xml')).match(/<loc>([^<]+)<\/loc>/)[1]).origin
   for (const path of await sitemapPaths()) assert.ok(text.includes('](' + origin + path + ')'), path)
