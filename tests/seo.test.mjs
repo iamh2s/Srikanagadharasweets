@@ -569,4 +569,9 @@ test('the footer, the cookie and sign-in box and the added-to-bag message never 
   assert.match(renderToString(createElement(AddedToBagMessage, { message: null, onClose() {} })), /^<div class="atb-region" data-nosnippet="">/)
   const welcome = await readFile(new URL('../src/components/StoreWelcome.tsx', import.meta.url), 'utf8')
   assert.equal(welcome.match(/<section data-nosnippet=""/g).length, welcome.match(/<section\b/g).length, 'every section of the box')
+  // The hidden page for search engines, and the loader: the link list and the home page's address line are marked too.
+  const read = path => readFile(new URL('../' + path, import.meta.url), 'utf8')
+  assert.match(await read('index.html'), /<div id="store-startup"[^>]* data-nosnippet>/)
+  for (const file of ['scripts/storefrontSeo.ts', 'server/liveSeo.ts']) assert.match(await read(file), /<div data-nosnippet><nav aria-label="Explore /, file)
+  assert.match(await read('scripts/storefrontSeo.ts'), /page\.path === '\/' \? `<div data-nosnippet>\$\{shop\}<\/div>`/)
 })

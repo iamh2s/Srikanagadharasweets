@@ -67,8 +67,10 @@ function renderBody(page: Page) {
       section('Delivery', text(deliveryPage.delivery) + text(deliveryPage.time) + text(deliveryPage.cities) + `<p>${link('/shipping', 'Delivery details')}</p>`) +
       deliveryPage.questions.map(([question, answer]) => section(question, text(answer))).join('')
   } else if (['/contact', '/stores', '/'].includes(page.path)) {
-    details = `<address>${escape(storeAddress)}<br>${link('tel:' + internationalPhone, 'Call ' + storePhone)}</address><p>${escape(storeHoursText)}</p>` +
-      (page.path === '/' ? '' : `<p><a href="${escape(storeMapUrl)}" target="_blank" rel="noopener noreferrer">Find us on Google Maps</a></p>`)
+    const shop = `<address>${escape(storeAddress)}<br>${link('tel:' + internationalPhone, 'Call ' + storePhone)}</address><p>${escape(storeHoursText)}</p>`
+    // On the home page only the description may become the text under a Google result; data-nosnippet counts on div, span and section.
+    details = page.path === '/' ? `<div data-nosnippet>${shop}</div>`
+      : shop + `<p><a href="${escape(storeMapUrl)}" target="_blank" rel="noopener noreferrer">Find us on Google Maps</a></p>`
   } else if (topic) {
     const sections = topic.entries.map(([heading, text, id]) => `<section${id ? ` id="${id}"` : ''}><h2>${escape(heading)}</h2><p>${escape(text)}</p></section>`)
     const delivery = page.path === '/shipping' ? `<p>${link(deliveryPage.path, deliveryPage.heading)}</p>` : ''
@@ -92,7 +94,7 @@ function renderBody(page: Page) {
 
   const navigation = page.path === '/' ? publicPages.filter(item => !item.path.startsWith('/products/')) :
     publicPages.filter(item => ['/', '/shop-all', '/contact', '/stores'].includes(item.path) && item.path !== page.path)
-  return `<main><h1>${escape(page.heading)}</h1><p>${escape(page.description)}</p>${details}</main><nav aria-label="Explore Sri Kanagadhara Sweets">${linkList(navigation)}</nav>`
+  return `<main><h1>${escape(page.heading)}</h1><p>${escape(page.description)}</p>${details}</main><div data-nosnippet><nav aria-label="Explore Sri Kanagadhara Sweets">${linkList(navigation)}</nav></div>`
 }
 
 function renderPage(template: string, page: Page, origin: string, genericPrivate = false) {

@@ -76,7 +76,7 @@ function renderPage(template: string, page: SeoPage, origin: string, sweets: Seo
     `<script type="application/ld+json" id="store-seo-schema">${JSON.stringify(schema).replace(/</g, '\\u003c')}</script>`,
   ].join('\n')
   const body = `<main><h1>${escape(page.heading)}</h1><p>${escape(page.description)}</p>${sweets.length ? '<h2>Products</h2>' + links(sweets) : ''}</main>` +
-    `<nav aria-label="Explore Sri Kanagadhara Sweets">${links(['/', '/shop-all', '/contact', '/stores'].map(path => getSeoPage(path)))}</nav>`
+    `<div data-nosnippet><nav aria-label="Explore Sri Kanagadhara Sweets">${links(['/', '/shop-all', '/contact', '/stores'].map(path => getSeoPage(path)))}</nav></div>`
   return template.replace(/<title>[^<]*<\/title>(?:\s*<meta (?:name|property)="[^"]*" content="[^"]*">)+/, () => head)
     .replace(/<div id="root"><\/div>\s*<noscript>[\s\S]*?<\/noscript>/, () => `<div id="root"><div class="seo-text">${body}</div></div>`)
     .replace(/(<p class="tl__message">)[^<]*/, (_all, tag: string) => tag + escape(loaderLine(page.path)))
