@@ -7,8 +7,8 @@ import './ProductStock.css'
 type Choice = 'always' | 'one' | 'five' | 'manual' | 'out'
 type Tone = 'ok' | 'low' | 'out'
 const chips: { choice: Choice; label: string; grams?: number | null }[] = [
-  { choice: 'always', label: 'Always available', grams: null }, { choice: 'one', label: 'Only 1 kg left', grams: 1000 },
-  { choice: 'five', label: 'Only 5 kg left', grams: 5000 }, { choice: 'manual', label: 'Manual' }, { choice: 'out', label: 'Out of stock', grams: 0 },
+  { choice: 'always', label: 'Always available', grams: null }, { choice: 'one', label: '1 kg left', grams: 1000 },
+  { choice: 'five', label: '5 kg left', grams: 5000 }, { choice: 'manual', label: 'Manual' }, { choice: 'out', label: 'Out of stock', grams: 0 },
 ]
 const choiceOf = (grams: number | null): Choice => grams === null ? 'always' : grams === 1000 ? 'one' : grams === 5000 ? 'five' : grams === 0 ? 'out' : 'manual'
 const nowText = (grams: number | null) => grams === null ? 'always available' : grams === 0 ? 'out of stock' : gramsText(grams) + ' left'

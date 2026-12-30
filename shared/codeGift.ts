@@ -35,3 +35,6 @@ export type CodeStatement = {
   orders: { number: string, day: string, state: 'sent' | 'waiting' | 'cancelled', sweetsPaise: number, sharePaise: number, flags: ShareFlag[] }[]
   payouts: CodePayout[]
 }
+
+/** A person who earns from a code must say so when sharing it: in the e-mail, on the page after the yes, and in the Terms. */
+export const EARN_NOTE = 'When you share your code, please write that you earn from it, for example #ad.'

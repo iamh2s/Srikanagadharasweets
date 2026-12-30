@@ -155,7 +155,7 @@ export function whatsappLink({ recipient = '', contact = '', id, amountPaise, sh
   const digits = contact.replace(/\D/g, '')
   if (!digits) return null
   const first = recipient.trim().split(/\s+/)[0] || 'there'
-  const text = `Hello ${first}, the courier charge for your Sri Kanagadhara Sweets order ${id.slice(0, 8).toUpperCase()} is ${formatOfferPrice(amountPaise)} (includes the online payment fee). Please pay here: ${shortUrl}. We will send your sweets once it is paid. Thank you!`
+  const text = `Hello ${first}, the courier charge for your Sri Kanagadhara Sweets order ${id.slice(0, 8).toUpperCase()} is ${formatOfferPrice(amountPaise)} (includes the 3% online payment fee). Please pay here: ${shortUrl}. We will send your sweets once it is paid. Thank you!`
   return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`
 }
 

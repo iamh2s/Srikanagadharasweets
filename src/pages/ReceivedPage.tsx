@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react'
-import type { Receipt } from '../../shared/codeGift'
+import { EARN_NOTE, type Receipt } from '../../shared/codeGift'
 import { formatOfferPrice as rupees } from '../data/specialOfferClient'
 import { storePhoneHref, storePhoneText } from '../data/storeContact'
 import { firebaseSignInEnabled } from '../data/firebaseConfig'
@@ -65,6 +65,7 @@ export function ReceivedView({ state, busy, confirm, retry, signOut }: { state: 
               {state.error && <p role="alert">{state.error}</p>}
               <p>{address ? 'Not you? Do nothing, or call us: ' : 'Not there yet? Wait one day, or call us: '}{call}</p>
             </>}
+          {address && receipt.verifiedAt && <p>{EARN_NOTE}</p>}
           <p>We will never ask for a bank or UPI code.</p>
         </>}
   </section>

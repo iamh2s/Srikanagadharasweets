@@ -194,10 +194,10 @@ export function StoreWelcome({ page }: { page: string }) {
     {/* Cookie settings, asked for from the footer or the cookie policy, come before the account invite. */}
     {invite && !settings && <section aria-labelledby="welcome-account">
       <h2 id="welcome-account">Account verification</h2>
-      <p>Sign in or create an account to verify your details and use saved checkout information. You can also continue as a guest.</p>
+      <p>You can look around without signing in. To order, please sign in.</p>
       <div className="welcome-actions">
         <Link className="welcome-primary" to={page === 'checkout' ? '/account?next=checkout' : '/account'}>Sign in</Link>
-        <button type="button" onClick={dismiss}>Continue as guest</button>
+        <button type="button" onClick={dismiss}>Look around</button>
       </div>
     </section>}
     {(settings || (!invite && !choice)) && <section aria-labelledby="welcome-cookies">
@@ -209,9 +209,10 @@ export function StoreWelcome({ page }: { page: string }) {
           : ' Optional analytics are not enabled in this environment.'}
         {' '}<Link to="/cookies" onClick={() => { opener.current = null; setSettings(false) }}>Read the cookie policy</Link>
       </p>
-      <div className="welcome-actions">
+      {/* Neither choice is pushed (the 1 January rules). */}
+      <div className="welcome-actions welcome-equal">
         <button type="button" onClick={() => choose('essential')}>Essential only</button>
-        {analyticsAvailable && <button type="button" className="welcome-primary" onClick={() => choose('analytics')}>Allow optional analytics</button>}
+        {analyticsAvailable && <button type="button" onClick={() => choose('analytics')}>Allow optional analytics</button>}
       </div>
     </section>}
   </aside>

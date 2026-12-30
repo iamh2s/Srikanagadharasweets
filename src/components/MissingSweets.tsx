@@ -55,7 +55,7 @@ function missingRows(items: Missing[], cart: CartLine[]) {
     const { name } = lines[0].product
     const weights = id < 0 ? '' : ` (${lines.map(line => gramsText(weightGrams[line.weight])).join(', ')})`
     const text = id < 0 || leftGrams === 0 ? `${name}${weights} is sold out right now.`
-      : `Only ${gramsText(leftGrams)} of ${name} is left. You have ${gramsText(bagGrams(cart, id))} in your bag.`
+      : `${gramsText(leftGrams)} of ${name} is left. You have ${gramsText(bagGrams(cart, id))} in your bag.`
     return { id, name, lines, text }
   })
 }

@@ -802,7 +802,7 @@ test('a 429 shows the server\'s own text: the customer profile save and sign-out
 })
 
 // ---- Delivery is paid to the courier, not on the site (owner, 21 Dec) ----
-const COURIER_NOTE = 'Delivery charge is not included. After you order, we’ll WhatsApp you the courier charge with a payment link (usually ₹50–₹90 plus a small payment fee).'
+const COURIER_NOTE = 'Delivery charge is not included. After you order, we’ll WhatsApp you the courier charge with a payment link (usually ₹50–₹90 plus a 3% online payment fee).'
 const COURIER_TICK = 'I understand the delivery charge is paid separately by a link on WhatsApp.'
 
 test('a ₹0 delivery charge shows the courier line, never ₹0 or Free; a real charge shows its price', () => {
@@ -843,7 +843,7 @@ test('the reserved order and the confirmed page say the delivery is paid to the 
   assert.ok(!charged.includes('WhatsApp you the courier charge'))
 })
 
-test('the policy pages say delivery is by courier only, not in the price, sent as a WhatsApp link (about ₹50 to ₹90, about 3% payment fee), and a cancelled order is refunded in full; privacy names the courier', async () => {
+test('the policy pages say delivery is by courier only, not in the price, sent as a WhatsApp link (about ₹50 to ₹90, plus a 3% online payment fee), and a cancelled order is refunded in full; privacy names the courier', async () => {
   const { topics } = await vite.ssrLoadModule('/shared/supportTopics.ts')
   const copy = topic => JSON.stringify(topics[topic].entries)
   for (const topic of ['terms', 'shipping', 'returns']) {
@@ -855,7 +855,8 @@ test('the policy pages say delivery is by courier only, not in the price, sent a
   for (const topic of ['terms', 'shipping']) {
     const text = copy(topic)
     assert.match(text, /₹50 to ₹90/, topic)
-    assert.match(text, /about 3%/, topic)
+    assert.match(text, /adds a 3% online payment fee/, topic)
+    assert.doesNotMatch(text, /about 3%|small payment fee/, topic)
     assert.match(text, /on WhatsApp/, topic)
     assert.match(text, /after you pay it/, topic)
   }
@@ -924,7 +925,7 @@ test('the WhatsApp link goes to the buyer’s digits with the message encoded, u
   const url = whatsappLink(sent)
   assert.ok(url.startsWith('https://wa.me/919876543210?text='), url)
   const text = new URL(url).searchParams.get('text')
-  assert.equal(text, 'Hello Asha, the courier charge for your Sri Kanagadhara Sweets order 3F2B8C1E is ₹103 (includes the online payment fee). Please pay here: https://rzp.io/l/x?a=1&b=2. We will send your sweets once it is paid. Thank you!')
+  assert.equal(text, 'Hello Asha, the courier charge for your Sri Kanagadhara Sweets order 3F2B8C1E is ₹103 (includes the 3% online payment fee). Please pay here: https://rzp.io/l/x?a=1&b=2. We will send your sweets once it is paid. Thank you!')
   assert.ok(!url.slice(url.indexOf('?text=')).includes(' '), 'spaces are encoded')
   assert.ok(url.includes('%26b%3D2'), 'the payment link’s own & and = are encoded')
   assert.equal(whatsappLink({ ...sent, contact: 'n/a' }), null, 'no phone number, no link')
@@ -1261,7 +1262,8 @@ test('later, the payments list says which payment the person has not confirmed',
   assert.ok(done.includes('✓ Paid ₹7.20. Confirmed by Hari Prasad on 29 December 2026.') && !/<a |<button/.test(done), done)
   assert.ok(!/<a |<button/.test(list({ voidedAt: confirmedAt })))
   // Another admin's list has made-up payment numbers (lastPayout is null for them): no link to a dead page.
-  assert.ok(!list({}, { ...hari, lastPayout: null }).includes('<a '))
+  // "Take back" too is the store owner's: the server refuses the others.
+  assert.ok(!/<a |<button/.test(list({}, { ...hari, lastPayout: null })))
   const nowhere = list({}, { ...hari, email: null, lastPayout: pending })
   assert.ok(nowhere.includes('no e-mail address for Hari') && nowhere.includes('Take back') && !nowhere.includes('<a '), nowhere)
 })
@@ -1310,7 +1312,7 @@ test('the e-mail that checks a new address carries the code and the link, and no
   const sent = new URL(href).searchParams
   assert.equal(sent.get('su'), 'Your code RAVI10 at Sri Kanagadhara Sweets')
   assert.equal(sent.get('body'), 'Hello Ravi,\n\nyou have your own code at Sri Kanagadhara Sweets: RAVI10.\n\nPlease open this link, sign in with Google using this Gmail and press the button "Yes, this is my e-mail":\n\nhttps://shop.example/received#k-1'
-    + '\n\nAfter that we can send you your money.\n\nWe never ask for an OTP, a PIN or a bank password.\n\nThank you!\nSri Kanagadhara Sweets\n+91 76039 45699')
+    + '\n\nAfter that we can send you your money.\n\nWhen you share your code, please write that you earn from it, for example #ad.\n\nWe never ask for an OTP, a PIN or a bank password.\n\nThank you!\nSri Kanagadhara Sweets\n+91 76039 45699')
   assert.ok(checkMail('k-1', { name: 'Ravi', email: 'ravi@gmail.com' }, 'RAVI10', 'https://shop.example', true).startsWith('mailto:ravi@gmail.com?subject='))
 })
 
@@ -1328,7 +1330,7 @@ test('a code’s card asks to check the e-mail address, and pays nothing before 
   assert.ok(saidYes.includes('✓ Gmail verified on 29 December 2026.') && saidYes.includes('Send ₹540') && !saidYes.includes('Send e-mail'), saidYes)
   const later = card({ emailVerifiedAt: confirmedAt, emailKey: null })
   // The label says how it was checked and when, never that the person is proven.
-  assert.ok(later.includes('✓ Gmail verified on 29 December 2026.') && later.includes('Send ₹540') && !/Check Ravi|not verified|First Ravi|with the link/.test(later), later)
+  assert.ok(later.includes('✓ Gmail verified on 29 December 2026</span> · commission') && later.includes('Send ₹540') && !/Check Ravi|not verified|First Ravi|with the link/.test(later), later)
   // Another admin gets no key, so no button: only the line.
   for (const otherAdmin of [card({ emailKey: null }), card({ emailKey: null }, true)]) assert.ok(otherAdmin.includes('Ravi’s Gmail is not verified yet.') && !otherAdmin.includes('Send e-mail') && !otherAdmin.includes('Check Ravi'), otherAdmin)
   const nowhere = card({ email: null, emailKey: null })
@@ -1355,6 +1357,21 @@ test('the /received page also checks an e-mail address, only by its button', asy
   assert.ok(!/₹|money|NaN|Invalid/.test(asked), asked)
   const done = view({ receipt: { ...receipt, verifiedAt: confirmedAt } })
   assert.ok(done.includes('✓ Thank you, Ravi. Your e-mail is verified.') && !done.includes('<button'), done)
+  // A person who earns from a code must say so (the 1 January rules): after the yes, and in the Terms.
+  const earn = 'When you share your code, please write that you earn from it, for example #ad.'
+  assert.ok(done.includes(earn) && !asked.includes(earn), done)
+  const { topics } = await vite.ssrLoadModule('/shared/supportTopics.ts')
+  assert.ok(topics.terms.entries.find(([name]) => name === 'Gift codes')[1].endsWith(earn))
+})
+
+test('the welcome box offers no guest order, and the two cookie buttons look the same', () => {
+  assert.ok(readFileSync(new URL('../src/pages/ProductDetailPage.tsx', import.meta.url), 'utf8').includes('(usually ₹50–₹90 plus a 3% online payment fee)'), 'the product page names the fee too')
+  const source = readFileSync(new URL('../src/components/StoreWelcome.tsx', import.meta.url), 'utf8')
+  assert.ok(source.includes('<p>You can look around without signing in. To order, please sign in.</p>'))
+  assert.ok(source.includes('<button type="button" onClick={dismiss}>Look around</button>') && !/guest/i.test(source))
+  const cookies = source.slice(source.indexOf('aria-labelledby="welcome-cookies"'))
+  assert.ok(cookies.includes('welcome-actions welcome-equal') && !cookies.includes('welcome-primary'), cookies)
+  assert.match(readFileSync(new URL('../src/components/StoreWelcome.css', import.meta.url), 'utf8'), /\.welcome-equal > \* \{ flex: 1 1 0; \}/)
 })
 
 test('/received asks for the person’s own Gmail before it says anything about them', async () => {

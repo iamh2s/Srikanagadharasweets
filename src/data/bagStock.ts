@@ -16,7 +16,7 @@ export const overStock = (cart: CartLine[], product: Limited, weight: Weight) =>
 export function stockLineText(cart: CartLine[], product: Limited) {
   const left = product.stockLeftGrams ?? 0
   const held = bagGrams(cart, product.id)
-  const only = `Only ${gramsText(left)} left`
+  const only = `${gramsText(left)} left`
   return held >= left ? `${only}, all of it is in your bag.` : held ? `${only}. You have ${gramsText(held)} in your bag.` : `${only}.`
 }
 
@@ -24,6 +24,6 @@ export function stockLineText(cart: CartLine[], product: Limited) {
 export function stockFullText(cart: CartLine[], product: Limited & Pick<Product, 'name'>) {
   const left = product.stockLeftGrams ?? 0
   const held = bagGrams(cart, product.id)
-  const only = `Only ${gramsText(left)} of ${product.name} is left`
+  const only = `${gramsText(left)} of ${product.name} is left`
   return held >= left ? `${only}, and it is already in your bag.` : held ? `${only}. You have ${gramsText(held)} in your bag.` : `${only}.`
 }

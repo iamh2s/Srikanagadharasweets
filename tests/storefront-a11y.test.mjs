@@ -1258,13 +1258,13 @@ test('a weight the shop ticked out of stock is sold out; the others and an untou
   assert.equal(isSoldOut({ ...plain, inStock: false }, '250g'), true, 'a product marked out of stock stays out for every weight')
 })
 
-test('"Only 1 kg left": under 1000 g in grams, otherwise kg with at most one decimal, and nothing when stock is not limited', async () => {
+test('"1 kg left": under 1000 g in grams, otherwise kg with at most one decimal, and nothing when stock is not limited', async () => {
   const { stockLeftLabel, manualGrams } = await vite.ssrLoadModule('/src/data/stockLeft.ts')
-  assert.equal(stockLeftLabel(1000), 'Only 1 kg left')
-  assert.equal(stockLeftLabel(5000), 'Only 5 kg left')
-  assert.equal(stockLeftLabel(3500), 'Only 3.5 kg left')
-  assert.equal(stockLeftLabel(750), 'Only 750 g left')
-  assert.equal(stockLeftLabel(999), 'Only 999 g left')
+  assert.equal(stockLeftLabel(1000), '1 kg left')
+  assert.equal(stockLeftLabel(5000), '5 kg left')
+  assert.equal(stockLeftLabel(3500), '3.5 kg left')
+  assert.equal(stockLeftLabel(750), '750 g left')
+  assert.equal(stockLeftLabel(999), '999 g left')
   for (const none of [0, -5, null, undefined, 'x']) assert.equal(stockLeftLabel(none), null, String(none))
   assert.equal(manualGrams('3.5', 'kg'), 3500)
   assert.equal(manualGrams(' 750 ', 'g'), 750)
@@ -1289,12 +1289,12 @@ test('a weight bigger than what is left is sold out; the rest still sell; 0 is o
   assert.equal(soldOutLabel({ inStock: false }, '250g'), 'Out of stock')
 })
 
-test('the public catalog keeps stockLeftGrams, and the storefront shows "Only 750 g left" under the card and the detail page', () => phoneModules(async () => {
+test('the public catalog keeps stockLeftGrams, and the storefront shows "750 g left" under the card and the detail page', () => phoneModules(async () => {
   const { catalogProduct } = await vite.ssrLoadModule('/src/data/catalogClient.ts')
   const { StockLeft } = await vite.ssrLoadModule('/src/components/StockLeft.tsx')
   const variants = [{ weight: '250g', pricePaise: 20000 }, { weight: '500g', pricePaise: 38000 }, { weight: '1kg', pricePaise: 70000 }]
   assert.equal(catalogProduct({ ...apiProduct(variants), stockLeftGrams: 750 }).stockLeftGrams, 750)
-  assert.match(renderToString(createElement(StockLeft, { product: { stockLeftGrams: 750 } })), />Only 750 g left</)
+  assert.match(renderToString(createElement(StockLeft, { product: { stockLeftGrams: 750 } })), />750 g left</)
   assert.equal(renderToString(createElement(StockLeft, { product: { stockLeftGrams: null } })), '')
   assert.equal(renderToString(createElement(StockLeft, { product: { stockLeftGrams: 0 } })), '', '0 is shown as Out of stock on the button instead')
 }))
@@ -1307,7 +1307,7 @@ test('the admin Stock control: five labelled choices, the live value, a manual a
   const chips = first.match(/<input[^>]*type="radio"[^>]*>/g)
   assert.equal(chips.length, 5)
   const labels = first.match(/<label[^>]*class="ks-admin-chip"[^>]*>.*?<\/label>/g).map(label => label.replace(/<[^>]+>/g, ''))
-  assert.deepEqual(labels, ['Always available', 'Only 1 kg left', 'Only 5 kg left', 'Manual', 'Out of stock'])
+  assert.deepEqual(labels, ['Always available', '1 kg left', '5 kg left', 'Manual', 'Out of stock'])
   assert.equal(chips.filter(chip => /checked/.test(chip)).length, 1)
   assert.match(chips[0], /checked/)
   assert.match(first, /Now: always available/)
@@ -1821,11 +1821,11 @@ test('the bag counts one sweet in grams across its weights and stops at what is 
   assert.equal(stock.overStock(cart, pak, '250g'), true, 'one more pack would be more than is left')
   assert.equal(stock.overStock([line(pak, '500g')], pak, '500g'), false, 'exactly what is left is allowed')
   assert.equal(stock.overStock(cart, { id: 1, stockLeftGrams: null }, '1kg'), false, 'an unlimited sweet never stops')
-  assert.equal(stock.stockFullText(cart, pak), 'Only 1 kg of Mysore Pak is left, and it is already in your bag.')
-  assert.equal(stock.stockFullText([line(pak, '500g')], pak), 'Only 1 kg of Mysore Pak is left. You have 500 g in your bag.')
+  assert.equal(stock.stockFullText(cart, pak), '1 kg of Mysore Pak is left, and it is already in your bag.')
+  assert.equal(stock.stockFullText([line(pak, '500g')], pak), '1 kg of Mysore Pak is left. You have 500 g in your bag.')
   // Under the line in the bag the name is already there.
-  assert.equal(stock.stockLineText(cart, pak), 'Only 1 kg left, all of it is in your bag.')
-  assert.equal(stock.stockLineText([line(pak, '500g')], pak), 'Only 1 kg left. You have 500 g in your bag.')
+  assert.equal(stock.stockLineText(cart, pak), '1 kg left, all of it is in your bag.')
+  assert.equal(stock.stockLineText([line(pak, '500g')], pak), '1 kg left. You have 500 g in your bag.')
 })
 
 test('the missing sweets are read from the 409, and an old server keeps today\'s sentence', async () => {
@@ -1851,7 +1851,7 @@ test('the block names each missing sweet, offers more like it, and only what can
   assert.match(render(null, { cart: [] }), />Explore more sweets</, 'the empty bag shows best sellers')
   const html = render({ items: [{ sku: 'KS-1-250g', leftGrams: 500 }], heldByOrder: '0b0e7c2e-1111-2222-3333-444455556666' })
   const text = html.replace(/<!-- -->/g, '')
-  assert.match(text, />Only 500 g of Mysore Pak is left\. You have 2 kg in your bag\.</)
+  assert.match(text, />500 g of Mysore Pak is left\. You have 2 kg in your bag\.</)
   assert.match(text, /aria-label="Remove from bag: Mysore Pak"/)
   assert.match(text, /href="\/cart"[^>]*>Change your bag</)
   assert.match(text, /still holds this sweet/)
@@ -1871,8 +1871,13 @@ test('a full bag line says so and its plus button does nothing more', () => {
   const html = renderToString(createElement(MemoryRouter, null, createElement(shopping.CartDrawer, {
     standalone: true, cart: [line(pak, '500g', 2)], cartCount: 2, cartTotal: 700, onClose: () => {}, onUpdateQuantity: () => {}, onBrowse: () => {},
   })))
-  assert.match(html, /<span class="ks-stock-left">Only 1 kg left, all of it is in your bag\.<\/span>/)
+  assert.match(html, /<span class="ks-stock-left">1 kg left, all of it is in your bag\.<\/span>/)
   assert.match(html, /<button[^>]*aria-label="Add one Mysore Pak"[^>]*aria-disabled="true"/)
+  // With room for one more, the bag's line says what is left, without "Only".
+  const room = renderToString(createElement(MemoryRouter, null, createElement(shopping.CartDrawer, {
+    standalone: true, cart: [line(pak, '250g', 1)], cartCount: 1, cartTotal: 175, onClose: () => {}, onUpdateQuantity: () => {}, onBrowse: () => {},
+  })))
+  assert.match(room, /<span class="ks-stock-left">1 kg left<\/span>/)
 })
 
 test('a sent message or concern leaves the customer a copy, gone when the form changes (E-Commerce Rules)', async () => {

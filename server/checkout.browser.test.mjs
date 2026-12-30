@@ -237,7 +237,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   await wait("document.body?.innerText.includes('Sign in before payment')")
   assert.equal(await run("document.querySelector('a[href=\"/account?next=checkout\"]') !== null"), true)
   await wait("Boolean(document.querySelector('.store-welcome a[href*=account]'))")
-  await click('Continue as guest')
+  await click('Look around')
   await wait("Boolean(document.querySelector('.store-welcome a[href*=cookies]'))")
   assert.equal(await run("document.querySelector('.store-welcome a[href*=cookies]').pathname"), '/cookies')
   await click('Essential only')
@@ -767,7 +767,7 @@ test('the welcome panel lifts a focused control clear of it, then leaves wheel s
   }
   const open = await wheel() // inside the 4 s the focus watch lasts
   const openSliding = await scrollDuringSlide()
-  await run("[...document.querySelectorAll('.store-welcome button')].find(button => button.textContent === 'Continue as guest')?.click()")
+  await run("[...document.querySelectorAll('.store-welcome button')].find(button => button.textContent === 'Look around')?.click()")
   await run("[...document.querySelectorAll('.store-welcome button')].find(button => button.textContent === 'Essential only').click()")
   await wait("!document.querySelector('.store-welcome')")
   await run(`scrollTo({ top: ${open.start}, behavior: 'instant' })`)

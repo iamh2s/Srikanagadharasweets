@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import type { CodeBank, CodeOwner, CodePayout, CodeStatement, OrderShare, SavedBank, ShareFlag } from '../../shared/codeGift'
+import { EARN_NOTE, type CodeBank, type CodeOwner, type CodePayout, type CodeStatement, type OrderShare, type SavedBank, type ShareFlag } from '../../shared/codeGift'
 import { Field } from '../components/Field'
 import { reportFieldError, validFormEmail } from '../data/formValidation'
 import { digitsOnly } from '../data/numberInput'
@@ -329,6 +329,7 @@ export const checkMail = (key: string, owner: { name: string; email: string }, c
     'Please open this link, sign in with Google using this Gmail and press the button "Yes, this is my e-mail":',
     `${origin}/received#${key}`,
     'After that we can send you your money.',
+    EARN_NOTE,
   ], phone)
 
 type Person = { name: string; email: string | null }
@@ -355,7 +356,7 @@ function SendEmail({ payout, code, owner, big }: { payout: Paid; code: string; o
 
 // The person confirmed it, signed in with their Gmail: not the bank.
 const paidLine = (payout: Paid, name: string) => `✓ Paid ${rupees(payout.amountPaise)}. Confirmed by ${name} on ${longDay.format(new Date(payout.verifiedAt!))}.`
-const verifiedLine = (at: string) => `✓ Gmail verified on ${longDay.format(new Date(at))}.`
+const verifiedLine = (at: string) => `✓ Gmail verified on ${longDay.format(new Date(at))}`
 const waitingLine = (name: string) => `Waiting until ${name} signs in with this Gmail and says yes.`
 
 /** A box that asks to send an e-mail, then waits for the person to press the button behind its link. */
@@ -385,7 +386,7 @@ function AddressCheck({ code, owner, check }: { code: string; owner: CodeOwner; 
   const { name, email, emailKey: key, emailVerifiedAt: verified } = owner
   if (!email || !isGmail(email)) return null
   const link = (big: boolean) => key && <MailLink big={big} about={`to check the e-mail address of ${name}`} href={(origin, phone) => checkMail(key, { name, email }, code, origin, phone)} />
-  if (check && (key || verified)) return <SendStep title={`Check ${name}’s Gmail`} waiting={waitingLine(name)} done={verified ? verifiedLine(verified) : ''}>
+  if (check && (key || verified)) return <SendStep title={`Check ${name}’s Gmail`} waiting={waitingLine(name)} done={verified ? verifiedLine(verified) + '.' : ''}>
     <p>Send {name} the e-mail. Gmail opens with the finished message. Press Send there.</p>
     {link(true)}
   </SendStep>
@@ -416,7 +417,7 @@ export function Payouts({ payouts, code, owner, busy, takeBack }: PayoutsProps) 
       {open && <span className="ks-code-check">Not confirmed yet</span>}
       {open && <span className="ks-admin-record-actions">
         {owner.lastPayout && <SendEmail payout={payout} code={code} owner={owner} />}
-        {asking !== payout.id && <button type="button" className="ks-admin-edit" disabled={busy} onClick={() => setAsking(payout.id)}>Take back<span className="sr-only"> the payment of {rupees(payout.amountPaise)}</span></button>}
+        {owner.lastPayout && asking !== payout.id && <button type="button" className="ks-admin-edit" disabled={busy} onClick={() => setAsking(payout.id)}>Take back<span className="sr-only"> the payment of {rupees(payout.amountPaise)}</span></button>}
       </span>}
       {asking === payout.id && <Ask question={`Take back the note of ${rupees(payout.amountPaise)}? No money moves.`} yes="Yes, take it back" busy={busy}
         confirm={() => { setAsking(''); takeBack(payout.id) }} cancel={() => setAsking('')} />}
