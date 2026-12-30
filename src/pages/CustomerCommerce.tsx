@@ -384,7 +384,7 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
         <legend>Contact</legend>
         <PhoneField label={needsReceiver ? 'Your WhatsApp number' : 'Phone number'} name="contact" required value={contact} onChange={setContact} pickCountry={false} />
         {offerWhatsApp && <BuyerNumberCheck phone={contact} csrfToken={profile.csrfToken} verified={waVerified} onVerified={() => setVerifiedPhone(contact)}
-          ask={refusedPhone !== contact} problem={numberProblem} />}
+          ask={refusedPhone !== contact} problem={numberProblem} onSent={() => setAskedPhone(null)} />}
         <WhatsAppOptIn offered={offerWhatsApp} gift={gift} checked={whatsApp} change={setWhatsApp} />
         <Field label="Full Name">
           <input name="name" autoComplete="name" required maxLength={120} pattern=".*\S.*" data-error="Enter your full name"
