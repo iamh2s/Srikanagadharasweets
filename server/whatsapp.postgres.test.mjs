@@ -188,8 +188,8 @@ test('permanent errors fail once with a fixed code, and a bad stored number neve
 
 // The template at Meta may have a picture header or a plain text one; nobody has to tell the shop which (owner, 30 Dec).
 test('a picture that the template refuses is left out at once; every other answer means one call', async t => {
-  captureLogs(t)
-  const refused = { status: 400, body: { error: { code: 132012 } } }
+  const logs = captureLogs(t)
+  const refused = { status: 400, body: { error: { code: 132012, message: 'Fixture provider text' } } }
   const parts = call => call.body.template.components.map(part => part.type)
   for (const [answers, expected, state, lastError] of [
     [[ok()], [['header', 'body']], 'SENT', null],
@@ -207,6 +207,7 @@ test('a picture that the template refuses is left out at once; every other answe
       [expected, [[state, lastError, 1]]], lastError ?? state)
     if (meta.calls[1]) assert.deepEqual(meta.calls[1].body.template.components[0], meta.calls[0].body.template.components[1], 'the same text')
   }
+  assert.ok(logs.length && !logs.some(line => line.includes('Fixture provider text')), 'the text from Meta is not logged')
   await settle()
 })
 
