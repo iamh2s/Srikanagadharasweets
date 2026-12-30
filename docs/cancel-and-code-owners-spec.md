@@ -24,7 +24,7 @@ Owner, 29 December 2026. Two parts that ship one after the other. Part 1 is need
 
 `suggestedRefund({ paidPaise, deliveryPaise, refundedPaise, by })`:
 - the fee is `floor((paidPaise − deliveryPaise) × 20 / 10000) × 100`: from the sweets only, in whole rupees, rounded down in the customer's favour. A delivery charge in the same payment goes back in full
-- no fee when the shop cancels
+- no fee when the shop cancels, or when the customer says no to the delivery charge before paying it (owner, 30 December: the charge is told only after the order; the admin then chooses **Our shop cancels**)
 - the refund is `max(0, paidPaise − fee − refundedPaise)`
 
 Examples: ₹1000 gives fee ₹200 and refund ₹800. ₹475 gives fee ₹95 and refund ₹380. ₹1000 with ₹100 already sent back gives refund ₹700. ₹500 sweets with ₹70 delivery gives fee ₹100 and refund ₹470.

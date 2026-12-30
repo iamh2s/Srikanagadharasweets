@@ -802,7 +802,7 @@ test('a 429 shows the server\'s own text: the customer profile save and sign-out
 })
 
 // ---- Delivery is paid to the courier, not on the site (owner, 21 Dec) ----
-const COURIER_NOTE = 'Delivery charge is not included. We will tell you the delivery charge later on WhatsApp and send you a payment link (it adds a 3% online payment fee).'
+const COURIER_NOTE = 'Delivery charge is not included. We will tell you the delivery charge later on WhatsApp and send you a payment link (it adds a 3% online payment fee). If you do not want to pay the delivery charge, tell us before you pay it. We cancel the order and give all your money back.'
 const COURIER_TICK = 'I understand the delivery charge is paid separately by a link on WhatsApp.'
 
 test('a ₹0 delivery charge shows the courier line, never ₹0 or Free; a real charge shows its price', () => {
@@ -843,6 +843,14 @@ test('the reserved order and the confirmed page say the delivery is paid to the 
   assert.ok(!charged.includes('tell you the delivery charge later'))
 })
 
+test('the order page tells the delivery note until the order is sent; then it can’t be cancelled any more', async () => {
+  const show = stage => plain(renderToString(createElement(MemoryRouter, null, createElement(checkout.AccountOrderDetails, { order: {
+    id: '0b4c1f7e-0000-4000-8000-000000000001', status: 'PAID', stage, items: [], deliveryPaise: 0, totalPaise: 100000, createdAt: '2026-12-29T05:00:00.000Z',
+  } }))))
+  assert.ok(show('confirmed').includes(COURIER_NOTE))
+  assert.ok(!show('sent').includes('tell you the delivery charge later'))
+})
+
 test('the policy pages say delivery is by courier only, not in the price, told later on WhatsApp with no amount named (owner, 30 December), paid by a link that adds a 3% online payment fee, and a cancelled order is refunded in full; privacy names the courier', async () => {
   const { topics } = await vite.ssrLoadModule('/shared/supportTopics.ts')
   const copy = topic => JSON.stringify(topics[topic].entries)
@@ -851,6 +859,7 @@ test('the policy pages say delivery is by courier only, not in the price, told l
     assert.match(text, /by courier only/, topic)
     assert.match(text, /not in the price/, topic)
     assert.match(text, /(courier|delivery) charge/, topic)
+    assert.equal(text.split('If you do not want to pay the delivery charge, tell us before you pay it. We cancel the order and give all your money back.').length, 2, topic + ' says once that a customer who refuses the charge gets everything back')
   }
   for (const topic of ['terms', 'shipping']) {
     const text = copy(topic)
@@ -1070,7 +1079,7 @@ test('the panel: closed, open with three choices, cancelled, and money that did 
   assert.doesNotMatch(closed, /type="radio"/, 'one tap never cancels')
   const open = show(paidOrder(), { startOpen: true })
   assert.equal(open.match(/type="radio"/g).length, 3)
-  for (const words of ['Customer paid ₹1,000. Already sent back ₹0.', 'You keep ₹', 'First check that the request came from the phone number on the order.']) assert.ok(open.includes(words), words)
+  for (const words of ['Customer paid ₹1,000. Already sent back ₹0.', 'You keep ₹', 'First check that the request came from the phone number on the order.', 'Did the customer say no to the delivery charge? Then choose “Our shop cancels”: all the money goes back.']) assert.ok(open.includes(words), words)
   const cancel = { at: '2026-12-29T05:00:00.000Z', reason: 'customer_asked', refundPaise: 80000, keptPaise: 20000, missingPaise: 0 }
   const done = show(paidOrder({ cancel, refunds: [refund(80000, 'PENDING')] }))
   assert.ok(done.includes('Cancelled on 29 December 2026. ₹800 is on its way back. You keep ₹200.'))
