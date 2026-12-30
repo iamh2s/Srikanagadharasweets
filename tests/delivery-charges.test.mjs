@@ -1330,26 +1330,28 @@ test('later, the payments list says which payment the person has not confirmed',
 })
 
 // What /my-code gets for Ravi: one code, its Gmail confirmed, no payments.
-const myCode = { code: 'RAVI10', percentOff: 10, percent: 5, active: true, key: null, verifiedAt: '2026-12-29T07:00:00.000Z', payouts: [] }
+const myCode = { code: 'RAVI10', percentOff: 10, percent: 5, active: true, verifiedAt: '2026-12-29T07:00:00.000Z', payouts: [] }
 const sentMoney = { id: '7f6a1c2e-0000-4000-8000-000000000001', amountPaise: 54000, paidAt: '2026-12-30T06:00:00.000Z', verifiedAt: null }
 const myPage = async props => {
   const { MyCodesView } = await vite.ssrLoadModule('/src/pages/MyCodePage.tsx')
-  return html(MyCodesView, { error: '', busy: false, verified: false, confirm: () => {}, retry: () => {}, signOut: () => {}, ...props })
+  return html(MyCodesView, { error: '', busy: false, confirm: () => {}, retry: () => {}, signOut: () => {}, ...props })
 }
 
 test('/my-code shows the person’s codes and payments, with one button for each payment not confirmed', async () => {
   const asked = await myPage({ data: { name: 'Ravi', codes: [{ ...myCode, payouts: [sentMoney, { ...sentMoney, id: 'p-2', amountPaise: 720, paidAt: '2026-12-01T06:00:00.000Z', verifiedAt: '2026-12-02T06:00:00.000Z' }] }] } })
-  for (const words of ['Hello Ravi</h1>', 'RAVI10', '10% off for your friends', '5% for you', 'We sent you ₹540 on 30 December 2026. Please look in your bank account.', 'Yes, I got the money', '✓ ₹7.20, 1 December 2026', 'Not there yet? Wait one day, or call us:', 'href="tel:+917603945699"', 'We will never ask for a bank or UPI code.', 'please write that you earn from it']) assert.ok(asked.includes(words), words + ' in ' + asked)
+  for (const words of ['Hello Ravi</h1>', 'RAVI10', '10% off for your friends, 5% for you', 'We sent you <strong>₹540</strong>', 'on 30 December 2026. Please look in your bank account.', '✓ Your Gmail is verified', 'Yes, I got the money', '✓ ₹7.20, 1 December 2026', 'Not there yet? Wait one day, or call us:', 'href="tel:+917603945699"', 'We will never ask for a bank or UPI code.', 'please write that you earn from it']) assert.ok(asked.includes(words), words + ' in ' + asked)
   assert.equal(asked.split('Yes, I got the money').length, 2, asked)
-  assert.ok(!asked.includes('Nothing to do now.') && !asked.includes('Your Gmail is verified'), asked)
+  assert.ok(!asked.includes('Nothing to do now.'), asked)
   // The whole page is personal: masked, whatever tracker runs after a reload or Back.
   assert.match(asked, /^<section[^>]* data-clarity-mask="True"/)
-  const first = await myPage({ verified: true, data: { name: 'Ravi', codes: [{ ...myCode, active: false }] } })
-  for (const words of ['✓ Your Gmail is verified.', 'Nothing to do now.', 'This code is off now.']) assert.ok(first.includes(words), words + ' in ' + first)
+  const first = await myPage({ data: { name: 'Ravi', codes: [{ ...myCode, active: false }] } })
+  for (const words of ['✓ Your Gmail is verified', 'Nothing to do now.', 'This code is off now.']) assert.ok(first.includes(words), words + ' in ' + first)
   assert.ok(!first.includes('<button'), first)
   const none = await myPage({ data: { name: null, codes: [] } })
   for (const words of ['This Gmail has no code.', 'Please use the Gmail that you gave to the shop.', 'Use another Gmail', 'call us']) assert.ok(none.includes(words), words + ' in ' + none)
   assert.ok(!/Hello|₹|verified/.test(none), none)
+  const unverified = await myPage({ data: { name: 'Ravi', codes: [{ ...myCode, verifiedAt: null }] } })
+  assert.ok(!unverified.includes('is verified'), unverified)
   const offline = await myPage({ data: undefined, error: 'The shop’s server couldn’t be reached.' })
   assert.ok(offline.includes('Try again') && offline.includes('couldn’t be reached'), offline)
 })
@@ -1377,26 +1379,30 @@ test('/my-code asks for the person’s own Gmail before it says anything about t
   assert.match(account, /!admin && signedIn && session && renderCustomer\) \{\s*return renderCustomer\(\{ csrfToken: session\.csrfToken, signOut:/)
 })
 
-test('/my-code confirms a new Gmail by itself, and money only by its button', async () => {
+test('/my-code confirms a new Gmail once, by its own request, and money only by its button', async () => {
   const { openMyCodes, myCodesRequest } = await vite.ssrLoadModule('/src/pages/MyCodePage.tsx')
   const answers = [], calls = []
   const real = globalThis.fetch
   globalThis.fetch = async (path, init) => { calls.push({ path, ...init }); const [status, body] = answers.shift(); return { status, ok: status === 200, json: async () => body } }
   const ok = codes => [200, { data: { name: 'Ravi', codes } }]
+  const newCodes = [{ ...myCode, verifiedAt: null }, { ...myCode, code: 'RAVI20', verifiedAt: null }]
   try {
-    answers.push(ok([{ ...myCode, key: 'k-1', verifiedAt: null }, { ...myCode, code: 'RAVI20', key: 'k-2', verifiedAt: null }]), ok([myCode]), ok([{ ...myCode, payouts: [sentMoney] }]))
-    const opened = await openMyCodes('token-9')
-    assert.equal(opened.verified, true)
-    assert.equal(opened.data.codes[0].payouts.length, 1, 'the last answer counts')
-    assert.deepEqual(calls.map(call => [call.method, call.path, call.body]), [['GET', '/api/v1/receipt', undefined], ['POST', '/api/v1/receipt/confirm', '{"id":"k-1"}'], ['POST', '/api/v1/receipt/confirm', '{"id":"k-2"}']])
+    answers.push(ok(newCodes), ok([{ ...myCode, payouts: [sentMoney] }]))
+    assert.equal((await openMyCodes('token-9')).codes[0].payouts.length, 1, 'the last answer counts')
+    assert.deepEqual(calls.map(call => [call.method, call.path, call.body]), [['GET', '/api/v1/receipt', undefined], ['POST', '/api/v1/receipt/verify', '{}']])
     assert.deepEqual([calls[1].headers['X-SKS-Auth'], calls[1].headers['X-CSRF-Token'], calls[1].headers['Content-Type']], ['1', 'token-9', 'application/json'])
     // Nothing new to confirm: one read, and a payment stays open until its button.
     calls.length = 0
-    answers.push(ok([{ ...myCode, payouts: [sentMoney] }]))
-    assert.equal((await openMyCodes('token-9')).verified, false)
+    answers.push(ok([{ ...myCode, payouts: [sentMoney] }]), ok([myCode]))
+    await openMyCodes('token-9')
     assert.equal(calls.length, 1)
-    answers.push([403, { error: { code: 'OTHER_GMAIL', message: 'Another Gmail.' } }])
-    await assert.rejects(myCodesRequest(sentMoney.id, 'token-9'), error => error.code === 'OTHER_GMAIL' && error.message === 'Another Gmail.')
+    await myCodesRequest({ id: sentMoney.id }, 'token-9')
+    assert.deepEqual([calls[1].path, calls[1].body], ['/api/v1/receipt/confirm', JSON.stringify({ id: sentMoney.id })])
+    // A failed verify is said once, with the server's words: no second try by itself.
+    calls.length = 0
+    answers.push(ok(newCodes), [503, { error: { code: 'UNAVAILABLE', message: 'Please try again.' } }])
+    await assert.rejects(openMyCodes('token-9'), error => error.code === 'UNAVAILABLE' && error.message === 'Please try again.')
+    assert.equal(calls.length, 2)
   } finally { globalThis.fetch = real }
 })
 

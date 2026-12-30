@@ -336,7 +336,7 @@ function SendMessage({ mail, name }: { mail: Mail; name: string }) {
     <p>Subject: <strong>{mail.subject}</strong></p>
     <div className="ks-code-preview" role="region" aria-label={`The message to ${name}`} tabIndex={0}>
       {/* A picture of the message: no scripts, no clicks. */}
-      <iframe title={`Preview of the message to ${name}`} sandbox="" tabIndex={-1} loading="lazy" srcDoc={'<body style="margin:0">' + mail.html} />
+      <iframe title={`Preview of the message to ${name}`} sandbox="" tabIndex={-1} loading="lazy" srcDoc={'<body style="margin:0;zoom:.5">' + mail.html} />
     </div>
     <div className="ks-admin-record-actions">
       {phone ? <a className="ks-admin-primary ks-code-link ks-code-send" href={composeLink(mail, true)} onClick={() => setSent('plain')}>{sendWords}</a>
@@ -346,7 +346,7 @@ function SendMessage({ mail, name }: { mail: Mail; name: string }) {
     <p className="ks-code-copied" role="status">{copied}</p>
     <div role="status">
       {sent === 'paste' && <div className="ks-code-paste"><p>Gmail opens.</p><p>Press <kbd>Ctrl</kbd> + <kbd>V</kbd></p><p>Then press <strong>Send</strong>.</p></div>}
-      {sent === 'plain' && <p>Gmail opens with a plain message. Press <strong>Send</strong>.</p>}
+      {sent === 'plain' && <p>{phone ? 'Your mail app' : 'Gmail'} opens with a plain message. Press <strong>Send</strong>.</p>}
     </div>
     {sent && <p>From must be {storeEmail}. {!phone && <a className="ks-code-again" href={composeLink(sent === 'paste' ? { ...mail, text: '' } : mail, false)} target="_blank" rel="noreferrer">Gmail did not open? Open it<span className="sr-only"> (opens in a new tab)</span></a>}</p>}
   </>

@@ -12,11 +12,12 @@ const FirebaseAccount = lazy(() => import('./FirebaseAccount'))
 
 const day = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' })
 
-/** Without an id: read my codes. With one (a code's key or a payment's id): say yes to it. Both answer the fresh list. */
-export async function myCodesRequest(id: string | null, csrfToken: string): Promise<MyCodes> {
-  const response = await fetch('/api/v1/receipt' + (id ? '/confirm' : ''), id
-    ? { method: 'POST', headers: authWrite(csrfToken), body: JSON.stringify({ id }) }
-    : { method: 'GET', cache: 'no-store' }).catch(() => null)
+/** null: read my codes. 'verify': confirm this Gmail, once, right after the sign-in. { id }: yes to a payment. All three
+ *  answer the fresh list. */
+export async function myCodesRequest(step: null | 'verify' | { id: string }, csrfToken: string): Promise<MyCodes> {
+  const response = await fetch('/api/v1/receipt' + (step === null ? '' : step === 'verify' ? '/verify' : '/confirm'), step === null
+    ? { method: 'GET', cache: 'no-store' }
+    : { method: 'POST', headers: authWrite(csrfToken), body: JSON.stringify(step === 'verify' ? {} : step) }).catch(() => null)
   const answer = await response?.json().catch(() => null)
   if (!response?.ok || !answer?.data) throw Object.assign(new Error(answer?.error?.message ?? 'The shop’s server couldn’t be reached. Try again in a minute.'),
     { code: answer?.error?.code as string | undefined })
@@ -24,16 +25,14 @@ export async function myCodesRequest(id: string | null, csrfToken: string): Prom
 }
 
 /** Opening the page: the sign-in has proved the Gmail, so a new code's address is confirmed with no button. */
-export async function openMyCodes(csrfToken: string): Promise<{ data: MyCodes; verified: boolean }> {
-  let data = await myCodesRequest(null, csrfToken)
-  let verified = false
-  for (const { key } of data.codes) if (key) { data = await myCodesRequest(key, csrfToken); verified = true }
-  return { data, verified }
+export async function openMyCodes(csrfToken: string): Promise<MyCodes> {
+  const data = await myCodesRequest(null, csrfToken)
+  return data.codes.some(code => !code.verifiedAt) ? myCodesRequest('verify', csrfToken) : data
 }
 
-type ViewProps = { data?: MyCodes; verified: boolean; error: string; busy: boolean; confirm: (id: string) => void; retry: () => void; signOut: () => void }
+type ViewProps = { data?: MyCodes; error: string; busy: boolean; confirm: (id: string) => void; retry: () => void; signOut: () => void }
 
-export function MyCodesView({ data, verified, error, busy, confirm, retry, signOut }: ViewProps) {
+export function MyCodesView({ data, error, busy, confirm, retry, signOut }: ViewProps) {
   // After the sign-in the button that had the focus is gone: it moves to the heading of what came.
   const heading = useRef<HTMLHeadingElement>(null)
   // After "Yes" its button is gone: the focus moves to the line that took its place.
@@ -58,15 +57,16 @@ export function MyCodesView({ data, verified, error, busy, confirm, retry, signO
         <p>Or call us: {call}</p>
       </> : <>
         <h1 ref={heading} tabIndex={-1}>{`Hello ${data.name}`}</h1>
-        {verified && <p role="status">✓ Your Gmail is verified.</p>}
+        {data.codes.every(code => code.verifiedAt) && <p className="ks-my-verified">✓ Your Gmail is verified</p>}
         {data.codes.map(code => <section key={code.code} aria-label={`Code ${code.code}`} className="ks-my-code">
-          <h2>{code.code}</h2>
-          <p>{`${code.percentOff}% off for your friends · ${code.percent}% for you`}</p>
+          <h2>Your code: <strong>{code.code}</strong></h2>
+          <p>{`${code.percentOff}% off for your friends, ${code.percent}% for you`}</p>
           {!code.active && <p>This code is off now.</p>}
           {code.payouts.map(payout => payout.verifiedAt
             ? <p key={payout.id} ref={payout.id === pressed ? thanks : undefined} tabIndex={-1}>{`✓ ${rupees(payout.amountPaise)}, ${day.format(new Date(payout.paidAt))}`}</p>
             : <div key={payout.id} className="ks-my-money">
-              <p>{`We sent you ${rupees(payout.amountPaise)} on ${day.format(new Date(payout.paidAt))}. Please look in your bank account.`}</p>
+              <p className="ks-my-sum">We sent you <strong>{rupees(payout.amountPaise)}</strong></p>
+              <p>{`on ${day.format(new Date(payout.paidAt))}. Please look in your bank account.`}</p>
               <button type="button" className="button button-primary" disabled={busy} onClick={() => { setPressed(payout.id); confirm(payout.id) }}>Yes, I got the money</button>
             </div>)}
         </section>)}
@@ -88,7 +88,7 @@ export function SignInFirst({ panel }: { panel: ReactNode }) {
 }
 
 function SignedCodes({ csrfToken, signOut, busy: signingOut }: { csrfToken: string; signOut: () => void; busy: boolean }) {
-  const [state, setState] = useState<{ data?: MyCodes; verified: boolean; error: string }>({ verified: false, error: '' })
+  const [state, setState] = useState<{ data?: MyCodes; error: string }>({ error: '' })
   const [busy, setBusy] = useState(false)
   const [tries, setTries] = useState(0)
   // A session that ended: the sign-in component reads it again on "focus" and shows its panel.
@@ -98,15 +98,15 @@ function SignedCodes({ csrfToken, signOut, busy: signingOut }: { csrfToken: stri
   }
   useEffect(() => {
     let live = true
-    setState({ verified: false, error: '' })
-    openMyCodes(csrfToken).then(opened => { if (live) setState({ ...opened, error: '' }) }, failed => { if (live) refused(failed) })
+    setState({ error: '' })
+    // Once for each sign-in: a failure waits for "Try again".
+    openMyCodes(csrfToken).then(data => { if (live) setState({ data, error: '' }) }, failed => { if (live) refused(failed) })
     return () => { live = false }
   }, [csrfToken, tries])
   async function confirm(id: string) {
     setBusy(true)
     try {
-      const data = await myCodesRequest(id, csrfToken)
-      setState(current => ({ ...current, data, error: '' }))
+      setState({ data: await myCodesRequest({ id }, csrfToken), error: '' })
     } catch (failed) { refused(failed as Error) } finally { setBusy(false) }
   }
   return <MyCodesView {...state} busy={busy || signingOut} confirm={id => void confirm(id)} retry={() => setTries(value => value + 1)} signOut={signOut} />
@@ -115,7 +115,7 @@ function SignedCodes({ csrfToken, signOut, busy: signingOut }: { csrfToken: stri
 /** One page for a code's person, the same address for everyone: only the Google sign-in decides what it shows. */
 export function MyCodePage() {
   const nothing = () => {}
-  if (!firebaseSignInEnabled) return <MyCodesView verified={false} error="Sign-in is not available here. Please call us." busy={false} confirm={nothing} retry={nothing} signOut={nothing} />
+  if (!firebaseSignInEnabled) return <MyCodesView error="Sign-in is not available here. Please call us." busy={false} confirm={nothing} retry={nothing} signOut={nothing} />
   return <Suspense fallback={<StoreLoading inline line="Opening the sign-in" />}>
     <FirebaseAccount wrapSignIn={panel => <SignInFirst panel={panel} />} renderCustomer={controls => <SignedCodes {...controls} />} />
   </Suspense>

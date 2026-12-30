@@ -1,8 +1,12 @@
 /* A few short lines and one button at a time, for a phone first. */
-.ks-received { display: grid; gap: 16px; justify-items: start; padding-block: 40px 56px; }
+.ks-received { display: grid; grid-template-columns: minmax(0, 30rem); justify-content: center; gap: 16px; justify-items: start; padding-block: 40px 56px; }
 .ks-received :is(h1, p) { margin: 0; }
 .ks-received a { display: inline-block; padding-block: 10px; }
 .ks-received .cc-account-card { justify-self: stretch; max-width: 30rem; }
 .ks-my-code, .ks-my-money { display: grid; gap: 12px; justify-items: start; }
 .ks-my-code { border: 1px solid rgb(0 0 0 / 15%); border-radius: 12px; padding: 16px; justify-self: stretch; max-width: 30rem; }
-.ks-received h2 { margin: 0; overflow-wrap: anywhere; }
+.ks-received h1 { font-family: var(--serif); font-size: 2rem; line-height: 1.25; color: var(--text-accent); overflow-wrap: anywhere; }
+.ks-received h2 { margin: 0; font: inherit; font-size: 1.15rem; overflow-wrap: anywhere; }
+.ks-my-verified { justify-self: stretch; max-width: 30rem; box-sizing: border-box; padding: 14px 16px; border: 2px solid #2e8b57; border-radius: 12px; background: #e9f6ee; color: #126434; font-weight: 700; }
+.ks-my-sum strong { font-size: 1.5rem; }
+.ks-my-money .button { min-height: 56px; justify-self: stretch; justify-content: center; border-radius: 28px; border-bottom: 4px solid var(--royal-gold); background: #7b1023; color: #fff; font-size: 1.05rem; }
