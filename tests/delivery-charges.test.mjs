@@ -1531,15 +1531,44 @@ test('the hand-sent "order confirmed" message carries the order, and hides when 
 })
 
 test('a paid order can be marked as sent once, and the hand-sent message carries only what was typed', async () => {
-  const { MarkSent, sentChat } = await vite.ssrLoadModule('/src/pages/AdminCourierCharge.tsx')
+  const { MarkSent, sentChat, sendsItself, markSent } = await vite.ssrLoadModule('/src/pages/AdminCourierCharge.tsx')
   const order = { reference: '3f2b8c1e-1111-4222-8333-444455556666', recipient: 'Ravi Kumar', contact: '+919876543210' }
   const text = (courier, tracking) => decodeURIComponent(sentChat(order, courier, tracking).split('text=')[1])
   assert.ok(sentChat(order, null, null).startsWith('https://wa.me/919876543210?text='))
   assert.equal(text('DTDC', 'X123'), 'Hello Ravi, your Sri Kanagadhara Sweets order 3F2B8C1E is on its way. Courier: DTDC. Tracking number: X123. Questions? Call +91 76039 45699. Thank you!')
   assert.equal(text(null, null), 'Hello Ravi, your Sri Kanagadhara Sweets order 3F2B8C1E is on its way. Questions? Call +91 76039 45699. Thank you!')
   assert.equal(sentChat({ ...order, contact: '' }, 'DTDC', null), null)
-  // The button stays whatever the automatic setting: the server's own "on its way" message does not go out for today's orders.
-  for (const [enabled, optedIn] of [[true, true], [true, false], [false, true]]) assert.ok(sentChat({ ...order, whatsappMessages: { enabled, optedIn } }, null, null))
+  // No hand message only when messages are on and the server queued its own.
+  const messages = (enabled, way) => ({ enabled, optedIn: true, allowed: {}, status: way ? { order_on_its_way: way } : {} })
+  for (const way of ['queued', 'sent']) assert.equal(sendsItself(messages(true, way)), true, way)
+  for (const no of [undefined, messages(true), messages(true, 'failed'), messages(false, 'queued')]) assert.equal(sendsItself(no), false)
+  const realFetch = globalThis.fetch, asked = []
+  const answers = (read) => async (url, options) => {
+    asked.push((options?.method ?? 'GET') + ' ' + url)
+    return options?.method === 'POST' ? Response.json({ data: { dispatch: { at: 'then', courier: null, tracking: null } } }) : read()
+  }
+  const mark = enabled => markSent({ ...order, whatsappMessages: messages(enabled) }, ' ', '', 't')
+  try {
+    globalThis.fetch = answers(() => Response.json({ data: { whatsappMessages: messages(true, 'queued') } }))
+    assert.equal(sendsItself((await mark(true)).whatsappMessages), true)
+    assert.deepEqual(asked, ['POST /api/v1/admin/orders/' + order.reference + '/dispatch', 'GET /api/v1/admin/orders/' + order.reference])
+    asked.length = 0
+    // Messages off: nothing is read again. A failed read leaves the hand button.
+    assert.equal((await mark(false)).whatsappMessages, undefined)
+    assert.equal(asked.length, 1)
+    globalThis.fetch = answers(() => new Response('', { status: 503 }))
+    assert.equal((await mark(true)).whatsappMessages, undefined)
+    globalThis.fetch = async () => Response.json({ error: { message: 'Already sent.' } }, { status: 409 })
+    await assert.rejects(mark(true), /Already sent\./)
+  } finally { globalThis.fetch = realFetch }
+  const { AdminWhatsAppPanel } = await vite.ssrLoadModule('/src/pages/AdminWhatsAppPanel.tsx')
+  const panel = (whatsappMessages, extra) => renderToString(createElement(AdminWhatsAppPanel, { order: { ...order, whatsappMessages, ...extra }, csrfToken: 't', refresh() {} })).replaceAll('<!-- -->', '')
+  assert.match(panel(messages(true, 'queued')), /On its way: going out/)
+  assert.match(panel(messages(true, 'sent')), /On its way: sent ✓/)
+  const failed = panel(messages(true, 'failed'), { dispatch: { at: 'then', courier: 'DTDC', tracking: null } })
+  assert.match(failed, /On its way: not sent <a href="https:\/\/wa\.me\/919876543210\?text=[^"]*DTDC/)
+  assert.doesNotMatch(panel(messages(true, 'failed'), { cancel: {} }), /wa\.me/)
+  for (const none of [messages(true), messages(false, 'queued'), messages(false, 'failed')]) assert.doesNotMatch(panel(none), /On its way|wa\.me/)
   const show = extra => renderToString(createElement(MarkSent, { order: { ...order, ...extra }, csrfToken: 't', changed: () => {} }))
   assert.match(show({ sentAt: null, cancel: null }), />Mark as sent</)
   assert.equal(show({ sentAt: '2026-12-30T05:00:00.000Z' }), '')

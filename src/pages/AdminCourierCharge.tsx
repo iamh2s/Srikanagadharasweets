@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { formatOfferPrice } from '../data/specialOfferClient'
 import { storePhone } from '../data/storeContact'
+import type { WhatsAppMessages } from './AdminWhatsAppPanel'
 import './AdminCourierCharge.css'
 import './AdminCancelRefund.css'
 
@@ -78,10 +79,10 @@ export function CourierRefund({ order, csrfToken, done }: {
   </div>
 }
 
-type SentChatOrder = { reference: string; recipient?: string; contact?: string; whatsappMessages?: { enabled: boolean; optedIn: boolean } }
+type SentChatOrder = { reference: string; recipient?: string; contact?: string }
 
 /** The WhatsApp chat saying the parcel is on its way, sent from the shop's own phone. Null without a phone number.
- *  Always offered: the server's own "on its way" message does not go out for today's orders. */
+ *  Offered when the server sends no message of its own, or could not send it. */
 export function sentChat({ reference, recipient = '', contact = '' }: SentChatOrder, courier: string | null, tracking: string | null) {
   const digits = contact.replace(/\D/g, '')
   if (!digits) return null
@@ -92,12 +93,32 @@ export function sentChat({ reference, recipient = '', contact = '' }: SentChatOr
   return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`
 }
 
-type SentAs = { at: string; courier: string | null; tracking: string | null }
+export type SentAs = { at: string; courier: string | null; tracking: string | null }
+type MarkedOrder = SentChatOrder & { whatsappMessages?: WhatsAppMessages }
 
-/** "Mark as sent" on a paid order, asked twice because it can't be undone. The shop tells the customer itself, unless automatic messages do. */
+/** True when the server queued its own "on its way" message and messages are on, so nobody has to send one by hand. */
+export const sendsItself = (messages?: WhatsAppMessages) => Boolean(messages?.enabled && ['queued', 'sent'].includes(messages.status.order_on_its_way ?? ''))
+
+/** Marks the order sent. With messages on, it then reads the order again: only the server knows whether it queued its message. */
+export async function markSent(order: MarkedOrder, courier: string, tracking: string, csrfToken: string) {
+  const response = await fetch(`/api/v1/admin/orders/${order.reference}/dispatch`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'X-SKS-Auth': '1', 'X-CSRF-Token': csrfToken },
+    body: JSON.stringify({ courier: courier.trim() || undefined, tracking: tracking.trim() || undefined }),
+  }).catch(() => null)
+  const answer = await response?.json().catch(() => null)
+  const dispatch = answer?.data?.dispatch as SentAs | undefined
+  if (!response?.ok || !dispatch) throw new Error(answer?.error?.message ?? 'Not saved. Try again.')
+  if (!order.whatsappMessages?.enabled) return { dispatch }
+  // If this read fails the hand button shows: better told twice than not at all.
+  const fresh = await fetch(`/api/v1/admin/orders/${order.reference}`, { cache: 'no-store' }).then(read => read.ok ? read.json() : null).catch(() => null)
+  const whatsappMessages = fresh?.data?.whatsappMessages as WhatsAppMessages | undefined
+  return { dispatch, ...(whatsappMessages && { whatsappMessages }) }
+}
+
+/** "Mark as sent" on a paid order, asked twice because it can't be undone. The shop tells the customer itself, unless the server does. */
 export function MarkSent({ order, csrfToken, changed }: {
-  order: SentChatOrder & { sentAt?: string | null; cancel?: object | null }
-  csrfToken: string; changed: (sentAt: string) => void
+  order: MarkedOrder & { sentAt?: string | null; cancel?: object | null }
+  csrfToken: string; changed: (sent: { sentAt: string; dispatch: SentAs; whatsappMessages?: WhatsAppMessages }) => void
 }) {
   const id = useId()
   // null until the button is first pressed, so that only "Go back" moves the focus to it.
@@ -106,7 +127,7 @@ export function MarkSent({ order, csrfToken, changed }: {
   const [tracking, setTracking] = useState('')
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
-  const [sent, setSent] = useState<SentAs | null>(null)
+  const [sent, setSent] = useState<(SentAs & { itself: boolean }) | null>(null)
   const question = useRef<HTMLParagraphElement>(null)
   const result = useRef<HTMLParagraphElement>(null)
   useEffect(() => { if (asking) question.current?.focus() }, [asking])
@@ -116,20 +137,17 @@ export function MarkSent({ order, csrfToken, changed }: {
   async function mark() {
     if (pending) return
     setPending(true); setError('')
-    const response = await fetch(`/api/v1/admin/orders/${order.reference}/dispatch`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json', 'X-SKS-Auth': '1', 'X-CSRF-Token': csrfToken },
-      body: JSON.stringify({ courier: courier.trim() || undefined, tracking: tracking.trim() || undefined }),
-    }).catch(() => null)
-    const answer = await response?.json().catch(() => null)
-    const dispatch = answer?.data?.dispatch as SentAs | undefined
-    if (response?.ok && dispatch) { setSent(dispatch); changed(dispatch.at) }
-    else setError(answer?.error?.message ?? 'Not saved. Try again.')
+    try {
+      const done = await markSent(order, courier, tracking, csrfToken)
+      setSent({ ...done.dispatch, itself: sendsItself(done.whatsappMessages) })
+      changed({ ...done, sentAt: done.dispatch.at })
+    } catch (failure) { setError(failure instanceof Error ? failure.message : 'Not saved. Try again.') }
     setPending(false)
   }
-  const chat = sent && sentChat(order, sent.courier, sent.tracking)
+  const chat = sent && !sent.itself && sentChat(order, sent.courier, sent.tracking)
   return <div className="ks-admin-courier ks-admin-refund">
     {sent ? <>
-      <p ref={result} tabIndex={-1} role="status">Marked as sent.</p>
+      <p ref={result} tabIndex={-1} role="status">{sent.itself ? 'Marked as sent. The customer gets a WhatsApp message by itself.' : 'Marked as sent.'}</p>
       {chat && <a href={chat} className="ks-admin-edit ks-courier-link" target="_blank" rel="noopener noreferrer">Tell the customer on WhatsApp</a>}
     </> : !asking ? <button type="button" className="ks-admin-edit ks-courier-link" autoFocus={asking === false} onClick={() => setAsking(true)}>Mark as sent</button>
       : <div className="ks-refund-confirm" role="group" aria-labelledby={id + 'question'}>

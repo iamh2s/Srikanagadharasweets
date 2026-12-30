@@ -23,7 +23,7 @@ import { SuperAdminManagement } from './SuperAdminManagement'
 import { CustomerErasureAdmin } from './AdminCustomerErasure'
 import { AdminProductRow } from '../components/AdminProductRow'
 import { AnnouncementsAdmin } from './AdminAnnouncements'
-import { AdminCourierCharge, CourierRefund, MarkSent, courierPanelShows } from './AdminCourierCharge'
+import { AdminCourierCharge, CourierRefund, MarkSent, courierPanelShows, type SentAs } from './AdminCourierCharge'
 import { AdminWhatsAppPanel, type WhatsAppMessages } from './AdminWhatsAppPanel'
 import { AdminCancelRefund, ConfirmedLink } from './AdminCancelRefund'
 import { orderNumberIn } from '../data/orderNumber'
@@ -75,6 +75,7 @@ type StoreOrder = Partial<AdminOrderStageFields> & {
   providerOrderId?: string | null; providerPaymentId?: string | null; adminNote?: string | null
   whatsapp?: OrderWhatsApp
   whatsappMessages?: WhatsAppMessages
+  dispatch?: SentAs | null
   // The courier charge sent to the buyer on WhatsApp with a payment link.
   courierRefundDue?: boolean; courierRefundedAt?: string | null; deliveryChargePaise?: number | null; deliveryChargeStatus?: 'NONE' | 'SENT' | 'PAID'; deliveryLinkUrl?: string | null
   // R17: the coupon snapshot (docs/coupon-codes-spec.md, asOrder).
@@ -1106,8 +1107,8 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
         {orderRoutes && persistent && section === ordersSection && !orderArchived && order.orderStatus === 'Paid' && <MarkSent csrfToken={csrfToken}
           order={{ ...order, recipient: order.quote?.customer?.recipient, contact: order.quote?.customer?.contact }}
           // Changed in place: reading the list again would drop the card under a "Confirmed" filter, and the message with it.
-          changed={sentAt => setOrders(items => items.map(item => item.reference === order.reference ? { ...item, sentAt, stage: 'sent' } : item))} />}
-        {orderRoutes && persistent && section === ordersSection && !orderArchived && <AdminWhatsAppPanel order={order} csrfToken={csrfToken} refresh={() => setOrderRefresh(value => value + 1)} />}
+          changed={sent => setOrders(items => items.map(item => item.reference === order.reference ? { ...item, ...sent, stage: 'sent' } : item))} />}
+        {orderRoutes && persistent && section === ordersSection && !orderArchived && <AdminWhatsAppPanel order={{ ...order, recipient: order.quote?.customer?.recipient, contact: order.quote?.customer?.contact }} csrfToken={csrfToken} refresh={() => setOrderRefresh(value => value + 1)} />}
         {orderRoutes && persistent && section === ordersSection && !orderArchived && order.orderStatus === 'Paid' && <ConfirmedLink
           order={{ ...order, totalPaise: order.amountPaise, recipient: order.quote?.customer?.recipient, contact: order.quote?.customer?.contact }} />}
         {orderRoutes && persistent && section === ordersSection && !orderArchived && order.orderStatus === 'Paid' && order.refunds && <AdminCancelRefund csrfToken={csrfToken}
