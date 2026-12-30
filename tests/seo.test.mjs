@@ -286,14 +286,37 @@ test('the FAQ answers the questions people ask, and its data matches the visible
   const answer = question => visible.find(([asked]) => asked === question)?.[1] ?? ''
   for (const [question, words] of [
     ['Where is the shop?', ['No. 3, Gandhi Road, Krishnapuram', 'Ambur']],
-    ['How do I order?', ['7603-945699', 'Contact page', 'when online payment is open']],
+    ['How do I order?', ['pay online', '7603-945699', 'Contact page']],
     ['Do you deliver all over Tamil Nadu and India?', ['every district', 'all over India', 'on WhatsApp', 'not in the price']],
     ['Which sweets do you sell?', ['Mysore Pak', 'Kaju Katli', 'Kalakand', 'Sonpapdi', 'Dry Fruit Halwa']],
+    ['Which sweets are made only with ghee?', ['Ghee Mysore Pak and Special Laddoo.', 'oil and a little ghee']],
     ['Do you take orders for weddings and offices?', ['Yes', 'Bulk enquiries']],
     ['What is the 1 kg assorted box?', ['₹750', 'Kaju Katli and Kaju Roll are not included']],
     ['Can I cancel my order?', ['until we send it', '20%', '80%']],
     ['Do prices include GST?', ['Yes', 'GST']],
   ]) for (const word of words) assert.ok(answer(question).includes(word), question + ' → ' + word)
+})
+
+test('the wedding, festival and sweet pages carry the words people search for', async () => {
+  for (const [path, heading, words, old] of [
+    ['/bulk-enquiry', 'Wedding and Bulk Sweets in Tamil Nadu', 'Your order is booked only after we confirm it.', 'Planning gifts for a wedding, celebration'],
+    ['/festival-preorders', 'Festival Sweets for Pongal and Diwali', 'Need sweets for Pongal, Tamil New Year or Diwali?', 'awaiting confirmation'],
+  ]) {
+    const html = await htmlFor(path)
+    assert.ok(html.includes(`<title>${heading} | Sri Kanagadhara Sweets</title>`), path)
+    assert.ok(html.includes(`<h1>${heading}</h1>`), path)
+    assert.ok(html.includes(words), path)
+    assert.ok(!html.includes(old), path)
+  }
+  for (const [slug, line] of [['baatusha', 'Also called Badusha.'], ['laddu', 'Also spelled Laddoo or Ladoo.'], ['sonpapdi', 'Also called Soan Papdi.'],
+    ['ghee-mysore-pak', 'Made only with ghee. We do not add oil or vanaspati.'], ['special-laddoo', 'Made only with ghee. We do not add oil or vanaspati.'],
+    ['mysore-pak', 'Made with oil and a little ghee. Want it made only with ghee? See our <a href="/products/ghee-mysore-pak">Ghee Mysore Pak</a>.']]) {
+    const html = await htmlFor('/products/' + slug)
+    assert.ok(html.includes(`<p>${line}</p>`), slug)
+    assert.ok(!html.match(/name="description" content="([^"]+)"/)[1].includes(line.slice(0, 12)), slug + ': the meta description stays short')
+  }
+  assert.doesNotMatch(await htmlFor('/products/kalakand'), /Also (called|spelled)|Made (only )?with/)
+  assert.ok((await htmlFor('/products/kaju-katli')).includes('<h2>Ingredients and allergens</h2><p>Ingredients: cashew, sugar, sunflower oil, a little ghee, silver leaf.</p><p>Contains: nuts, milk.</p>'))
 })
 
 test('titles name Tamil Nadu and stay short, the same when the page is live', async t => {
@@ -471,7 +494,9 @@ test('the page of a sweet added after the build is the page the build would have
 
   const live = await (await get('/products/new-pak')).text()
   const built = (await htmlFor('/products/mysore-pak')).replaceAll('Mysore Pak', 'New Pak').replaceAll('/products/mysore-pak"', '/products/new-pak"')
-  assert.equal(live, built.replace(/<h2>Pack sizes[\s\S]*?(?=<\/main>)/, ''))
+  // A new sweet has no line of its own, no prices and no ingredient list in the server's HTML.
+  assert.match(built, /<p>Made with oil[\s\S]*<h2>Pack sizes[\s\S]*<h2>Ingredients/)
+  assert.equal(live, built.replace(/<p>Made with oil[\s\S]*?(?=<\/main>)/, ''))
   assert.equal((await get('/products/mysore-pak')).status, 404)
   assert.equal((await get('/sweets/traditional-sweets')).status, 200)
   const paths = [...(await (await get('/sitemap.xml')).text()).matchAll(/<loc>([^<]+)<\/loc>/g)].map(match => new URL(match[1]).pathname)

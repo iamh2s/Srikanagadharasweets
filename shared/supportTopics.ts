@@ -2,6 +2,7 @@ import { assortedSweetsOffer, catalogProducts } from './catalog.js'
 import { CANCEL_FEE_PERCENT, DELIVERY_REFUSED, REFUND_BUSINESS_DAYS } from './cancelRule.js'
 import { EARN_NOTE } from './codeGift.js'
 import { storeAddress, storeEmail, storePhone, storeHoursText } from './storeLocation.js'
+import { kitchenLine } from './sweetIngredients.js'
 
 export type Topic = {
   title: string
@@ -23,15 +24,16 @@ export const topics: Record<string, Topic> = {
     entries: [
       ['Do you deliver all over Tamil Nadu and India?', 'Yes, by courier to every district of Tamil Nadu and all over India. The delivery charge is not in the price of the sweets. After you order, we tell you the charge on WhatsApp and send you a payment link; the link adds a 3% online payment fee.'],
       ['Where is the shop?', `Our shop is at ${storeAddress}. ${storeHoursText}. Call us on ${storePhone}.`],
-      ['How do I order?', `Call us on ${storePhone} or send a message from our Contact page, or order on this site when online payment is open. We confirm every order on WhatsApp.`],
+      ['How do I order?', `Choose your sweets on this site and pay online. You can also call us on ${storePhone} or send a message from our Contact page. We confirm every order on WhatsApp.`],
       ['Which sweets do you sell?', `We sell sweets only, including ${sweetList}. Each sweet’s page shows its pack sizes and prices.`],
+      ['Which sweets are made only with ghee?', 'Ghee Mysore Pak and Special Laddoo. Our other sweets are made with oil and a little ghee.'],
       ['Do you take orders for weddings and offices?', 'Yes. Send your preferred sweets, the approximate quantity and the date you need them from our Bulk enquiries page. An enquiry becomes a booking only after we confirm the price and availability.'],
       ['What is the 1 kg assorted box?', `It is a ${assortedSweetsOffer.description} After you order, call or WhatsApp us with your choice of sweets.`],
       ['Can I cancel my order?', `Yes, until we send it. Call us on ${storePhone} or use the form on this page, with your order number. When we approve it, ${cancelFee}. ${DELIVERY_REFUSED} After we send your order, it can’t be cancelled.`],
       ['Do prices include GST?', 'Yes, prices are in Indian rupees and include GST. The delivery charge is not in the price.'],
       ['How do I choose a pack size?', 'Open a product, choose its weight and check the displayed price before adding it to your bag. Different weights appear as separate items.'],
       ['Where can I see my favourites?', 'Select the heart on a product, then open the wishlist from the navigation bar. Your saved selection is specific to this browser.'],
-      ['Can I check ingredients or allergens?', 'Ask the shop about the exact sweet, pack size and batch before ordering if you need ingredient or allergen information.'],
+      ['Can I check ingredients or allergens?', `Yes. The page of each sweet lists its ingredients and what it contains. ${kitchenLine} If you have an allergy, please ask the shop before you order.`],
       ['How do I arrange gifts for an event?', 'Use Bulk enquiries to share the number of boxes, your preferred selection and the date you need them.'],
     ],
   },
@@ -116,13 +118,13 @@ export const topics: Record<string, Topic> = {
   },
   'bulk-enquiry': {
     title: 'Bulk enquiries',
-    intro: 'Planning gifts for a wedding, celebration or office? Share your preferred selection and approximate quantity for a quote.',
+    intro: 'Order sweets for weddings, engagements, festivals and offices. Tell us which sweets you want, how many kilos or boxes, and the date. We will tell you the price and if we can make it. Your order is booked only after we confirm it. We send sweets by courier all over Tamil Nadu and India.',
     entries: [],
     request: 'bulk',
   },
   'festival-preorders': {
     title: 'Festival preorders',
-    intro: 'Ask about festive gift boxes and seasonal sweets. Booking dates, availability and collection windows are awaiting confirmation.',
+    intro: 'Need sweets for Pongal, Tamil New Year or Diwali? Tell us the sweets, the quantity and the date you need them. We will confirm the price and availability before you order.',
     entries: [],
     request: 'festival',
   },

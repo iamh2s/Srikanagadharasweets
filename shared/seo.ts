@@ -30,6 +30,18 @@ export const productDescription = (name: string, description: string) =>
 export const categoryDescription = (name: string, examples = '') =>
   `Explore our ${name.toLowerCase()}${examples && ', including ' + examples}. Sent ${sentence}`
 
+// One more line under a sweet's description, by its slug, on the page and in the built HTML: other spellings people search for,
+// and what the owner says is in it (30 Dec 2026). The meta description stays without it, so it stays short.
+export const sweetLines: Partial<Record<string, { text: string, link?: string }>> = {
+  baatusha: { text: 'Also called Badusha.' },
+  'ghee-mysore-pak': { text: 'Made only with ghee. We do not add oil or vanaspati.' },
+  laddu: { text: 'Also spelled Laddoo or Ladoo.' },
+  // The text ends in a link to the other sweet.
+  'mysore-pak': { text: 'Made with oil and a little ghee. Want it made only with ghee? See our', link: 'Ghee Mysore Pak' },
+  sonpapdi: { text: 'Also called Soan Papdi.' },
+  'special-laddoo': { text: 'Made only with ghee. We do not add oil or vanaspati.' },
+}
+
 function page(path: string, heading: string, description: string, image = defaultImage): SeoPage {
   // The catalog reserves this path, but the Milk Cake photograph has not been supplied.
   const previewImage = image === '/products/milk-cake.webp' ? defaultImage : image
@@ -53,8 +65,8 @@ const informationPages = [
   page('/cookies', 'Cookie Policy', 'See each cookie and browser storage item this storefront uses, what it is for and how long it lasts, and change your cookie settings.'),
   page('/terms', 'Terms of Purchase', 'Prices with GST, online payment through Razorpay, order confirmation and the other terms for buying from Sri Kanagadhara Sweets.'),
   page('/grievance', 'Raise a Concern', 'Tell Sri Kanagadhara Sweets about a product, delivery or shopping concern. We acknowledge every concern within 48 hours.'),
-  page('/bulk-enquiry', 'Bulk Sweet Orders and Corporate Gifts', 'Planning wedding gifts or sweets for the office? Enquire about quantities, preferred sweets and a quote from Sri Kanagadhara Sweets in Ambur.'),
-  page('/festival-preorders', 'Festival Sweet Preorders', 'Ask about festival gift boxes, seasonal selections, booking dates and collection options from our Ambur shop.'),
+  page('/bulk-enquiry', 'Wedding and Bulk Sweets in Tamil Nadu', 'Planning wedding gifts or sweets for the office? Enquire about quantities, preferred sweets and a quote from Sri Kanagadhara Sweets in Ambur.'),
+  page('/festival-preorders', 'Festival Sweets for Pongal and Diwali', 'Ask about festival gift boxes, seasonal selections, booking dates and collection options from our Ambur shop.'),
 ]
 
 const collectionPages = categories.filter(category => category.route !== 'gift-boxes').map(category => {

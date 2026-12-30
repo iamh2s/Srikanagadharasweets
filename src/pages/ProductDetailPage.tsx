@@ -5,7 +5,10 @@ import { ArrowLeft, ArrowRight, Check, ChevronRight, PackageCheck, ShoppingBag, 
 import { formatPrice } from '../data/storefront'
 import { isSoldOut, soldOutLabel } from '../data/catalogClient'
 import { StockLeft } from '../components/StockLeft'
+import { catalogSlug } from '../../shared/catalogSlug'
 import { optimizedCloudinaryImage } from '../../shared/cloudinaryMedia'
+import { sweetLines } from '../../shared/seo'
+import { ingredientLines } from '../../shared/sweetIngredients'
 import type { Product, Weight } from './ModulePages'
 
 const SIZES = ['250g', '500g', '1kg'] as const
@@ -26,6 +29,7 @@ function ProductDetails({ product, weight, onWeightChange, onAdd }: Props) {
   const [justAdded, setJustAdded] = useState(false)
   const timer = useRef<number | undefined>(undefined)
   const zoomDialog = useRef<HTMLDialogElement>(null)
+  const line = sweetLines[catalogSlug(product.name)]
   useEffect(() => () => window.clearTimeout(timer.current), [])
 
   function handleAdd() {
@@ -56,6 +60,7 @@ function ProductDetails({ product, weight, onWeightChange, onAdd }: Props) {
           <p className="product-category"><span aria-hidden="true">✦</span> {product.category}</p>
           <h1 aria-label={product.name}>{product.name.split(/\s+/).map((word, index) => <span key={`${word}-${index}`} className="word" style={{ '--w': Math.min(index, 5) } as CSSProperties} aria-hidden="true">{word}{' '}</span>)}</h1>
           <p className="product-description">{product.description}</p>
+          {line && <p className="product-description">{line.text}{line.link && <> <Link to={'/products/' + catalogSlug(line.link)}>{line.link}</Link>.</>}</p>}
           <p>{isSoldOut(product, weight) ? soldOutLabel(product, weight) : 'In stock'}</p>
           <StockLeft product={product} />
           <div className="pd-price-panel">
@@ -80,7 +85,7 @@ function ProductDetails({ product, weight, onWeightChange, onAdd }: Props) {
       <section className="product-information" aria-label="Product information">
         <p className="pd-eyebrow">✦ THE FINER DETAILS ✦</p>
         <h2>Good to <em>know.</em></h2>
-        <details><summary><Info size={20} /><span>Ingredients, allergens and shelf life</span></summary><div className="details-body"><p>Verified label information is pending for this product. Please confirm dietary requirements with the shop before ordering.</p><Link className="text-link" to="/contact">Contact the shop <ArrowRight size={14} /></Link></div></details>
+        <details><summary><Info size={20} /><span>Ingredients and allergens</span></summary><div className="details-body">{ingredientLines(catalogSlug(product.name)).map(text => <p key={text}>{text.startsWith('Contains') ? <strong>{text}</strong> : text}</p>)}<Link className="text-link" to="/contact">Contact the shop <ArrowRight size={14} /></Link></div></details>
         <details><summary><Truck size={20} /><span>Delivery and returns</span></summary><div className="details-body"><p>Delivery is by courier only. The delivery charge is not in the price: after you order, we tell you the charge on WhatsApp and send you a payment link (it adds a 3% online payment fee).</p><Link className="text-link" to="/shipping">Delivery information <ArrowRight size={14} /></Link></div></details>
         <details><summary><MessageCircle size={20} /><span>Customer reviews</span></summary><div className="details-body"><p>No approved reviews for this product yet.</p></div></details>
       </section>

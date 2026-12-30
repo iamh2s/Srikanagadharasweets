@@ -1112,6 +1112,35 @@ test('the bulk enquiry quantity is a digits-only text box, not a number box that
   assert.match(quantity, /inputMode="numeric"/)
   assert.match(quantity, /pattern="\[1-9\]\[0-9\]\*"/)
   assert.match(quantity, /required/)
+  // The heading is the one Google shows; the enquiry keeps its short subject, which the server sorts by.
+  assert.match(html, /<h2[^>]*>Wedding and Bulk Sweets in Tamil Nadu<\/h2>/)
+  assert.match(html, /About: <b>Bulk enquiries<\/b>/)
+})
+
+test('every sweet lists its ingredients, and names each allergen that is in them', async () => {
+  const [{ ingredientLines }, { catalogProducts }, { catalogSlug }, { ProductDetailPage }] = await Promise.all(['/shared/sweetIngredients.ts', '/shared/catalog.ts', '/shared/catalogSlug.ts', '/src/pages/ProductDetailPage.tsx'].map(file => vite.ssrLoadModule(file)))
+  for (const { name } of catalogProducts) {
+    const [ingredients, contains] = ingredientLines(catalogSlug(name))
+    assert.match(ingredients, /^Ingredients: [a-z].*\.$/, name)
+    const named = contains.match(/^Contains: (.+)\.$/)[1].split(', ').sort()
+    const expected = [['milk', /milk|ghee|khoya/], ['nuts', /cashew|almond|pista/], ['wheat', /wheat/]].filter(([, words]) => words.test(ingredients)).map(([allergen]) => allergen)
+    assert.deepEqual(named, expected, name)
+  }
+  // A sweet added in the admin has no list yet: it says so and never shows another sweet's list.
+  assert.deepEqual(ingredientLines('a-new-sweet'), ['Verified label information is pending for this product. Please confirm dietary requirements with the shop before ordering.'])
+  const html = renderToString(createElement(MemoryRouter, null, createElement(ProductDetailPage, { product: { id: 1, name: 'Special Laddoo', description: 'Fixture.',
+    category: 'Traditional Sweets', image: '/products/fixture.webp', prices: { '250g': 220, '500g': 430, '1kg': 840 } }, weight: '250g', onWeightChange() {}, onAdd() {} })))
+  assert.match(html, /Ingredients and allergens<\/span>[\s\S]*<p>Ingredients: gram flour, sugar, ghee, a little cashew\.<\/p><p><strong>Contains: nuts, milk\.<\/strong><\/p><p>All our sweets are made in the same kitchen/)
+})
+
+test('a sweet names its other spelling or its ghee and oil under the description', async () => {
+  const { ProductDetailPage } = await vite.ssrLoadModule('/src/pages/ProductDetailPage.tsx')
+  const page = name => renderToString(createElement(MemoryRouter, null, createElement(ProductDetailPage, { product: { id: 1, name, description: 'Fixture.',
+    category: 'Traditional Sweets', image: '/products/fixture.webp', prices: { '250g': 140, '500g': 270, '1kg': 520 } }, weight: '250g', onWeightChange() {}, onAdd() {} }))).replaceAll('<!-- -->', '')
+  assert.match(page('Sonpapdi'), /Fixture\.<\/p><p class="product-description">Also called Soan Papdi\.<\/p>/)
+  assert.match(page('Mysore Pak'), /Made with oil and a little ghee\. Want it made only with ghee\? See our <a href="\/products\/ghee-mysore-pak"[^>]*>Ghee Mysore Pak<\/a>\.<\/p>/)
+  assert.match(page('Ghee Mysore Pak'), /Made only with ghee\. We do not add oil or vanaspati\.<\/p>/)
+  assert.doesNotMatch(page('Kalakand'), /Also (called|spelled)|Made (only )?with/)
 })
 
 test('admin money and count boxes are text boxes with a decimal or numeric keypad, not number boxes', async () => {
@@ -1470,15 +1499,18 @@ test('the contact page has no list of topic links, and each topic opens alone on
   globalThis.window = { location: { hostname: 'shop.test' } }
   const { InfoPage } = await vite.ssrLoadModule('/src/pages/InfoPage.tsx').finally(() => { delete globalThis.window })
   const { topics } = await vite.ssrLoadModule('/shared/supportTopics.ts')
+  const { getSeoPage } = await vite.ssrLoadModule('/shared/seo.ts')
   const page = route => renderToString(createElement(MemoryRouter, null, createElement(InfoPage, { page: route })))
+  // These two pages show the words people search for; the topic's title stays the subject of the enquiry.
+  const heading = (route, topic) => ['bulk-enquiry', 'festival-preorders'].includes(route) ? getSeoPage(route).heading : topic.title
   const contact = page('contact')
   assert.doesNotMatch(contact, /<details|ks-info-help/)
   assert.equal(contact.match(/<nav aria-label="On this page"[\s\S]*?<\/nav>/)[0].match(/<a /g).length, 1 + Object.keys(topics).length, 'the buttons above stay')
   assert.match(contact, /Have a question about an order, a gift box or a bulk order\? Send us a message or call the shop\./)
   for (const [route, topic] of Object.entries(topics)) {
     const html = page(route)
-    assert.match(html, new RegExp('<section[^>]* id="info-' + route + '"[^>]*>\\s*<h2[^>]*>' + topic.title.replace(/[()?]/g, '\\$&') + '</h2>'), route)
-    for (const other of Object.values(topics).filter(t => t !== topic)) assert.doesNotMatch(html, new RegExp('<h2[^>]*>' + other.title + '</h2>'), route + ' shows only its own topic')
+    assert.match(html, new RegExp('<section[^>]* id="info-' + route + '"[^>]*>\\s*<h2[^>]*>' + heading(route, topic).replace(/[()?]/g, '\\$&') + '</h2>'), route)
+    for (const [key, other] of Object.entries(topics).filter(([key]) => key !== route)) assert.doesNotMatch(html, new RegExp('<h2[^>]*>' + heading(key, other) + '</h2>'), route + ' shows only its own topic')
     for (const [, , id] of topic.entries.filter(entry => entry[2])) assert.match(html, new RegExp('<h3 id="' + id + '"'), route + ' keeps its #' + id + ' link target')
   }
 })
