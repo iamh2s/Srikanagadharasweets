@@ -5,6 +5,7 @@ import { ArrowRight, Clock3, Copy, Mail, MapPin, Phone } from 'lucide-react'
 import { legalLine, storeAddress, storeContactEmail, storeEmail, storeEmailLink, storeHoursText, storePhone, storePhoneHref } from '../data/storeContact'
 import { MapLink } from '../components/MapLink'
 import './InfoPage.css'
+import { getSeoPage } from '../../shared/seo'
 import { topics, type Topic } from '../../shared/supportTopics'
 import { checkEnquiryContact, enquirySentText, inquiryInboxEnabled, sendInquiry } from '../data/inquiryClient'
 import { reportFieldError } from '../data/formValidation'
@@ -346,6 +347,8 @@ export function InfoPage({ page }: { page: string }) {
   }, [page, order])
 
   const topic = topics[page]
+  // People find these two pages by searching, so they open with the words Google shows. The short title stays the enquiry's subject.
+  const heading = topic?.request === 'bulk' || topic?.request === 'festival' ? getSeoPage(page).heading : topic?.title
   const chips = [['contact', 'Contact'], ...Object.entries(topics).map(([route, topic]) => [route, topic.title])]
 
   return (
@@ -359,7 +362,7 @@ export function InfoPage({ page }: { page: string }) {
           {chips.map(([route, label]) => <Link key={route} to={'/' + route} aria-current={route === page ? 'page' : undefined}>{label}</Link>)}
         </nav>
         {topic && <section className="ks-info-help" id={'info-' + page} aria-labelledby={'info-' + page + '-title'}>
-          <h2 id={'info-' + page + '-title'} tabIndex={-1}>{topic.title}</h2>
+          <h2 id={'info-' + page + '-title'} tabIndex={-1}>{heading}</h2>
           <p>{topic.intro}</p>
           {page === 'privacy' && <p><Link to="/cookies">Read the cookie policy</Link></p>}
           {page === 'shipping' && <p><Link to="/tamil-nadu-sweets-delivery">Sweets delivered all over Tamil Nadu and India</Link></p>}

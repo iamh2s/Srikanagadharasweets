@@ -286,7 +286,7 @@ test('the FAQ answers the questions people ask, and its data matches the visible
   const answer = question => visible.find(([asked]) => asked === question)?.[1] ?? ''
   for (const [question, words] of [
     ['Where is the shop?', ['No. 3, Gandhi Road, Krishnapuram', 'Ambur']],
-    ['How do I order?', ['7603-945699', 'Contact page', 'when online payment is open']],
+    ['How do I order?', ['pay online', '7603-945699', 'Contact page']],
     ['Do you deliver all over Tamil Nadu and India?', ['every district', 'all over India', 'on WhatsApp', 'not in the price']],
     ['Which sweets do you sell?', ['Mysore Pak', 'Kaju Katli', 'Kalakand', 'Sonpapdi', 'Dry Fruit Halwa']],
     ['Do you take orders for weddings and offices?', ['Yes', 'Bulk enquiries']],
@@ -294,6 +294,23 @@ test('the FAQ answers the questions people ask, and its data matches the visible
     ['Can I cancel my order?', ['until we send it', '20%', '80%']],
     ['Do prices include GST?', ['Yes', 'GST']],
   ]) for (const word of words) assert.ok(answer(question).includes(word), question + ' → ' + word)
+})
+
+test('the wedding, festival and sweet pages carry the words people search for', async () => {
+  for (const [path, heading, words, old] of [
+    ['/bulk-enquiry', 'Wedding and Bulk Sweets in Tamil Nadu', 'Your order is booked only after we confirm it.', 'Planning gifts for a wedding, celebration'],
+    ['/festival-preorders', 'Festival Sweets for Pongal and Diwali', 'Need sweets for Pongal, Tamil New Year or Diwali?', 'awaiting confirmation'],
+  ]) {
+    const html = await htmlFor(path)
+    assert.ok(html.includes(`<title>${heading} | Sri Kanagadhara Sweets</title>`), path)
+    assert.ok(html.includes(`<h1>${heading}</h1>`), path)
+    assert.ok(html.includes(words), path)
+    assert.ok(!html.includes(old), path)
+  }
+  for (const [slug, line] of [['baatusha', 'Also called Badusha.'], ['laddu', 'Also spelled Laddoo or Ladoo.'], ['sonpapdi', 'Also called Soan Papdi.']]) {
+    assert.ok((await htmlFor('/products/' + slug)).includes(`<p>${line}</p>`), slug)
+  }
+  assert.doesNotMatch(await htmlFor('/products/mysore-pak'), /Also (called|spelled)/)
 })
 
 test('titles name Tamil Nadu and stay short, the same when the page is live', async t => {
