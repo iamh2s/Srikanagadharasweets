@@ -1568,9 +1568,23 @@ test('admin WhatsApp messages: the shop sends the confirmed, cancelled and deliv
     res.locals.adminUid = 'fixture-admin'
     res.locals.requestId = randomUUID()
     next()
-  }, undefined, undefined, undefined, undefined, () => now, true)).listen(0, '127.0.0.1')
+  }, undefined, undefined, undefined, undefined, () => now, true, async () => codes)).listen(0, '127.0.0.1')
   await once(on, 'listening')
   const base = 'http://127.0.0.1:' + on.address().port + '/api/v1/admin'
+  // The order list shows today's checkout codes; without an answer, or with WhatsApp off, the field is left out.
+  let codes = { today: 12, limit: 170 }
+  const list = async (url, headers) => {
+    const response = await fetch(url + '/orders', { headers })
+    assert.equal(response.status, 200)
+    const { data, ...rest } = await response.json()
+    assert.ok(data.length)
+    return rest
+  }
+  assert.deepEqual((await list(base)).whatsappCodes, codes)
+  codes = undefined
+  assert.deepEqual(Object.keys(await list(base)), ['nextCursor'])
+  const off = 'http://127.0.0.1:' + adminServer.address().port + '/api/v1/admin'
+  assert.deepEqual(Object.keys(await list(off, { 'X-Order-Test-Admin': 'fixture-admin' })), ['nextCursor'])
   const say = async (id, body, server = base) => {
     const response = await fetch(server + '/orders/' + id + '/whatsapp', { method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-Order-Test-Admin': 'fixture-admin' }, body: JSON.stringify(body) })

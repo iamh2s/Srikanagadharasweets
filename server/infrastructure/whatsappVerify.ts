@@ -1,4 +1,5 @@
 import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 'node:crypto'
+import { setTimeout as wait } from 'node:timers/promises'
 import { Router, json, type Request, type RequestHandler, type Response } from 'express'
 import type { createFoundation } from './foundation.js'
 import { z } from 'zod'
@@ -102,6 +103,14 @@ export function knownNumbers(redis: Redis) {
 // Whether this customer proved this number; the order route calls it inside its transaction.
 export const verifiedWhatsApp = (redis: Redis) => async (res: Response, phone: string) =>
   knownNumbers(redis).has(customerOwner(res.locals.customerUid as string), phone)
+
+// Today's checkout codes for the admin, a count only. Nothing when Redis is down or slow: the order list waits half a second at most.
+export const codesToday = (redis: Pick<Redis, 'get'>, limit: number) => async () => {
+  try {
+    const today = await Promise.race([redis.get('sks:wa-cap:day'), wait(500, false as const)])
+    return today === false ? undefined : { today: Number(today ?? 0), limit }
+  } catch { return undefined }
+}
 
 type Failure = { status: number, code: string, message: string, details?: object }
 const tooMany = (retryAfterSeconds: number): Failure =>

@@ -185,6 +185,8 @@ type WorkspaceStatus = {
 export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore, adminOnly: RequestHandler, media = adminMedia(),
   directory?: GoogleDirectory, status: WorkspaceStatus = { catalogSource: 'bundled', checkoutMode: 'disabled' },
   erasures?: Router, now = Date.now, whatsappEnabled = false,
+  // Given only while WhatsApp is on.
+  whatsappCodes?: () => Promise<{ today: number, limit: number } | undefined>,
 ) {
   const router = Router()
   router.use(noStore, adminOnly)
@@ -287,6 +289,7 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
       return adminFailure(res, 400, 'INVALID_QUERY', 'Check order filters.')
     }
     const { cursor, state, stage, q, from, to, archived } = filters.data
+    const codes = whatsappCodes?.()
     const text = q?.replace(/[\\%_]/g, '\\$&')
     const where: Prisma.CommerceOrderWhereInput = {
       adminArchivedAt: archived === '1' ? { not: null } : null, ...(state && { paymentState: state }),
@@ -316,7 +319,8 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
       include: orderData, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 21,
     })
     const shares = await orderShares(db, rows)
-    res.json({ data: rows.slice(0, 20).map(row => asOrder(row, at, whatsappEnabled, shares)), nextCursor: rows.length > 20 ? rows[19].id : null })
+    res.json({ data: rows.slice(0, 20).map(row => asOrder(row, at, whatsappEnabled, shares)), nextCursor: rows.length > 20 ? rows[19].id : null,
+      whatsappCodes: await codes })
   })
   router.get('/orders/:id', async (req, res) => {
     const id = identifier.safeParse(req.params.id)
