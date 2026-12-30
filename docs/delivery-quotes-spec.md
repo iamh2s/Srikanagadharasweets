@@ -276,16 +276,16 @@ Each end sets `quoteEndReason`, which the buyer's order page shows:
 
 The existing `CommerceNotification` sender sends these. Each message goes out only while `WHATSAPP_ORDER_MESSAGES` is on and the order has an opt-in. For a QUOTE order the opt-in label becomes `wa-v2`, whose text covers the charge, the link and dispatch updates.
 - The channel names are `WA_QUOTE_<version>` (one row per quote version), `WA_DISPATCH` and `WA_CLOSED`. The R16 migration widens R8's `CommerceNotification_channel` CHECK to these, `WA_SHOP_NEW` and R8's `WHATSAPP`. The `(orderId, channel)` unique index keeps one row per order and channel. An R15 build claims and shows only `WHATSAPP` rows, so it leaves the new ones alone.
-- Each template name gets its own environment variable, next to `WHATSAPP_TEMPLATE_NAME`: `WHATSAPP_QUOTE_TEMPLATE` (default `delivery_quote`), `WHATSAPP_DISPATCH_TEMPLATE` (default `order_on_the_way`) and `WHATSAPP_CLOSED_TEMPLATE` (default `order_not_completed`). They share R8's switch, phone number id, token and language. A name that isn't lower-case letters, digits and `_` turns these three messages off with R8's `WHATSAPP_CONFIG_INVALID` warning, and R8's confirmation keeps working.
+- Each template name gets its own environment variable, next to `WHATSAPP_TEMPLATE_NAME`: `WHATSAPP_QUOTE_TEMPLATE` (default `delivery_quote`), `WHATSAPP_DISPATCH_TEMPLATE` (default `sks_order_on_the_way`) and `WHATSAPP_CLOSED_TEMPLATE` (default `order_not_completed`). They share R8's switch, phone number id, token and language. A name that isn't lower-case letters, digits and `_` turns these three messages off with R8's `WHATSAPP_CONFIG_INVALID` warning, and R8's confirmation keeps working.
 - **Enqueued with the change it reports**, in the same transaction, with `ON CONFLICT DO NOTHING`:
   - `WA_QUOTE_<version>` in B, when that version goes ACTIVE;
   - `WA_DISPATCH` in "Mark as sent";
   - `WA_CLOSED` at every end of a quote order, except the buyer's own cancel;
   - `WA_SHOP_NEW` when a QUOTE order is placed, only while the shop alert is on.
-  The three buyer rows are written only for an order whose opt-in label is `wa-v2`. A FIXED order keeps `wa-v1`, whose text covers the confirmation only, so it gets none of them.
+  The quote and closed rows are written only for an order whose opt-in label is `wa-v2`. `WA_DISPATCH` is written for every order whose consent covers order updates: `wa-v2`, and `wa-v3` on other orders (owner, 30 December). The old `wa-v1` covers the confirmation only, so it gets none of them.
 - **Checked again just before each send.** The times are compared on the injected clock, as holds are; claims and leases stay on the database clock. A row that no longer fits is FAILED without a send: `NOT_ELIGIBLE` when the order moved on, `GAVE_UP` when its time passed.
   - `WA_QUOTE_<version>`: that version is still the ACTIVE row, the order is unpaid, and the row's `expireBy` is ahead.
-  - `WA_DISPATCH`: the order is paid and was marked sent within the last 24 hours.
+  - `WA_DISPATCH`: the order is paid, not cancelled, not refunded in full, and was marked sent within the last 24 hours.
   - `WA_CLOSED`: the order ended unpaid, no capture is recorded for it (the text says nothing was charged), and its `heldUntil` is within the last 24 hours. An end sets `heldUntil` to the end time at the latest.
   - `WA_SHOP_NEW`: the order still awaits its quote, and `heldUntil` is ahead.
   - The buyer rows go to the order's delivery contact, as R8's confirmation does. `WA_SHOP_NEW` goes to `SHOP_ALERT_WHATSAPP_TO`.
@@ -299,7 +299,7 @@ Template text for the owner to submit to Meta later (Utility category, English; 
 
 Examples: {{7}} "today, within 30 minutes" or "on 12 December 2026"; {{8}} "12 December 2026, 3:40 pm IST".
 
-**`order_on_the_way`**
+**`sks_order_on_the_way`** (fixed text header, no picture)
 > Hello {{1}}, your Kanagadhara Sweets order {{2}} is on its way. Courier: {{3}}. Tracking number: {{4}}. Thank you for ordering with us.
 
 When the admin leaves them blank, {{3}} is "the shop's delivery" and {{4}} is "not available".

@@ -890,7 +890,7 @@ test('quote-order WhatsApp messages: one row with each change, each checked agai
     await db.commerceCapture.create({ data: { providerPaymentId: 'pay_R16W2', orderId: e.id, amountPaise: 26000, currency: 'INR',
       providerCreatedAt: new Date(now), reason: 'QUOTE_SUPERSEDED' } })
     const third = await run()
-    assert.deepEqual(by(third, 'order_on_the_way'), [['919000079999', 'Quote', d.id, 'Speed Post', 'EE123456789IN']])
+    assert.deepEqual(by(third, 'sks_order_on_the_way'), [['919000079999', 'Quote', d.id, 'Speed Post', 'EE123456789IN']])
     assert.deepEqual(by(third, 'order_not_completed'), [['919000079999', 'Quote', a.id, 'you asked us to cancel it']])
     assert.deepEqual((await rows(d.id)).filter(row => row[0].startsWith('WA_')),
       [['WA_DISPATCH', 'SENT', null], ['WA_QUOTE_1', 'SENT', null], ['WA_SHOP_NEW', 'SENT', null]])
@@ -1681,6 +1681,41 @@ test('admin WhatsApp messages: the shop sends the confirmed, cancelled and deliv
     const none = await paidOrder(null)
     assert.deepEqual(await say(none.id, { message: 'order_confirmed' }), [409, 'NO_WHATSAPP_OPT_IN'])
     assert.equal((await shown(none.id)).optedIn, false)
+
+    // "On its way" goes by itself with "Mark as sent", once, on any order-updates consent; only the text parameters, no picture.
+    const dispatch = (id, body = {}) => admin('/orders/' + id + '/dispatch', { method: 'POST', body })
+    const onItsWay = async () => (await sent()).filter(([template]) => template === 'sks_order_on_the_way').map(([, ...parameters]) => parameters)
+    const outcome = async id => (await db.commerceNotification.findMany({ where: { orderId: id, channel: 'WA_DISPATCH' } })).map(row => [row.state, row.lastError])
+    const parcel = await paidOrder()
+    const presses = await Promise.all([1, 2].map(() => dispatch(parcel.id, { courier: 'Speed Post', tracking: 'EE123456789IN' })))
+    assert.deepEqual(presses.map(({ status }) => status).sort(), [200, 409])
+    assert.deepEqual(await onItsWay(), [['Quote', parcel.id, 'Speed Post', 'EE123456789IN']])
+    assert.deepEqual(calls.find(call => call.template.name === 'sks_order_on_the_way').template.components.map(part => part.type), ['body'])
+    assert.deepEqual([await onItsWay(), await outcome(parcel.id)], [[], [['SENT', null]]])
+    // Without courier details, and with a part of the money sent back: it still goes.
+    const plain = await paidOrder()
+    assert.equal((await refund({ orderId: plain.id, amountPaise: 5000, reason: 'CUSTOMER_REQUEST' })).status, 201)
+    assert.equal((await dispatch(plain.id)).status, 200)
+    assert.deepEqual(await onItsWay(), [['Quote', plain.id, "the shop's delivery", 'not available']])
+    // The confirmation consent (wa-v1) and no consent get no row at all.
+    for (const label of ['wa-v1', null]) {
+      const quiet = await paidOrder(label)
+      assert.equal((await dispatch(quiet.id)).status, 200)
+      assert.deepEqual([await onItsWay(), await outcome(quiet.id)], [[], []], String(label))
+    }
+    // Cancelled or refunded in full before it went, or a day late: nothing is sent.
+    const stopped = await paidOrder()
+    assert.equal((await dispatch(stopped.id)).status, 200)
+    await db.commerceOrder.update({ where: { id: stopped.id }, data: { cancelledAt: new Date(now), cancelReason: 'customer' } })
+    assert.deepEqual([await onItsWay(), await outcome(stopped.id)], [[], [['FAILED', 'NOT_ELIGIBLE']]])
+    const refunded = await paidOrder()
+    assert.equal((await dispatch(refunded.id)).status, 200)
+    assert.equal((await refund({ orderId: refunded.id, amountPaise: refunded.totalPaise, reason: 'CUSTOMER_REQUEST' })).status, 201)
+    assert.deepEqual([await onItsWay(), await outcome(refunded.id)], [[], [['FAILED', 'NOT_ELIGIBLE']]])
+    const overdue = await paidOrder()
+    assert.equal((await dispatch(overdue.id)).status, 200)
+    now += 24 * 3_600_000
+    try { assert.deepEqual([await onItsWay(), await outcome(overdue.id)], [[], [['FAILED', 'GAVE_UP']]]) } finally { now -= 24 * 3_600_000 }
     // Codes only in the logs: never the phone number, the token or the link.
     for (const line of logged) assert.doesNotMatch(line, /9000079999|EAAfixture|rzp\.io|https:/)
   } finally {

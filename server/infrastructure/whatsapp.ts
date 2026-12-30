@@ -53,7 +53,7 @@ export const whatsAppMobile = (phone: string) => mobile.test(phone)
 export function readQuoteMessages(env: Record<string, string | undefined> = process.env): QuoteMessageConfig | undefined {
   const config = {
     quote: env.WHATSAPP_QUOTE_TEMPLATE || 'delivery_quote',
-    dispatch: env.WHATSAPP_DISPATCH_TEMPLATE || 'order_on_the_way',
+    dispatch: env.WHATSAPP_DISPATCH_TEMPLATE || 'sks_order_on_the_way',
     closed: env.WHATSAPP_CLOSED_TEMPLATE || 'order_not_completed',
     cancelled: env.WHATSAPP_CANCELLED_TEMPLATE || 'sks_order_cancelled',
     deliveryCharge: env.WHATSAPP_DELIVERY_CHARGE_TEMPLATE || 'sks_delivery_charge',
@@ -128,7 +128,7 @@ export function quoteParameters(order: QuoteOrder, quote: SentQuote) {
     quote.shortUrl, storedSend(quote).sendText, istTime(quote.expireBy)].map((text, index) => index === 5 ? text : sanitize(text, 60))
 }
 
-// order_on_the_way's {{1}}..{{4}}: a blank courier or tracking number reads as the template's fallback text.
+// sks_order_on_the_way's {{1}}..{{4}} (text header, body only): a blank courier or tracking number reads as the template's fallback text.
 export const dispatchParameters = (order: { id: string, buyerName: string | null, courierName: string | null, trackingNumber: string | null }) =>
   [buyerFirstName(order.buyerName), order.id, sanitize(order.courierName ?? '', 60) || "the shop's delivery",
     sanitize(order.trackingNumber ?? '', 60) || 'not available'].map(text => sanitize(text, 60))
@@ -245,12 +245,16 @@ export function unqueuedWhatsApp(order: { paymentState: string, paidAt: Date | n
   return { state: 'QUEUED' as const, lastError: null }
 }
 export type QuoteChannel = `WA_QUOTE_${number}` | 'WA_DISPATCH' | 'WA_CLOSED' | 'WA_SHOP_NEW' | 'WA_CANCELLED' | `WA_DC_${string}`
-// One row per order and channel, written in the transaction that makes the change (§7). The buyer rows only for a quote
-// order whose buyer ticked the wa-v2 box; the sender checks each row again before it sends.
+// Whose consent covers a message: "on its way" and the admin's messages go on any order-updates consent, the quote messages
+// on the quote one only.
+const consentLabels = (channel: string) => channel === 'WA_DISPATCH' || channel === 'WA_CANCELLED' || channel.startsWith('WA_DC_')
+  ? UPDATE_OPT_IN_LABELS : new Set([QUOTE_OPT_IN_LABEL])
+// One row per order and channel, written in the transaction that makes the change (§7), only for a buyer whose consent covers
+// it; the sender checks each row again before it sends.
 export function enqueueMessage(tx: Prisma.TransactionClient, orderId: string, channel: QuoteChannel) {
   return tx.$executeRaw`INSERT INTO "CommerceNotification" ("id", "orderId", "channel", "state", "attempts", "nextAttemptAt", "createdAt")
     SELECT gen_random_uuid(), "id", ${channel}::varchar, 'QUEUED', 0, now(), now() FROM "CommerceOrder"
-    WHERE "id" = ${orderId}::uuid AND (${channel === 'WA_SHOP_NEW'} OR "whatsappOptInLabel" = ${QUOTE_OPT_IN_LABEL})
+    WHERE "id" = ${orderId}::uuid AND (${channel === 'WA_SHOP_NEW'} OR "whatsappOptInLabel" = ANY(${[...consentLabels(channel)]}))
     ON CONFLICT ("orderId", "channel") DO NOTHING`
 }
 
@@ -341,11 +345,7 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
       if (order.heldUntil.getTime() <= instant) return fail('GAVE_UP')
       return post(messages.shopAlert.to, messages.shopAlert.template, shopAlertParameters(order))
     }
-    // The admin's cancelled and delivery charge messages go on any order-updates consent; the quote messages on the quote one.
-    const admin = row.channel === 'WA_CANCELLED' || row.channel.startsWith('WA_DC_')
-    if (admin ? !UPDATE_OPT_IN_LABELS.has(order.whatsappOptInLabel ?? '') : order.whatsappOptInLabel !== QUOTE_OPT_IN_LABEL) {
-      return fail('NOT_ELIGIBLE')
-    }
+    if (!consentLabels(row.channel).has(order.whatsappOptInLabel ?? '')) return fail('NOT_ELIGIBLE')
     const contact = (order.deliveryAddress as { contact?: unknown } | null)?.contact
     if (typeof contact !== 'string' || !mobile.test(contact)) return fail('INVALID_NUMBER')
     // An admin's message (owner, 21 Dec): sent only while the order still fits it.
@@ -368,7 +368,7 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
       return post(contact, messages.quote, quoteParameters(order, { ...quote, shortUrl: quote.shortUrl }))
     }
     if (row.channel === 'WA_DISPATCH') {
-      if (order.paymentState !== 'PAID' || order.cancelledAt || !order.dispatchedAt) return fail('NOT_ELIGIBLE')
+      if (order.paymentState !== 'PAID' || order.cancelledAt || !order.dispatchedAt || order.refundedPaise >= order.totalPaise) return fail('NOT_ELIGIBLE')
       if (order.dispatchedAt.getTime() <= instant - sendWindow) return fail('GAVE_UP')
       return post(contact, messages.dispatch, dispatchParameters(order))
     }

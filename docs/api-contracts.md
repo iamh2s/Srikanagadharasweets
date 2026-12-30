@@ -300,6 +300,8 @@ On staging (`CHECKOUT_MODE=staging`), or whenever `WHATSAPP_ALLOWED_TO` is set, 
 
 The admin order JSON adds `whatsappMessages: {enabled, optedIn, allowed: {order_confirmed, order_cancelled, delivery_charge}, status: {order_confirmed?, order_cancelled?, delivery_charge?}}`, each status `queued`, `sent` or `failed`; the delivery charge status is for the current link. The older `whatsapp` field is unchanged.
 
+`POST /api/v1/admin/orders/:orderId/dispatch` ("Mark as sent") also queues the automatic "on its way" message (template `sks_order_on_the_way`: name, order id, courier or "the shop's delivery", tracking number or "not available"), once per order, for buyers whose consent covers order updates. It goes only while WhatsApp messages are on, within 24 hours, and not for an order that was cancelled or refunded in full in the meantime. The answer is unchanged.
+
 ### Database summary for the owner
 
 `GET /api/v1/admin/database` returns `{ data: { version, sizeBytes, tables: [{ name, rows, sizeBytes }], migrations: { applied, unfinished, newestAt } } }` to the store owner only. Other Super Admins get 403 `OWNER_REQUIRED`, and signed-out requests get the usual 403 `ADMIN_ACCESS_DENIED` of every admin route. `version` is the PostgreSQL major and minor version, such as `"18.7"`. `tables` lists the tables of the `public` schema by name, with exact row counts and their size on disk in bytes, including indexes. `migrations` counts the applied and the unfinished schema migrations, and `newestAt` is when the newest one finished, or null. The answer holds names, counts and sizes only, never row contents, and is sent with `Cache-Control: no-store`. If the summary cannot be read in time, the route answers 503 `DATABASE_SUMMARY_UNAVAILABLE`.
