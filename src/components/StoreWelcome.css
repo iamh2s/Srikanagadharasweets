@@ -23,7 +23,7 @@
 .welcome-actions .welcome-primary { background: #153c30; color: white; text-decoration: none; }
 .store-welcome :focus-visible { outline: 3px solid #8d5713; outline-offset: 2px; }
 @media (max-width: 600px) {
-  .store-welcome { max-height: 56vh; max-height: 56dvh; padding: .9rem 1rem; }
+  .store-welcome { max-height: 62vh; max-height: 62dvh; padding: .9rem 1rem; }
   .welcome-actions > * { flex: 1 1 auto; }
 }
 /* The two cookie buttons: the same width. */

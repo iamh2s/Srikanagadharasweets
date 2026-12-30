@@ -62,7 +62,7 @@ after(async () => {
 
 // Short enough that both buttons show on a small phone; the rest stands on the cookie policy page.
 test('the consent banner names each optional service and what it does, and that nothing starts without a yes', async () => {
-  assert.equal(consent.analyticsNotice, 'Only if you allow it, Google Analytics (through Google Tag Manager) counts visits and Microsoft Clarity records your visit (clicks and scrolling), to improve the shop.')
+  assert.equal(consent.analyticsNotice, 'Only if you allow it, Google Analytics (through Google Tag Manager) counts visits and Microsoft Clarity records your visit (clicks and scrolling), to improve the shop. You can change this any time in Cookie settings.')
   assert.doesNotMatch(consent.analyticsNotice, /Firebase/, 'only configured services are named')
   const { topics } = await vite.ssrLoadModule('/shared/supportTopics.ts')
   const policy = topics.cookies.entries.map(entry => entry[1]).join(' ')

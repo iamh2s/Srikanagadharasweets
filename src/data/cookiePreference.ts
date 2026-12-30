@@ -17,8 +17,8 @@ const services = [
   clarityAvailable && ['Microsoft Clarity', 'records your visit (clicks and scrolling)'],
 ].filter(service => service !== false)
 /** Consent banner text, short so both buttons show on a small phone: each configured service and what it does. How long it
- * keeps data and how to withdraw are on the cookie policy page. */
-export const analyticsNotice = `Only if you allow it, ${services.map(([name, does]) => `${name} ${does}`).join(' and ')}, to improve the shop.`
+ * keeps data is on the cookie policy page. */
+export const analyticsNotice = `Only if you allow it, ${services.map(([name, does]) => `${name} ${does}`).join(' and ')}, to improve the shop. You can change this any time in Cookie settings.`
 
 export function cookieChoice(): CookieChoice | null {
   try {
