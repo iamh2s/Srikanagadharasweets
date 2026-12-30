@@ -60,12 +60,13 @@ after(async () => {
   await vite?.close()
 })
 
-test('the consent banner names Clarity, why it runs, how long it keeps data and how to withdraw', () => {
-  assert.match(consent.analyticsNotice, /Microsoft Clarity \(session recordings and heatmaps\) to see how visitors use the shop/)
-  assert.match(consent.analyticsNotice, /recordings for 30 days/)
-  assert.match(consent.analyticsNotice, /withdraw at any time from Cookie settings in the footer/)
-  assert.match(consent.analyticsNotice, /Google Analytics \(through Google Tag Manager\) and Microsoft Clarity/, 'the Google line names how it runs')
+// Short enough that both buttons show on a small phone; the rest stands on the cookie policy page.
+test('the consent banner names each optional service and what it does, and that nothing starts without a yes', async () => {
+  assert.equal(consent.analyticsNotice, 'Only if you allow it, Google Analytics (through Google Tag Manager) counts visits and Microsoft Clarity records your visit (clicks and scrolling), to improve the shop.')
   assert.doesNotMatch(consent.analyticsNotice, /Firebase/, 'only configured services are named')
+  const { topics } = await vite.ssrLoadModule('/shared/supportTopics.ts')
+  const policy = topics.cookies.entries.map(entry => entry[1]).join(' ')
+  for (const words of ['keeps data linked to your browser for 2 months', 'keeps recordings for 30 days, or 9 months', 'heatmap data for 9 months', 'Cookie settings in the footer', 'withdraws consent']) assert.ok(policy.includes(words), words)
 })
 
 test('only a well-formed Tag Manager container ID is accepted', () => {

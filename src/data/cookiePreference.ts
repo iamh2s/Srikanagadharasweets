@@ -12,12 +12,13 @@ const googleAnalyticsAvailable = import.meta.env.VITE_FIREBASE_ANALYTICS === '1'
 export const analyticsAvailable = googleAnalyticsAvailable || gtmAvailable || clarityAvailable
 const services = [
   // One Google line: Tag Manager, when it is configured, is how Google Analytics runs.
-  gtmAvailable && ['Google Analytics (through Google Tag Manager)', 'Google Analytics keeps data linked to your browser for 2 months.'],
-  googleAnalyticsAvailable && ['Google Analytics', 'Google Analytics keeps data linked to your browser for 2 months.'],
-  clarityAvailable && ['Microsoft Clarity (session recordings and heatmaps)', 'Clarity keeps recordings for 30 days, or 9 months if we save one, and heatmaps for 9 months.'],
+  gtmAvailable && ['Google Analytics (through Google Tag Manager)', 'counts visits'],
+  googleAnalyticsAvailable && ['Google Analytics', 'counts visits'],
+  clarityAvailable && ['Microsoft Clarity', 'records your visit (clicks and scrolling)'],
 ].filter(service => service !== false)
-/** Consent banner text: each configured service, its purpose, how long it keeps data and how to withdraw. */
-export const analyticsNotice = `With your permission, we also use ${services.map(([name]) => name).join(' and ')} to see how visitors use the shop and improve it. ${services.map(([, kept]) => kept).join(' ')} Nothing starts unless you allow it, and you can withdraw at any time from Cookie settings in the footer.`
+/** Consent banner text, short so both buttons show on a small phone: each configured service and what it does. How long it
+ * keeps data and how to withdraw are on the cookie policy page. */
+export const analyticsNotice = `Only if you allow it, ${services.map(([name, does]) => `${name} ${does}`).join(' and ')}, to improve the shop.`
 
 export function cookieChoice(): CookieChoice | null {
   try {

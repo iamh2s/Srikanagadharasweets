@@ -203,10 +203,8 @@ export function StoreWelcome({ page }: { page: string }) {
     {(settings || (!invite && !choice)) && <section aria-labelledby="welcome-cookies">
       <h2 id="welcome-cookies" ref={heading} tabIndex={-1}>Cookie preferences</h2>
       <p>
-        Essential storage supports secure sign-in, your basket and checkout.
-        {analyticsAvailable
-          ? ` ${analyticsNotice} Your choice is saved on this browser.`
-          : ' Optional analytics are not enabled in this environment.'}
+        Essential storage runs sign-in, your bag and checkout.
+        {analyticsAvailable ? ` ${analyticsNotice}` : ' Optional analytics are not enabled in this environment.'}
         {' '}<Link to="/cookies" onClick={() => { opener.current = null; setSettings(false) }}>Read the cookie policy</Link>
       </p>
       {/* Neither choice is pushed (the 1 January rules). */}

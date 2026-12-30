@@ -13,6 +13,9 @@ import { GiftLine } from './GiftLine'
 import type { Product, Weight } from '../pages/ModulePages'
 import './ShoppingOverlays.css'
 
+// The checkout page's own build setting, read here so the payment code stays out of the main script.
+const onlinePayment = import.meta.env.VITE_POSTGRES_CHECKOUT === '1'
+
 export type CartLine = {
   product: Product
   weight: Weight
@@ -163,7 +166,7 @@ export function CartDrawer({
               {giftsOn && <GiftLine code={keptCode()} />}
               <Link className="button button-primary checkout-button" to="/checkout" onClick={standalone ? undefined : onClose}>Review checkout <ArrowRight size={15} /></Link>
               {!standalone && <Link className="text-link" to="/cart" onClick={onClose}>View bag</Link>}
-              {storeContactEmail ? (
+              {!onlinePayment && (storeContactEmail ? (
                 <>
                   <p>The shop will confirm availability, pricing, and delivery.</p>
                   <a
@@ -175,7 +178,7 @@ export function CartDrawer({
                 </>
               ) : (
                 <p className="checkout-notice">Online payment opens here soon. Your bag stays saved. To order today, call us or send us a message.</p>
-              )}
+              ))}
               <button className="continue-shopping" onClick={onClose}>Continue browsing</button>
             </div>
           </>

@@ -555,7 +555,7 @@ test('when React takes over from the startup loader, the ring carries on and a f
 })
 
 // The WhatsApp box belongs to the PostgreSQL checkout, so these tests load the checkout as that build does.
-async function postgresCheckout(run) {
+async function postgresCheckout(run, path = '/src/pages/CustomerCommerce.tsx') {
   process.env.VITE_POSTGRES_CHECKOUT = '1'
   const server = await createServer({
     configFile: false,
@@ -568,7 +568,7 @@ async function postgresCheckout(run) {
   const heard = {}
   globalThis.window = { location: { hostname: 'localhost' }, addEventListener: (type, handler) => { heard[type] = handler } }
   try {
-    const commerce = await server.ssrLoadModule('/src/pages/CustomerCommerce.tsx').finally(() => { delete globalThis.window })
+    const commerce = await server.ssrLoadModule(path).finally(() => { delete globalThis.window })
     return await run(commerce, heard)
   } finally {
     delete process.env.VITE_POSTGRES_CHECKOUT
@@ -576,6 +576,22 @@ async function postgresCheckout(run) {
   }
 }
 const bagLine = { product: { id: 7, name: 'Mysore Pak', prices: { '250g': 180 } }, weight: '250g', quantity: 2 }
+
+// The e-mail order button is from before online payment: with payment in the build it only sends buyers away.
+test('the bag shows only the checkout button when online payment is on', async () => {
+  const drawer = module => renderToString(createElement(MemoryRouter, null, createElement(module.CartDrawer, {
+    standalone: true, cart: [bagLine], cartCount: 2, cartTotal: 360, onClose() {}, onUpdateQuantity() {}, onBrowse() {},
+  })))
+  const off = drawer(shopping)
+  assert.match(off, /Review checkout/)
+  assert.match(off, /The shop will confirm availability, pricing, and delivery\./)
+  assert.match(off, /Email your order inquiry/)
+  const on = await postgresCheckout(drawer, '/src/components/ShoppingOverlays.tsx')
+  assert.match(on, /Review checkout/)
+  assert.doesNotMatch(on, /order inquiry|will confirm availability|Online payment opens|mailto:/)
+  // The build setting is read directly, so the payment code stays out of the main script.
+  assert.doesNotMatch(readFileSync(new URL('../src/components/ShoppingOverlays.tsx', import.meta.url), 'utf8'), /PostgresCheckoutPayment/)
+})
 
 test('what was typed at checkout comes back for the same session only', () => postgresCheckout(({ CustomerCheckout, keepTyped, forgetTyped }, heard) => {
   const render = csrfToken => renderToString(createElement(MemoryRouter, null, createElement(CustomerCheckout, {
