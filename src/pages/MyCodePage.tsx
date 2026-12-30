@@ -57,7 +57,7 @@ export function MyCodesView({ data, error, busy, confirm, retry, signOut }: View
         <p>Or call us: {call}</p>
       </> : <>
         <h1 ref={heading} tabIndex={-1}>{`Hello ${data.name}`}</h1>
-        {data.codes.every(code => code.verifiedAt) && <p className="ks-my-verified">✓ Your Gmail is verified</p>}
+        {data.codes.every(code => code.verifiedAt) && <p className="ks-my-verified">✓ Your Gmail is verified.</p>}
         {data.codes.map(code => <section key={code.code} aria-label={`Code ${code.code}`} className="ks-my-code">
           <h2>Your code: <strong>{code.code}</strong></h2>
           <p>{`${code.percentOff}% off for your friends, ${code.percent}% for you`}</p>
