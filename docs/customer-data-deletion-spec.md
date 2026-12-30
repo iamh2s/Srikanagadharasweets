@@ -47,7 +47,7 @@ replaced. "Keep" means unchanged.
 | `CommercePayment`, `CommercePaymentEvent`, `CommerceRefund` | Provider ids, amounts, states, payload hashes; `requestedBy` is an admin uid | **Keep**. No customer contact data is stored here. |
 | `DeliveryQuote` (R16) | Amounts, link id, `shortUrl`, times, `createdBy` (admin) | **Keep**, except `shortUrl`, which is set to null on every scrubbed order: the Razorpay page behind it shows the buyer's details. The link id stays for reconciliation. |
 | `CommerceNotification` | No phone (read from the order at send time), states, error codes | **Keep** sent and failed rows. **Cancel** unsent ones (§5 step 6). |
-| `CommerceOrder.deliveryAddress` of **another buyer's gift order** whose delivery contact or email matches (§4) | The receiver's name, contact, address | **Pseudonymize** the ticked orders the same way (§5). The buyer's account and their other orders are untouched. |
+| `CommerceOrder.deliveryAddress` of **another buyer's gift order** whose delivery contact, receiver's phone or email matches (§4) | The receiver's name, contact, address | **Pseudonymize** the ticked orders the same way (§5). The buyer's account and their other orders are untouched. |
 | `CustomerEnquiry` | Name, email, phone, subject, message, location | **Erase** (delete) the ticked rows whose `email` or `phone` matches (§4), whether `contact` or `admin` source, archived or not. Enquiries are not accounting records. |
 | `Coupon.ownerName`, `ownerPhone`, `ownerEmail`, `bankHolder`, `bankAccount`, `bankIfsc`, `bankUpi` | Name, phone, e-mail and bank details of a code's person | Not searched by this tool: they belong to the person with the code, not to a customer. The store owner changes the name and phone by hand in the code, and removes the e-mail and bank details there. |
 | `AdminAuditEvent` | Admin uids, actions, refs; no customer contact data today | **Keep**. The new rows hold no personal data (§6). |
@@ -96,7 +96,7 @@ The customer's Firebase user (Google or phone sign-in) holds their email, phone,
 - **Customers** match on `Customer.email`, `Customer.phone` (stored as `+91…`), `checkoutDetails.email` or
   `checkoutDetails.contact`.
 - **Enquiries** match on `CustomerEnquiry.email` or `phone`.
-- **Gift receivers:** orders of other customers whose `deliveryAddress` contact or email matches. They are listed on
+- **Gift receivers:** orders of other customers whose `deliveryAddress` contact, `receiverContact` or email matches. They are listed on
   their own; the buyer is never matched through them.
 - One identifier can match several accounts (Google sign-in and phone sign-in are separate Firebase users), several
   enquiries and several gift orders. The preview lists each one, **unticked**. The admin ticks only what the confirmed

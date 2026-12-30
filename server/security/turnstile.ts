@@ -1,3 +1,4 @@
+import type { Request, Response } from 'express'
 import { z } from 'zod'
 
 const verification = z.object({
@@ -22,3 +23,16 @@ export function turnstile(siteKey: string, secret: string, hostname: string, req
     },
   }
 }
+
+// The security check before a form or a WhatsApp code. False when it failed (the answer is sent).
+export const humanCheck = (captcha: ReturnType<typeof turnstile> | undefined, fail: (res: Response, status: number, code: string, message: string) => unknown) =>
+  async (req: Request, res: Response) => {
+    if (!captcha) return true
+    const token = z.string().min(1).max(2048).safeParse(req.get('X-Captcha-Token'))
+    if (!token.success) return fail(res, 403, 'CAPTCHA_REQUIRED', 'Please complete the security check.'), false
+    let valid: boolean
+    try { valid = await captcha.verify(token.data, 'inquiry') }
+    catch { return fail(res, 503, 'CAPTCHA_UNAVAILABLE', 'The security check is unavailable. Please try again.'), false }
+    if (!valid) return fail(res, 403, 'CAPTCHA_REQUIRED', 'Please complete a new security check.'), false
+    return true
+  }

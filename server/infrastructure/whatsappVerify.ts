@@ -2,6 +2,7 @@ import { createHash, createHmac, randomBytes, randomInt, timingSafeEqual } from 
 import { Router, json, type Request, type RequestHandler, type Response } from 'express'
 import type { createFoundation } from './foundation.js'
 import { z } from 'zod'
+import { humanCheck, type turnstile } from '../security/turnstile.js'
 import { formLimit, type LimitStores } from '../security/writeLimits.js'
 import { sendTemplate, type WhatsAppConfig } from './whatsapp.js'
 
@@ -27,8 +28,12 @@ const phoneHash = (phone: string) => createHash('sha256').update('sks:wa-phone:'
 const CHECKOUT = 'sks:wa-code:'
 const FORM = 'sks:wa-form-code:'
 const formProof = (id: string) => 'sks:wa-form-verified:' + formKey(id)
-// Form codes come out of the shared daily budget, at most this many a day, so the forms can never use up checkout's codes.
+// The forms' own day, apart from checkout's (WHATSAPP_OTP_PER_DAY): only a checked number can order, so the forms must never
+// use up the buyers' codes. Together they stay below the 250 people a day that Meta allows a new business.
 export const FORM_CODES_PER_DAY = 30
+// And one customer account can't use up the buyers' day.
+export const CODES_PER_CUSTOMER_DAY = 10
+export const CODES_PER_ADDRESS_DAY = 40
 // And at most this many form codes a day to one number.
 export const FORM_CODES_PER_PHONE_DAY = 5
 // Form ids are kept in Redis only as a hash.
@@ -64,7 +69,7 @@ export function readVerifyLimits(env: Record<string, string | undefined> = proce
     return value && Number.isInteger(number) && number > 0 && number <= 100_000 ? number : fallback
   }
   return { perSession: read(env.WHATSAPP_OTP_PER_SESSION_HOUR, 5), perPhone: read(env.WHATSAPP_OTP_PER_PHONE_HOUR, 3),
-    perDay: read(env.WHATSAPP_OTP_PER_DAY, 100), perAddress: read(env.WHATSAPP_OTP_PER_IP_HOUR, 10) }
+    perDay: read(env.WHATSAPP_OTP_PER_DAY, 170), perAddress: read(env.WHATSAPP_OTP_PER_IP_HOUR, 10) }
 }
 
 // The numbers a customer or a visitor's device has proved, so the same one needs no second code (owner, 30 Dec): a sorted set
@@ -156,8 +161,11 @@ const perAddressLimit = (stores: LimitStores | undefined, limits: VerifyLimits) 
   limit: limits.perAddress, windowMs: hourMs, message: 'Too many codes. Please try again later.' })
 
 export function whatsappVerifyRoutes(redis: Redis, customerOnly: RequestHandler, config: WhatsAppConfig | undefined, template: string,
-  stores?: LimitStores, limits = readVerifyLimits({}), request: typeof fetch = fetch) {
+  stores?: LimitStores, limits = readVerifyLimits({}), request: typeof fetch = fetch, captcha?: ReturnType<typeof turnstile>) {
   const router = Router()
+  const human = humanCheck(captcha, (res, status, code, message) => sendFailure(res, { status, code, message }))
+  // Checkout only: many accounts at one address can't use up the buyers' day. Mobile networks share addresses, so it is roomy.
+  const perAddressDay = formLimit(stores, { name: 'whatsapp-code-day', limit: CODES_PER_ADDRESS_DAY, windowMs: 24 * hourMs, message: 'Too many codes. Please try again later.' })
   const steps = config && codeSteps(redis, config, template, request)
   const known = knownNumbers(redis)
   const input = z.strictObject({ phone: z.string().max(20), code: z.string().regex(/^\d{6}$/).optional() })
@@ -180,12 +188,14 @@ export function whatsappVerifyRoutes(redis: Redis, customerOnly: RequestHandler,
   router.post('/known', checked, async (_req, res) => res.json({ data: {
     verified: await known.has(customerOwner(res.locals.customerUid), res.locals.whatsappVerify.phone) } }))
 
-  router.post('/start', checked, perAddressLimit(stores, limits), async (_req, res) => {
+  router.post('/start', checked, async (req, res, next) => { if (await human(req, res)) next() }, perAddressLimit(stores, limits), perAddressDay, async (_req, res) => {
     const session: string = res.locals.customerSession
     const { phone } = res.locals.whatsappVerify as { phone: string }
     if (await known.has(customerOwner(res.locals.customerUid), phone)) return res.json({ data: { status: 'verified' } })
     const failure = await steps!.send(CHECKOUT, session, phone, [['session:' + session, limits.perSession, hourMs],
-      ['phone:' + phoneHash(phone), limits.perPhone, hourMs], ['day', limits.perDay, 24 * hourMs]], res.locals.requestId)
+      ['phone:' + phoneHash(phone), limits.perPhone, hourMs],
+      ['customer-day:' + sha('sks:wa-cap:' + res.locals.customerUid), CODES_PER_CUSTOMER_DAY, 24 * hourMs],
+      ['day', limits.perDay, 24 * hourMs]], res.locals.requestId)
     if (failure) return sendFailure(res, failure)
     return res.status(202).json({ data: { status: 'sent', resendInSeconds: RESEND_SECONDS } })
   })
@@ -248,10 +258,9 @@ export function formWhatsAppCodes(redis: Redis, config: WhatsAppConfig, template
     perAddress: (stores?: LimitStores) => perAddressLimit(stores, limits),
     async start(phone: string, requestId: unknown): Promise<Failure | { verificationId: string, resendInSeconds: number }> {
       const id = randomBytes(32).toString('base64url')
-      // The per-phone hour and the day total are shared with checkout; the form caps are checked with them in one step.
+      // The per-phone hour is shared with checkout; the form caps are checked with it in one step.
       const failure = await steps.send(FORM, formKey(id), phone, [['phone:' + phoneHash(phone), limits.perPhone, hourMs],
-        ['form-phone-day:' + phoneHash(phone), FORM_CODES_PER_PHONE_DAY, 24 * hourMs], ['form-day', FORM_CODES_PER_DAY, 24 * hourMs],
-        ['day', limits.perDay, 24 * hourMs]], requestId)
+        ['form-phone-day:' + phoneHash(phone), FORM_CODES_PER_PHONE_DAY, 24 * hourMs], ['form-day', FORM_CODES_PER_DAY, 24 * hourMs]], requestId)
       return failure ?? { verificationId: id, resendInSeconds: RESEND_SECONDS }
     },
     async check(id: string, phone: string, code: string): Promise<Failure | undefined> {

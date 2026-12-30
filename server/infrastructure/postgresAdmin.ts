@@ -37,6 +37,7 @@ const addressInput = z.object({
   recipient: z.string().optional(), contact: z.string().optional(), email: z.string().optional(),
   street: z.string().optional(), city: z.string().optional(), state: z.string().optional(),
   pincode: z.string().optional(), country: z.string().optional(), giftMessage: z.string().optional(),
+  receiverContact: z.string().optional(), whatsappChecked: z.boolean().optional(),
 })
 
 // The admin report's sales (owner, 22 Dec), summed in SQL. An order counts when it is paid, not archived and not cancelled,
@@ -301,6 +302,7 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
         { deliveryAddress: { path: ['recipient'], string_contains: text, mode: 'insensitive' } },
         { deliveryAddress: { path: ['pincode'], string_contains: text } },
         { deliveryAddress: { path: ['contact'], string_contains: text } },
+        { deliveryAddress: { path: ['receiverContact'], string_contains: text } },
         { deliveryAddress: { path: ['email'], string_contains: text, mode: 'insensitive' } },
       ] }),
     }

@@ -336,6 +336,7 @@ test('two senders in parallel never send the same row', async t => {
 
 test('order create stores the opt-in only while the feature is on and never for a gift; the status route reports it', async t => {
   await setup()
+  const logs = captureLogs(t)
   const fixtureCustomer = (req, res, next) => { res.locals.customerUid = 'fixture-whatsapp'; next() }
   // Every delivery zone starts closed; this test delivers locally at a fixture charge.
   await db.deliveryZone.update({ where: { id: 'local' }, data: { mode: 'FIXED', chargePaise: 5000 } })
@@ -345,7 +346,9 @@ test('order create stores the opt-in only while the feature is on and never for 
   // The phone this session proved with a WhatsApp code (the code routes have their own tests).
   let verified = '+919000099999'
   const servers = await Promise.all([true, false].map(async whatsapp => {
-    const orders = customerOrderRoutes(db, fixtureCustomer, () => at, true, undefined, whatsapp, false, undefined, false, async (_res, phone) => phone === verified)
+    const orders = customerOrderRoutes(db, fixtureCustomer, () => at, true, undefined, whatsapp, false, undefined, false,
+      // As in index.ts: given only while WhatsApp is on.
+      whatsapp ? async (_res, phone) => phone === verified : undefined)
     const server = createApp(undefined, catalog, false, undefined, async () => true, undefined, undefined, orders, payments).listen(0, '127.0.0.1')
     await once(server, 'listening')
     return server
@@ -375,22 +378,37 @@ test('order create stores the opt-in only while the feature is on and never for 
   assert.equal(created.status, 201)
   assert.deepEqual(await stored(created), ['2026-11-25T05:00:00.000Z', 'wa-v3'])
   assert.equal((await post(on, chosen, { ...input, whatsappOptIn: true })).status, 200)
-  // The tick counts only for the proved number: another one, or none, is refused; a repeat of a placed order still answers.
-  for (const other of ['+919000088888', undefined]) {
+  // Owner, 30 Dec: with WhatsApp on, only a customer who proved the order's number can buy, with or without the tick, a coupon
+  // or a gift. A repeat of a placed order still answers, and with WhatsApp off nothing is asked.
+  const gift = { ...input, address: { ...input.address, giftMessage: 'Happy Diwali', receiverContact: '+919000077777' } }
+  const refusal = async (base, body) => { const response = await post(base, randomUUID(), body); return [response.status, (await response.json()).error?.code] }
+  for (const other of ['+919000088888', '+919000077777', undefined]) {
     verified = other
-    const refused = await post(on, randomUUID(), { ...input, whatsappOptIn: true })
-    assert.deepEqual([refused.status, (await refused.json()).error.code], [409, 'WHATSAPP_NOT_VERIFIED'])
+    for (const body of [{ ...input, whatsappOptIn: true }, input, { ...input, couponCode: 'NOSUCHCODE' }, gift]) {
+      assert.deepEqual(await refusal(on, body), [409, 'WHATSAPP_NOT_VERIFIED'], JSON.stringify(body))
+    }
   }
   assert.equal((await post(on, chosen, { ...input, whatsappOptIn: true })).status, 200)
-  assert.equal((await post(on, randomUUID(), input)).status, 201, 'no tick needs no code')
+  assert.equal((await post(off, randomUUID(), input)).status, 201, 'off: as before')
   verified = '+919000099999'
+  assert.deepEqual(await refusal(on, { ...input, couponCode: 'NOSUCHCODE' }), [409, 'COUPON_INVALID'], 'proved: on to the coupon')
   assert.equal((await post(on, chosen, input)).status, 409, 'a different choice is a different intent')
   assert.deepEqual(await stored(await post(off, randomUUID(), { ...input, whatsappOptIn: true })), [null, null], 'nothing stored while off')
-  const gift = { ...input, address: { ...input.address, giftMessage: 'Happy Diwali' } }
+  // The order keeps that the number was checked, and only the server can say so.
+  const address = async response => (await db.commerceOrder.findUniqueOrThrow({ where: { id: (await response.json()).data.id } })).deliveryAddress
+  assert.deepEqual(await address(await post(on, randomUUID(), gift)), { ...gift.address, whatsappChecked: true })
+  assert.deepEqual(await address(await post(off, randomUUID(), gift)), gift.address)
+  assert.deepEqual(await refusal(on, { ...input, address: { ...input.address, whatsappChecked: true } }), [400, 'INVALID_INPUT'])
+  // A gift carries the receiver's phone too, for the courier: needed while on, and only for a gift.
+  const { receiverContact, ...noReceiver } = gift.address
+  assert.deepEqual(await refusal(on, { ...gift, address: noReceiver }), [409, 'RECEIVER_PHONE_REQUIRED'])
+  assert.equal((await post(off, randomUUID(), { ...gift, address: noReceiver })).status, 201)
+  assert.deepEqual(await refusal(on, { ...input, address: { ...input.address, receiverContact } }), [400, 'INVALID_INPUT'])
+  assert.deepEqual(await refusal(on, { ...gift, address: { ...gift.address, receiverContact: '98765' } }), [400, 'INVALID_INPUT'])
   assert.deepEqual(await stored(await post(on, randomUUID(), { ...gift, whatsappOptIn: true })), [null, null], 'never for a gift')
   // The checkout sends giftMessage whenever its gift option is on, even empty: any giftMessage, '' included, is a gift.
   for (const giftMessage of ['', '   ']) {
-    const emptyGift = { ...input, address: { ...input.address, giftMessage } }
+    const emptyGift = { ...gift, address: { ...gift.address, giftMessage } }
     assert.deepEqual(await stored(await post(on, randomUUID(), { ...emptyGift, whatsappOptIn: true })), [null, null], JSON.stringify(giftMessage))
   }
   const plain = randomUUID()
@@ -399,6 +417,7 @@ test('order create stores the opt-in only while the feature is on and never for 
   for (const whatsappOptIn of ['yes', 1, null]) {
     assert.equal((await post(on, randomUUID(), { ...input, whatsappOptIn })).status, 400, String(whatsappOptIn))
   }
+  assert.ok(!logs.some(line => line.includes(receiverContact.slice(3))), 'the receiver is never logged')
 })
 
 test('enquiry forms: the contact type, the WhatsApp tick, and one request received message from the stored enquiry', async t => {

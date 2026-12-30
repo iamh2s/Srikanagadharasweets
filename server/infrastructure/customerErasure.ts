@@ -120,11 +120,11 @@ async function plan(db: Db, identity: Identifier) {
   const enquiries = (await db.customerEnquiry.findMany({ select: { id: true, email: true, phone: true, source: true, createdAt: true } }))
     .filter(row => same(row.email) || same(row.phone))
   // Gift receivers: other customers' orders whose delivery contact or email matches; the buyer is never matched through them.
-  const gifts = (await db.$queryRaw<{ id: string, customerId: string, createdAt: Date, contact: string | null, email: string | null, note: boolean }[]>`
-    SELECT "id", "customerId", "createdAt", "deliveryAddress"->>'contact' AS "contact", "deliveryAddress"->>'email' AS "email",
+  const gifts = (await db.$queryRaw<{ id: string, customerId: string, createdAt: Date, contact: string | null, receiver: string | null, email: string | null, note: boolean }[]>`
+    SELECT "id", "customerId", "createdAt", "deliveryAddress"->>'contact' AS "contact", "deliveryAddress"->>'receiverContact' AS "receiver", "deliveryAddress"->>'email' AS "email",
       "adminNote" IS NOT NULL AS "note"
     FROM "CommerceOrder" WHERE "deliveryAddress"->>'erased' IS NULL`)
-    .filter(row => !matched.has(row.customerId) && (same(row.contact) || same(row.email)))
+    .filter(row => !matched.has(row.customerId) && (same(row.contact) || same(row.receiver) || same(row.email)))
   const flags = await orderFlags(db, [...matched], gifts.map(row => row.id), now)
   const addresses = await db.customerAddress.findMany({ where: { customerId: { in: [...matched] } }, select: { customerId: true } })
   const [admins, invitations] = await Promise.all([
@@ -165,7 +165,7 @@ export async function erasurePreview(db: Db, identifier: string) {
   const enquiries = found.enquiries.map(({ row, blocked }) => ({ id: row.id, createdAt: row.createdAt, maskedEmail: maskEmail(row.email),
     maskedPhone: maskPhone(row.phone), source: row.source, blocked }))
   const giftOrders = found.giftOrders.map(({ row, flag, blocked }) => ({ id: row.id, orderNumber: orderNumber(row.id), createdAt: row.createdAt,
-    maskedPhone: maskPhone(row.contact), open: flag.open, large: flag.large, adminNote: row.note, blocked }))
+    maskedPhone: maskPhone(row.receiver ?? row.contact), open: flag.open, large: flag.large, adminNote: row.note, blocked }))
   // What erasing every item that can be erased would do; the page recomputes these from the counts as boxes change.
   const free = <T extends { blocked: Blocked }>(items: T[]) => items.filter(item => !item.blocked)
   const [accounts, letters, gifts] = [free(customers), free(enquiries), free(giftOrders)]
