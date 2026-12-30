@@ -13,22 +13,22 @@ export type CodeOwner = {
   paidPaise: number, toPayPaise: number, paidThisTaxYearPaise: number
   // The newest payment that is not taken back; null for every admin but the store owner.
   lastPayout: CodePayout | null
-  // When the person confirmed the e-mail address, signed in with that Gmail; no payment before that. A changed address starts again.
+  // When the person first signed in on /my-code with this Gmail; no payment before that. A changed address starts again.
   emailVerifiedAt: string | null
-  // The key of that link (/received#<key>): only for the store owner, and only until the address is confirmed.
-  emailKey: string | null
 }
 // Why to look at an order before paying its share: the person's own phone, or an address they ordered to with it.
 export type ShareFlag = 'OWNER' | 'SAME_ADDRESS'
 // The admin order's field `couponShare`: the shop keeps sweetsPaise − sharePaise.
 export type OrderShare = { name: string, percent: number, sweetsPaise: number, sharePaise: number, flags: ShareFlag[] }
-// verifiedAt: the person pressed "Yes, I got the money" on the page behind their link. Then it can't be taken back.
+// verifiedAt: the person pressed "Yes, I got the money" on /my-code. Then it can't be taken back.
 export type CodePayout = { id: string, amountPaise: number, paidAt: string, voidedAt: string | null, verifiedAt: string | null }
-// What that page shows: POST /api/v1/receipt and /api/v1/receipt/confirm with { id }, a payment's id or an
-// emailKey from the link. name is the first word of the person's name.
-export type Receipt =
-  | { kind: 'payment', name: string, amountPaise: number, code: string, paidAt: string, verifiedAt: string | null }
-  | { kind: 'email', name: string, code: string, verifiedAt: string | null }
+// What /my-code shows the signed-in person: GET /api/v1/receipt, and the answer of POST /api/v1/receipt/confirm with { id }, a
+// `key` or a payment's id. Every code whose saved address is the visitor's own Gmail; none: name null and codes [].
+// name is the first word of the person's name. key is null once the address is confirmed. payouts: the newest 12 that count.
+export type MyCodes = { name: string | null, codes: {
+  code: string, percentOff: number, percent: number, active: boolean, key: string | null, verifiedAt: string | null
+  payouts: Omit<CodePayout, 'voidedAt'>[]
+}[] }
 // GET /api/v1/admin/coupons/:code/statement?month=2026-12. day is when the parcel was sent, or paid while it is not sent.
 export type CodeStatement = {
   code: string, month: string
