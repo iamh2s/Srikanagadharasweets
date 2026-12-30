@@ -49,6 +49,12 @@ const productVideos: Record<string, string | undefined> = {
 }
 const bestSellerOrder = ['mysore pak', 'laddu', 'kaju katli', 'badusha']
 
+// A fresh visit to the home page draws the menu and the big picture first: one first draw with every section held the
+// whole page back on a slow phone. A #link, reload and Back need the whole page at once, to scroll to the right place.
+export const drawsTopFirst = (pathname: string, hash: string, type: string | undefined) => pathname === '/' && !hash && type === 'navigate'
+let firstVisit = typeof window !== 'undefined' && drawsTopFirst(window.location?.pathname ?? '', window.location?.hash ?? '',
+  (performance.getEntriesByType?.('navigation')[0] as PerformanceNavigationTiming | undefined)?.type)
+
 export function HomePage({
   categories,
   offerFeed,
@@ -71,6 +77,15 @@ export function HomePage({
   const tiltFrames = useRef(new Map<HTMLElement, number>())
   const visibleVideoIds = useRef(new Set<number>())
   const prefersReducedMotion = usePrefersReducedMotion()
+  const [whole, setWhole] = useState(!firstVisit)
+  useEffect(() => {
+    firstVisit = false
+    if (whole) return
+    // The frame callback runs before the first paint, its timeout after it.
+    let timer = 0
+    const frame = requestAnimationFrame(() => { timer = window.setTimeout(() => setWhole(true)) })
+    return () => { cancelAnimationFrame(frame); window.clearTimeout(timer) }
+  }, [whole])
 
   // What had focus when the quick view opened. Adding to the bag no longer opens the bag drawer, which used to take
   // focus, so the add button going away would drop focus to the top of the page.
@@ -130,7 +145,7 @@ export function HomePage({
       document.removeEventListener('visibilitychange', updatePlayback)
       videos.forEach((video) => video.pause())
     }
-  }, [sellerIds, videoQuickView, prefersReducedMotion])
+  }, [sellerIds, videoQuickView, prefersReducedMotion, whole])
 
   useEffect(() => {
     return () => {
@@ -185,6 +200,8 @@ export function HomePage({
   return (
     <>
       <Component />
+
+        {whole ? <>
 
         <section className="promise-strip" aria-label="Our promise" data-aos="fade-up">
           <div><Leaf size={40} /><span style={{fontSize:12}}>Freshly Made Daily</span></div>
@@ -559,6 +576,8 @@ export function HomePage({
           <p>Tag your sweet moments with <strong>#KanagadharaSweets</strong> and let us be a little part of your celebrations.</p>
           <a href="/contact" onClick={(event) => { event.preventDefault(); navigate('contact') }} className="text-link">Get in touch <ArrowRight size={15} /></a>
         </section>
+
+        </> : <div aria-hidden="true" style={{ minHeight: '100vh' }} />}
 
         {videoQuickView && (() => {
           const src = videoQuickView.videoUrl ?? productVideos[productSlug(videoQuickView)]

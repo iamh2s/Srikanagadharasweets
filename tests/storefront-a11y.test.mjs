@@ -24,6 +24,7 @@ before(async () => {
     optimizeDeps: { noDiscovery: true, include: [] },
     // Load the router's ESM build, as Node does, so the components and this test share one copy.
     ssr: { resolve: { externalConditions: ['node', 'module-sync'] } },
+    resolve: { alias: { '@': '/src' } },
     server: { middlewareMode: true, hmr: false, watch: null },
     appType: 'custom',
   })
@@ -65,6 +66,14 @@ test('the category carousel loop copies are hidden from screen readers and the T
   assert.equal(html.match(/tabindex="-1"/g).length, 6)
   const reachable = html.split('class="category-carousel__slide"').slice(1).filter(slide => !slide.startsWith(' aria-hidden'))
   assert.deepEqual(reachable.map(slide => slide.match(/aria-label="([^"]+)"/)[1]), ['Select Sweet 1', 'Select Sweet 2', 'Select Sweet 3'])
+})
+
+test('only a fresh visit that lands on the home page draws the top first; a #link, reload or Back draws it all at once', async () => {
+  const { drawsTopFirst } = await vite.ssrLoadModule('/src/pages/HomePage.tsx')
+  assert.equal(drawsTopFirst('/', '', 'navigate'), true)
+  for (const [path, hash, type] of [['/', '#bestsellers', 'navigate'], ['/about', '', 'navigate'], ['/', '', 'reload'], ['/', '', 'back_forward'], ['/', '', undefined]]) {
+    assert.equal(drawsTopFirst(path, hash, type), false, path + hash + ' ' + type)
+  }
 })
 
 test('cart quantity changes are announced with the new quantity and subtotal', () => {
