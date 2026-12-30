@@ -1167,10 +1167,14 @@ test('a person’s code is checked before it is sent; bank details come whole or
   const fields = { ...blankOwner, name: ' Ravi ', phone: '9000000000' }
   assert.equal(ownerInput(fields).field, 'owner-email', 'a new code needs an e-mail address')
   assert.deepEqual(ownerInput(fields, false), { owner: { name: 'Ravi', phone: '+919000000000', email: null, percent: 5 }, percentOff: 10, bank: null })
-  assert.equal(ownerInput({ ...fields, email: 'ravi@' }, false).field, 'owner-email')
-  fields.email = 'ravi@example.com'
-  assert.equal(ownerInput({ ...fields, email: ' ravi@example.com ' }).owner.email, 'ravi@example.com')
-  assert.equal(ownerInput({ ...fields, email: 'ravi@' }).field, 'owner-email')
+  assert.equal(ownerInput({ ...fields, email: 'ravi@gmail' }, false).field, 'owner-email')
+  fields.email = 'ravi@gmail.com'
+  assert.equal(ownerInput({ ...fields, email: ' ravi@gmail.com ' }).owner.email, 'ravi@gmail.com')
+  assert.equal(ownerInput({ ...fields, email: 'ravi@gmail' }).field, 'owner-email')
+  // Only Gmail can sign in: the server's words, whatever the capitals.
+  for (const email of ['ravi@yahoo.com', 'ravi@gmail.co', 'ravi@gmail.com.in', '+ravi@gmail.com'])
+    assert.deepEqual(ownerInput({ ...fields, email }), { field: 'owner-email', problem: "Use the person's Gmail address (name@gmail.com)." }, email)
+  assert.equal(ownerInput({ ...fields, email: 'Ravi@GMail.com' }).owner.email, 'Ravi@GMail.com')
   const wrong = change => ownerInput({ ...fields, ...change }).field
   assert.equal(wrong({ phone: '900' }), 'owner-phone')
   assert.equal(wrong({ percentOff: '91' }), 'owner-percent-off')
@@ -1189,13 +1193,13 @@ test('the admin sees the example, and a person’s card with what to send', asyn
   assert.equal(exampleLine('', '5'), '')
   const html = element => plain(renderToString(element)).replaceAll('<!-- -->', '')
   const add = html(createElement(AddOwnerCode, { csrfToken: 't', added: () => {} }))
-  assert.ok(add.includes('We send one e-mail to this address to check it.') && !add.includes('Can stay empty'), add)
+  assert.ok(add.includes('Gmail address') && add.includes('The person signs in with Google using exactly this address.') && !add.includes('Can stay empty'), add)
   assert.ok(add.includes('Customer gets % off') && add.includes('Person gets % commission') && add.includes('Bank details, for paying the person') && add.includes('the shop keeps ₹855.'), add)
-  const owner = { name: 'Ravi', phone: '+919000000000', email: 'ravi@example.com', emailVerifiedAt: '2026-12-29T07:00:00.000Z', emailKey: null, percent: 5, hasBank: true, accountEnd: '4321', orders: 12, sweetsPaise: 1080000, earnedPaise: 54000,
+  const owner = { name: 'Ravi', phone: '+919000000000', email: 'ravi@gmail.com', emailVerifiedAt: '2026-12-29T07:00:00.000Z', emailKey: null, percent: 5, hasBank: true, accountEnd: '4321', orders: 12, sweetsPaise: 1080000, earnedPaise: 54000,
     waitingPaise: 0, paidPaise: 0, toPayPaise: 54000, paidThisTaxYearPaise: 0 }
   const card = change => html(createElement(OwnerPanel, { code: 'RAVI10', version: 1, percentOff: 10, owner: { ...owner, ...change }, csrfToken: 't', changed: () => {} }))
   const full = card({})
-  assert.ok(full.includes('ravi@example.com') && full.includes('commission 5%') && full.includes('Bank account ending 4321') && full.includes('Send ₹540'), full)
+  assert.ok(full.includes('ravi@gmail.com') && full.includes('commission 5%') && full.includes('Bank account ending 4321') && full.includes('Send ₹540'), full)
   assert.doesNotMatch(full, /123456789|share of|Your share/)
   const none = card({ hasBank: false, accountEnd: null, toPayPaise: 0 })
   assert.ok(none.includes('No bank details yet') && !none.includes('Send ₹'), none)
@@ -1227,7 +1231,7 @@ test('"Send e-mail" opens the shop’s Gmail, or the phone’s mail app, with th
   assert.ok(href.startsWith('https://mail.google.com/mail/?authuser=srikanagadharasweets%40gmail.com&view=cm&fs=1&tf=cm&to=hari%40gmail.com&su='), href)
   const sent = new URL(href).searchParams
   assert.equal(sent.get('su'), 'We sent you ₹7.20')
-  assert.equal(sent.get('body'), 'Hello Hari,\n\nwe sent you ₹7.20 for your code HARI10.\n\nPlease look in your bank account. When the money is there, open this link and press the button "Yes, I got the money":\n\nhttps://shop.example/received#' + pending.id
+  assert.equal(sent.get('body'), 'Hello Hari,\n\nwe sent you ₹7.20 for your code HARI10.\n\nPlease look in your bank account. When the money is there, open this link, sign in with Google using this Gmail and press the button "Yes, I got the money":\n\nhttps://shop.example/received#' + pending.id
     + '\n\nWe never ask for an OTP, a PIN or a bank password.\n\nThank you!\nSri Kanagadhara Sweets\n+91 76039 45699')
   const phone = receiptMail(pending, hari, 'HARI10', 'https://shop.example', true)
   assert.ok(phone.startsWith('mailto:hari@gmail.com?subject='), phone)
@@ -1238,14 +1242,14 @@ test('after "Yes, I paid it" the pay box asks to send the e-mail, and says when 
   const { MailStep, LastPayout } = await codeOwnerModule()
   const step = (payout, owner = hari) => html(MailStep, { payout, code: 'HARI10', owner })
   const waiting = step(pending)
-  for (const words of ['₹7.20 to Hari Prasad', 'Now send Hari Prasad the e-mail. Gmail opens with the finished message. Press Send there.', 'Send e-mail', 'target="_blank"', 'Waiting until Hari Prasad opens the link and says yes.']) assert.ok(waiting.includes(words), words + ' in ' + waiting)
+  for (const words of ['₹7.20 to Hari Prasad', 'Now send Hari Prasad the e-mail. Gmail opens with the finished message. Press Send there.', 'Send e-mail', 'target="_blank"', 'Waiting until Hari Prasad signs in with this Gmail and says yes.']) assert.ok(waiting.includes(words), words + ' in ' + waiting)
   const done = step({ ...pending, verifiedAt: confirmedAt })
-  assert.ok(done.includes('✓ Paid ₹7.20. Confirmed with the link on 29 December 2026.') && !/<a |<button/.test(done), done)
+  assert.ok(done.includes('✓ Paid ₹7.20. Confirmed by Hari Prasad on 29 December 2026.') && !/<a |<button/.test(done), done)
   const nowhere = step(pending, { ...hari, email: null })
   assert.ok(nowhere.includes('There is no e-mail address for Hari Prasad. Click Change the person to add one.') && !/<a |<button|Waiting until/.test(nowhere), nowhere)
   const line = (payout, owner = hari) => html(LastPayout, { payout, code: 'HARI10', owner })
   assert.ok(line(pending).includes('₹7.20 sent on 29 December 2026. Hari Prasad has not confirmed it yet.') && line(pending).includes('Send e-mail'))
-  assert.ok(line({ ...pending, verifiedAt: confirmedAt }).includes('✓ Paid ₹7.20. Confirmed with the link on 29 December 2026.') && !line({ ...pending, verifiedAt: confirmedAt }).includes('<a '))
+  assert.ok(line({ ...pending, verifiedAt: confirmedAt }).includes('✓ Paid ₹7.20. Confirmed by Hari Prasad on 29 December 2026.') && !line({ ...pending, verifiedAt: confirmedAt }).includes('<a '))
 })
 
 test('later, the payments list says which payment the person has not confirmed', async () => {
@@ -1254,7 +1258,7 @@ test('later, the payments list says which payment the person has not confirmed',
   const open = list({})
   for (const words of ['Not confirmed yet', 'Send e-mail', 'Take back']) assert.ok(open.includes(words), words + ' in ' + open)
   const done = list({ verifiedAt: confirmedAt })
-  assert.ok(done.includes('✓ Paid ₹7.20. Confirmed with the link on 29 December 2026.') && !/<a |<button/.test(done), done)
+  assert.ok(done.includes('✓ Paid ₹7.20. Confirmed by Hari Prasad on 29 December 2026.') && !/<a |<button/.test(done), done)
   assert.ok(!/<a |<button/.test(list({ voidedAt: confirmedAt })))
   // Another admin's list has made-up payment numbers (lastPayout is null for them): no link to a dead page.
   assert.ok(!list({}, { ...hari, lastPayout: null }).includes('<a '))
@@ -1267,7 +1271,7 @@ test('the /received page confirms only by its button, and says when a link is de
   const receipt = { kind: 'payment', name: 'Hari', amountPaise: 720, code: 'HARI10', paidAt: pending.paidAt, verifiedAt: null }
   const view = state => html(ReceivedView, { state, busy: false, confirm: () => {}, retry: () => {} })
   const asked = view({ receipt })
-  for (const words of ['<h1>Hello Hari</h1>', 'We sent you ₹7.20 for your code HARI10 on 29 December 2026. Please look in your bank account.', 'Yes, I got the money', 'Not there yet? Wait one day, or call us:', 'href="tel:+917603945699"', '+91 76039 45699', 'We will never ask for a bank or UPI code.']) assert.ok(asked.includes(words), words + ' in ' + asked)
+  for (const words of ['Hello Hari</h1>', 'We sent you ₹7.20 for your code HARI10 on 29 December 2026. Please look in your bank account.', 'Yes, I got the money', 'Not there yet? Wait one day, or call us:', 'href="tel:+917603945699"', '+91 76039 45699', 'We will never ask for a bank or UPI code.']) assert.ok(asked.includes(words), words + ' in ' + asked)
   // A reload or Back shows the name and amount again, maybe with Clarity on by then: the whole page is masked.
   assert.match(asked, /^<section[^>]* data-clarity-mask="True"/)
   const done = view({ receipt: { ...receipt, verifiedAt: confirmedAt } })
@@ -1282,17 +1286,18 @@ test('the /received page confirms only by its button, and says when a link is de
   const routes = JSON.parse(readFileSync(new URL('../vercel.json', import.meta.url), 'utf8')).routes
   assert.ok(routes.some(route => route.dest === '/private.html' && new RegExp('^' + route.src + '$').test('/received')), 'vercel.json')
   const referrer = routes.filter(route => route.continue && new RegExp('^' + route.src + '$').test('/received') && route.headers?.['Referrer-Policy'])
-  assert.equal(referrer.at(-1).headers['Referrer-Policy'], 'no-referrer')
-  assert.match(readFileSync(new URL('../shared/supportTopics.ts', import.meta.url), 'utf8'), /we check the address once with a link from our Gmail, and again after every change, and send you a link to confirm each payment; the page behind a link shows your first name, your code and, for a payment, the amount/)
+  // Not "no-referrer": Google sign-in refuses a key that is limited by referrer. The "#…" is never in a Referer.
+  assert.equal(referrer.at(-1).headers['Referrer-Policy'], 'strict-origin-when-cross-origin')
+  assert.match(readFileSync(new URL('../shared/supportTopics.ts', import.meta.url), 'utf8'), /we check the address once with a link from our Gmail, and again after every change, and send you a link to confirm each payment; you open a link with your own Google sign-in, and the page behind it shows your first name, your code and, for a payment, the amount/)
 })
 
-const codeHolder = { name: 'Ravi', phone: '+919000000000', email: 'ravi@example.com', emailVerifiedAt: null, emailKey: 'k-1', percent: 5, hasBank: true, accountEnd: '4321', orders: 12,
+const codeHolder = { name: 'Ravi', phone: '+919000000000', email: 'ravi@gmail.com', emailVerifiedAt: null, emailKey: 'k-1', percent: 5, hasBank: true, accountEnd: '4321', orders: 12,
   sweetsPaise: 1080000, earnedPaise: 54000, waitingPaise: 0, paidPaise: 0, toPayPaise: 54000, paidThisTaxYearPaise: 0, lastPayout: null }
 
 test('"Change the person" may empty the e-mail address, and says what that costs; a new code may not', async () => {
   const { ChangeOwner, AddOwnerCode, ownerInput, ownerFields } = await codeOwnerModule()
   const change = html(ChangeOwner, { code: 'RAVI10', owner: codeHolder, percentOff: 10, busy: false, save: () => {} })
-  assert.ok(change.includes('Without an e-mail you can’t send money.') && !change.includes('We send one e-mail'), change)
+  assert.ok(change.includes('The person signs in with Google using exactly this address. Without one you can’t send money.') && change.includes('Gmail address'), change)
   assert.ok(!html(AddOwnerCode, { csrfToken: 't', added: () => {} }).includes('Without an e-mail'))
   // Emptied, it is sent as null: the server then clears the address, its key and the person's yes.
   assert.equal(ownerInput({ ...ownerFields(codeHolder, 10), email: '' }, false).owner.email, null)
@@ -1300,32 +1305,32 @@ test('"Change the person" may empty the e-mail address, and says what that costs
 
 test('the e-mail that checks a new address carries the code and the link, and nothing about a bank', async () => {
   const { checkMail } = await codeOwnerModule()
-  const href = checkMail('k-1', { name: 'Ravi Kumar', email: 'ravi@example.com' }, 'RAVI10', 'https://shop.example', false)
-  assert.ok(href.startsWith('https://mail.google.com/mail/?authuser=srikanagadharasweets%40gmail.com&view=cm&fs=1&tf=cm&to=ravi%40example.com&su='), href)
+  const href = checkMail('k-1', { name: 'Ravi Kumar', email: 'ravi@gmail.com' }, 'RAVI10', 'https://shop.example', false)
+  assert.ok(href.startsWith('https://mail.google.com/mail/?authuser=srikanagadharasweets%40gmail.com&view=cm&fs=1&tf=cm&to=ravi%40gmail.com&su='), href)
   const sent = new URL(href).searchParams
   assert.equal(sent.get('su'), 'Your code RAVI10 at Sri Kanagadhara Sweets')
-  assert.equal(sent.get('body'), 'Hello Ravi,\n\nyou have your own code at Sri Kanagadhara Sweets: RAVI10.\n\nPlease open this link and press the button "Yes, this is my e-mail":\n\nhttps://shop.example/received#k-1'
+  assert.equal(sent.get('body'), 'Hello Ravi,\n\nyou have your own code at Sri Kanagadhara Sweets: RAVI10.\n\nPlease open this link, sign in with Google using this Gmail and press the button "Yes, this is my e-mail":\n\nhttps://shop.example/received#k-1'
     + '\n\nAfter that we can send you your money.\n\nWe never ask for an OTP, a PIN or a bank password.\n\nThank you!\nSri Kanagadhara Sweets\n+91 76039 45699')
-  assert.ok(checkMail('k-1', { name: 'Ravi', email: 'ravi@example.com' }, 'RAVI10', 'https://shop.example', true).startsWith('mailto:ravi@example.com?subject='))
+  assert.ok(checkMail('k-1', { name: 'Ravi', email: 'ravi@gmail.com' }, 'RAVI10', 'https://shop.example', true).startsWith('mailto:ravi@gmail.com?subject='))
 })
 
 test('a code’s card asks to check the e-mail address, and pays nothing before the person said yes', async () => {
   const { OwnerPanel } = await codeOwnerModule()
   const card = (change, check = false) => html(OwnerPanel, { code: 'RAVI10', version: 1, percentOff: 10, check, owner: { ...codeHolder, ...change }, csrfToken: 't', changed: () => {} })
   const unverified = card({})
-  for (const words of ['Ravi’s e-mail is not verified yet.', 'Send e-mail', '₹540 to pay. First Ravi must say yes in the e-mail.']) assert.ok(unverified.includes(words), words + ' in ' + unverified)
-  assert.ok(!unverified.includes('Send ₹') && !unverified.includes('Check Ravi') && !unverified.includes('E-mail verified'), unverified)
+  for (const words of ['Ravi’s Gmail is not verified yet.', 'Send e-mail', '₹540 to pay. First Ravi must say yes in the e-mail.']) assert.ok(unverified.includes(words), words + ' in ' + unverified)
+  assert.ok(!unverified.includes('Send ₹') && !unverified.includes('Check Ravi') && !unverified.includes('Gmail verified'), unverified)
   // Right after the code is made, or its address changed: the box with the two steps.
   const fresh = card({}, true)
-  for (const words of ['Check Ravi’s e-mail', 'Send Ravi the e-mail. Gmail opens with the finished message. Press Send there.', 'Send e-mail', 'Waiting until Ravi opens the link and says yes.']) assert.ok(fresh.includes(words), words + ' in ' + fresh)
+  for (const words of ['Check Ravi’s Gmail', 'Send Ravi the e-mail. Gmail opens with the finished message. Press Send there.', 'Send e-mail', 'Waiting until Ravi signs in with this Gmail and says yes.']) assert.ok(fresh.includes(words), words + ' in ' + fresh)
   assert.ok(!fresh.includes('not verified yet'), fresh)
   const saidYes = card({ emailVerifiedAt: confirmedAt, emailKey: null }, true)
-  assert.ok(saidYes.includes('✓ E-mail verified with the link on 29 December 2026.') && saidYes.includes('Send ₹540') && !saidYes.includes('Send e-mail'), saidYes)
+  assert.ok(saidYes.includes('✓ Gmail verified on 29 December 2026.') && saidYes.includes('Send ₹540') && !saidYes.includes('Send e-mail'), saidYes)
   const later = card({ emailVerifiedAt: confirmedAt, emailKey: null })
   // The label says how it was checked and when, never that the person is proven.
-  assert.ok(later.includes('✓ E-mail verified with the link on 29 December 2026') && later.includes('Send ₹540') && !/Check Ravi|not verified|First Ravi/.test(later), later)
+  assert.ok(later.includes('✓ Gmail verified on 29 December 2026.') && later.includes('Send ₹540') && !/Check Ravi|not verified|First Ravi|with the link/.test(later), later)
   // Another admin gets no key, so no button: only the line.
-  for (const otherAdmin of [card({ emailKey: null }), card({ emailKey: null }, true)]) assert.ok(otherAdmin.includes('Ravi’s e-mail is not verified yet.') && !otherAdmin.includes('Send e-mail') && !otherAdmin.includes('Check Ravi'), otherAdmin)
+  for (const otherAdmin of [card({ emailKey: null }), card({ emailKey: null }, true)]) assert.ok(otherAdmin.includes('Ravi’s Gmail is not verified yet.') && !otherAdmin.includes('Send e-mail') && !otherAdmin.includes('Check Ravi'), otherAdmin)
   const nowhere = card({ email: null, emailKey: null })
   assert.equal(nowhere.split('There is no e-mail address for Ravi. Click Change the person to add one.').length, 2, nowhere)
   assert.ok(!nowhere.includes('not verified') && !nowhere.includes('Send ₹'), nowhere)
@@ -1346,10 +1351,63 @@ test('the /received page also checks an e-mail address, only by its button', asy
   const receipt = { kind: 'email', name: 'Ravi', code: 'RAVI10', verifiedAt: null }
   const view = state => html(ReceivedView, { state, busy: false, confirm: () => {}, retry: () => {} })
   const asked = view({ receipt })
-  for (const words of ['<h1>Hello Ravi</h1>', 'You have your own code at Sri Kanagadhara Sweets: RAVI10. Is this your e-mail address?', 'Yes, this is my e-mail', 'Not you? Do nothing, or call us:', '+91 76039 45699', 'We will never ask for a bank or UPI code.']) assert.ok(asked.includes(words), words + ' in ' + asked)
+  for (const words of ['Hello Ravi</h1>', 'You have your own code at Sri Kanagadhara Sweets: RAVI10. Is this your e-mail address?', 'Yes, this is my e-mail', 'Not you? Do nothing, or call us:', '+91 76039 45699', 'We will never ask for a bank or UPI code.']) assert.ok(asked.includes(words), words + ' in ' + asked)
   assert.ok(!/₹|money|NaN|Invalid/.test(asked), asked)
   const done = view({ receipt: { ...receipt, verifiedAt: confirmedAt } })
   assert.ok(done.includes('✓ Thank you, Ravi. Your e-mail is verified.') && !done.includes('<button'), done)
+})
+
+test('/received asks for the person’s own Gmail before it says anything about them', async () => {
+  const { SignInFirst, ReceivedPage, ReceivedView, receiptRequest } = await vite.ssrLoadModule('/src/pages/ReceivedPage.tsx')
+  const asked = html(SignInFirst, { panel: createElement('p', null, 'PANEL') })
+  for (const words of ['<h1>Please sign in with your Gmail</h1>', 'Use the Gmail that got our e-mail. Only you can open this page.', 'PANEL', 'data-clarity-mask="True"']) assert.ok(asked.includes(words), words + ' in ' + asked)
+  assert.ok(!/₹|Hello|code/.test(asked), asked)
+  // No key at all: the dead-link words at once, no sign-in.
+  Object.assign(globalThis, { location: new URL('https://shop.example/received'), history: { state: null, replaceState() {} } })
+  try {
+    const dead = html(ReceivedPage, {})
+    assert.ok(dead.includes('This link does not work any more.') && !dead.includes('sign in'), dead)
+  } finally { delete globalThis.location; delete globalThis.history }
+  let left = 0
+  const other = html(ReceivedView, { state: { other: true }, busy: false, confirm: () => {}, retry: () => {}, signOut: () => left++ })
+  for (const words of ['This page is for another Gmail.', 'Please sign in with the Gmail that got our e-mail.', 'Use another Gmail']) assert.ok(other.includes(words), words + ' in ' + other)
+  assert.ok(!/₹|Hello|Yes, /.test(other), other)
+  // The signed-in customer's headers go with both calls; the refusal's code comes back.
+  const real = globalThis.fetch
+  let sent
+  globalThis.fetch = async (path, init) => { sent = { path, ...init }; return { status: 403, ok: false, json: async () => ({ error: { code: 'OTHER_GMAIL', message: 'Another Gmail.' } }) } }
+  try {
+    await assert.rejects(receiptRequest('', 'k-1', 'token-9'), error => error.code === 'OTHER_GMAIL' && error.message === 'Another Gmail.')
+  } finally { globalThis.fetch = real }
+  assert.equal(sent.path, '/api/v1/receipt')
+  assert.deepEqual([sent.headers['X-SKS-Auth'], sent.headers['X-CSRF-Token'], sent.headers['Content-Type'], sent.body], ['1', 'token-9', 'application/json', '{"id":"k-1"}'])
+  // The page uses the customer sign-in, Google only: the e-mail and password boxes are not offered there.
+  const account = readFileSync(new URL('../src/pages/FirebaseAccount.tsx', import.meta.url), 'utf8')
+  assert.match(account, /emailSignInOn\(admin \|\| Boolean\(renderCustomer\),/)
+  assert.match(account, /!admin && signedIn && session && renderCustomer\) \{\s*return renderCustomer\(\{ csrfToken: session\.csrfToken, signOut:/)
+})
+
+test('an old code with another address asks for a Gmail instead of "Send e-mail"', async () => {
+  const { OwnerPanel, LastPayout } = await codeOwnerModule()
+  const line = 'Ravi needs a Gmail address. Click Change the person to add it.'
+  const old = { ...codeHolder, email: 'ravi@yahoo.com', lastPayout: null, payouts: [], months: [], toPayPaise: 0 }
+  const card = html(OwnerPanel, { code: 'RAVI10', version: 1, percentOff: 10, owner: old, csrfToken: 't', changed: () => {} })
+  assert.ok(card.split(line).length === 2 && !card.includes('Send e-mail') && !card.includes('not verified'), card)
+  const payout = { id: 'p-1', amountPaise: 54000, paidAt: '2026-12-29T07:00:00.000Z', verifiedAt: null, voidedAt: null }
+  const unconfirmed = html(LastPayout, { payout, code: 'RAVI10', owner: old })
+  assert.ok(unconfirmed.includes(line) && !unconfirmed.includes('Send e-mail'), unconfirmed)
+  const both = html(OwnerPanel, { code: 'RAVI10', version: 1, percentOff: 10, owner: { ...old, lastPayout: payout }, csrfToken: 't', changed: () => {} })
+  assert.equal(both.split(line).length, 2, both)
+})
+
+test('/received: a second link in the same tab loads it, and a payment waits for the address check', async () => {
+  const { opensAnotherLink, ReceivedView } = await vite.ssrLoadModule('/src/pages/ReceivedPage.tsx')
+  assert.ok(opensAnotherLink('#0b8f5920-1c2d-4e3f-9a4b-5c6d7e8f9a0B'))
+  for (const hash of ['', '#main', '#main-content', '#0b8f5920']) assert.ok(!opensAnotherLink(hash), hash)
+  const receipt = { kind: 'payment', name: 'Ravi', amountPaise: 54000, code: 'RAVI10', paidAt: '2026-12-29T07:00:00.000Z', verifiedAt: null }
+  const words = 'First confirm your e-mail address with the link in our other e-mail.'
+  const page = html(ReceivedView, { state: { receipt, error: words }, busy: false, confirm: () => {}, retry: () => {}, signOut: () => {} })
+  assert.ok(page.includes(words) && page.includes('Yes, I got the money') && !page.includes('disabled'), page)
 })
 
 test('the /received page keeps the key out of the address, and still has it after a reload or Back', async () => {
