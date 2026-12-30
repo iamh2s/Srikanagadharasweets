@@ -1256,9 +1256,9 @@ test('the colour message is the design: the same page, amount and pictures, and 
   assert.ok(code.html.includes('&#60;b&#34;&#38;Ravi, your own code is ready') && !code.html.includes('<b"'), 'the name is text')
   // Twenty letters stay inside the ticket: the smallest size.
   assert.match(code.html, /font-size:20px;[^"]*letter-spacing:0px">ABCDEFGHIJ0123456789</)
-  for (const words of ['href="' + link + '"', '10% off', 'A unit of SHAKSHA GROUP LLP.', '+91 76039 45699', 'for example #ad']) assert.ok(code.html.includes(words), words)
+  for (const words of ['href="' + link + '"', '10% off', 'A unit of SHAKSHA GROUP LLP.', '+91 76039 45699', 'for example #ad', 'We never ask for an OTP, a PIN or a bank password.']) assert.ok(code.html.includes(words), words)
   const money = moneyMail({ ...hari, code: 'HARI10', amountPaise: 54000, paidAt: pending.paidAt, origin })
-  for (const words of ['href="' + link + '"', '>₹540<', '29 December 2026', 'Yes, I got the money']) assert.ok(money.html.includes(words), words)
+  for (const words of ['href="' + link + '"', '>₹540<', '29 December 2026', 'Yes, I got the money', 'We never ask for an OTP, a PIN or a bank password.']) assert.ok(money.html.includes(words), words)
   for (const mail of [code, money]) {
     const pictures = [...mail.html.matchAll(/src="([^"]*)"/g)].map(match => new URL(match[1]))
     assert.ok(pictures.length && pictures.every(url => url.origin === origin && !url.search && /\/mail-[a-z-]+[\w-]*\.gif$/.test(url.pathname)), pictures.join())
@@ -1339,7 +1339,7 @@ const myPage = async props => {
 
 test('/my-code shows the person’s codes and payments, with one button for each payment not confirmed', async () => {
   const asked = await myPage({ data: { name: 'Ravi', codes: [{ ...myCode, payouts: [sentMoney, { ...sentMoney, id: 'p-2', amountPaise: 720, paidAt: '2026-12-01T06:00:00.000Z', verifiedAt: '2026-12-02T06:00:00.000Z' }] }] } })
-  for (const words of ['Hello Ravi</h1>', 'RAVI10', '10% off for your friends, 5% for you', 'We sent you <strong>₹540</strong>', 'on 30 December 2026. Please look in your bank account.', '✓ Your Gmail is verified', 'Yes, I got the money', '✓ ₹7.20, 1 December 2026', 'Not there yet? Wait one day, or call us:', 'href="tel:+917603945699"', 'We will never ask for a bank or UPI code.', 'please write that you earn from it']) assert.ok(asked.includes(words), words + ' in ' + asked)
+  for (const words of ['Hello Ravi</h1>', 'RAVI10', '10% off for your friends, 5% for you', 'We sent you <strong>₹540</strong>', 'on 30 December 2026. Please look in your bank account.', '✓ Your Gmail is verified', 'Yes, I got the money', '✓ ₹7.20 received, 1 December 2026', 'Not there yet? Wait one day, or call us:', 'href="tel:+917603945699"', 'We will never ask for a bank or UPI code.', 'please write that you earn from it']) assert.ok(asked.includes(words), words + ' in ' + asked)
   assert.equal(asked.split('Yes, I got the money').length, 2, asked)
   assert.ok(!asked.includes('Nothing to do now.'), asked)
   // The whole page is personal: masked, whatever tracker runs after a reload or Back.

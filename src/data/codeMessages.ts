@@ -25,6 +25,7 @@ type Person = { name: string; email: string; origin: string }
 /** The one page a code's person signs in on; the same address for everyone. */
 export const myCodeLink = (origin: string) => origin + '/my-code'
 
+const SAFE = 'We never ask for an OTP, a PIN or a bank password.'
 const GREEN = '#0b3d2e', WINE = '#7b1023', GOLD = '#d2a54a', CREAM = '#fff8ea', INK = '#3b2417', SERIF = "Georgia,'Times New Roman',serif", SANS = "Arial,Helvetica,sans-serif"
 const esc = (text: string) => text.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
 const img = (src: string, w: number, h: number, alt = '', more = '') => `<img src="${src}" width="${w}" height="${h}" alt="${alt}" style="display:block;border:0;${more}">`
@@ -42,11 +43,10 @@ const page = (pictures: Pictures, picture: MailPicture, hello: string, body: str
 <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" bgcolor="${CREAM}" style="width:100%;max-width:600px;background-color:${CREAM};border-collapse:collapse">
 <tr><td bgcolor="${GREEN}" style="background-color:${GREEN}">${img(pictures(picture), 600, 240, 'Sri Kanagadhara Sweets', `width:100%;max-width:600px;height:auto;color:#ffd97a;font-family:${SERIF};font-size:26px;text-align:center`)}</td></tr>
 <tr><td style="padding:26px 12px 24px"><h1 style="margin:0 0 18px;text-align:center;font-family:${SERIF};font-size:28px;line-height:36px;color:${WINE}">${hello}</h1>${body}</td></tr>
-<tr><td align="center" bgcolor="${GREEN}" style="background-color:${GREEN};padding:18px 16px;border-top:4px solid ${GOLD};font-family:${SANS};font-size:13px;line-height:21px;color:#f6e7c4"><strong style="font-family:${SERIF};font-size:17px;color:#ffd97a">Sri Kanagadhara Sweets</strong><br>A unit of SHAKSHA GROUP LLP.<br>Questions? Reply to this message or call <span style="white-space:nowrap">${storePhoneText}</span>.</td></tr></table></td></tr></table>`
+<tr><td align="center" bgcolor="${GREEN}" style="background-color:${GREEN};padding:18px 16px;border-top:4px solid ${GOLD};font-family:${SANS};font-size:13px;line-height:21px;color:#f6e7c4"><strong style="font-family:${SERIF};font-size:17px;color:#ffd97a">Sri Kanagadhara Sweets</strong><br>A unit of SHAKSHA GROUP LLP.<br>Questions? Reply to this message or call <span style="white-space:nowrap">${storePhoneText}</span>.<br><span style="font-size:12px">${SAFE}</span></td></tr></table></td></tr></table>`
 const words = (line: string, more = '') => `<p style="margin:0 0 18px;text-align:center;font-family:${SANS};font-size:16px;line-height:25px;color:${INK};${more}">${line}</p>`
 
 const first = (name: string) => name.trim().split(/\s+/)[0]
-const SAFE = 'We never ask for an OTP, a PIN or a bank password.'
 const plain = (name: string, paragraphs: string[]) => [`Hello ${first(name)},`, ...paragraphs, SAFE, `Thank you!\nSri Kanagadhara Sweets\n${storePhoneText}`].join('\n\n')
 const sentOn = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' })
 const steps = (...lines: string[]) => `<table role="presentation" align="center" cellpadding="0" cellspacing="10" border="0" style="margin:16px auto 0">${lines.map((line, i) => step(i + 1, ['#d9480f', '#b02a6b', '#0b7a4b'][i], line)).join('')}</table>`

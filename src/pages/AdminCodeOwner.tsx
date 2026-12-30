@@ -336,7 +336,7 @@ function SendMessage({ mail, name }: { mail: Mail; name: string }) {
     <p>Subject: <strong>{mail.subject}</strong></p>
     <div className="ks-code-preview" role="region" aria-label={`The message to ${name}`} tabIndex={0}>
       {/* A picture of the message: no scripts, no clicks. */}
-      <iframe title={`Preview of the message to ${name}`} sandbox="" tabIndex={-1} loading="lazy" srcDoc={'<body style="margin:0;zoom:.5">' + mail.html} />
+      <iframe title={`Preview of the message to ${name}`} sandbox="" tabIndex={-1} loading="lazy" srcDoc={'<body style="margin:0;zoom:.5;overflow-x:hidden">' + mail.html} />
     </div>
     <div className="ks-admin-record-actions">
       {phone ? <a className="ks-admin-primary ks-code-link ks-code-send" href={composeLink(mail, true)} onClick={() => setSent('plain')}>{sendWords}</a>
