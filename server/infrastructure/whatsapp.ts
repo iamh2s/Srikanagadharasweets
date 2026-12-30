@@ -17,13 +17,13 @@ export type WhatsAppConfig = { phoneNumberId: string, templateName: string, lang
   // On staging, or whenever WHATSAPP_ALLOWED_TO is set: the numbers (digits with country code) any message may go to;
   // empty or invalid sends nothing.
   allowedTo?: string[] }
-// The owner's picture in the header of each of the confirmed, cancelled and delivery charge templates (21 Dec). Meta fetches
+// The owner's picture in the header of each order and request message (21 and 30 Dec). Meta fetches
 // them, so the folder must be public: the real shop sets its own by env.
 export const DEFAULT_HEADER_IMAGE_BASE = 'https://raw.githubusercontent.com/iamh2s/Srikanagadharasweets/main/public/brand/'
 const headerImageBase = (value?: string) => value && value.length <= 2000 && value.endsWith('/') && URL.canParse(value)
   && new URL(value).protocol === 'https:' ? value : DEFAULT_HEADER_IMAGE_BASE
 export const HEADER_IMAGES = { confirmed: 'whatsapp-confirmed.jpg', cancelled: 'whatsapp-cancelled.jpg',
-  deliveryCharge: 'whatsapp-delivery-charge.jpg' } as const
+  deliveryCharge: 'whatsapp-delivery-charge.jpg', dispatch: 'whatsapp-on-the-way.jpg', request: 'whatsapp-request-received.jpg' } as const
 
 export function readWhatsAppConfig(env: Record<string, string | undefined> = process.env): WhatsAppConfig | undefined {
   if (env.WHATSAPP_ORDER_MESSAGES !== '1') return undefined
@@ -128,7 +128,7 @@ export function quoteParameters(order: QuoteOrder, quote: SentQuote) {
     quote.shortUrl, storedSend(quote).sendText, istTime(quote.expireBy)].map((text, index) => index === 5 ? text : sanitize(text, 60))
 }
 
-// sks_order_on_the_way's {{1}}..{{4}} (text header, body only): a blank courier or tracking number reads as the template's fallback text.
+// sks_order_on_the_way's {{1}}..{{4}} (body only): a blank courier or tracking number reads as the template's fallback text.
 export const dispatchParameters = (order: { id: string, buyerName: string | null, courierName: string | null, trackingNumber: string | null }) =>
   [buyerFirstName(order.buyerName), order.id, sanitize(order.courierName ?? '', 60) || "the shop's delivery",
     sanitize(order.trackingNumber ?? '', 60) || 'not available'].map(text => sanitize(text, 60))
@@ -171,7 +171,7 @@ export const PAY_BUTTON_BASE = 'https://rzp.io/'
 export const payButtonSuffix = (link: string | null) => link && /^https:\/\/rzp\.io\/[^\s]{1,200}$/.test(link)
   ? link.slice(PAY_BUTTON_BASE.length) : undefined
 
-// sks_request_received's {{1}}..{{3}} (text header, body only): name, enquiry reference, and the form's topic from a fixed map.
+// sks_request_received's {{1}}..{{3}} (body only): name, enquiry reference, and the form's topic from a fixed map.
 export const REQUEST_TOPICS = { contact: 'Message to the shop', concern: 'Concern', bulk: 'Bulk order', festival: 'Festival preorder' } as const
 // No typed text goes out: {{1}} is the fixed word "there" ("Hello there,"), never the typed name (auditor, 21 Dec).
 export function requestParameters(enquiry: { id: string, subject: string }) {
@@ -296,7 +296,7 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
     return row
   }
 
-  // The confirmed, cancelled and delivery charge templates carry the header picture; delivery charge also a Pay now button.
+  // The order and request messages carry their header picture; delivery charge also a Pay now button.
   async function post(contact: string, template: string, parameters: string[], extra: { header?: string, button?: string } = {}): Promise<Outcome> {
     const rest = [
       { type: 'body', parameters: parameters.map(text => ({ type: 'text', text })) },
@@ -374,7 +374,7 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
     if (row.channel === 'WA_DISPATCH') {
       if (order.paymentState !== 'PAID' || order.cancelledAt || !order.dispatchedAt || order.refundedPaise >= order.totalPaise) return fail('NOT_ELIGIBLE')
       if (order.dispatchedAt.getTime() <= instant - sendWindow) return fail('GAVE_UP')
-      return post(contact, messages.dispatch, dispatchParameters(order))
+      return post(contact, messages.dispatch, dispatchParameters(order), { header: HEADER_IMAGES.dispatch })
     }
     // "Nothing was charged" must be true, so a recorded capture, even one to refund, stops the message.
     if (row.channel === 'WA_CLOSED' && order.paymentState === 'UNPAID' && !order.captured && order.quoteEndReason && endTexts[order.quoteEndReason]) {
@@ -455,7 +455,7 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
       select: { id: true, subject: true, phone: true, whatsappOptIn: true } })
     if (!enquiry || !enquiry.whatsappOptIn) return { kind: 'fail', code: 'NOT_ELIGIBLE' }
     if (!enquiry.phone || !mobile.test(enquiry.phone)) return { kind: 'fail', code: 'INVALID_NUMBER' }
-    return post(enquiry.phone, messages!.request, requestParameters(enquiry))
+    return post(enquiry.phone, messages!.request, requestParameters(enquiry), { header: HEADER_IMAGES.request })
   }
 
   async function recordEnquiry(row: { id: string, attempts: number, claimToken: string }, outcome: Outcome) {

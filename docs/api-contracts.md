@@ -308,7 +308,7 @@ On staging (`CHECKOUT_MODE=staging`), or whenever `WHATSAPP_ALLOWED_TO` is set, 
 
 The admin order JSON adds `whatsappMessages: {enabled, optedIn, allowed: {order_confirmed, order_cancelled, delivery_charge}, status: {order_confirmed?, order_cancelled?, delivery_charge?, order_on_its_way?}}`, each status `queued`, `sent` or `failed`; the delivery charge status is for the current link. `order_on_its_way` is the automatic message of "Mark as sent"; without the key none was queued, and it is never in `allowed`. The older `whatsapp` field is unchanged.
 
-The confirmed, cancelled and delivery charge messages go out with the header picture. When Meta refuses the template that way, the server sends the same message once more at once without the picture, so the template may have a picture header or a plain text header.
+The confirmed, cancelled, delivery charge, on-its-way and request-received messages go out with their header picture. When Meta refuses the template that way, the server sends the same message once more at once without the picture, so the template may have a picture header or a plain text header.
 
 `POST /api/v1/admin/orders/:orderId/dispatch` ("Mark as sent") also queues the automatic "on its way" message (template `sks_order_on_the_way`: name, order id, courier or "the shop's delivery", tracking number or "not available"), once per order, for buyers whose consent covers order updates. It goes only while WhatsApp messages are on, within 24 hours, and not for an order that was cancelled or refunded in full in the meantime. The answer is unchanged.
 

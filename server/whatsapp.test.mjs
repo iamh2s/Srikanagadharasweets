@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { buyerFirstName, classify, orderParameters, readWhatsAppConfig, sanitize, sendTemplate, startWhatsAppLoop } from './dist/server/infrastructure/whatsapp.js'
+import { stat } from 'node:fs/promises'
+import { buyerFirstName, classify, HEADER_IMAGES, orderParameters, readWhatsAppConfig, sanitize, sendTemplate, startWhatsAppLoop } from './dist/server/infrastructure/whatsapp.js'
 import { once } from 'node:events'
 import { createHash, randomUUID } from 'node:crypto'
 import express from 'express'
@@ -11,6 +12,11 @@ import { inquiryRoutes } from './dist/server/inquiries.js'
 // A fake token shape only; never a real one.
 const token = 'EAAfixture' + 'x'.repeat(40)
 const full = { WHATSAPP_ORDER_MESSAGES: '1', WHATSAPP_PHONE_NUMBER_ID: '1234567890', WHATSAPP_ACCESS_TOKEN: token }
+
+// Meta fetches these after it accepted the message: a missing file would lose the message, with no second try.
+test('every header picture lies in the public folder', async () => {
+  for (const file of Object.values(HEADER_IMAGES)) assert.ok((await stat('public/brand/' + file)).size > 10_000, file)
+})
 
 test('WhatsApp config is off unless switched on and fully valid, and never logs a value', t => {
   const warn = t.mock.method(console, 'warn', () => {})

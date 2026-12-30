@@ -1682,7 +1682,7 @@ test('admin WhatsApp messages: the shop sends the confirmed, cancelled and deliv
     assert.deepEqual(await say(none.id, { message: 'order_confirmed' }), [409, 'NO_WHATSAPP_OPT_IN'])
     assert.equal((await shown(none.id)).optedIn, false)
 
-    // "On its way" goes by itself with "Mark as sent", once, on any order-updates consent; only the text parameters, no picture.
+    // "On its way" goes by itself with "Mark as sent", once, on any order-updates consent, with its picture.
     const dispatch = (id, body = {}) => admin('/orders/' + id + '/dispatch', { method: 'POST', body })
     const onItsWay = async () => (await sent()).filter(([template]) => template === 'sks_order_on_the_way').map(([, ...parameters]) => parameters)
     const outcome = async id => (await db.commerceNotification.findMany({ where: { orderId: id, channel: 'WA_DISPATCH' } })).map(row => [row.state, row.lastError])
@@ -1691,7 +1691,8 @@ test('admin WhatsApp messages: the shop sends the confirmed, cancelled and deliv
     assert.deepEqual(presses.map(({ status }) => status).sort(), [200, 409])
     assert.equal((await shown(parcel.id)).status.order_on_its_way, 'queued')
     assert.deepEqual(await onItsWay(), [['Quote', parcel.id, 'Speed Post', 'EE123456789IN']])
-    assert.deepEqual(calls.find(call => call.template.name === 'sks_order_on_the_way').template.components.map(part => part.type), ['body'])
+    assert.deepEqual(calls.find(call => call.template.name === 'sks_order_on_the_way').template.components.map(part => part.parameters[0].image?.link ?? part.type),
+      ['https://images.example.test/brand/whatsapp-on-the-way.jpg', 'body'])
     assert.deepEqual([await onItsWay(), await outcome(parcel.id)], [[], [['SENT', null]]])
     assert.equal((await shown(parcel.id)).status.order_on_its_way, 'sent')
     // Without courier details, and with a part of the money sent back: it still goes.

@@ -299,7 +299,7 @@ Template text for the owner to submit to Meta later (Utility category, English; 
 
 Examples: {{7}} "today, within 30 minutes" or "on 12 December 2026"; {{8}} "12 December 2026, 3:40 pm IST".
 
-**`sks_order_on_the_way`** (fixed text header, no picture)
+**`sks_order_on_the_way`** (header picture since 30 December; a fixed text header works too)
 > Hello {{1}}, your Kanagadhara Sweets order {{2}} is on its way. Courier: {{3}}. Tracking number: {{4}}. Thank you for ordering with us.
 
 When the admin leaves them blank, {{3}} is "the shop's delivery" and {{4}} is "not available".

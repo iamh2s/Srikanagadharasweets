@@ -469,11 +469,12 @@ test('enquiry forms: the contact type, the WhatsApp tick, and one request receiv
   const graphed = graph(() => ({ body: { messages: [{ id: 'wamid.enquiry' }] } }))
   const sender = whatsAppSender(db, config, graphed.request, readQuoteMessages({}))
   assert.deepEqual(await sender.runEnquiries(), { claimed: 2, sent: 2, retried: 0, failed: 0 })
-  const sent = graphed.calls.map(call => [call.body.to, call.body.template.name, call.body.template.components.map(part => part.type),
-    ...call.body.template.components[0].parameters.map(parameter => parameter.text)])
+  const sent = graphed.calls.map(call => [call.body.to, call.body.template.name, call.body.template.components[0].parameters[0].image.link,
+    ...call.body.template.components[1].parameters.map(parameter => parameter.text)])
+  const picture = 'https://images.example.test/brand/whatsapp-request-received.jpg'
   assert.deepEqual(sent.sort(), [
-    ['919000071111', 'sks_request_received', ['body'], 'there', first.id, 'Message to the shop'],
-    ['919000071112', 'sks_request_received', ['body'], 'there', bulk.id, 'Bulk order'],
+    ['919000071111', 'sks_request_received', picture, 'there', first.id, 'Message to the shop'],
+    ['919000071112', 'sks_request_received', picture, 'there', bulk.id, 'Bulk order'],
   ].sort())
   assert.deepEqual(await sender.runEnquiries(), { claimed: 0, sent: 0, retried: 0, failed: 0 }, 'sent once')
   // 50 a day in all: with 50 rows today, a new number gets none.
