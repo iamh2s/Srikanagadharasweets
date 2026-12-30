@@ -22,11 +22,11 @@ export type ShareFlag = 'OWNER' | 'SAME_ADDRESS'
 export type OrderShare = { name: string, percent: number, sweetsPaise: number, sharePaise: number, flags: ShareFlag[] }
 // verifiedAt: the person pressed "Yes, I got the money" on /my-code. Then it can't be taken back.
 export type CodePayout = { id: string, amountPaise: number, paidAt: string, voidedAt: string | null, verifiedAt: string | null }
-// What /my-code shows the signed-in person: GET /api/v1/receipt, and the answer of POST /api/v1/receipt/confirm with { id }, a
-// `key` or a payment's id. Every code whose saved address is the visitor's own Gmail; none: name null and codes [].
-// name is the first word of the person's name. key is null once the address is confirmed. payouts: the newest 12 that count.
+// What /my-code shows the signed-in person: GET /api/v1/receipt, and the answer of POST /api/v1/receipt/verify with {} (right
+// after the sign-in) and of POST /api/v1/receipt/confirm with { id }, a payment's id. Every code whose saved address is the visitor's own Gmail; none: name null and codes [].
+// name is the first word of the person's name. verifiedAt: when this Gmail was confirmed. payouts: the newest 12 that count.
 export type MyCodes = { name: string | null, codes: {
-  code: string, percentOff: number, percent: number, active: boolean, key: string | null, verifiedAt: string | null
+  code: string, percentOff: number, percent: number, active: boolean, verifiedAt: string | null
   payouts: Omit<CodePayout, 'voidedAt'>[]
 }[] }
 // GET /api/v1/admin/coupons/:code/statement?month=2026-12. day is when the parcel was sent, or paid while it is not sent.
