@@ -16,7 +16,7 @@ const headers = {
 
 // shortcut: copied from vercel.json; change both until the Hostinger switch deletes vercel.json.
 const rewrites: [RegExp, string][] = [
-  [/^\/(?:adminofkanagadhara(?:\/.*)?|account(?:\/(?:orders(?:\/[^/]+)?|addresses|wishlist))?|cart|checkout|payment\/status|order-status|track-order|orders\/[^/]+\/confirmation|search|received|maintenance|500)\/?$/, 'private.html'],
+  [/^\/(?:adminofkanagadhara(?:\/.*)?|account(?:\/(?:orders(?:\/[^/]+)?|addresses|wishlist))?|cart|checkout|payment\/status|order-status|track-order|orders\/[^/]+\/confirmation|search|my-code|received|maintenance|500)\/?$/, 'private.html'],
   [/^\/(?:products\/[a-z0-9-]+|sweets\/[a-z0-9-]+(?:\/[a-z0-9-]+)?)\/?$/, 'private.html'],
   [/^\/festival\/[^/]+\/?$/, 'festival-preorders/index.html'],
 ]
