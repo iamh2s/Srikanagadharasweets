@@ -483,8 +483,11 @@ test('checkout asks each customer once per number, and sends nothing for a known
   assert.deepEqual([await call('/known', one, { phone: other }), await order(one, other), await redis.exists(key)], [[200, { verified: false }], false, 0])
   const down = { zRemRangeByScore: async () => { throw new Error('redis unavailable') } }
   assert.equal(await verifiedWhatsApp(down)({ locals: { customerUid: one } }, mine), false, 'Redis down: asked again')
-  // At most 20 numbers each, the newest.
-  for (let i = 0; i < 22; i++) await knownNumbers(redis).remember(customerOwner(one), '+9190000720' + String(i).padStart(2, '0'))
+  // At most 20 numbers each, the newest. Each waits for the next millisecond: two of the same one have no order (red on GitHub, 31 Dec).
+  for (let i = 0; i < 22; i++) {
+    await knownNumbers(redis).remember(customerOwner(one), '+9190000720' + String(i).padStart(2, '0'))
+    await new Promise(done => setTimeout(done, 2))
+  }
   assert.equal(await redis.zCard(key), 20)
   assert.deepEqual([await order(one, '+919000072000'), await order(one, '+919000072021')], [false, true])
   await redis.del(key)
