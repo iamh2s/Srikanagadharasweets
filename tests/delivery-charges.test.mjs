@@ -924,14 +924,16 @@ test('the quiet refresh merges only the charge and the emails, only into cards t
   assert.equal(mergeCharges([card('c')], [{ reference: 'c', deliveryChargeStatus: 'NONE' }], new Set())[0].deliveryChargeStatus, 'SENT')
 })
 
-test('the quiet refresh runs every 20 seconds on a visible, used page, at once when the tab is back, and stops', async t => {
+test('the quiet refresh runs every 20 seconds on a visible page, at once when the tab is back, and ends at a refusal', async t => {
   const { watchCharges } = await vite.ssrLoadModule('/src/data/chargeWatch.ts')
-  t.mock.timers.enable({ apis: ['setInterval', 'Date'] })
+  t.mock.timers.enable({ apis: ['setInterval'] })
   const listeners = new Map()
   const page = { visibilityState: 'visible',
     addEventListener: (name, listener) => listeners.set(name, listener), removeEventListener: (name, listener) => { if (listeners.get(name) === listener) listeners.delete(name) } }
-  let reads = 0
-  const stop = watchCharges(() => { reads++ }, page)
+  const settled = () => new Promise(done => setImmediate(done))
+  let reads = 0, answer = async () => 200
+  const read = () => { reads++; return answer() }
+  const stop = watchCharges(read, page)
   assert.equal(reads, 0, 'the list was just read')
   t.mock.timers.tick(20_000); t.mock.timers.tick(20_000)
   assert.equal(reads, 2)
@@ -939,18 +941,26 @@ test('the quiet refresh runs every 20 seconds on a visible, used page, at once w
   assert.equal(reads, 2, 'no request while hidden')
   page.visibilityState = 'visible'; listeners.get('visibilitychange')()
   assert.equal(reads, 3, 'at once when the tab comes back')
-  // Nobody has touched the page for 10 minutes: the reads must not keep the admin signed in.
-  for (let i = 0; i < 40; i++) t.mock.timers.tick(20_000)
-  const idle = reads
+  for (const trouble of [async () => 503, async () => { throw new Error('offline') }]) {
+    answer = trouble; t.mock.timers.tick(20_000); await settled()
+  }
   t.mock.timers.tick(20_000)
-  assert.equal(reads, idle)
-  listeners.get('pointerdown')(); t.mock.timers.tick(20_000)
-  assert.equal(reads, idle + 1, 'a tap starts them again')
+  assert.equal(reads, 6, 'a failed read is silent and the next one tries again')
   stop(); t.mock.timers.tick(60_000)
-  assert.equal(reads, idle + 1)
+  assert.equal(reads, 6)
   assert.equal(listeners.size, 0)
+  // Signed out (401) or no longer allowed (403): the first such answer ends it.
+  for (const status of [401, 403]) {
+    reads = 0; answer = async () => status
+    watchCharges(read, page)
+    t.mock.timers.tick(20_000); await settled()
+    t.mock.timers.tick(60_000)
+    assert.equal(reads, 1, String(status))
+    assert.equal(listeners.size, 0)
+  }
   const admin = readFileSync(new URL('../src/pages/AdminPage.tsx', import.meta.url), 'utf8')
   assert.match(admin, /'X-SKS-Quiet': '1'/)
+  assert.match(admin, /return response\.status/)
 })
 
 // ---- The admin "WhatsApp messages" panel (owner, 21 Dec) ----

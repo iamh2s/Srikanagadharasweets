@@ -971,14 +971,14 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
   useEffect(() => {
     if (!charging) return
     const controller = new AbortController()
-    const stop = watchCharges(() => {
+    const stop = watchCharges(async () => {
       const waiting = waitingForCharge(shownOrders.current)
-      fetch('/api/v1/admin/orders?' + orderListParams(), { signal: controller.signal, cache: 'no-store', headers: { 'X-SKS-Quiet': '1' } })
-        .then(async response => {
-          if (!response.ok) return
-          const { data } = await response.json()
-          if (!controller.signal.aborted) setOrders(items => mergeCharges(items, data, waiting))
-        }).catch(() => { /* the next one tries again */ })
+      const response = await fetch('/api/v1/admin/orders?' + orderListParams(), { signal: controller.signal, cache: 'no-store', headers: { 'X-SKS-Quiet': '1' } })
+      if (response.ok) {
+        const { data } = await response.json()
+        if (!controller.signal.aborted) setOrders(items => mergeCharges(items, data, waiting))
+      }
+      return response.status
     })
     return () => { stop(); controller.abort() }
   }, [charging])

@@ -20,20 +20,18 @@ export function mergeCharges<T extends Charged>(items: T[], fresh: Charged[], wa
   })
 }
 
-// A read renews the admin's 15-minute sign-in (until the server honours X-SKS-Quiet), so an untouched page stops reading.
-const IDLE_MS = 10 * 60_000
-
-/** Calls read every 20 seconds while the page is visible and in use, and at once when it comes back. Returns the stop. */
-export function watchCharges(read: () => void, page: Pick<Document, 'visibilityState' | 'addEventListener' | 'removeEventListener'> = document) {
-  let used = Date.now()
-  const touch = () => { used = Date.now() }
-  const tick = () => { if (page.visibilityState === 'visible' && Date.now() - used < IDLE_MS) read() }
-  const back = () => { if (page.visibilityState === 'visible') { touch(); read() } }
-  const timer = setInterval(tick, 20_000)
-  const listeners = [['visibilitychange', back], ['pointerdown', touch], ['keydown', touch]] as const
-  for (const [name, listener] of listeners) page.addEventListener(name, listener)
-  return () => {
-    clearInterval(timer)
-    for (const [name, listener] of listeners) page.removeEventListener(name, listener)
+/** Calls read every 20 seconds while the page is visible, and at once when it comes back. Returns the stop.
+ *  read answers with the HTTP status: a refused sign-in ends it. The server does not renew the sign-in for these reads. */
+export function watchCharges(read: () => Promise<number>, page: Pick<Document, 'visibilityState' | 'addEventListener' | 'removeEventListener'> = document) {
+  const tick = () => {
+    if (page.visibilityState !== 'visible') return
+    read().then(status => { if (status === 401 || status === 403) stop() }, () => { /* the next one tries again */ })
   }
+  const timer = setInterval(tick, 20_000)
+  page.addEventListener('visibilitychange', tick)
+  function stop() {
+    clearInterval(timer)
+    page.removeEventListener('visibilitychange', tick)
+  }
+  return stop
 }
