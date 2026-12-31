@@ -236,10 +236,10 @@ Dry-runs (11 Dec, throwaway Postgres 17 databases holding live R14's migrations;
 - **Then:** deploy the same SHA again ("Release to VPS", the same environment). If it stops again, send its text
   to Backend and don't repeat the line.
 
-## Shop email for each form message (migration `20261231000500_enquiry_mail`)
+## Emails for each form message (migration `20261231000500_enquiry_mail`)
 
-- **What it does:** additive. It adds the table `EnquiryMail` and changes no other table. It is one BEGIN/COMMIT, so the
-  table is there only if the migration committed.
+- **What it does:** additive. It adds the table `EnquiryMail` and the empty column `CustomerEnquiry.customerId`. It is one
+  BEGIN/COMMIT, so the table is there only if the whole migration committed.
 - **Where it runs:** on the VPS, not on Render, so steps 1–6 above do not apply. A failed migration stops the deploy before
   the switch to the new version: the version before it keeps serving. Every later deploy stops at P3009 until this line has run.
 - **Repair line:** the owner runs it once on the server, as the admin user. Copy it from this file; don't retype it. For the

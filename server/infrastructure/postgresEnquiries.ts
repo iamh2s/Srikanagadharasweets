@@ -1,19 +1,24 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { PublicEnquiry } from '../inquiries.js'
 import type { PrismaClient } from '../generated/prisma/client.js'
+import { queueReceipt } from './enquiryEmail.js'
 import { whatsAppMobile } from './whatsapp.js'
 
 // `whatsappRequests`: WhatsApp messages are on, so an opted-in enquiry with an Indian mobile queues "request received":
 // at most one per phone in 24 hours and 50 a day in all (auditor, 21 Dec). The enquiry is kept either way.
 const REQUESTS_PER_DAY = 50
-export function postgresEnquiries(db: PrismaClient, whatsappRequests = false) {
+// `receipts`: the customers' emails are on, so a signed-in sender's form also queues a receipt to the account's own address.
+export function postgresEnquiries(db: PrismaClient, whatsappRequests = false, receipts = false) {
   return {
-    create(id: string, fields: PublicEnquiry) {
+    emails: receipts,
+    // `uid`: the signed-in sender. An account that can't be read is a guest: the form is kept in any case.
+    async create(id: string, fields: PublicEnquiry, uid?: string) {
       const { phone, location, ...message } = fields
       const normalized = location && Object.values(location).some(Boolean) ? location : undefined
+      const customer = uid ? await db.customer.findFirst({ where: { firebaseUid: uid, status: 'ACTIVE', erasedAt: null }, select: { id: true } }).catch(() => null) : null
       return db.$transaction(async tx => {
         const inserted = await tx.customerEnquiry.createMany({
-          data: { id, ...message, phone, location: normalized }, skipDuplicates: true,
+          data: { id, ...message, phone, location: normalized, customerId: customer?.id }, skipDuplicates: true,
         })
         if (inserted.count) {
           if (whatsappRequests && fields.whatsappOptIn && phone && whatsAppMobile(phone)) {
@@ -25,6 +30,7 @@ export function postgresEnquiries(db: PrismaClient, whatsappRequests = false) {
                 AND NOT EXISTS (SELECT 1 FROM "EnquiryNotification" n JOIN "CustomerEnquiry" e ON e."id" = n."enquiryId"
                   WHERE e."phone" = ${phone} AND n."createdAt" > now() - interval '1 day')`
           }
+          if (receipts && customer) await queueReceipt(tx, id, customer.id)
           return 'created' as const
         }
         const previous = await tx.customerEnquiry.findUnique({ where: { id }, select: {
@@ -34,5 +40,6 @@ export function postgresEnquiries(db: PrismaClient, whatsappRequests = false) {
       })
     },
     whatsappQueued: async (id: string) => Boolean(await db.enquiryNotification.count({ where: { enquiryId: id } })),
+    emailQueued: async (id: string) => Boolean(await db.enquiryMail.count({ where: { enquiryId: id, kind: 'customer' } })),
   }
 }

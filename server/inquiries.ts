@@ -106,11 +106,14 @@ export function inquiryStore(db: DatabaseSync) {
   }
 }
 
-export function inquiryRoutes(store: { create: (id: string, fields: PublicEnquiry) =>
-  'created' | 'repeat' | 'conflict' | Promise<'created' | 'repeat' | 'conflict'>, whatsappQueued?: (id: string) => Promise<boolean> }, fail: (res: Response, status: number, code: string, message: string) => void,
+export function inquiryRoutes(store: { create: (id: string, fields: PublicEnquiry, uid?: string) =>
+  'created' | 'repeat' | 'conflict' | Promise<'created' | 'repeat' | 'conflict'>, whatsappQueued?: (id: string) => Promise<boolean>,
+  emails?: boolean, emailQueued?: (id: string) => Promise<boolean> }, fail: (res: Response, status: number, code: string, message: string) => void,
   captcha?: ReturnType<typeof turnstile>, stores?: LimitStores, exactOrigin?: string,
   // WhatsApp on: the forms' code check (22 Dec), and a ticked enquiry needs a proof from it.
-  codes?: ReturnType<typeof formWhatsAppCodes>) {
+  codes?: ReturnType<typeof formWhatsAppCodes>,
+  // Who is signed in, read from the session only.
+  customerUid?: (req: Request) => Promise<string | undefined>) {
   const router = Router()
   const message = 'Please wait before sending another enquiry.'
   const details = (res: Response) => (res.locals.enquiry as { fields: PublicEnquiry }).fields
@@ -137,9 +140,9 @@ export function inquiryRoutes(store: { create: (id: string, fields: PublicEnquir
         key: (_req, res) => hashedKey('phone', details(res).phone ?? '') + ':' + istDate() }),
     ]
   })
-  // `whatsapp` tells the forms whether to offer the WhatsApp tick.
+  // `whatsapp` tells the forms whether to offer the WhatsApp tick; `email`, whether a signed-in sender gets an email.
   router.get('/captcha', (_req, res) => res.set('Cache-Control', 'no-store').json({ data: { siteKey: captcha?.siteKey ?? null,
-    whatsapp: Boolean(codes) } }))
+    whatsapp: Boolean(codes), email: store.emails ?? false } }))
   // The form header and origin, for the enquiry and its WhatsApp code routes.
   const guard: RequestHandler = (req, res, next) => {
     res.set('Cache-Control', 'no-store')
@@ -223,10 +226,12 @@ export function inquiryRoutes(store: { create: (id: string, fields: PublicEnquir
     if (codes && fields.whatsappOptIn && !fresh && !await codes.known(req, secure, fields.phone!)) {
       return fail(res, 409, 'WHATSAPP_NOT_VERIFIED', 'Confirm your WhatsApp number with the code first, or untick WhatsApp messages.')
     }
-    const result = await store.create(id, fields)
+    // A sign-in that can't be read is a guest, never a refused form.
+    const result = await store.create(id, fields, await customerUid?.(req).catch(() => undefined))
     if (result === 'conflict') return fail(res, 409, 'INQUIRY_CHANGED', 'The enquiry changed. Please try again.')
     if (codes && fields.whatsappOptIn) await codes.accepted(req, res, secure, fields.phone!, id, fresh)
-    res.status(result === 'created' ? 201 : 200).json({ data: { reference: id, whatsappQueued: await store.whatsappQueued?.(id) ?? false } })
+    res.status(result === 'created' ? 201 : 200).json({ data: { reference: id, whatsappQueued: await store.whatsappQueued?.(id) ?? false,
+      emailQueued: await store.emailQueued?.(id) ?? false } })
   })
   const bodyError: ErrorRequestHandler = (error, _req, res, next) => {
     if ([400, 413, 415].includes(error.status)) fail(res, error.status, 'INVALID_INPUT', 'Invalid enquiry details.')

@@ -25,7 +25,7 @@ import { commercePaymentRoutes } from './infrastructure/commercePayments.js'
 import { startReferenceNotifications } from './referenceNotifications.js'
 import { originLock } from './security/originLock.js'
 import { customerEmailSender, readCustomerMail } from './infrastructure/customerEmail.js'
-import { enquiryEmailSender } from './infrastructure/enquiryEmail.js'
+import { enquiryEmailSender, receiptSender } from './infrastructure/enquiryEmail.js'
 import { messageRound, orderEmailSender, readOrderEmail } from './infrastructure/orderEmail.js'
 import { readQuoteMessages, readWhatsAppConfig, startWhatsAppLoop, whatsAppSender } from './infrastructure/whatsapp.js'
 import { codesToday, formWhatsAppCodes, readVerifyLimits, verifiedWhatsApp, whatsappVerifyRoutes } from './infrastructure/whatsappVerify.js'
@@ -238,7 +238,8 @@ const startup = foundation
       const email = orderMail && orderEmailSender(foundation.prisma, orderMail)
       const customers = customerMail && customerEmailSender(foundation.prisma, customerMail)
       const enquiries = orderMail && enquiryEmailSender(foundation.prisma, orderMail)
-      stopWhatsApp = startWhatsAppLoop(() => messageRound(sender, email, customers, enquiries))
+      const receipts = customerMail && receiptSender(foundation.prisma, customerMail)
+      stopWhatsApp = startWhatsAppLoop(() => messageRound(sender, email, customers, enquiries, receipts))
     }
     if (payments) {
       stopQuoteSweep = startWhatsAppLoop(async () => {
@@ -297,7 +298,7 @@ const persistentManagement = foundation && identity && env.POSTGRES_ADMIN_ENABLE
           : env.CHECKOUT_MODE === 'live' ? 'razorpay_live' : closing ? 'closing' : 'disabled',
       }, firebaseAccounts && customerErasureRoutes(foundation.prisma, foundation.redis, firebaseAccounts, identity.adminOnly, rateLimitStore), Date.now,
         Boolean(whatsapp && quoteMessages), whatsapp && codesToday(foundation.redis, readVerifyLimits().perDay), Boolean(customerMail)),
-      enquiries: postgresEnquiries(foundation.prisma, Boolean(whatsapp && quoteMessages)), origin: env.AUTH_ORIGIN,
+      enquiries: postgresEnquiries(foundation.prisma, Boolean(whatsapp && quoteMessages), Boolean(customerMail)), origin: env.AUTH_ORIGIN, customerUid: identity.customerUid,
       gift: giftRoutes(foundation.prisma, rateLimitStore), receipt: googleDirectory && receiptRoutes(foundation.prisma, identity.customerOnly, googleDirectory, rateLimitStore),
       ...(whatsapp && quoteMessages && { whatsappCodes: formWhatsAppCodes(foundation.redis, whatsapp, otpTemplate, readVerifyLimits(), fetch, identity.customerUid) }) }
   : undefined

@@ -1,12 +1,13 @@
 import { DELIVERY_REFUSED, REFUND_BUSINESS_DAYS } from '../../shared/cancelRule.js'
-import { storeEmail } from '../../shared/storeLocation.js'
+import { phoneHoursText, storeEmail, storePhone } from '../../shared/storeLocation.js'
+import { GRIEVANCE_PROMISE } from '../../shared/supportTopics.js'
 import { button, card, esc, facts, note, page, plain, words } from '../../shared/mailDesign.js'
 import { paymentModeOf } from '../config/environment.js'
 import type { PrismaClient } from '../generated/prisma/client.js'
 import { emailRound, type OrderEmailConfig, sendOrderEmail } from './orderEmail.js'
 import { trustedShortUrl } from './paymentLinks.js'
-import { cancelledParameters, claimNotification, courierChannel, deliveryChargeParameters, dispatchParameters, orderParameters, type Outcome, PAY_BUTTON_BASE, payButtonSuffix,
-  recordNotification, refundedPaise, rupees, SEND_WINDOW_HOURS, sweetsText } from './whatsapp.js'
+import { buyerFirstName, cancelledParameters, claimNotification, courierChannel, deliveryChargeParameters, dispatchParameters, istTime, orderParameters, type Outcome, PAY_BUTTON_BASE, payButtonSuffix,
+  recordNotification, refundedPaise, REQUEST_TOPICS, rupees, SEND_WINDOW_HOURS, sweetsText } from './whatsapp.js'
 
 // The customer's own order emails (owner, 31 Dec: no WhatsApp for now): the words and the look. Each is a colour version and
 // its plain twin. The only customer text in them is the first name the WhatsApp messages use too, and every value is escaped.
@@ -56,6 +57,18 @@ export function dispatchMail(order: Parameters<typeof dispatchParameters>[0]) {
     'On<br>the way', words('good news: your sweets are on the way.') + card('YOUR ORDER', number(order.id), facts(...rows)))
 }
 
+// The receipt for a form sent while signed in. `topic` is one of our own words (enquiryTopic), and nothing typed in the form is in it.
+export function receiptMail(enquiry: { id: string, createdAt: Date }, topic: string, buyerName: string | null) {
+  const found = buyerFirstName(buyerName), name = found === 'there' ? '' : found
+  const what = topic === REQUEST_TOPICS.bulk ? 'bulk order request' : topic === REQUEST_TOPICS.festival ? 'festival order request' : topic === REQUEST_TOPICS.concern ? 'concern' : 'message'
+  const thanks = 'thank you for writing to us. Your message is with our shop.'
+  const rows: Facts = [['Request number', enquiry.id], ['About', topic], ['Sent', istTime(enquiry.createdAt)]]
+  const notes = [topic === REQUEST_TOPICS.concern ? GRIEVANCE_PROMISE : 'We read it and call you or write back to you.',
+    `Need it sooner? Call ${storePhone}, ${phoneHoursText.replace('Call us: ', '')}.`, 'You get this email because this form was sent while you were signed in on our website.']
+  return mail(`We have received your ${what} (${number(enquiry.id)})`, name, [thanks, lines(rows), ...notes],
+    'Message<br>received', words(thanks) + card('YOUR REQUEST', number(enquiry.id), facts(...rows)) + notes.map(note).join(''))
+}
+
 // Where they go: the address of the customer's account (the verified sign-in address), never one typed at the checkout. The real
 // shop writes from its own host, the same sender as the shop's own email. The test shop writes only to the shop, marked TEST. With the checkout off the server can't
 // tell the two apart, so it writes to no customer.
@@ -68,6 +81,8 @@ export function readCustomerMail(shop: OrderEmailConfig | undefined, env: Record
 }
 export const addressed = (config: CustomerMailConfig, mail: CustomerMail, email: string) => ({ ...mail, from: config.from, reply_to: storeEmail,
   ...(config.test ? { to: storeEmail, subject: 'TEST: ' + mail.subject } : { to: email }) })
+
+export const mailable = /^[^\s@<>",;]+@[^\s@<>",;]+$/
 
 /** One row per courier link, as on WhatsApp. */
 export const mailLinkChannel = (linkId: string) => courierChannel(linkId).replace('WA_', 'ML_')
@@ -110,7 +125,7 @@ export function customerEmailSender(db: PrismaClient, config: CustomerMailConfig
       FROM "CommerceOrder" o JOIN "Customer" c ON c."id" = o."customerId"
         CROSS JOIN LATERAL (SELECT (o."deliveryAddress"->>'erased') IS NOT DISTINCT FROM 'true' AS "erased") e WHERE o."id" = ${row.orderId}::uuid`
     if (order?.erased) return fail('ERASED')
-    if (!order?.paid || !order.email || !/^[^\s@<>",;]+@[^\s@<>",;]+$/.test(order.email)) return fail('NOT_ELIGIBLE')
+    if (!order?.paid || !order.email || !mailable.test(order.email)) return fail('NOT_ELIGIBLE')
     const { email } = order
     const send = async (mail: CustomerMail) => order.inWindow ? sendOrderEmail(config, addressed(config, mail, email), row.id, request) : fail('GAVE_UP')
     if (row.channel === 'MAIL_CANCELLED') return order.cancelledAt && order.refundedPaise > 0 ? send(cancelledMail(order)) : fail('NOT_ELIGIBLE')

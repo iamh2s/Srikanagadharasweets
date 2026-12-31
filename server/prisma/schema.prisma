@@ -29,6 +29,7 @@ model Customer {
   addresses   CustomerAddress[]
   orders      CommerceOrder[]
   erasures    CustomerErasureAccount[]
+  enquiries   CustomerEnquiry[]
 }
 
 model Administrator {
@@ -326,11 +327,12 @@ model EnquiryNotification {
   @@index([state, nextAttemptAt])
 }
 
-// The shop's email for each new form message: its own outbox, at most one row per enquiry (31 Dec).
+// The emails for each new form message, to the shop and to a signed-in customer: one row per enquiry and kind (31 Dec).
 model EnquiryMail {
   id                String          @id @default(uuid()) @db.Uuid
-  enquiryId         String          @unique @db.Uuid
+  enquiryId         String          @db.Uuid
   enquiry           CustomerEnquiry @relation(fields: [enquiryId], references: [id], onDelete: Cascade)
+  kind              String          @db.VarChar(16)
   state             String          @default("QUEUED") @db.VarChar(16)
   attempts          Int             @default(0)
   nextAttemptAt     DateTime        @db.Timestamptz(3)
@@ -341,6 +343,7 @@ model EnquiryMail {
   createdAt         DateTime        @default(now()) @db.Timestamptz(3)
   sentAt            DateTime?       @db.Timestamptz(3)
 
+  @@unique([enquiryId, kind])
   @@index([state, nextAttemptAt])
 }
 
@@ -566,7 +569,10 @@ model CustomerEnquiry {
   // The customer ticked "send me a WhatsApp message" on the form (21 Dec).
   whatsappOptIn Boolean @default(false)
   notification  EnquiryNotification?
-  mail          EnquiryMail?
+  mails         EnquiryMail[]
+  // The signed-in sender, from the session and never from the form; null for a guest (31 Dec).
+  customerId    String?   @db.Uuid
+  customer      Customer? @relation(fields: [customerId], references: [id], onDelete: SetNull)
 
   @@index([archivedAt, createdAt, id])
 }
