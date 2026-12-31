@@ -58,6 +58,7 @@ function logsOf(t) {
 
 test('each paid order gives one email, however often the sender runs; no other order gives any', async t => {
   logsOf(t)
+  await settle()
   const order = await pay()
   const others = [await pay({ paid: null }), await pay({ paid: Date.now() - 25 * hour }), await pay({ cancelledAt: new Date(), cancelReason: 'customer' }),
     await pay({ deliveryAddress: { erased: true, state: 'Tamil Nadu', pincode: '600001' } })]
