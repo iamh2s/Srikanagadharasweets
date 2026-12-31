@@ -1596,11 +1596,11 @@ test('an enquiry posts its type and WhatsApp choice, and the thank-you line carr
   globalThis.fetch = async (url, init) => { sent = { url, body: JSON.parse(init.body) }; return new Response(JSON.stringify(answer), { status: 201, headers: { 'content-type': 'application/json' } }) }
   try {
     const result = await client.sendInquiry({ type: 'contact', name: 'Asha', phone: '+919876543210', message: 'Hello', whatsappOptIn: true }, 'key-1', 't')
-    assert.deepEqual(result, { reference: 'SKS-12', whatsappQueued: true })
+    assert.deepEqual(result, { reference: 'SKS-12', whatsappQueued: true, emailQueued: false })
     assert.equal(sent.url, '/api/v1/inquiries')
     assert.deepEqual([sent.body.type, sent.body.whatsappOptIn, sent.body.phone, 'subject' in sent.body], ['contact', true, '+919876543210', false], 'the contact form sends no subject')
     answer = { data: { reference: 'SKS-13' } }
-    assert.deepEqual(await client.sendInquiry({ name: 'A', email: 'a@b.co', subject: 'Bulk', message: 'm', whatsappOptIn: false }, 'key-2'), { reference: 'SKS-13', whatsappQueued: false })
+    assert.deepEqual(await client.sendInquiry({ name: 'A', email: 'a@b.co', subject: 'Bulk', message: 'm', whatsappOptIn: false }, 'key-2'), { reference: 'SKS-13', whatsappQueued: false, emailQueued: false })
   } finally { globalThis.fetch = realFetch }
   const page = readFileSync(new URL('../src/pages/InfoPage.tsx', import.meta.url), 'utf8')
   assert.match(page, /type: 'contact'/)
@@ -1755,37 +1755,80 @@ test('the shop says it sends email, not WhatsApp: before paying and after, and t
   const { publicPages } = await vite.ssrLoadModule('/shared/seo.ts')
   const said = JSON.stringify([topics.faq, topics.shipping, topics.returns, topics.terms, deliveryPage, publicPages])
   assert.doesNotMatch(said.replaceAll('call or WhatsApp us with your choice', ''), /whats ?app/i)
-  for (const words of [/so this data leaves India\./, /email address, first name, order number, sweets, amounts, delivery dates, courier name and tracking number,/, /Resend is a company in the USA\. It stores a copy of these emails there for 30 days\./]) assert.match(JSON.stringify(topics.privacy), words)
+  for (const words of [/so this data leaves India\./, /email address, first name, order number, sweets, amounts, delivery dates, courier name, tracking number and, for a delivery charge, its payment link,/, /Resend is a company in the USA\. It stores a copy of these emails there for 30 days\./, /For every new message from a form on this site, that inbox also gets an email through Resend with the request number, the topic and the time\. It never has your name or anything you typed\./]) assert.match(JSON.stringify(topics.privacy), words)
 })
 
-test('with email on, the hand-sent WhatsApp links of an order go, unless that one mail failed', async () => {
-  const { AdminCourierCharge, MarkSent } = await vite.ssrLoadModule('/src/pages/AdminCourierCharge.tsx')
+test('the hand-sent WhatsApp link of an order is hidden only while its mail is waiting or sent', async () => {
+  const { AdminCourierCharge, MarkSent, mailed, mailComing } = await vite.ssrLoadModule('/src/pages/AdminCourierCharge.tsx')
   const { AdminCancelRefund, confirmedChat } = await vite.ssrLoadModule('/src/pages/AdminCancelRefund.tsx')
   const order = { reference: 'abcd1234-0000-4000-8000-000000000000', recipient: 'Asha', contact: '919876543210', totalPaise: 50000 }
   const html = (component, extra, more) => renderToString(createElement(component, { order: { ...order, ...extra }, csrfToken: 't', changed() {}, ...more }))
+  // What the server has for that mail: nothing (email off), no row yet, or a row.
+  const states = kind => [undefined, {}, { [kind]: 'queued' }, { [kind]: 'sent' }, { [kind]: 'failed' }]
+  const hidden = [false, false, true, true, false]
+  assert.deepEqual(states('order_confirmed').map(emails => mailed(emails, 'order_confirmed')), hidden)
+  // Just done on this page: the server has no row yet, but it is about to mail it.
+  assert.deepEqual(states('order_on_its_way').map(emails => mailComing(emails, 'order_on_its_way')), [false, true, true, true, false])
 
-  assert.ok(confirmedChat(order), 'email off: as before')
-  assert.equal(confirmedChat({ ...order, emails: {} }), null)
-  assert.equal(confirmedChat({ ...order, emails: { order_confirmed: 'queued' } }), null)
-  assert.ok(confirmedChat({ ...order, emails: { order_confirmed: 'failed' } }))
+  assert.deepEqual(states('order_confirmed').map(emails => confirmedChat({ ...order, emails }) === null), hidden)
+  assert.deepEqual(states('order_cancelled').map(emails => !html(AdminCancelRefund, { emails, cancel: { at: null, refundPaise: 40000, keptPaise: 10000 }, refunds: [] }).includes('wa.me')), hidden)
 
-  const cancelled = emails => html(AdminCancelRefund, { emails, cancel: { at: null, refundPaise: 40000, keptPaise: 10000 }, refunds: [] })
-  assert.match(cancelled(undefined), /Tell the customer on WhatsApp/)
-  assert.doesNotMatch(cancelled({}), /wa\.me/)
-  assert.match(cancelled({ order_cancelled: 'failed' }), /Tell the customer on WhatsApp/)
+  const sent = (emails, extra) => html(MarkSent, { emails, sentAt: '2026-12-30T05:00:00.000Z', dispatch: { at: 'then', courier: 'DTDC', tracking: 'X1' }, ...extra })
+  assert.equal(sent(undefined), '', 'email off: as before')
+  for (const emails of [{}, { order_on_its_way: 'failed' }]) assert.match(sent(emails), /href="https:\/\/wa\.me\/919876543210\?text=[^"]*DTDC[^"]*"[^>]*>Tell the customer on WhatsApp/)
+  for (const state of ['queued', 'sent']) assert.equal(sent({ order_on_its_way: state }), '')
+  assert.equal(sent({}, { whatsappMessages: { enabled: true, status: {} } }), '', 'with WhatsApp on, its own panel has the link')
 
-  const sent = emails => html(MarkSent, { emails, sentAt: '2026-12-30T05:00:00.000Z', dispatch: { at: 'then', courier: 'DTDC', tracking: 'X1' } })
-  assert.equal(sent(undefined), '')
-  assert.equal(sent({ order_on_its_way: 'sent' }), '')
-  assert.match(sent({ order_on_its_way: 'failed' }), /href="https:\/\/wa\.me\/919876543210\?text=[^"]*DTDC[^"]*"[^>]*>Tell the customer on WhatsApp/)
-
-  const charge = emails => html(AdminCourierCharge, { emails, deliveryChargeStatus: 'SENT', deliveryChargePaise: 10300, deliveryLinkUrl: 'https://rzp.io/i/abc' })
+  const charge = (emails, status = 'SENT') => html(AdminCourierCharge, { emails, deliveryChargeStatus: status, deliveryChargePaise: 10300, deliveryLinkUrl: 'https://rzp.io/i/abc' })
   assert.match(charge(undefined), />Delivery charge on WhatsApp</)
+  assert.doesNotMatch(charge(undefined), />Open WhatsApp</)
   assert.match(charge({}), />Send the delivery charge</)
-  assert.doesNotMatch(charge({}) + charge({ delivery_charge: 'sent' }), /WhatsApp/)
+  assert.match(charge({}), />Open WhatsApp</)
+  assert.doesNotMatch(charge({}, 'NONE'), />Open WhatsApp</, 'no link made yet')
+  for (const state of ['queued', 'sent']) assert.doesNotMatch(charge({ delivery_charge: state }), /WhatsApp/)
   assert.match(charge({ delivery_charge: 'failed' }), />Open WhatsApp</)
-  assert.match(readFileSync(new URL('../src/pages/AdminCourierCharge.tsx', import.meta.url), 'utf8'), /The customer gets it by email in a minute\./)
-  assert.match(readFileSync(new URL('../src/pages/AdminPage.tsx', import.meta.url), 'utf8'), /<AdminCourierCharge[^\n]*\n[^\n]*emails: order\.emails/, 'the card hands the emails to the delivery charge box')
+
+  const source = name => readFileSync(new URL('../src/pages/' + name, import.meta.url), 'utf8')
+  assert.match(source('AdminCourierCharge.tsx'), /The customer gets it by email in a minute\./)
+  assert.match(source('AdminCourierCharge.tsx'), /mailComing\(order\.emails, 'order_on_its_way'\)/)
+  assert.match(source('AdminCancelRefund.tsx'), /mailComing\(order\.emails, 'order_cancelled'\)/)
+  assert.match(source('AdminPage.tsx'), /<AdminCourierCharge[^\n]*\n[^\n]*emails: order\.emails/, 'the card hands the emails to the delivery charge box')
+})
+
+test('a form tells a signed-in sender that the request number is emailed too, and asks a guest to sign in first', async () => {
+  const { EnquiryMailLine, InfoPage } = await vite.ssrLoadModule('/src/pages/InfoPage.tsx')
+  const client = await vite.ssrLoadModule('/src/data/inquiryClient.ts')
+  const line = (on, signedIn) => renderToString(createElement(MemoryRouter, null, createElement(EnquiryMailLine, { on, signedIn })))
+  assert.match(line(true, true), />We also email your request number to the address you signed in with\.<\/p>/)
+  assert.match(line(true, false), /Want your request number by email too\? (?:<!-- -->)?<a [^>]*href="\/account"[^>]*>Sign in<\/a>(?:<!-- -->)? first\./)
+  assert.equal(line(true, undefined), '', 'not known yet: no line')
+  for (const signedIn of [true, false, undefined]) assert.equal(line(false, signedIn), '', 'customer emails off: no line')
+  assert.match(readFileSync(new URL('../src/pages/InfoPage.css', import.meta.url), 'utf8'), /\.ks-mail-signin \{[^}]*min-height: 44px/)
+
+  assert.equal(client.enquirySentText('SKS-12', false, true), 'Thank you! We have received your request. Your request number is SKS-12. We are also sending it to your email. Please look in Spam too.')
+  assert.equal(client.enquirySentText('SKS-12', true, true), 'Thank you! We have received your request. Your request number is SKS-12. We have also sent this to you on WhatsApp. We are also sending it to your email. Please look in Spam too.')
+  const real = globalThis.fetch
+  try {
+    for (const [extra, emailQueued] of [[{}, false], [{ emailQueued: false }, false], [{ emailQueued: true }, true]]) {
+      globalThis.fetch = async () => new Response(JSON.stringify({ data: { reference: 'SKS-12', ...extra } }))
+      assert.equal((await client.sendInquiry({ name: 'Asha', message: 'Hello' }, 'key')).emailQueued, emailQueued)
+    }
+  } finally { globalThis.fetch = real }
+
+  const source = name => readFileSync(new URL('../src/' + name, import.meta.url), 'utf8')
+  const page = source('pages/InfoPage.tsx')
+  assert.equal(page.match(/<RequiredNote \/>\s*<EnquiryMailLine on=\{captcha\.email\} signedIn=\{signedIn\} \/>/g)?.length, 2, 'both forms, above the fields')
+  assert.equal(page.match(/enquirySentText\(sent\.reference, sent\.whatsappQueued, sent\.emailQueued\)/g)?.length, 2)
+  assert.match(source('components/InquiryCaptcha.tsx'), /setEmail\(data\?\.email === true\)/)
+  assert.match(source('components/Navbar.tsx'), /setSignedIn\(/, 'the nav shares what it already asked')
+  assert.doesNotMatch(page, /auth\/me/, 'no second request')
+  const privacy = renderToString(createElement(MemoryRouter, null, createElement(InfoPage, { page: 'privacy' })))
+  assert.match(privacy, /A form you send while signed in is linked to your account\. We then email you a receipt through Resend, which keeps a copy in the USA for 30 days\. The receipt has your first name, the request number, the topic and the time, never what you typed\./)
+  // The promise is written once: the page shows it and the server's receipt reads the same words.
+  const { GRIEVANCE_PROMISE, topics } = await vite.ssrLoadModule('/shared/supportTopics.ts')
+  assert.equal(GRIEVANCE_PROMISE, 'We acknowledge your concern within 48 hours and resolve it within one month.')
+  assert.ok(topics.grievance.entries.some(([, text]) => text === GRIEVANCE_PROMISE))
+  assert.equal(source('../shared/supportTopics.ts').match(/within 48 hours and resolve it within one month/g).length, 1)
 })
 
 test('the order page says how many WhatsApp codes the last 24 hours used, and warns in amber from 100', async () => {

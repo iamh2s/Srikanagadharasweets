@@ -5,7 +5,7 @@ import type { AdminOrderStageFields, AdminRefund, RefundRequest } from '../../sh
 import { paidToCourier } from '../data/courier'
 import { decimalOnly } from '../data/numberInput'
 import { formatPrice } from '../data/storefront'
-import { mailed, type OrderEmails } from './AdminCourierCharge'
+import { mailComing, mailed, type OrderEmails } from './AdminCourierCharge'
 import { authWrite } from './PostgresCheckoutPayment'
 import './AdminCourierCharge.css'
 import './AdminCancelRefund.css'
@@ -137,6 +137,8 @@ export function AdminCancelRefund({ order, csrfToken, changed, startOpen = false
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const [status, setStatus] = useState('')
+  // Cancelled here with money going back: the server mails that, but has no row yet when the list is read again.
+  const [mailing, setMailing] = useState(false)
   // One key per request, kept until the server answers well, so a second press never sends the money twice.
   const keys = useRef(new Map<string, string>())
   const question = useRef<HTMLParagraphElement>(null)
@@ -167,6 +169,7 @@ export function AdminCancelRefund({ order, csrfToken, changed, startOpen = false
     keys.current.set(intent, key)
     const refund = await write('/api/v1/admin/refunds', csrfToken, body, key)
     keys.current.delete(intent)
+    if (by !== 'money' && refund && refund.state !== 'FAILED') setMailing(true)
     setOpen(false); setAsking(null); setTyped(null)
     const money = !refund ? '' : refund.state === 'FAILED' ? 'The money did not go back.' : `${rupees(refund.amountPaise)} is on its way back.`
     return [by === 'money' ? '' : 'Order cancelled.', money].filter(Boolean).join(' ')
@@ -228,7 +231,7 @@ export function AdminCancelRefund({ order, csrfToken, changed, startOpen = false
     {status && <p role="status" ref={result} tabIndex={-1}><strong>{status}</strong></p>}
     <div className="ks-courier-actions">
       {waiting.length > 0 && <button type="button" className="ks-admin-edit ks-courier-link" disabled={pending} onClick={() => void check()}>Check again</button>}
-      {chat && !automatic && !mailed(order.emails, 'order_cancelled') && <a href={chat} className="ks-admin-edit ks-courier-link" target="_blank" rel="noopener noreferrer">Tell the customer on WhatsApp</a>}
+      {chat && !automatic && !(mailing ? mailComing(order.emails, 'order_cancelled') : mailed(order.emails, 'order_cancelled')) && <a href={chat} className="ks-admin-edit ks-courier-link" target="_blank" rel="noopener noreferrer">Tell the customer on WhatsApp</a>}
     </div>
     {error && <p role="alert" className="ks-courier-error">{error}</p>}
   </section>
