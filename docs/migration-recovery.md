@@ -158,3 +158,23 @@ Dry-runs (11 Dec, throwaway Postgres 17 databases holding live R14's migrations;
   - If the column is there, the migration committed: it marks the attempt finished. If not, it marks the attempt rolled
     back, and the next deploy applies the migration again. Either way, it changes nothing unless this migration is
     recorded as failed.
+
+## Descriptions of seven sweets (migration `20261231000100_sweet_descriptions`)
+
+- **What it does:** data only, no schema change. It replaces 7 sweet descriptions, each only while the exact old text is
+  there. It is one BEGIN/COMMIT, so a failure changes no text.
+- **Where it runs:** on the VPS, not on Render, so steps 1–6 above do not apply. A failed migration stops the deploy
+  before the switch to the new version: the version before it keeps serving. Every later deploy stops at P3009 until this line has run.
+- **Repair line:** the owner runs it once on the server, as the admin user. Copy it from this file; don't retype it. For the
+  test shop, write `sksstaging` in place of `sksprod`.
+
+  ```
+  sudo -u postgres psql -X -v ON_ERROR_STOP=1 -d sksprod -c "SELECT pg_advisory_xact_lock(72707369); UPDATE _prisma_migrations SET rolled_back_at = now() WHERE migration_name = '20261231000100_sweet_descriptions' AND finished_at IS NULL AND rolled_back_at IS NULL;"
+  ```
+
+  - It takes Prisma's lock (72707369) first, in the same transaction as the update.
+  - `UPDATE 1` means the failed attempt is now marked rolled back. `UPDATE 0` means this migration was not recorded as
+    failed, and nothing changed.
+  - No data check is needed first: even if the texts were already replaced, applying the migration again changes nothing.
+- **Then:** deploy the same SHA again ("Release to VPS", the same environment). If it stops with the same P3018, send that
+  text to Backend and don't repeat the line.
