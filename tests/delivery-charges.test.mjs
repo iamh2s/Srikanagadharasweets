@@ -1259,21 +1259,22 @@ test('the plain message opens the shop’s Gmail, or the phone’s mail app, wit
   assert.ok(![money, code].some(mail => /my-code[#?]/.test(mail.text + mail.html)))
 })
 
-test('the colour message is the design: the same page, amount and pictures, and nothing typed runs as HTML', async () => {
-  const { codeMail, moneyMail, pictureAddress } = await messages()
+test('the colour message is the design: the same page and amount, no emojis, and nothing typed runs as HTML', async () => {
+  const { codeMail, moneyMail } = await messages()
   const code = codeMail({ name: '<b"&Ravi', email: 'ravi@gmail.com', code: 'ABCDEFGHIJ0123456789', percentOff: 10, percent: 5, origin })
-  assert.ok(code.html.includes('&#60;b&#34;&#38;Ravi, your own code is ready') && !code.html.includes('<b"'), 'the name is text')
-  // Twenty letters stay inside the ticket: the smallest size.
+  assert.ok(code.html.includes('Hello &#60;b&#34;&#38;Ravi,') && !code.html.includes('<b"'), 'the name is text')
+  // Twenty letters stay inside the card: the smallest size.
   assert.match(code.html, /font-size:20px;[^"]*letter-spacing:0px">ABCDEFGHIJ0123456789</)
-  for (const words of ['href="' + link + '"', '10% off', 'A unit of SHAKSHA GROUP LLP.', '+91 76039 45699', 'for example #ad', 'We never ask for an OTP, a PIN or a bank password.']) assert.ok(code.html.includes(words), words)
+  for (const words of ['Your code<br>is ready', 'href="' + link + '"', '10% off', '>5%<', 'A unit of SHAKSHA GROUP LLP.', '+91 76039 45699', 'for example #ad', 'We never ask for an OTP, a PIN or a bank password.']) assert.ok(code.html.includes(words), words)
   const money = moneyMail({ ...hari, code: 'HARI10', amountPaise: 54000, paidAt: pending.paidAt, origin })
-  for (const words of ['href="' + link + '"', '>₹540<', '29 December 2026', 'Yes, I got the money', 'We never ask for an OTP, a PIN or a bank password.']) assert.ok(money.html.includes(words), words)
+  for (const words of ['Payment<br>sent', 'href="' + link + '"', '>₹540<', 'on 29 December 2026', 'Yes, I got the money', 'We never ask for an OTP, a PIN or a bank password.']) assert.ok(money.html.includes(words), words)
+  // One picture, the logo, from a server that lets Gmail's write window show it (ours answers same-origin). A still one.
   for (const mail of [code, money]) {
     const pictures = [...mail.html.matchAll(/src="([^"]*)"/g)].map(match => new URL(match[1]))
-    assert.ok(pictures.length && pictures.every(url => url.origin === origin && !url.search && /\/mail-[a-z-]+[\w-]*\.gif$/.test(url.pathname)), pictures.join())
+    assert.deepEqual(pictures.map(url => [url.protocol, url.host, url.search]), [['https:', 'res.cloudinary.com', '']])
+    assert.match(pictures[0].pathname, /\/upload\/f_png,[^/]+\/v\d+\/.*sri-kanagadhara-logo/)
+    assert.ok(!/\p{Extended_Pictographic}/u.test(mail.subject + mail.text + mail.html), 'no emojis (owner, 31 Dec)')
   }
-  assert.equal(pictureAddress('mail-code.gif', 'https://srikanagadharasweets-staging.example.dev'), 'https://raw.githubusercontent.com/iamh2s/Srikanagadharasweets/b23be3f17aa993c60e78c50fbe12708ba30c7714/src/assets/mail/mail-code.gif')
-  for (const name of ['mail-code.gif', 'mail-money.gif', 'mail-lights-row.gif', 'mail-lights-side.gif']) assert.equal(readFileSync(new URL('../src/assets/mail/' + name, import.meta.url)).subarray(0, 3).toString(), 'GIF', name)
 })
 
 test('"Send with Gmail" copies the colour message first, then opens Gmail with an empty body; without a clipboard the words go in', async () => {

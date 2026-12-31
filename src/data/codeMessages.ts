@@ -1,24 +1,13 @@
-/// <reference types="vite/client" />
-// The two messages for a code's person: "your code is ready" and "we sent you money". The colour version is the approved
-// design (tables and inline styles only: Gmail drops the rest); the plain one is its twin.
+// The two messages for a code's person: "your code is ready" and "we sent you money". The colour version is the owner's
+// choice of 31 Dec, "Green and gold": no emojis and nothing moves (tables and inline styles only: Gmail drops the rest);
+// the plain one is its twin.
+import { cloudinaryMedia } from '../../shared/cloudinaryMedia'
 import { EARN_NOTE } from '../../shared/codeGift'
 import { formatOfferPrice as rupees } from './specialOfferClient'
 import { storeEmail, storePhoneText } from './storeContact'
-// A real file each (never a data: address, Gmail needs one to fetch). The hash in the file's name keeps a sent message's
-// address valid for as long as nobody changes the picture.
-import codeGif from '../assets/mail/mail-code.gif?url&no-inline'
-import moneyGif from '../assets/mail/mail-money.gif?url&no-inline'
-import rowGif from '../assets/mail/mail-lights-row.gif?url&no-inline'
-import sideGif from '../assets/mail/mail-lights-side.gif?url&no-inline'
-
-const files = { 'mail-code.gif': codeGif, 'mail-money.gif': moneyGif, 'mail-lights-row.gif': rowGif, 'mail-lights-side.gif': sideGif }
-export type MailPicture = keyof typeof files
-type Pictures = (name: MailPicture) => string
-// The test shop's gate also stops Google's picture fetcher: there the pictures come from one pushed commit of the code.
-const TEST_SHOP = 'https://raw.githubusercontent.com/iamh2s/Srikanagadharasweets/b23be3f17aa993c60e78c50fbe12708ba30c7714/src/assets/mail/'
-// A fixed file name and no query: the development server adds one of its own.
-export const pictureAddress = (name: MailPicture, origin: string) =>
-  origin.startsWith('https://srikanagadharasweets-staging') ? TEST_SHOP + name : origin + files[name].split('?')[0]
+// The one picture. Not from our own server: that lets browsers show its files on our own pages only, so Gmail's write
+// window would stay empty there. A PNG, because some mail apps can't read WebP.
+const LOGO = cloudinaryMedia('/brand/sri-kanagadhara-logo.webp').replace('/upload/', '/upload/f_png,q_auto,w_472/')
 
 export type Mail = { to: string; subject: string; text: string; html: string }
 type Person = { name: string; email: string; origin: string }
@@ -26,57 +15,59 @@ type Person = { name: string; email: string; origin: string }
 export const myCodeLink = (origin: string) => origin + '/my-code'
 
 const SAFE = 'We never ask for an OTP, a PIN or a bank password.'
-const GREEN = '#0b3d2e', WINE = '#7b1023', GOLD = '#d2a54a', CREAM = '#fff8ea', INK = '#3b2417', SERIF = "Georgia,'Times New Roman',serif", SANS = "Arial,Helvetica,sans-serif"
+const DEEP = '#05260f', GREEN = '#08351f', GOLD = '#c9983a', LINE = '#ead7ab', PALE = '#f0d48a', CREAM = '#fffaf0', INK = '#3a2a1c', SOFT = '#6d5a45', WINE = '#6f1322'
+// FIGURES: letters and digits of one height, so the 0 in a code never looks like an o (Georgia's does).
+const SERIF = "Georgia,'Times New Roman',serif", FIGURES = "'Palatino Linotype','Book Antiqua',Palatino,'Times New Roman',serif", SANS = 'Arial,Helvetica,sans-serif'
+const SMALL = `font-family:${SANS};font-size:13px;line-height:20px;color:${SOFT}`
 const esc = (text: string) => text.replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`)
-const img = (src: string, w: number, h: number, alt = '', more = '') => `<img src="${src}" width="${w}" height="${h}" alt="${alt}" style="display:block;border:0;${more}">`
-// The ticket: a frame of moving lights around real text, so it also reads well with pictures switched off.
-const ticket = (pictures: Pictures, top: string, big: string, below: string) => `<table role="presentation" align="center" cellpadding="0" cellspacing="0" border="0" style="margin:0 auto;border-collapse:collapse;background-color:${GREEN}" bgcolor="${GREEN}">
-<tr><td colspan="3">${img(pictures('mail-lights-row.gif'), 336, 28)}</td></tr>
-<tr><td width="28">${img(pictures('mail-lights-side.gif'), 28, 140)}</td><td width="280" height="140" align="center" valign="middle" bgcolor="#ffffff" style="background-color:#ffffff;font-family:${SANS};color:${INK}">
-<div style="font-size:12px;letter-spacing:3px;color:${WINE};font-weight:bold">${top}</div><div style="font-size:${big.length > 12 ? 20 : big.length > 8 ? 28 : 40}px;line-height:54px;font-weight:bold;color:${WINE};letter-spacing:${big.length > 8 ? 0 : 2}px">${esc(big)}</div><div style="font-size:14px;line-height:20px">${below}</div></td>
-<td width="28">${img(pictures('mail-lights-side.gif'), 28, 140)}</td></tr>
-<tr><td colspan="3">${img(pictures('mail-lights-row.gif'), 336, 28)}</td></tr></table>`
-const button = (link: string, words: string) => `<table role="presentation" align="center" cellpadding="0" cellspacing="0" border="0" style="margin:26px auto 8px"><tr><td align="center" bgcolor="${WINE}" style="background-color:${WINE};border-radius:30px;border-bottom:4px solid ${GOLD}"><a href="${link}" style="display:inline-block;padding:16px 34px;background-color:${WINE};border-radius:30px;font-family:${SANS};font-size:18px;font-weight:bold;color:#ffffff;text-decoration:none">${words}</a></td></tr></table>
-<p style="margin:0 0 4px;text-align:center;font-family:${SANS};font-size:13px;line-height:20px;color:#6b5138">Or open this page and sign in with this Gmail:<br><a href="${link}" style="color:${WINE};white-space:nowrap">${link.replace('https://', '')}</a></p>`
-const step = (n: number, colour: string, words: string) => `<tr><td width="32" height="32" align="center" bgcolor="${colour}" style="background-color:${colour};border-radius:16px;color:#ffffff;font-family:${SANS};font-size:16px;font-weight:bold">${n}</td><td style="padding:5px 0 5px 12px;font-family:${SANS};font-size:16px;line-height:22px;color:${INK}">${words}</td></tr>`
-const page = (pictures: Pictures, picture: MailPicture, hello: string, body: string) => `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#f3e6cf" style="background-color:#f3e6cf"><tr><td align="center" style="padding:16px 0">
-<table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" bgcolor="${CREAM}" style="width:100%;max-width:600px;background-color:${CREAM};border-collapse:collapse">
-<tr><td bgcolor="${GREEN}" style="background-color:${GREEN}">${img(pictures(picture), 600, 240, 'Sri Kanagadhara Sweets', `width:100%;max-width:600px;height:auto;color:#ffd97a;font-family:${SERIF};font-size:26px;text-align:center`)}</td></tr>
-<tr><td style="padding:26px 12px 24px"><h1 style="margin:0 0 18px;text-align:center;font-family:${SERIF};font-size:28px;line-height:36px;color:${WINE}">${hello}</h1>${body}</td></tr>
-<tr><td align="center" bgcolor="${GREEN}" style="background-color:${GREEN};padding:18px 16px;border-top:4px solid ${GOLD};font-family:${SANS};font-size:13px;line-height:21px;color:#f6e7c4"><strong style="font-family:${SERIF};font-size:17px;color:#ffd97a">Sri Kanagadhara Sweets</strong><br>A unit of SHAKSHA GROUP LLP.<br>Questions? Reply to this message or call <span style="white-space:nowrap">${storePhoneText}</span>.<br><span style="font-size:12px">${SAFE}</span></td></tr></table></td></tr></table>`
-const words = (line: string, more = '') => `<p style="margin:0 0 18px;text-align:center;font-family:${SANS};font-size:16px;line-height:25px;color:${INK};${more}">${line}</p>`
+const table = (more: string, rows: string) => `<table role="presentation" cellpadding="0" cellspacing="0" border="0" ${more}>${rows}</table>`
+// A double gold line around real text, so it also reads well with pictures switched off.
+const card = (top: string, big: string, below: string) => table(`align="center" width="430" bgcolor="#ffffff" style="width:100%;max-width:430px;margin:0 auto;background-color:#ffffff;border:1px solid ${GOLD}"`,
+  `<tr><td style="padding:5px">${table(`width="100%" style="border:1px solid ${LINE}"`, `<tr><td colspan="2" align="center" style="padding:18px 8px 14px"><div style="${SMALL};font-size:12px;letter-spacing:3px">${top}</div>
+<div style="font-family:${FIGURES};font-size:${big.length > 12 ? 20 : big.length > 8 ? 28 : 42}px;line-height:54px;font-weight:bold;color:${GREEN};letter-spacing:${big.length > 8 ? 0 : 3}px">${esc(big)}</div></td></tr>
+<tr>${below}</tr>`)}</td></tr>`)
+const share = (big: string, small: string, more = '') => `<td width="50%" align="center" style="border-top:1px solid ${LINE};padding:12px 6px;${SMALL}${more}"><span style="font-family:${FIGURES};font-size:22px;line-height:26px;font-weight:bold;color:${WINE}">${esc(big)}</span><br>${small}</td>`
+const button = (link: string, label: string) => table('align="center" style="margin:14px auto 12px"', `<tr><td align="center" bgcolor="${GREEN}" style="background-color:${GREEN};border:1px solid ${GOLD};border-radius:6px"><a href="${link}" style="display:inline-block;padding:15px 46px;font-family:${SANS};font-size:17px;line-height:22px;font-weight:bold;color:${PALE};text-decoration:none">${label}</a></td></tr>`)
+  + `<p style="margin:0;text-align:center;${SMALL}">Or open this page and sign in with this Gmail:<br><a href="${link}" style="color:${GREEN};white-space:nowrap">${link.replace('https://', '')}</a></p>`
+const step = (n: number, line: string) => `<tr><td width="32" valign="top" style="padding:0 0 12px"><div style="width:30px;height:30px;border:1px solid ${GOLD};border-radius:16px;text-align:center;font-family:${FIGURES};font-size:16px;line-height:30px;font-weight:bold;color:${GREEN}">${n}</div></td><td style="padding:4px 0 12px 14px;font-family:${SANS};font-size:16px;line-height:24px;color:${INK}">${line}</td></tr>`
+const steps = (...lines: string[]) => table('align="center" style="margin:26px auto 0"', lines.map((line, i) => step(i + 1, line)).join(''))
+const words = (line: string) => `<p style="max-width:350px;margin:0 auto 22px;text-align:center;font-family:${SANS};font-size:16px;line-height:25px;color:${INK}">${line}</p>`
+// The title stands beside the logo on a phone too: 36px is the largest size that fits there.
+const page = (title: string, name: string, body: string) => table(`align="center" width="600" bgcolor="${CREAM}" style="width:100%;max-width:600px;margin:0 auto;background-color:${CREAM}"`, `<tr><td bgcolor="${DEEP}" style="background-color:${DEEP};border-bottom:3px solid ${GOLD};padding:24px 0">${table('width="100%"', `<tr><td width="48%" align="center" style="padding:0 2%"><img src="${LOGO}" width="236" alt="Sri Kanagadhara Sweets" style="display:block;width:100%;max-width:236px;height:auto;border:0;font-family:${SERIF};font-size:20px;color:${PALE}"></td>
+<td align="center" style="border-left:1px solid ${GOLD};padding:0 8px;font-family:${SERIF};font-size:36px;line-height:46px;font-style:italic;color:${PALE}">${title}</td></tr>`)}</td></tr>
+<tr><td style="padding:30px 12px 30px"><h1 style="margin:0 0 10px;text-align:center;font-family:${SERIF};font-size:27px;line-height:35px;font-weight:normal;color:${GREEN}">Hello ${esc(first(name))},</h1>${body}</td></tr>
+<tr><td align="center" bgcolor="${DEEP}" style="background-color:${DEEP};padding:22px 16px;font-family:${SANS};font-size:13px;line-height:21px;color:#d9cfae"><span style="font-family:${SERIF};font-size:18px;color:${PALE}">Sri Kanagadhara Sweets</span><br>A unit of SHAKSHA GROUP LLP.<br>Questions? Reply to this message or call <span style="white-space:nowrap">${storePhoneText}</span>.<br>${SAFE}</td></tr>`)
 
 const first = (name: string) => name.trim().split(/\s+/)[0]
 const plain = (name: string, paragraphs: string[]) => [`Hello ${first(name)},`, ...paragraphs, SAFE, `Thank you!\nSri Kanagadhara Sweets\n${storePhoneText}`].join('\n\n')
 const sentOn = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' })
-const steps = (...lines: string[]) => `<table role="presentation" align="center" cellpadding="0" cellspacing="10" border="0" style="margin:16px auto 0">${lines.map((line, i) => step(i + 1, ['#d9480f', '#b02a6b', '#0b7a4b'][i], line)).join('')}</table>`
 
 /** The message about a new code or a new address. */
 export function codeMail({ name, email, origin, code, percentOff, percent }: Person & { code: string; percentOff: number; percent: number }): Mail {
-  const link = myCodeLink(origin), pictures: Pictures = picture => esc(pictureAddress(picture, origin))
+  const link = myCodeLink(origin)
   return {
     to: email,
     subject: `${first(name)}, your own code ${code} is ready`,
     text: plain(name, [`you have your own code at Sri Kanagadhara Sweets: ${code}.`,
       'Please open this page and sign in with this Gmail. That is all: after that we can send you your money.', link, EARN_NOTE]),
-    html: page(pictures, 'mail-code.gif', `${esc(first(name))}, your own code is ready`, words('Share it with your friends. They pay less, and you earn.')
-      + ticket(pictures, 'YOUR CODE', code, `<b style="color:#0b6b43">${percentOff}% off</b> for them &nbsp;·&nbsp; <b style="color:#b3560b">${percent}%</b> for you`)
+    html: page('Your code<br>is ready', name, words('this is your own code. Share it with your friends. They pay less, and you earn.')
+      + card('YOUR CODE', code, share(percentOff + '% off', 'for your friends', ';border-right:1px solid ' + LINE) + share(percent + '%', 'for you, on every order'))
       + steps('Press the button.', 'Sign in with this Gmail.', 'Done. Now we can send you your money.')
-      + button(esc(link), 'Open my page') + words(EARN_NOTE, 'margin:16px 0 0;font-size:13px;line-height:20px;color:#6b5138')),
+      + button(esc(link), 'Open my page') + `<p style="margin:18px 0 0;text-align:center;${SMALL}">${EARN_NOTE}</p>`),
   }
 }
 
 /** After a payment was noted. */
 export function moneyMail({ name, email, origin, code, amountPaise, paidAt }: Person & { code: string; amountPaise: number; paidAt: string }): Mail {
-  const link = myCodeLink(origin), pictures: Pictures = picture => esc(pictureAddress(picture, origin))
+  const link = myCodeLink(origin)
   const amount = rupees(amountPaise)
   return {
     to: email,
     subject: `${first(name)}, we sent you ${amount}`,
     text: plain(name, [`we sent you ${amount} for your code ${code}.`,
       'Please look in your bank account. When the money is there, open this page, sign in with this Gmail and press "Yes, I got the money":', link]),
-    html: page(pictures, 'mail-money.gif', `${esc(first(name))}, we sent you money`, words(`Your friends used your code <b>${esc(code)}</b>. Thank you!`)
-      + ticket(pictures, 'WE SENT YOU', amount, sentOn.format(new Date(paidAt)))
+    html: page('Payment<br>sent', name, words(`your friends used your code <b>${esc(code)}</b>. Thank&nbsp;you!`)
+      + card('WE SENT YOU', amount, `<td colspan="2" align="center" style="border-top:1px solid ${LINE};padding:12px 6px;${SMALL}">on ${sentOn.format(new Date(paidAt))}</td>`)
       + steps('Look in your bank account.', 'Press the button and sign in with this Gmail.', 'Press “Yes, I got the money”.')
       + button(esc(link), 'Open my page')),
   }
