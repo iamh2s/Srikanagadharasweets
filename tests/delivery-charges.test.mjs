@@ -461,20 +461,19 @@ test('an offer that is gone shows the server’s message and a link back to the 
   assert.match(html, /class="cc-link cc-tap"/, 'and a 44 px target')
 })
 
-test('an order with an offer box tells the shopper to call or email their choice of sweets, once; a sweets-only order does not', () => {
+test('an order with an offer box tells the shopper to call or WhatsApp their choice of sweets, once; a sweets-only order does not', () => {
   const order = items => ({ id: 'O1', status: 'PAID', subtotalPaise: 150000, deliveryPaise: 6000, totalPaise: 156000, createdAt: '2026-12-15T10:00:00Z', items })
   const offerLine = { sku: 'OFFER-7', productName: 'ASSORTED SWEETS', weightGrams: null, quantity: 2, unitPricePaise: 75000, lineTotalPaise: 150000 }
   const sweet = { sku: 'KS-3-500g', productName: 'Kaju Katli', weightGrams: 500, quantity: 1, lineTotalPaise: 31000 }
   const html = plain(renderToString(createElement(MemoryRouter, null, createElement(checkout.AccountOrderDetails, { order: order([sweet, offerLine, { ...offerLine, sku: 'OFFER-8' }]) }))))
   assert.match(html, /ASSORTED SWEETS · Offer box × 2 · ₹1,500/)
   assert.doesNotMatch(html, /ASSORTED SWEETS · Quantity/)
-  assert.equal(html.split('Call us or send us an email with your choice of sweets.').length, 2, 'one line, not one per box')
+  assert.equal(html.split('Call or WhatsApp us with your choice of sweets.').length, 2, 'one line, not one per box')
   assert.match(html, /<a class="cc-link cc-tap" href="tel:\+91\d{10}">/, 'the phone link is a 44 px target')
-  assert.match(html, /<a class="cc-link cc-tap" href="mailto:[^"]+@gmail\.com">/, 'and so is the email link')
   const plainOrder = plain(renderToString(createElement(MemoryRouter, null, createElement(checkout.AccountOrderDetails, { order: order([sweet]) }))))
-  assert.ok(!plainOrder.includes('Call us or send us an email'))
+  assert.ok(!plainOrder.includes('Call or WhatsApp'))
   const paid = plain(renderToString(createElement(MemoryRouter, null, createElement(checkout.PaymentSuccessful, { reference: 'R1', amount: 156000, whatsApp: false, offerBox: true }))))
-  assert.ok(paid.includes('Call us or send us an email with your choice of sweets.'))
+  assert.ok(paid.includes('Call or WhatsApp us with your choice of sweets.'))
 })
 
 // ---- Order stages: the customer's landing page (docs/order-status-spec.md §3, contract C) ----
@@ -740,7 +739,7 @@ test('the reserved order and the confirmed page say the delivery is paid to the 
   assert.deepEqual([6000, null, undefined].map(paidToCourier), [false, false, false])
   const confirmed = await landing({ stage: 'confirmed', status: 'PAID', deliveryPaise: 0 })
   assert.ok(confirmed.includes(COURIER_NOTE))
-  assert.equal(confirmed.split('by email').length, 2, 'said once')
+  assert.equal(confirmed.split('we send it to you by email').length, 2, 'said once')
   const charged = await landing({ stage: 'confirmed', status: 'PAID', deliveryPaise: 6000 })
   assert.ok(!charged.includes('we send it to you by email'))
 })
@@ -769,7 +768,7 @@ test('the policy pages say delivery is by courier only, not in the price, sent l
     assert.match(text, /adds a 3% online payment fee/, topic)
     assert.doesNotMatch(text, /about 3%|small payment fee/, topic)
     assert.match(text, /by email/, topic)
-    assert.doesNotMatch(text, /(on|we) WhatsApp/, topic)
+    assert.doesNotMatch(text, /(on|we) WhatsApp/, topic + ': the shop sends nothing on WhatsApp')
     assert.match(text, /after you pay it/, topic)
   }
   assert.match(copy('returns'), /If we cancel your order, we refund everything you paid, including the delivery charge/)

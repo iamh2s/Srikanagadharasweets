@@ -79,7 +79,7 @@ test('special offers and gift boxes pages name the one assorted sweets offer bef
   const html = await htmlFor('/special-offers')
   assert.match(html, /<title>Special Offers/)
   for (const words of ['ASSORTED SWEETS', '1 kg box of sweets of your choice for ₹750.', 'Kaju Katli and Kaju Roll are not included.',
-    'call us or send us an email with your choice of sweets']) assert.ok(html.includes(words), words)
+    'call or WhatsApp us with your choice of sweets']) assert.ok(html.includes(words), words)
   const gifts = await htmlFor('/gift-boxes')
   assert.ok(gifts.includes('ASSORTED SWEETS') && gifts.includes('₹750'))
   for (const page of [html, gifts]) {

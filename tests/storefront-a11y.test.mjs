@@ -1729,15 +1729,16 @@ test('the code buttons look like buttons, and the security check line keeps its 
   assert.match(read('WhatsAppVerify.css'), /\.ks-wa-held \{ visibility: hidden; \}/)
 })
 
-test('customers are told of email, not WhatsApp: the confirmation address before paying and after, and the admin sees what was mailed', async () => {
+test('the shop says it sends email, not WhatsApp: before paying and after, and the admin sees what was mailed', async () => {
   const { OrderLandingView, ConfirmationMailLine } = await vite.ssrLoadModule('/src/pages/OrderLanding.tsx')
-  const line = 'We send your order confirmation to <strong>asha@example.com</strong>. Please look in Spam too.'
+  const line = '<p>We send your order confirmation and updates by email to the Google address you signed in with. Please look in Spam too.</p>'
   const page = stage => renderToString(createElement(MemoryRouter, null, createElement(OrderLandingView, {
     order: { id: 'abcd1234-0000-4000-8000-000000000000', stage, totalPaise: 50000, deliveryAddress: { email: 'asha@example.com' } }, now: 0 }))).replaceAll('<!-- -->', '')
   assert.ok(page('confirmed').includes(line))
+  assert.ok(!page('confirmed').includes('asha@example.com'), 'the order’s Email box is not where the mail goes')
   assert.ok(!page('pending').includes('order confirmation to'), 'no promise before the order is paid')
-  assert.equal(renderToString(createElement(ConfirmationMailLine, {})), '')
-  assert.match(readFileSync(new URL('../src/pages/CustomerCommerce.tsx', import.meta.url), 'utf8'), /<ConfirmationMailLine email=\{customer\.email\} \/>\s+\{postgresCheckoutEnabled \? <PostgresCheckoutPayment/, 'right before paying')
+  assert.equal(renderToString(createElement(ConfirmationMailLine)), line)
+  assert.match(readFileSync(new URL('../src/pages/CustomerCommerce.tsx', import.meta.url), 'utf8'), /<ConfirmationMailLine \/>\s+\{postgresCheckoutEnabled \? <PostgresCheckoutPayment/, 'right before paying')
 
   globalThis.window = { location: { hostname: 'shop.test' } }
   const { CustomerEmails } = await vite.ssrLoadModule('/src/pages/AdminPage.tsx').finally(() => { delete globalThis.window })
@@ -1748,14 +1749,13 @@ test('customers are told of email, not WhatsApp: the confirmation address before
     '<dt>Emails to the customer</dt><dd><div>Order confirmed: Sent</div><div>Order cancelled: <strong>Failed</strong></div><div>Delivery charge: Waiting</div></dd>')
   assert.match(block({ order_on_its_way: 'sent' }), /On the way: Sent/)
 
-  // Only the WhatsApp feature's own privacy and cookie words may still name it.
+  // The shop sends nothing on WhatsApp. The customer may still write to it there, and the feature's privacy words stay.
   const { topics } = await vite.ssrLoadModule('/shared/supportTopics.ts')
   const { deliveryPage } = await vite.ssrLoadModule('/shared/deliveryPage.ts')
-  const { assortedSweetsOffer } = await vite.ssrLoadModule('/shared/catalog.ts')
   const { publicPages } = await vite.ssrLoadModule('/shared/seo.ts')
-  const said = JSON.stringify([topics.faq, topics.shipping, topics.returns, topics.terms, deliveryPage, assortedSweetsOffer, publicPages])
-  assert.doesNotMatch(said, /whats ?app/i)
-  assert.match(JSON.stringify(topics.privacy), /through Resend \(Resend, Inc\., USA\)\. Resend receives your email address, your first name/)
+  const said = JSON.stringify([topics.faq, topics.shipping, topics.returns, topics.terms, deliveryPage, publicPages])
+  assert.doesNotMatch(said.replaceAll('call or WhatsApp us with your choice', ''), /whats ?app/i)
+  for (const words of [/Resend is a US company, so this data leaves India/, /email address, first name, order number, sweets, amounts, town, PIN code and tracking number/, /keeps a copy for 30 days/]) assert.match(JSON.stringify(topics.privacy), words)
 })
 
 test('the order page says how many WhatsApp codes the last 24 hours used, and warns in amber from 100', async () => {

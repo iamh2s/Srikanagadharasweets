@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom'
-import { storeEmail, storePhone, storePhoneHref } from '../data/storeContact'
+import { storePhone, storePhoneHref } from '../data/storeContact'
 import type { CartLine } from '../components/ShoppingOverlays'
 
 // R19 (docs/offer-checkout-spec.md §10): an offer box is ordered as OFFER-<id>; the browser sends only that and a quantity,
@@ -17,10 +17,10 @@ export const offerQuantityProblem = (cart: Pick<CartLine, 'product' | 'quantity'
 }
 
 export const COUPON_OFFER_NOTE = 'Coupons don\'t apply to offer boxes.'
-export const CHOICE_LINE = 'Call us or send us an email with your choice of sweets.'
+export const CHOICE_LINE = 'Call or WhatsApp us with your choice of sweets.'
 
 /** The offer box is made after the shopper says which sweets they want. */
-export const ChoiceLine = () => <p>{CHOICE_LINE} <a className="cc-link cc-tap" href={storePhoneHref}>{storePhone}</a> <a className="cc-link cc-tap" href={'mailto:' + storeEmail}>{storeEmail}</a></p>
+export const ChoiceLine = () => <p>{CHOICE_LINE} <a className="cc-link cc-tap" href={storePhoneHref}>{storePhone}</a></p>
 
 export const OFFER_UNAVAILABLE = 'OFFER_UNAVAILABLE'
 

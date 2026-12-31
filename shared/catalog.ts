@@ -249,7 +249,7 @@ export const assortedSweetsOffer = {
   title: 'ASSORTED SWEETS',
   description: '1 kg box of sweets of your choice for ₹750. Kaju Katli and Kaju Roll are not included.',
   details: 'Make your own 1 kg box with any of our sweets, mixed as you like. Kaju Katli and Kaju Roll are not included. '
-    + 'After you order, call us or send us an email with your choice of sweets.',
+    + 'After you order, call or WhatsApp us with your choice of sweets.',
   price: 750,
 }
 

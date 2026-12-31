@@ -368,7 +368,7 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
         whatsAppBox={<WhatsAppOptIn offered={offerWhatsApp} gift={gift} checked={whatsApp} change={setWhatsApp} label={QUOTE_WHATSAPP_LABEL} />}
         place={placeQuote} /> : <>
       <DeliveryChoice delivery={delivery} slotId={slotId} reserved={reserved} choose={setSlotId} />
-      <ConfirmationMailLine email={customer.email} />
+      <ConfirmationMailLine />
       {postgresCheckoutEnabled ? <PostgresCheckoutPayment key={slotId} csrfToken={profile.csrfToken} reserve={setReserved} courier={paidToCourier(delivery.chargePaise)}
         whatsAppRefused={numberRefused}
         couponProblem={couponIssue} couponRefused={setCouponError} paying={forgetTyped}
