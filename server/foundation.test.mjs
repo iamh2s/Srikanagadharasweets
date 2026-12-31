@@ -1,4 +1,4 @@
-import { createHmac, randomUUID } from 'node:crypto'
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
 import { test } from 'node:test'
@@ -1096,21 +1096,24 @@ test('live mode behind the Cloudflare edge: an unsigned webhook reaches the hand
   assert.equal((await attempt.json()).error.code, 'ORIGIN_LOCKED')
 })
 
-test('sessions: a customer stays signed in after 31 idle minutes and for 30 days, while an admin is signed out after 15', async t => {
-  const { firebaseIdentity } = await import('./dist/server/infrastructure/firebaseIdentity.js')
-  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 22) })
-  // A fake Redis with the commands the session store uses; keys expire on the mocked clock.
+// A fake Redis with the commands the session store uses; keys expire on the mocked clock.
+function expiringRedis() {
   const store = new Map()
   const live = key => { const entry = store.get(key); return entry && (entry.until === undefined || entry.until > Date.now()) ? entry : undefined }
   const set = (key, value, { PX } = {}) => store.set(key, { value, until: PX === undefined ? undefined : Date.now() + PX })
-  const redis = {
+  return {
     multi() { const ops = []; const chain = { set: (...args) => { ops.push(args); return chain }, exec: async () => ops.map(args => set(...args)) }; return chain },
     get: async key => live(key)?.value ?? null,
     pExpire: async (key, ms) => { const entry = live(key); if (!entry) return false; entry.until = Date.now() + ms; return true },
     pTTL: async key => { const entry = live(key); return entry ? entry.until - Date.now() : -2 },
     del: async keys => { for (const key of [keys].flat()) store.delete(key) },
   }
-  const { sessions } = firebaseIdentity({}, redis, 'sks-test-project', {})
+}
+
+test('sessions: a customer stays signed in after 31 idle minutes and for 30 days, while an admin is signed out after 15', async t => {
+  const { firebaseIdentity } = await import('./dist/server/infrastructure/firebaseIdentity.js')
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 22) })
+  const { sessions } = firebaseIdentity({}, expiringRedis(), 'sks-test-project', {})
   const session = (uid, role, lifetime) => ({ uid, role, authTime: 0, expiresAt: Date.now() + lifetime, mfa: role === 'superAdmin' })
   await sessions.issue('customer-digest', session('customer-idle', 'customer', 30 * 86_400_000))
   await sessions.issue('admin-digest', session('admin-idle', 'superAdmin', 4 * 3_600_000))
@@ -1128,4 +1131,37 @@ test('sessions: a customer stays signed in after 31 idle minutes and for 30 days
   await sessions.issue('erased-digest', session('customer-erased', 'customer', 30 * 86_400_000))
   await sessions.revokeAll('customer-erased')
   assert.equal(await sessions.read('erased-digest'), null)
+})
+
+test('an admin read with X-SKS-Quiet never renews the session, so it still ends after 15 idle minutes; any other read renews it', async t => {
+  const { firebaseIdentity } = await import('./dist/server/infrastructure/firebaseIdentity.js')
+  t.mock.timers.enable({ apis: ['Date'], now: Date.UTC(2026, 11, 31) })
+  const { sessions } = firebaseIdentity({}, expiringRedis(), 'sks-test-project', {})
+  const { adminOnly } = identityRoutes({ sessions, account: async () => ({ disabled: false, validAfter: 0 }), activeAdmin: async () => true },
+    { authOrigin: 'https://store.example.invalid', secure: true, requireMfa: true }, () => {})
+  const server = express().get('/orders', adminOnly, (_req, res) => res.sendStatus(204)).listen(0, '127.0.0.1')
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  await once(server, 'listening')
+  const token = randomBytes(32).toString('hex'), hash = createHash('sha256').update(token).digest('hex')
+  await sessions.issue(hash, { uid: 'fixture-owner', role: 'superAdmin', authTime: 0, expiresAt: Date.now() + 4 * 3_600_000, mfa: true })
+  const read = async quiet => (await fetch('http://127.0.0.1:' + server.address().port + '/orders',
+    { headers: { Cookie: '__Host-sks_admin_session=' + token, ...(quiet !== undefined && { 'X-SKS-Quiet': quiet }) } })).status
+  const endsAt = async () => (await sessions.read(hash, false))?.idleExpiresAt
+  const minutes = n => t.mock.timers.tick(n * 60_000)
+  minutes(10)
+  assert.equal(await read(), 204)
+  const renewed = Date.now() + 15 * 60_000
+  assert.equal(await endsAt(), renewed)
+  minutes(5)
+  // Only the exact value asks for a quiet read; anything else is an ordinary one.
+  assert.equal(await read('0'), 204)
+  assert.equal(await endsAt(), renewed + 5 * 60_000)
+  for (let n = 0; n < 14; n++) {
+    minutes(1)
+    assert.equal(await read('1'), 204)
+    assert.equal(await endsAt(), renewed + 5 * 60_000)
+  }
+  minutes(1)
+  assert.equal(await read('1'), 403)
+  assert.equal(await read(), 403, 'an ended session does not come back')
 })

@@ -335,7 +335,9 @@ export function identityRoutes(
   }
   const adminOnly: RequestHandler = async (req, res, next) => {
     res.set('Cache-Control', 'no-store')
-    const session = await current(req, 'admin')
+    // The page's own timed reads send X-SKS-Quiet: 1, so an unattended admin is still signed out after 15 minutes.
+    // The header can only leave the time as it is, never add to it.
+    const session = await current(req, 'admin', req.get('X-SKS-Quiet') !== '1')
     if (session?.role !== 'superAdmin') return fail(res, 403, 'ADMIN_ACCESS_DENIED', 'Administrator access is unavailable.')
     if (req.method !== 'GET' && req.method !== 'HEAD' && (!sameOrigin(req) || !validCsrf(req, tokenHash(req, 'admin')))) {
       return fail(res, 403, 'CSRF_DENIED', 'Request unavailable.')

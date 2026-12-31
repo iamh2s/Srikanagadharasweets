@@ -382,7 +382,7 @@ In the private `.env.admin-local` file, set `REFERENCE_NOTIFICATIONS=1` and conf
 
 Start the local storefront and API with `npm run firebase:local`. Open `/account` and choose the configured Super Admin Google account to enter the dashboard. See [the local development guide](../read.md) for environment settings and shutdown instructions.
 
-The frontend exchanges the Firebase ID token at `POST /api/v1/auth/session`. The API returns an HttpOnly session cookie and a CSRF token. Protected admin operations verify the active Super Admin session. Mutations also require the configured origin, `X-SKS-Auth: 1`, and the session?s `X-CSRF-Token`. Use `GET /api/v1/auth/me` to restore the session and `POST /api/v1/auth/logout` to sign out.
+The frontend exchanges the Firebase ID token at `POST /api/v1/auth/session`. The API returns an HttpOnly session cookie and a CSRF token. Protected admin operations verify the active Super Admin session. Mutations also require the configured origin, `X-SKS-Auth: 1`, and the session?s `X-CSRF-Token`. Use `GET /api/v1/auth/me` to restore the session and `POST /api/v1/auth/logout` to sign out. An admin session ends after 15 minutes without a request. A page that reads an admin route by itself on a timer sends `X-SKS-Quiet: 1`: the request is answered as usual but does not renew those 15 minutes. Any other value, or no header, renews them.
 
 ## Remaining contracts for review
 
