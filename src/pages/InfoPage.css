@@ -49,6 +49,7 @@
 .ks-info-captcha .ks-captcha-status { min-height: 1lh; }
 @container (max-width: 299px) { .ks-info-captcha .store-captcha { min-height: 140px; } }
 .ks-support-form p { margin: 0; }
+.ks-mail-signin { display: inline-flex; align-items: center; min-width: 44px; min-height: 44px; justify-content: center; color: inherit; font-weight: 600; text-decoration: underline; }
 .ks-support-draft { display: grid; gap: 12px; margin-top: 20px; padding: 16px; border: 1px solid var(--line, #dacbb9); }
 .ks-support-draft p { margin: 0; }
 .ks-support-draft button { justify-self: start; min-height: 44px; }
