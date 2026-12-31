@@ -520,6 +520,7 @@ test('the shop gets one message per paid order, at the number saved when it is s
   await db.commerceOrder.update({ where: { id: others[2].id }, data: { cancelledAt: new Date() } })
   assert.deepEqual(await sender.run(), { enqueued: 1, claimed: 1, sent: 1, retried: 0, failed: 0 })
   assert.equal((await sender.run()).claimed, 0)
+  assert.deepEqual(await alert(order.id), [['SENT', null]], 'two runs, one row')
   for (const other of others) assert.deepEqual(await rows(other.id), [])
   assert.equal(calls.length, 1)
   assert.deepEqual([calls[0].body.to, calls[0].body.template.name], [first.slice(1), 'sks_new_order'])

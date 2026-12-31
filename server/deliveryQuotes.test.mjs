@@ -120,8 +120,12 @@ test('the new order message: short number, sweets and offer boxes, rupees, city 
   const odd = newOrderParameters({ ...order, lines: [line('Milk\n  Cake', 250, 1)], offerLines: [],
     deliveryAddress: { ...order.deliveryAddress, city: 'https://evil.example/9000070002 Vellore\nTown' } })
   assert.deepEqual([odd[1], odd[3]], ['Milk Cake 250g × 1', 'https evil example Vellore Town, 632001'])
-  // A long list keeps whole items and counts the rest.
-  const long = newOrderParameters({ ...order, lines: Array.from({ length: 40 }, (_, n) => line('Special Laddoo ' + n, 250, 1)), offerLines: [] })[1]
+  // At most five items, offer boxes included, then the count of the rest.
+  const names = count => newOrderParameters({ ...order, lines: Array.from({ length: count }, (_, n) => line('Sweet ' + n, 250, 1)) })[1]
+  assert.equal(names(4), 'Sweet 0 250g × 1, Sweet 1 250g × 1, Sweet 2 250g × 1, Sweet 3 250g × 1, ASSORTED SWEETS × 1')
+  assert.equal(names(7), 'Sweet 0 250g × 1, Sweet 1 250g × 1, Sweet 2 250g × 1, Sweet 3 250g × 1, Sweet 4 250g × 1 and 3 more')
+  // Long names keep whole items inside the length limit too.
+  const long = newOrderParameters({ ...order, lines: Array.from({ length: 40 }, (_, n) => line('Special Laddoo '.repeat(7) + n, 250, 1)), offerLines: [] })[1]
   assert.ok([...long].length <= 420, String(long.length))
   const [, shown, more] = /^(.*) and (\d+) more$/.exec(long)
   assert.equal(shown.split(', ').length + Number(more), 40)

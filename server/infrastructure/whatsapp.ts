@@ -148,13 +148,13 @@ export const shopAlertParameters = (order: { id: string, subtotalPaise: number, 
   [order.id, rupees(order.subtotalPaise - order.discountPaise), String((order.deliveryAddress as { pincode?: unknown } | null)?.pincode ?? ''),
     istTime(order.heldUntil)].map(text => sanitize(text, 60))
 
-// "Ghee Mysore Pak 500g × 2, Kaju Katli 250g × 1": whole items only; what does not fit is counted ("and 3 more").
-const SWEETS_LENGTH = 400
+// "Ghee Mysore Pak 500g × 2, Kaju Katli 250g × 1": at most 5 whole items; the rest is counted ("and 3 more").
+const SWEETS_SHOWN = 5, SWEETS_LENGTH = 400
 type OrderItems = { lines: { productName: string, weightGrams: number, quantity: number }[], offerLines: { title: string, quantity: number }[] }
 export function sweetsText({ lines, offerLines }: OrderItems) {
   const items = [...lines.map(line => sanitize(line.productName, 120) + ' ' + (line.weightGrams === 1000 ? '1kg' : line.weightGrams + 'g') + ' × ' + line.quantity),
     ...offerLines.map(line => sanitize(line.title, 120) + ' × ' + line.quantity)]
-  let shown = items.length
+  let shown = Math.min(items.length, SWEETS_SHOWN)
   while (shown > 1 && [...items.slice(0, shown).join(', ')].length > SWEETS_LENGTH) shown--
   return items.slice(0, shown).join(', ') + (shown < items.length ? ' and ' + (items.length - shown) + ' more' : '')
 }
