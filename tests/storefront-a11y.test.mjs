@@ -1596,11 +1596,11 @@ test('an enquiry posts its type and WhatsApp choice, and the thank-you line carr
   globalThis.fetch = async (url, init) => { sent = { url, body: JSON.parse(init.body) }; return new Response(JSON.stringify(answer), { status: 201, headers: { 'content-type': 'application/json' } }) }
   try {
     const result = await client.sendInquiry({ type: 'contact', name: 'Asha', phone: '+919876543210', message: 'Hello', whatsappOptIn: true }, 'key-1', 't')
-    assert.deepEqual(result, { reference: 'SKS-12', whatsappQueued: true })
+    assert.deepEqual(result, { reference: 'SKS-12', whatsappQueued: true, emailQueued: false })
     assert.equal(sent.url, '/api/v1/inquiries')
     assert.deepEqual([sent.body.type, sent.body.whatsappOptIn, sent.body.phone, 'subject' in sent.body], ['contact', true, '+919876543210', false], 'the contact form sends no subject')
     answer = { data: { reference: 'SKS-13' } }
-    assert.deepEqual(await client.sendInquiry({ name: 'A', email: 'a@b.co', subject: 'Bulk', message: 'm', whatsappOptIn: false }, 'key-2'), { reference: 'SKS-13', whatsappQueued: false })
+    assert.deepEqual(await client.sendInquiry({ name: 'A', email: 'a@b.co', subject: 'Bulk', message: 'm', whatsappOptIn: false }, 'key-2'), { reference: 'SKS-13', whatsappQueued: false, emailQueued: false })
   } finally { globalThis.fetch = realFetch }
   const page = readFileSync(new URL('../src/pages/InfoPage.tsx', import.meta.url), 'utf8')
   assert.match(page, /type: 'contact'/)
@@ -1793,6 +1793,37 @@ test('the hand-sent WhatsApp link of an order is hidden only while its mail is w
   assert.match(source('AdminCourierCharge.tsx'), /mailComing\(order\.emails, 'order_on_its_way'\)/)
   assert.match(source('AdminCancelRefund.tsx'), /mailComing\(order\.emails, 'order_cancelled'\)/)
   assert.match(source('AdminPage.tsx'), /<AdminCourierCharge[^\n]*\n[^\n]*emails: order\.emails/, 'the card hands the emails to the delivery charge box')
+})
+
+test('a form tells a signed-in sender that the request number is emailed too, and asks a guest to sign in first', async () => {
+  const { EnquiryMailLine, InfoPage } = await vite.ssrLoadModule('/src/pages/InfoPage.tsx')
+  const client = await vite.ssrLoadModule('/src/data/inquiryClient.ts')
+  const line = (on, signedIn) => renderToString(createElement(MemoryRouter, null, createElement(EnquiryMailLine, { on, signedIn })))
+  assert.match(line(true, true), />We also email your request number to the address you signed in with\.<\/p>/)
+  assert.match(line(true, false), /Want your request number by email too\? (?:<!-- -->)?<a [^>]*href="\/account"[^>]*>Sign in<\/a>(?:<!-- -->)? first\./)
+  assert.equal(line(true, undefined), '', 'not known yet: no line')
+  for (const signedIn of [true, false, undefined]) assert.equal(line(false, signedIn), '', 'customer emails off: no line')
+  assert.match(readFileSync(new URL('../src/pages/InfoPage.css', import.meta.url), 'utf8'), /\.ks-mail-signin \{[^}]*min-height: 44px/)
+
+  assert.equal(client.enquirySentText('SKS-12', false, true), 'Thank you! We have received your request. Your request number is SKS-12. We are also sending it to your email. Please look in Spam too.')
+  assert.equal(client.enquirySentText('SKS-12', true, true), 'Thank you! We have received your request. Your request number is SKS-12. We have also sent this to you on WhatsApp. We are also sending it to your email. Please look in Spam too.')
+  const real = globalThis.fetch
+  try {
+    for (const [extra, emailQueued] of [[{}, false], [{ emailQueued: false }, false], [{ emailQueued: true }, true]]) {
+      globalThis.fetch = async () => new Response(JSON.stringify({ data: { reference: 'SKS-12', ...extra } }))
+      assert.equal((await client.sendInquiry({ name: 'Asha', message: 'Hello' }, 'key')).emailQueued, emailQueued)
+    }
+  } finally { globalThis.fetch = real }
+
+  const source = name => readFileSync(new URL('../src/' + name, import.meta.url), 'utf8')
+  const page = source('pages/InfoPage.tsx')
+  assert.equal(page.match(/<RequiredNote \/>\s*<EnquiryMailLine on=\{captcha\.email\} signedIn=\{signedIn\} \/>/g)?.length, 2, 'both forms, above the fields')
+  assert.equal(page.match(/enquirySentText\(sent\.reference, sent\.whatsappQueued, sent\.emailQueued\)/g)?.length, 2)
+  assert.match(source('components/InquiryCaptcha.tsx'), /setEmail\(data\?\.email === true\)/)
+  assert.match(source('components/Navbar.tsx'), /setSignedIn\(/, 'the nav shares what it already asked')
+  assert.doesNotMatch(page, /auth\/me/, 'no second request')
+  const privacy = renderToString(createElement(MemoryRouter, null, createElement(InfoPage, { page: 'privacy' })))
+  assert.match(privacy, /When you are signed in and send a form, we also email you, through Resend in the same way\. That email has your first name, the request number, the topic and the time, never what you typed\./)
 })
 
 test('the order page says how many WhatsApp codes the last 24 hours used, and warns in amber from 100', async () => {

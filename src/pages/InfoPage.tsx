@@ -13,6 +13,7 @@ import { useInquiryCaptcha } from '../components/InquiryCaptcha'
 import { LocationFields, placeAfterPick, submittedLocation, type LocationValues } from '../components/LocationFields'
 import { PhoneField, isIndia, submittedPhone } from '../components/PhoneField'
 import { Field, RequiredNote } from '../components/Field'
+import { useSignedIn } from '../data/signedIn'
 import { WhatsAppTick } from '../components/WhatsAppTick'
 import { WhatsAppVerify } from '../components/WhatsAppVerify'
 import { INDIA_ONLY_TEXT, VERIFY_LINE, checkEnquiryCode, knownEnquiryNumber, startEnquiryCode } from '../data/whatsappVerify'
@@ -96,6 +97,7 @@ function EnquiryForm({ topic }: { topic: Topic }) {
   const draftField = useRef<HTMLTextAreaElement>(null)
   const statusLine = useRef<HTMLParagraphElement>(null)
   const captcha = useInquiryCaptcha()
+  const signedIn = useSignedIn()
   const [phoneDigits, setPhoneDigits] = useState('')
   const code = useEnquiryCode(captcha, isIndia(place.country) ? phoneDigits : '', wa)
 
@@ -140,7 +142,7 @@ function EnquiryForm({ topic }: { topic: Topic }) {
         requestKey.current ??= crypto.randomUUID()
         const sent = await sendInquiry({ name, email, phone: phone || undefined,
           subject: topic.title, message: body, location, whatsappOptIn, whatsappVerification: whatsappOptIn ? code.id : undefined }, requestKey.current, captcha.token)
-        setCopyStatus(enquirySentText(sent.reference, sent.whatsappQueued))
+        setCopyStatus(enquirySentText(sent.reference, sent.whatsappQueued, sent.emailQueued))
         setSentCopy(sentCopyText(sent.reference, body, new Date()))
         requestKey.current = null
         form.reset()
@@ -170,6 +172,7 @@ function EnquiryForm({ topic }: { topic: Topic }) {
   return (
     <div data-clarity-mask="True"><form className="ks-support-form ks-form" onSubmit={openDraft} onChange={() => { setDraft(''); setCopyStatus(''); setSentCopy(''); requestKey.current = null }}>
       <RequiredNote />
+      <EnquiryMailLine on={captcha.email} signedIn={signedIn} />
       <fieldset disabled={sending}>
         <fieldset>
           <legend>Your details</legend>
@@ -209,6 +212,13 @@ function EnquiryForm({ topic }: { topic: Topic }) {
   )
 }
 
+// Above the fields, so nothing typed is lost by going to sign in. The email goes only to the signed-in account.
+export function EnquiryMailLine({ on, signedIn }: { on: boolean; signedIn: boolean | undefined }) {
+  if (!on || signedIn === undefined) return null
+  return <p className="ks-form-note">{signedIn ? 'We also email your request number to the address you signed in with.'
+    : <>Want your request number by email too? <Link className="ks-mail-signin" to="/account">Sign in</Link> first.</>}</p>
+}
+
 // The short "Send us a message" form in the Contact us section: name, phone and message.
 function ContactForm({ order }: { order: string }) {
   const [draft, setDraft] = useState<{ subject: string; body: string } | null>(null)
@@ -221,6 +231,7 @@ function ContactForm({ order }: { order: string }) {
   const preview = useRef<HTMLTextAreaElement>(null)
   const statusLine = useRef<HTMLParagraphElement>(null)
   const captcha = useInquiryCaptcha()
+  const signedIn = useSignedIn()
   const [phoneDigits, setPhoneDigits] = useState('')
   const code = useEnquiryCode(captcha, isIndia(place.country) ? phoneDigits : '', wa)
 
@@ -247,7 +258,7 @@ function ContactForm({ order }: { order: string }) {
         requestKey.current ??= crypto.randomUUID()
         const sent = await sendInquiry({ type: 'contact', name: value('name'), phone: phone || undefined,
           message: value('message'), whatsappOptIn, whatsappVerification: whatsappOptIn ? code.id : undefined }, requestKey.current, captcha.token)
-        setStatus(enquirySentText(sent.reference, sent.whatsappQueued))
+        setStatus(enquirySentText(sent.reference, sent.whatsappQueued, sent.emailQueued))
         setSentCopy(sentCopyText(sent.reference, value('message'), new Date()))
         requestKey.current = null
         form.reset()
@@ -281,6 +292,7 @@ function ContactForm({ order }: { order: string }) {
   return <div className="ks-info-message" data-clarity-mask="True">
     <form className="ks-support-form ks-form" onSubmit={prepare} onChange={() => { setDraft(null); setStatus(''); setSentCopy(''); requestKey.current = null }}>
       <RequiredNote />
+      <EnquiryMailLine on={captcha.email} signedIn={signedIn} />
       <fieldset disabled={sending}>
         <fieldset>
           <legend>Your details</legend>

@@ -17,9 +17,9 @@ export function checkEnquiryContact(form: HTMLFormElement, name: string, email: 
   return true
 }
 
-// The line shown after a request is sent; the second sentence only when the server queued the WhatsApp message.
-export const enquirySentText = (reference: string, whatsappQueued: boolean) =>
-  `Thank you! We have received your request. Your request number is ${reference}.${whatsappQueued ? ' We have also sent this to you on WhatsApp.' : ''}`
+// The line shown after a request is sent; the extra sentences only when the server queued that message.
+export const enquirySentText = (reference: string, whatsappQueued: boolean, emailQueued = false) =>
+  `Thank you! We have received your request. Your request number is ${reference}.${whatsappQueued ? ' We have also sent this to you on WhatsApp.' : ''}${emailQueued ? ' We are also sending it to your email. Please look in Spam too.' : ''}`
 
 export async function sendInquiry(fields: { type?: 'contact'; name: string; email?: string; phone?: string; subject?: string; message: string; location?: Partial<LocationValues>; whatsappOptIn?: boolean; whatsappVerification?: string }, key: string, captchaToken?: string) {
   const response = await fetch('/api/v1/inquiries', {
@@ -34,6 +34,6 @@ export async function sendInquiry(fields: { type?: 'contact'; name: string; emai
     // A refused WhatsApp check or an out-of-India number gets the page's own sentence; any other refusal keeps the server's words.
     throw Object.assign(new Error(verifyErrorText(payload?.error?.code, payload?.error?.details) ?? payload?.error?.message ?? 'The enquiry could not be sent. Please try again.'), { code: payload?.error?.code as string | undefined })
   }
-  return { reference: payload.data.reference as string, whatsappQueued: payload.data.whatsappQueued === true }
+  return { reference: payload.data.reference as string, whatsappQueued: payload.data.whatsappQueued === true, emailQueued: payload.data.emailQueued === true }
 }
 

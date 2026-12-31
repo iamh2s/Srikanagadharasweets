@@ -18,6 +18,7 @@ import type { Product } from '../pages/ModulePages'
 import { ProductSearch } from './ProductSearch'
 import { firebaseSignInEnabled } from '../data/firebaseConfig'
 import AdminAvatar from './AdminAvatar'
+import { setSignedIn } from '../data/signedIn'
 import './Navbar.css'
 
 // The props and route keys match the Navbar component you supplied.
@@ -331,6 +332,7 @@ export function Navbar({
       pending?.abort()
       window.clearTimeout(expiryTimer)
       setAccountPhoto(undefined)
+      setSignedIn(false)
     }
     function refresh() {
       window.clearTimeout(expiryTimer)
@@ -338,10 +340,12 @@ export function Navbar({
       const controller = new AbortController()
       pending = controller
       fetch('/api/v1/auth/me', { cache: 'no-store', signal: controller.signal })
-        .then(async response => response.ok ? (await response.json()).data : null)
+        .then(async response => response.ok ? (await response.json()).data : undefined)
         .then(session => {
           if (controller.signal.aborted) return
           setAccountPhoto(session?.photoUrl)
+          // null is a guest; undefined is no answer (the server is busy or down).
+          setSignedIn(session === undefined ? undefined : Boolean(session))
           const deadline = Date.parse(session?.idleExpiresAt ?? session?.expiresAt)
           if (session?.photoUrl && Number.isFinite(deadline)) {
             expiryTimer = window.setTimeout(refresh, sessionTimerDelay(deadline))
