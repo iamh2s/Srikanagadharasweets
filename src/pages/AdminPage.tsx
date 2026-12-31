@@ -23,7 +23,7 @@ import { SuperAdminManagement } from './SuperAdminManagement'
 import { CustomerErasureAdmin } from './AdminCustomerErasure'
 import { AdminProductRow } from '../components/AdminProductRow'
 import { AnnouncementsAdmin } from './AdminAnnouncements'
-import { AdminCourierCharge, CourierRefund, MarkSent, courierPanelShows, type SentAs } from './AdminCourierCharge'
+import { AdminCourierCharge, CourierRefund, MarkSent, courierPanelShows, type OrderEmails, type SentAs } from './AdminCourierCharge'
 import { AdminWhatsAppPanel, type WhatsAppMessages } from './AdminWhatsAppPanel'
 import { AdminOrderAlert } from './AdminOrderAlert'
 import { AdminCancelRefund, ConfirmedLink } from './AdminCancelRefund'
@@ -608,10 +608,9 @@ function SpecialOffersAdmin({ csrfToken }: { csrfToken: string }) {
 /** The name a chat greets: it goes to the order's contact, which on a gift with a receiver's number is the buyer, not the receiver. */
 export const chatName = (customer?: { recipient?: string; receiverContact?: string } | null) => customer?.receiverContact ? undefined : customer?.recipient
 
-const emailKinds = [['order_confirmed', 'Order confirmed'], ['order_cancelled', 'Order cancelled'],
-  ['delivery_charge', 'Delivery charge'], ['order_on_its_way', 'On the way']] as const
+const emailKinds: [keyof OrderEmails, string][] = [['order_confirmed', 'Order confirmed'], ['order_cancelled', 'Order cancelled'],
+  ['delivery_charge', 'Delivery charge'], ['order_on_its_way', 'On the way']]
 const emailWords = { queued: 'Waiting', sent: 'Sent', failed: 'Failed' }
-type OrderEmails = Partial<Record<typeof emailKinds[number][0], keyof typeof emailWords>>
 
 /** What the shop's server has mailed the customer about this order. Nothing without a row. */
 export function CustomerEmails({ emails }: { emails?: OrderEmails }) {
@@ -1139,7 +1138,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
       </div><div className="ks-order-side">
         <AdminOrderMeta order={order} part="status" />
         {orderRoutes && persistent && section === ordersSection && !orderArchived && courierPanelShows(order) && <AdminCourierCharge csrfToken={csrfToken}
-          order={{ reference: order.reference, recipient: chatName(order.quote?.customer), contact: order.quote?.customer?.contact, deliveryChargeStatus: order.deliveryChargeStatus, deliveryChargePaise: order.deliveryChargePaise, deliveryLinkUrl: order.deliveryLinkUrl }}
+          order={{ reference: order.reference, recipient: chatName(order.quote?.customer), contact: order.quote?.customer?.contact, deliveryChargeStatus: order.deliveryChargeStatus, deliveryChargePaise: order.deliveryChargePaise, deliveryLinkUrl: order.deliveryLinkUrl, emails: order.emails }}
           changed={update => setOrders(items => items.map(item => item.reference === order.reference ? { ...item, ...update } : item))} />}
         {orderRoutes && persistent && section === ordersSection && !orderArchived && order.orderStatus === 'Paid' && <MarkSent csrfToken={csrfToken}
           order={{ ...order, recipient: chatName(order.quote?.customer), contact: order.quote?.customer?.contact }}

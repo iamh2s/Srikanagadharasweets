@@ -1755,7 +1755,37 @@ test('the shop says it sends email, not WhatsApp: before paying and after, and t
   const { publicPages } = await vite.ssrLoadModule('/shared/seo.ts')
   const said = JSON.stringify([topics.faq, topics.shipping, topics.returns, topics.terms, deliveryPage, publicPages])
   assert.doesNotMatch(said.replaceAll('call or WhatsApp us with your choice', ''), /whats ?app/i)
-  for (const words of [/Resend is a US company, so this data leaves India/, /email address, first name, order number, sweets, amounts, town, PIN code and tracking number/, /keeps a copy for 30 days/]) assert.match(JSON.stringify(topics.privacy), words)
+  for (const words of [/so this data leaves India\./, /email address, first name, order number, sweets, amounts, town, PIN code and tracking number/, /Resend is a company in the USA\. It stores a copy of these emails there for 30 days\./]) assert.match(JSON.stringify(topics.privacy), words)
+})
+
+test('with email on, the hand-sent WhatsApp links of an order go, unless that one mail failed', async () => {
+  const { AdminCourierCharge, MarkSent } = await vite.ssrLoadModule('/src/pages/AdminCourierCharge.tsx')
+  const { AdminCancelRefund, confirmedChat } = await vite.ssrLoadModule('/src/pages/AdminCancelRefund.tsx')
+  const order = { reference: 'abcd1234-0000-4000-8000-000000000000', recipient: 'Asha', contact: '919876543210', totalPaise: 50000 }
+  const html = (component, extra, more) => renderToString(createElement(component, { order: { ...order, ...extra }, csrfToken: 't', changed() {}, ...more }))
+
+  assert.ok(confirmedChat(order), 'email off: as before')
+  assert.equal(confirmedChat({ ...order, emails: {} }), null)
+  assert.equal(confirmedChat({ ...order, emails: { order_confirmed: 'queued' } }), null)
+  assert.ok(confirmedChat({ ...order, emails: { order_confirmed: 'failed' } }))
+
+  const cancelled = emails => html(AdminCancelRefund, { emails, cancel: { at: null, refundPaise: 40000, keptPaise: 10000 }, refunds: [] })
+  assert.match(cancelled(undefined), /Tell the customer on WhatsApp/)
+  assert.doesNotMatch(cancelled({}), /wa\.me/)
+  assert.match(cancelled({ order_cancelled: 'failed' }), /Tell the customer on WhatsApp/)
+
+  const sent = emails => html(MarkSent, { emails, sentAt: '2026-12-30T05:00:00.000Z', dispatch: { at: 'then', courier: 'DTDC', tracking: 'X1' } })
+  assert.equal(sent(undefined), '')
+  assert.equal(sent({ order_on_its_way: 'sent' }), '')
+  assert.match(sent({ order_on_its_way: 'failed' }), /href="https:\/\/wa\.me\/919876543210\?text=[^"]*DTDC[^"]*"[^>]*>Tell the customer on WhatsApp/)
+
+  const charge = emails => html(AdminCourierCharge, { emails, deliveryChargeStatus: 'SENT', deliveryChargePaise: 10300, deliveryLinkUrl: 'https://rzp.io/i/abc' })
+  assert.match(charge(undefined), />Delivery charge on WhatsApp</)
+  assert.match(charge({}), />Send the delivery charge</)
+  assert.doesNotMatch(charge({}) + charge({ delivery_charge: 'sent' }), /WhatsApp/)
+  assert.match(charge({ delivery_charge: 'failed' }), />Open WhatsApp</)
+  assert.match(readFileSync(new URL('../src/pages/AdminCourierCharge.tsx', import.meta.url), 'utf8'), /The customer gets it by email in a minute\./)
+  assert.match(readFileSync(new URL('../src/pages/AdminPage.tsx', import.meta.url), 'utf8'), /<AdminCourierCharge[^\n]*\n[^\n]*emails: order\.emails/, 'the card hands the emails to the delivery charge box')
 })
 
 test('the order page says how many WhatsApp codes the last 24 hours used, and warns in amber from 100', async () => {

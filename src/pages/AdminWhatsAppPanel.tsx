@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { sentChat, type SentAs } from './AdminCourierCharge'
+import { mailed, sentChat, type OrderEmails, type SentAs } from './AdminCourierCharge'
 
 const messages = [
   { key: 'order_confirmed', label: 'Send order confirmed' },
@@ -37,7 +37,7 @@ const isPanel = (value: unknown): value is WhatsAppMessages => typeof value === 
 
 /** On an order: send the order confirmed, order cancelled or delivery charge message to the customer on WhatsApp. */
 export function AdminWhatsAppPanel({ order, csrfToken, refresh }: {
-  order: { reference: string; recipient?: string; contact?: string; dispatch?: SentAs | null; cancel?: object | null; whatsappMessages?: unknown }
+  order: { reference: string; recipient?: string; contact?: string; dispatch?: SentAs | null; cancel?: object | null; whatsappMessages?: unknown; emails?: OrderEmails }
   csrfToken: string; refresh: () => void
 }) {
   const [sending, setSending] = useState<Key | null>(null)
@@ -50,7 +50,7 @@ export function AdminWhatsAppPanel({ order, csrfToken, refresh }: {
   const statusOf = (key: Key) => done[key] ?? wa.status[key]
   // The server's own message on "Mark as sent".
   const way = wa.status.order_on_its_way
-  const chat = way === 'failed' && !order.cancel && sentChat(order, order.dispatch?.courier ?? null, order.dispatch?.tracking ?? null)
+  const chat = way === 'failed' && !order.cancel && !mailed(order.emails, 'order_on_its_way') && sentChat(order, order.dispatch?.courier ?? null, order.dispatch?.tracking ?? null)
 
   async function send(key: Key) {
     if (!window.confirm('Send this message to the customer on WhatsApp?')) return
