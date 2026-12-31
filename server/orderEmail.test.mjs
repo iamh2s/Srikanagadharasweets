@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { messageRound, orderEmail, readOrderEmail, sendOrderEmail } from './dist/server/infrastructure/orderEmail.js'
+import { deliveryPaidEmail, messageRound, orderEmail, readOrderEmail, sendOrderEmail } from './dist/server/infrastructure/orderEmail.js'
 
 // A fake key shape only; never a real one.
 const key = 're_fixture_' + 'x'.repeat(24)
@@ -33,6 +33,19 @@ test('the email holds the order number, total, sweets, town and PIN and the fixe
   assert.match(orderEmail(readOrderEmail({ ...env, CHECKOUT_MODE: 'closing', AUTH_ORIGIN: 'https://shop-staging.example.test' }), order).subject, /^TEST: /, 'also while the test shop closes')
   const many = orderEmail(config, { ...order, lines: Array.from({ length: 7 }, (_, n) => ({ productName: 'Sweet ' + n, weightGrams: 250, quantity: 1 })) })
   assert.match(many.text, /Sweet 4 250g × 1 and 3 more\n/)
+})
+
+test('the delivery-paid email says what to do next: send the parcel, nothing more, or send the money back', () => {
+  const paid = { id: order.id, deliveryChargePaise: 20600, deliveryAddress: order.deliveryAddress, open: true, refundDue: false }
+  const lines = ['Order: 8F3C2A71', 'Delivery charge paid: ₹206', 'Town and PIN code: Chennai, 600001', '']
+  const link = 'Open the orders: https://shop.example.test/adminofkanagadhara/orders'
+  assert.deepEqual(deliveryPaidEmail(config, paid), { from: config.from, to: 'srikanagadharasweets@gmail.com', subject: 'Delivery charge paid: 8F3C2A71',
+    text: [...lines, 'Next: give the parcel to the courier. Then open the order and press “Send: order is on the way”.', link].join('\n') })
+  assert.equal(deliveryPaidEmail(config, { ...paid, open: false }).text, [...lines, link].join('\n'))
+  const back = deliveryPaidEmail(readOrderEmail({ ...env, CHECKOUT_MODE: 'staging' }), { ...paid, open: false, refundDue: true })
+  assert.equal(back.text, [...lines, 'This order is cancelled. Please send the delivery charge back: open the order.', link].join('\n'))
+  assert.equal(back.subject, 'TEST: Delivery charge paid: 8F3C2A71')
+  assert.doesNotMatch(JSON.stringify(back), /Gift|9000000001|Fixture Street/)
 })
 
 test('a line break or a link in stored text changes neither the subject nor the lines of the email', () => {

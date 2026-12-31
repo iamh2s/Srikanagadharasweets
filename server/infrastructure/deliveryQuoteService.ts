@@ -557,7 +557,7 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
   // order at a time, so one bad order can't jam the batch (M6).
   async function sweep(batch = 10) {
     const instant = new Date(now())
-    const counts = { orders: 0, ended: 0, verified: 0, closed: 0, failed: 0 }
+    const counts = { orders: 0, ended: 0, verified: 0, closed: 0, courierPaid: 0, failed: 0 }
     const due = await db.$queryRaw<{ orderId: string }[]>`
       WITH due AS (
         -- SKIP LOCKED is on the order row, which is always locked before its quote rows (auditor checklist).
@@ -601,6 +601,17 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
       }
     }
     if (closing) await closeLinks(batch, counts)
+    // Open courier links: a paid one is found here too when its webhook never came.
+    // shortcut: 10 at random, and an expired link stays in the draw; add a last-checked time when hundreds are open.
+    const couriers = await db.$queryRaw<{ linkId: string }[]>`SELECT "deliveryLinkId" AS "linkId" FROM "CommerceOrder"
+      WHERE "deliveryChargeStatus" = 'SENT' AND "deliveryLinkId" IS NOT NULL ORDER BY random() LIMIT ${batch}`
+    for (const { linkId } of couriers) {
+      try {
+        if (await deliveryLinkEvent(linkId, Date.now() + 10_000) === 'paid') counts.courierPaid++
+      } catch {
+        counts.failed++
+      }
+    }
     return counts
   }
 
@@ -681,7 +692,8 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
     }
   }
 
-  // A webhook for a courier link: Razorpay's own state, read back, marks it PAID once. null = not a courier link of ours.
+  // A webhook for a courier link, or the sweep: Razorpay's own state, read back, marks it PAID once ('paid' for the caller that did).
+  // null = not a courier link of ours.
   async function deliveryLinkEvent(id: string, deadline: number) {
     const order = await db.commerceOrder.findUnique({ where: { deliveryLinkId: id },
       select: { id: true, deliveryChargeStatus: true, deliveryChargePaise: true } })
@@ -695,9 +707,9 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
       return 'done' as const
     }
     // NONE too: a payment that reached Razorpay just before we closed the link still counts, and is shown for refund.
-    await db.commerceOrder.updateMany({ where: { id: order.id, deliveryLinkId: id, deliveryChargeStatus: { not: 'PAID' } },
+    const { count } = await db.commerceOrder.updateMany({ where: { id: order.id, deliveryLinkId: id, deliveryChargeStatus: { not: 'PAID' } },
       data: { deliveryChargeStatus: 'PAID', deliveryPaidAt: new Date(now()) } })
-    return 'done' as const
+    return count ? 'paid' as const : 'done' as const
   }
 
   // After a refund of the order's own payment: once it is refunded in full or cancelled, an open courier link is cancelled, so nobody

@@ -11,6 +11,7 @@ import { customerOrderRoutes } from './dist/server/infrastructure/customerOrders
 import { commercePaymentRoutes } from './dist/server/infrastructure/commercePayments.js'
 import { postgresAdminRoutes } from './dist/server/infrastructure/postgresAdmin.js'
 import { mailLinkChannel } from './dist/server/infrastructure/customerEmail.js'
+import { orderEmailSender, readOrderEmail } from './dist/server/infrastructure/orderEmail.js'
 import { istTime, readQuoteMessages, whatsAppSender } from './dist/server/infrastructure/whatsapp.js'
 
 // R16 delivery quotes (docs/delivery-quotes-spec.md) on a disposable database. Razorpay is a fake that keeps its links,
@@ -1352,6 +1353,61 @@ test('courier charge: the shop sends the courier fee plus 3 % on its own link, a
   assert.equal(razorpay.calls.length, calls)
   assert.deepEqual((await db.adminAuditEvent.findMany({ where: { action: 'Delivery charge sent', reference: placed.id } }))
     .map(event => event.detail).sort(), ['courier ₹100, buyer pays 10300 paise', 'courier ₹85, buyer pays 8800 paise'])
+})
+
+test('a paid courier link is found without the webhook, once; an open, expired or failing one changes nothing', async t => {
+  const row = id => db.commerceOrder.findUniqueOrThrow({ where: { id } })
+  async function withLink() {
+    const { id } = await placeOrder(await newBuyer())
+    await db.commerceOrder.update({ where: { id }, data: { paymentState: 'PAID', paidAt: new Date(now) } })
+    const sent = await admin('/orders/' + id + '/delivery-charge', { method: 'POST', body: { courierRupees: 200 } })
+    assert.equal(sent.status, 200, JSON.stringify(sent.body))
+    return { id, link: (await row(id)).deliveryLinkId }
+  }
+  const [paid, open, expired, failing, both] = [await withLink(), await withLink(), await withLink(), await withLink(), await withLink()]
+  const paying = link => razorpay.pay(link, 'pay_DC' + randomUUID().replaceAll('-', '').slice(0, 12))
+  assert.ok(await db.commerceOrder.count({ where: { deliveryChargeStatus: 'SENT' } }) <= 10, 'one round asks about every open link here')
+  const lines = []
+  for (const method of ['log', 'info', 'warn', 'error']) t.mock.method(console, method, (...args) => { lines.push(args.map(String).join(' ')) })
+
+  paying(paid.link)
+  razorpay.links.get(expired.link).status = 'expired'
+  const calls = razorpay.calls.length
+  razorpay.down.add('payment_links/' + failing.link)
+  const counts = await payments.sweep()
+  razorpay.down.delete('payment_links/' + failing.link)
+  assert.deepEqual([counts.courierPaid, counts.failed], [1, 1])
+  for (const { link } of [paid, open, expired, failing]) assert.ok(razorpay.calls.slice(calls).some(call => call.method === 'GET' && call.path === 'payment_links/' + link), 'each link was asked about')
+  const found = await row(paid.id)
+  assert.deepEqual([found.deliveryChargeStatus, found.deliveryPaidAt.getTime()], ['PAID', now])
+  for (const { id, link } of [open, expired, failing]) {
+    const { deliveryChargeStatus, deliveryLinkId, deliveryPaidAt } = await row(id)
+    assert.deepEqual([deliveryChargeStatus, deliveryLinkId, deliveryPaidAt], ['SENT', link, null])
+  }
+
+  // The webhook twice and two sweeps at the same time: paid once, and one email to the shop.
+  const payment = paying(both.link)
+  const event = () => webhook('payment_link.paid', { payment_link: razorpay.links.get(both.link), payment })
+  const [first, second, ...sweeps] = await Promise.all([event(), event(), payments.sweep(), payments.sweep()])
+  assert.deepEqual([first.status, second.status], [204, 204])
+  assert.ok(sweeps[0].courierPaid + sweeps[1].courierPaid <= 1)
+  const once = await row(both.id)
+  assert.equal(once.deliveryChargeStatus, 'PAID')
+  now += 60_000
+  assert.equal((await event()).status, 204)
+  assert.equal((await payments.sweep()).courierPaid, 0)
+  assert.equal((await row(both.id)).deliveryPaidAt.getTime(), once.deliveryPaidAt.getTime())
+  // The email's 24 hours run on the database's clock, not the suite's.
+  await db.commerceOrder.update({ where: { id: both.id }, data: { deliveryPaidAt: new Date() } })
+  const mails = []
+  const mail = orderEmailSender(db, readOrderEmail({ RESEND_API_KEY: 're_fixture_' + 'x'.repeat(24), AUTH_ORIGIN: 'https://shop.example.test' }),
+    async (_target, init) => { mails.push(JSON.parse(init.body).subject); return Response.json({ id: 'mail' }) })
+  await mail.run()
+  assert.equal((await event()).status, 204)
+  await payments.sweep()
+  await mail.run()
+  assert.deepEqual(mails, ['Delivery charge paid: ' + both.id.slice(0, 8).toUpperCase()])
+  for (const line of lines) for (const { id, link } of [paid, open, expired, failing, both]) assert.ok(!line.includes(link) && !line.includes(id) && !line.includes('rzp.io'), line)
 })
 
 test('courier charge on a refunded order: a full refund cancels the open link, and a paid charge asks the shop to refund it too', async () => {

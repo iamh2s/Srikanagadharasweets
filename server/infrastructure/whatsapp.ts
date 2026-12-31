@@ -152,9 +152,11 @@ export function sweetsText({ lines, offerLines }: OrderItems) {
 // sks_new_order's {{1}}..{{4}}, for the shop itself: the order number as the admin card shows it, the sweets, the rupees paid,
 // city and PIN (Meta refuses an empty one). Never the customer's name, phone or street. The city is typed by the customer, so only letters go (no link, no number).
 export function newOrderParameters(order: { id: string, totalPaise: number, deliveryAddress: unknown } & OrderItems) {
-  const { city, pincode } = (order.deliveryAddress ?? {}) as { city?: unknown, pincode?: unknown }
-  const place = [String(city ?? '').replace(/[^\p{L}\p{M}'-]+/gu, ' '), String(pincode ?? '')].map(text => sanitize(text, 60)).filter(Boolean).join(', ')
-  return [order.id.slice(0, 8).toUpperCase(), sanitize(sweetsText(order), SWEETS_LENGTH + 20), rupees(order.totalPaise), place || 'not given']
+  return [order.id.slice(0, 8).toUpperCase(), sanitize(sweetsText(order), SWEETS_LENGTH + 20), rupees(order.totalPaise), placeText(order.deliveryAddress)]
+}
+export function placeText(address: unknown) {
+  const { city, pincode } = (address ?? {}) as { city?: unknown, pincode?: unknown }
+  return [String(city ?? '').replace(/[^\p{L}\p{M}'-]+/gu, ' '), String(pincode ?? '')].map(text => sanitize(text, 60)).filter(Boolean).join(', ') || 'not given'
 }
 
 // The messages an admin sends by hand (owner, 21 Dec). The old confirmation consent (wa-v1) covers only the confirmation;
@@ -297,9 +299,9 @@ export const refundedPaise = Prisma.sql`GREATEST(COALESCE(o."cancelRefundPaise",
   WHERE r."orderId" = o."id" AND r."providerPaymentId" IS NULL AND r."state" <> 'FAILED'))::int`
 
 // One row at a time, on the database clock: a due QUEUED row, or a SENDING row whose lease ran out (its holder died).
-// Each sender takes its own rows only: the shop's email, the customers' emails, WhatsApp's (its channels never start with M), or R8's confirmations alone.
+// Each sender takes its own rows only: the shop's emails (a new order before a paid delivery charge), the customers' emails, WhatsApp's (its channels never start with M), or R8's confirmations alone.
 const channelsOf = {
-  shop: Prisma.sql`"channel" = 'MAIL_SHOP_ORDER'`, customers: Prisma.sql`"channel" LIKE 'M%' AND "channel" <> 'MAIL_SHOP_ORDER'`,
+  shop: Prisma.sql`"channel" IN ('MAIL_SHOP_ORDER', 'MAIL_SHOP_DC')`, customers: Prisma.sql`"channel" LIKE 'M%' AND "channel" NOT IN ('MAIL_SHOP_ORDER', 'MAIL_SHOP_DC')`,
   whatsapp: Prisma.sql`"channel" NOT LIKE 'M%'`, confirmations: Prisma.sql`"channel" = 'WHATSAPP'`,
 }
 export async function claimNotification(db: PrismaClient, kind: keyof typeof channelsOf) {
@@ -307,7 +309,7 @@ export async function claimNotification(db: PrismaClient, kind: keyof typeof cha
     WITH due AS (
       SELECT "id" FROM "CommerceNotification"
       WHERE ${channelsOf[kind]} AND (("state" = 'QUEUED' AND "nextAttemptAt" <= now()) OR ("state" = 'SENDING' AND "leaseUntil" < now()))
-      ORDER BY "nextAttemptAt", "id" LIMIT 1 FOR UPDATE SKIP LOCKED
+      ORDER BY "channel" = 'MAIL_SHOP_DC', "nextAttemptAt", "id" LIMIT 1 FOR UPDATE SKIP LOCKED
     )
     UPDATE "CommerceNotification" AS n
     SET "state" = 'SENDING', "leaseUntil" = now() + interval '2 minutes', "claimToken" = gen_random_uuid(), "attempts" = n."attempts" + 1
@@ -328,16 +330,16 @@ export async function recordNotification(db: PrismaClient, row: Claimed, outcome
       "leaseUntil" = NULL WHERE "id" = ${row.id}::uuid AND "claimToken" = ${row.claimToken}::uuid RETURNING "state"`
   }
   // An auth error undoes the claim's attempt, so fixing the token sends the row. A confirmation and the
-  // shop's email give up 24 h after payment; a quote-order row (§7) and a customer's email give up at their own check. No email
+  // shop's emails give up 24 h after their payment; a quote-order row (§7) and a customer's email give up at their own check. No email
   // gives up after a number of tries: a used-up daily allowance lasts for hours.
   const counted = outcome.kind === 'retry'
   const minutes = counted ? backoffMinutes[Math.min(row.attempts, backoffMinutes.length) - 1] : authBackoffMinutes
   const exhausted = counted && row.attempts >= maxAttempts && !row.channel.startsWith('M')
+  const over = Prisma.sql`${exhausted} OR CASE WHEN n."channel" = 'MAIL_SHOP_DC' THEN o."deliveryPaidAt" WHEN n."channel" IN ('WHATSAPP', 'MAIL_SHOP_ORDER') THEN o."paidAt" END
+    <= now() - ${SEND_WINDOW_HOURS}::int * interval '1 hour'`
   return db.$queryRaw<{ state: string }[]>`UPDATE "CommerceNotification" AS n SET
-    "state" = CASE WHEN ${exhausted} OR (n."channel" IN ('WHATSAPP', 'MAIL_SHOP_ORDER') AND o."paidAt" <= now() - ${SEND_WINDOW_HOURS}::int * interval '1 hour')
-      THEN 'FAILED' ELSE 'QUEUED' END,
-    "lastError" = CASE WHEN ${exhausted} OR (n."channel" IN ('WHATSAPP', 'MAIL_SHOP_ORDER') AND o."paidAt" <= now() - ${SEND_WINDOW_HOURS}::int * interval '1 hour')
-      THEN 'GAVE_UP' ELSE ${outcome.code} END,
+    "state" = CASE WHEN ${over} THEN 'FAILED' ELSE 'QUEUED' END,
+    "lastError" = CASE WHEN ${over} THEN 'GAVE_UP' ELSE ${outcome.code} END,
     "attempts" = n."attempts" - ${counted ? 0 : 1}, "nextAttemptAt" = now() + ${minutes}::int * interval '1 minute', "leaseUntil" = NULL
     FROM "CommerceOrder" o
     WHERE o."id" = n."orderId" AND n."id" = ${row.id}::uuid AND n."claimToken" = ${row.claimToken}::uuid RETURNING n."state"`
