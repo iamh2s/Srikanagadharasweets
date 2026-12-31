@@ -6,14 +6,16 @@ type Charged = {
   deliveryChargeStatus?: ChargeStatus; deliveryPaidAt?: string | null; deliveryLinkUrl?: string | null; deliveryChargePaise?: number | null
 }
 
+/** The waiting cards, each with its payment link. */
 export const waitingForCharge = (items: Charged[]) =>
-  new Set(items.filter(item => item.deliveryChargeStatus === 'SENT' && item.stage !== 'cancelled').map(item => item.reference))
+  new Map(items.filter(item => item.deliveryChargeStatus === 'SENT' && item.stage !== 'cancelled').map(item => [item.reference, item.deliveryLinkUrl]))
 
-/** Only the charge and the emails, and only into the cards that were waiting when the read began: an answer can be older than what was just done here. */
-export function mergeCharges<T extends Charged>(items: T[], fresh: Charged[], waiting: Set<string>): T[] {
+/** Only the charge and the emails, and only into a card that was waiting when the read began and still has that link:
+ *  an answer can be older than a charge just sent here. */
+export function mergeCharges<T extends Charged>(items: T[], fresh: Charged[], waiting: ReturnType<typeof waitingForCharge>): T[] {
   const answers = new Map(fresh.map(order => [order.reference, order]))
   return items.map(item => {
-    const answer = waiting.has(item.reference) && answers.get(item.reference)
+    const answer = waiting.has(item.reference) && waiting.get(item.reference) === item.deliveryLinkUrl && answers.get(item.reference)
     if (!answer) return item
     const { deliveryChargeStatus, deliveryPaidAt, deliveryLinkUrl, deliveryChargePaise, emails } = answer
     return { ...item, deliveryChargeStatus, deliveryPaidAt, deliveryLinkUrl, deliveryChargePaise, emails }

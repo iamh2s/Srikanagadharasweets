@@ -910,7 +910,7 @@ test('the quiet refresh merges only the charge and the emails, only into cards t
   const { mergeCharges, waitingForCharge } = await vite.ssrLoadModule('/src/data/chargeWatch.ts')
   const card = (reference, extra) => ({ reference, amountPaise: 1, adminNote: 'mine', deliveryChargeStatus: 'SENT', ...extra })
   const items = [card('a'), card('b', { stage: 'confirmed' }), card('c', { deliveryChargeStatus: 'NONE' }), card('d', { stage: 'cancelled' }), card('gone')]
-  assert.deepEqual([...waitingForCharge(items)], ['a', 'b', 'gone'])
+  assert.deepEqual([...waitingForCharge(items).keys()], ['a', 'b', 'gone'])
   const fresh = [
     { reference: 'b', amountPaise: 999, adminNote: 'theirs', stage: 'sent', deliveryChargeStatus: 'PAID', deliveryPaidAt: 'then', deliveryLinkUrl: 'u', deliveryChargePaise: 20600, emails: { delivery_charge: 'sent' } },
     { reference: 'a', deliveryChargeStatus: 'SENT' }, { reference: 'c', deliveryChargeStatus: 'PAID' }, { reference: 'new', deliveryChargeStatus: 'PAID' },
@@ -921,7 +921,15 @@ test('the quiet refresh merges only the charge and the emails, only into cards t
   assert.equal(merged[2], items[2], 'a card that was not waiting is left alone: the answer may be older than what was just done')
   assert.equal(merged[4], items[4], 'not in the answer (a filter): untouched')
   // Sent while the read was on its way: not in the waiting set, so the older answer can't undo it.
-  assert.equal(mergeCharges([card('c')], [{ reference: 'c', deliveryChargeStatus: 'NONE' }], new Set())[0].deliveryChargeStatus, 'SENT')
+  assert.equal(mergeCharges([card('c')], [{ reference: 'c', deliveryChargeStatus: 'NONE' }], new Map())[0].deliveryChargeStatus, 'SENT')
+  // A read starts, the admin sends a new charge, then the old answer arrives: the new link and amount stay.
+  const before = [card('e', { deliveryLinkUrl: 'https://rzp.io/old', deliveryChargePaise: 10300 })]
+  const started = waitingForCharge(before)
+  const resent = [{ ...before[0], deliveryLinkUrl: 'https://rzp.io/new', deliveryChargePaise: 20600 }]
+  const old = [{ reference: 'e', deliveryChargeStatus: 'SENT', deliveryLinkUrl: 'https://rzp.io/old', deliveryChargePaise: 10300 }]
+  assert.equal(mergeCharges(resent, old, started)[0], resent[0])
+  // The link is still the one the read began with: a newer one from the server comes in.
+  assert.equal(mergeCharges(before, [{ ...old[0], deliveryLinkUrl: 'https://rzp.io/other' }], started)[0].deliveryLinkUrl, 'https://rzp.io/other')
 })
 
 test('the quiet refresh runs every 20 seconds on a visible page, at once when the tab is back, and ends at a refusal', async t => {
