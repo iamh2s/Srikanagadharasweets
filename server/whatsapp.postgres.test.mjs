@@ -435,7 +435,7 @@ test('enquiry forms: the contact type, the WhatsApp tick, and one request receiv
   const contact = { type: 'contact', name: 'Meena Kumari', phone, message: 'Do you deliver on Sunday?', whatsappOptIn: true }
   // Contact: name, phone and message, no email or topic; anything else is refused.
   const first = await send(contact)
-  assert.deepEqual([first.status, first.body.data], [201, { reference: first.id, whatsappQueued: true }])
+  assert.deepEqual([first.status, first.body.data], [201, { reference: first.id, whatsappQueued: true, emailQueued: false }])
   const stored = await db.customerEnquiry.findUniqueOrThrow({ where: { id: first.id } })
   assert.deepEqual([stored.subject, stored.email, stored.whatsappOptIn], ['Message to the shop', '', true])
   const repeat = await send(contact, { id: first.id })
