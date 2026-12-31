@@ -8,8 +8,10 @@ import './AdminCancelRefund.css'
 export type ChargeStatus = 'NONE' | 'SENT' | 'PAID'
 /** The customer mails of an order. Missing: email is off or the customer has no address. */
 export type OrderEmails = Partial<Record<'order_confirmed' | 'order_cancelled' | 'delivery_charge' | 'order_on_its_way', 'queued' | 'sent' | 'failed'>>
-/** True when the server mails this one by itself, so nobody sends it by hand: email is on and that mail has not failed. */
-export const mailed = (emails: OrderEmails | undefined, kind: keyof OrderEmails) => Boolean(emails) && emails![kind] !== 'failed'
+/** True while the server's mail of this one is waiting or gone, so nobody sends it by hand. */
+export const mailed = (emails: OrderEmails | undefined, kind: keyof OrderEmails) => emails?.[kind] === 'queued' || emails?.[kind] === 'sent'
+/** For what was done on this page a moment ago: the server has no row yet but is about to mail it, when email is on. */
+export const mailComing = (emails: OrderEmails | undefined, kind: keyof OrderEmails) => Boolean(emails) && emails![kind] !== 'failed'
 export type CourierOrder = {
   reference: string; recipient?: string; contact?: string
   deliveryChargeStatus?: ChargeStatus; deliveryChargePaise?: number | null; deliveryLinkUrl?: string | null
@@ -138,10 +140,11 @@ export function MarkSent({ order, csrfToken, changed }: {
   useEffect(() => { if (sent) result.current?.focus() }, [sent])
   // The box stays after its own send, when the order already says "sent".
   if (!sent && (order.sentAt || order.cancel)) {
-    // The "on its way" mail failed: the hand message is the way left.
-    const failed = !order.cancel && order.emails?.order_on_its_way === 'failed' && sentChat(order, order.dispatch?.courier ?? null, order.dispatch?.tracking ?? null)
-    return failed ? <div className="ks-admin-courier ks-admin-refund">
-      <a href={failed} className="ks-admin-edit ks-courier-link" target="_blank" rel="noopener noreferrer">Tell the customer on WhatsApp</a>
+    // Email is on but no "on its way" mail is waiting or gone: the hand message is the way left. With WhatsApp on, its panel has it.
+    const hand = !order.cancel && order.emails && !mailed(order.emails, 'order_on_its_way') && !order.whatsappMessages?.enabled
+      && sentChat(order, order.dispatch?.courier ?? null, order.dispatch?.tracking ?? null)
+    return hand ? <div className="ks-admin-courier ks-admin-refund">
+      <a href={hand} className="ks-admin-edit ks-courier-link" target="_blank" rel="noopener noreferrer">Tell the customer on WhatsApp</a>
     </div> : null
   }
   async function mark() {
@@ -154,7 +157,7 @@ export function MarkSent({ order, csrfToken, changed }: {
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'Not saved. Try again.') }
     setPending(false)
   }
-  const byMail = mailed(order.emails, 'order_on_its_way')
+  const byMail = mailComing(order.emails, 'order_on_its_way')
   const chat = sent && !sent.itself && !byMail && sentChat(order, sent.courier, sent.tracking)
   return <div className="ks-admin-courier ks-admin-refund">
     {sent ? <>
@@ -201,10 +204,10 @@ export function AdminCourierCharge({ order, csrfToken, changed }: {
   const [mailing, setMailing] = useState(false)
   const status = order.deliveryChargeStatus ?? 'NONE'
   const preview = chargePreview(typed)
-  // After a failed mail the hand message is the way left, also when the page was opened again.
-  const failedChat = order.emails?.delivery_charge === 'failed' && status === 'SENT' && order.deliveryChargePaise && order.deliveryLinkUrl
+  // Email is on but no mail of this link is waiting or gone: the hand message is there again, also when the page was opened again.
+  const storedChat = order.emails && !mailed(order.emails, 'delivery_charge') && status === 'SENT' && order.deliveryChargePaise && order.deliveryLinkUrl
     ? whatsappLink({ recipient: order.recipient, contact: order.contact, id: order.reference, amountPaise: order.deliveryChargePaise, shortUrl: order.deliveryLinkUrl }) : null
-  const handChat = mailing ? null : chat ?? failedChat
+  const handChat = mailing ? null : chat ?? storedChat
 
   async function send() {
     if (!preview || pending) return
