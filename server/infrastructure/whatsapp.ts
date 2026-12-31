@@ -159,11 +159,11 @@ export function sweetsText({ lines, offerLines }: OrderItems) {
   return items.slice(0, shown).join(', ') + (shown < items.length ? ' and ' + (items.length - shown) + ' more' : '')
 }
 // sks_new_order's {{1}}..{{4}}, for the shop itself: the order number as the admin card shows it, the sweets, the rupees paid,
-// city and PIN. Never the customer's name, phone or street. The city is typed by the customer, so only letters go (no link, no number).
+// city and PIN (Meta refuses an empty one). Never the customer's name, phone or street. The city is typed by the customer, so only letters go (no link, no number).
 export function newOrderParameters(order: { id: string, totalPaise: number, deliveryAddress: unknown } & OrderItems) {
   const { city, pincode } = (order.deliveryAddress ?? {}) as { city?: unknown, pincode?: unknown }
   const place = [String(city ?? '').replace(/[^\p{L}\p{M}'-]+/gu, ' '), String(pincode ?? '')].map(text => sanitize(text, 60)).filter(Boolean).join(', ')
-  return [order.id.slice(0, 8).toUpperCase(), sanitize(sweetsText(order), SWEETS_LENGTH + 20), rupees(order.totalPaise), place]
+  return [order.id.slice(0, 8).toUpperCase(), sanitize(sweetsText(order), SWEETS_LENGTH + 20), rupees(order.totalPaise), place || 'not given']
 }
 
 // The messages an admin sends by hand (owner, 21 Dec). The old confirmation consent (wa-v1) covers only the confirmation;
@@ -293,18 +293,23 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
 
   // Paid, opted-in orders paid within 24 h get one QUEUED row. Orders made while the feature was off have no opt-in.
   // While a shop number is saved, every order paid within 24 h also gets one for the shop: no consent, it holds no customer contact.
+  // The shop's comes second and may fail: it never holds up the customers' messages.
   async function enqueue() {
-    const shop = messages ? await db.$executeRaw`INSERT INTO "CommerceNotification" ("id", "orderId", "channel", "state", "attempts", "nextAttemptAt", "createdAt")
-      SELECT gen_random_uuid(), o."id", 'WA_SHOP_ORDER', 'QUEUED', 0, now(), now() FROM "CommerceOrder" o
-      WHERE o."paymentState" = 'PAID' AND o."cancelledAt" IS NULL AND o."paidAt" > now() - ${SEND_WINDOW_HOURS}::int * interval '1 hour'
-        AND EXISTS (SELECT 1 FROM "OrderAlert" WHERE "phone" IS NOT NULL)
-        AND NOT EXISTS (SELECT 1 FROM "CommerceNotification" n WHERE n."orderId" = o."id" AND n."channel" = 'WA_SHOP_ORDER')
-      ON CONFLICT ("orderId", "channel") DO NOTHING` : 0
-    return shop + await db.$executeRaw`INSERT INTO "CommerceNotification" ("id", "orderId", "channel", "state", "attempts", "nextAttemptAt", "createdAt")
+    const customers = await db.$executeRaw`INSERT INTO "CommerceNotification" ("id", "orderId", "channel", "state", "attempts", "nextAttemptAt", "createdAt")
       SELECT gen_random_uuid(), o."id", 'WHATSAPP', 'QUEUED', 0, now(), now() FROM "CommerceOrder" o
       WHERE o."paymentState" = 'PAID' AND o."cancelledAt" IS NULL AND o."whatsappOptInAt" IS NOT NULL AND o."paidAt" > now() - ${SEND_WINDOW_HOURS}::int * interval '1 hour'
         AND NOT EXISTS (SELECT 1 FROM "CommerceNotification" n WHERE n."orderId" = o."id" AND n."channel" = 'WHATSAPP')
       ON CONFLICT ("orderId", "channel") DO NOTHING`
+    if (!messages) return customers
+    return customers + await db.$executeRaw`INSERT INTO "CommerceNotification" ("id", "orderId", "channel", "state", "attempts", "nextAttemptAt", "createdAt")
+      SELECT gen_random_uuid(), o."id", 'WA_SHOP_ORDER', 'QUEUED', 0, now(), now() FROM "CommerceOrder" o
+      WHERE o."paymentState" = 'PAID' AND o."cancelledAt" IS NULL AND o."paidAt" > now() - ${SEND_WINDOW_HOURS}::int * interval '1 hour'
+        AND EXISTS (SELECT 1 FROM "OrderAlert" WHERE "phone" IS NOT NULL)
+        AND NOT EXISTS (SELECT 1 FROM "CommerceNotification" n WHERE n."orderId" = o."id" AND n."channel" = 'WA_SHOP_ORDER')
+      ON CONFLICT ("orderId", "channel") DO NOTHING`.catch(() => {
+      console.warn(JSON.stringify({ event: 'whatsapp_shop_order_unavailable' }))
+      return 0
+    })
   }
 
   // One row at a time, on the database clock: a due QUEUED row, or a SENDING row whose lease ran out (its holder died).

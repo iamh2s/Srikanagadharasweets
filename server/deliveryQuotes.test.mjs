@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { endedCharge, MAX_QUOTES_PER_ORDER, orderAmounts, quoteInput, quoteIntentHash, sendPlan } from './dist/server/deliveryQuotes.js'
 import { trustedShortUrl } from './dist/server/infrastructure/paymentLinks.js'
 import { deliveryQuoteService } from './dist/server/infrastructure/deliveryQuoteService.js'
-import { closedParameters, dispatchParameters, istTime, newOrderParameters, quoteParameters, readQuoteMessages, shopAlertParameters }
+import { closedParameters, dispatchParameters, istTime, newOrderParameters, quoteParameters, readQuoteMessages, shopAlertParameters, whatsAppSender }
   from './dist/server/infrastructure/whatsapp.js'
 
 // docs/delivery-quotes-spec.md §3: send time and link lifetime. 11 Dec 2026 is a Friday; IST is UTC+5:30.
@@ -120,6 +120,7 @@ test('the new order message: short number, sweets and offer boxes, rupees, city 
   const odd = newOrderParameters({ ...order, lines: [line('Milk\n  Cake', 250, 1)], offerLines: [],
     deliveryAddress: { ...order.deliveryAddress, city: 'https://evil.example/9000070002 Vellore\nTown' } })
   assert.deepEqual([odd[1], odd[3]], ['Milk Cake 250g × 1', 'https evil example Vellore Town, 632001'])
+  assert.equal(newOrderParameters({ ...order, deliveryAddress: { city: '12345' } })[3], 'not given', 'Meta refuses an empty value')
   // At most five items, offer boxes included, then the count of the rest.
   const names = count => newOrderParameters({ ...order, lines: Array.from({ length: count }, (_, n) => line('Sweet ' + n, 250, 1)) })[1]
   assert.equal(names(4), 'Sweet 0 250g × 1, Sweet 1 250g × 1, Sweet 2 250g × 1, Sweet 3 250g × 1, ASSORTED SWEETS × 1')
@@ -130,6 +131,19 @@ test('the new order message: short number, sweets and offer boxes, rupees, city 
   const [, shown, more] = /^(.*) and (\d+) more$/.exec(long)
   assert.equal(shown.split(', ').length + Number(more), 40)
   assert.match(shown, / 250g × 1$/)
+})
+
+test('a fault in the shop’s own order message never holds up the customers’ messages', async t => {
+  const warn = t.mock.method(console, 'warn', () => {})
+  const asked = []
+  const db = { $executeRaw: async sql => {
+    asked.push(/'(WHATSAPP|WA_SHOP_ORDER)'/.exec(sql.join(''))[1])
+    if (asked.at(-1) === 'WA_SHOP_ORDER') throw new Error('relation "OrderAlert" does not exist')
+    return 2
+  } }
+  assert.equal(await whatsAppSender(db, {}, undefined, readQuoteMessages({})).enqueue(), 2)
+  assert.deepEqual(asked, ['WHATSAPP', 'WA_SHOP_ORDER'])
+  assert.deepEqual(warn.mock.calls.map(call => call.arguments), [['{"event":"whatsapp_shop_order_unavailable"}']])
 })
 
 test('quote-order message texts: at most 60 characters each, the link whole, times in IST across midnight (§7)', () => {
