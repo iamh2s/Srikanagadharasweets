@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { endedCharge, MAX_QUOTES_PER_ORDER, orderAmounts, quoteInput, quoteIntentHash, sendPlan } from './dist/server/deliveryQuotes.js'
 import { trustedShortUrl } from './dist/server/infrastructure/paymentLinks.js'
 import { deliveryQuoteService } from './dist/server/infrastructure/deliveryQuoteService.js'
-import { closedParameters, dispatchParameters, istTime, quoteParameters, readQuoteMessages, shopAlertParameters }
+import { closedParameters, dispatchParameters, istTime, newOrderParameters, quoteParameters, readQuoteMessages, shopAlertParameters }
   from './dist/server/infrastructure/whatsapp.js'
 
 // docs/delivery-quotes-spec.md §3: send time and link lifetime. 11 Dec 2026 is a Friday; IST is UTC+5:30.
@@ -91,11 +91,12 @@ test('order amounts: a coupon comes off the sweets only, rounded as special offe
 test('quote-order messages: default names, a bad name turns only them off, the shop alert needs both settings (§7)', t => {
   const warn = t.mock.method(console, 'warn', () => {})
   assert.deepEqual(readQuoteMessages({}), { quote: 'delivery_quote', dispatch: 'sks_order_on_the_way', closed: 'order_not_completed',
-    cancelled: 'sks_order_cancelled', deliveryCharge: 'sks_delivery_charge', request: 'sks_request_received' })
+    cancelled: 'sks_order_cancelled', deliveryCharge: 'sks_delivery_charge', request: 'sks_request_received', newOrder: 'sks_new_order' })
+  assert.equal(readQuoteMessages({ WHATSAPP_NEW_ORDER_TEMPLATE: 'sks_new_order_v2' }).newOrder, 'sks_new_order_v2')
   assert.equal(warn.mock.callCount(), 0, 'no shop alert is not a warning')
   const shop = { SHOP_ALERT_WHATSAPP_TO: '+919000070001', WHATSAPP_SHOP_ALERT_TEMPLATE: 'shop_new_quote_order' }
   assert.deepEqual(readQuoteMessages({ ...shop, WHATSAPP_QUOTE_TEMPLATE: 'delivery_quote_v2' }), { quote: 'delivery_quote_v2',
-    dispatch: 'sks_order_on_the_way', closed: 'order_not_completed', cancelled: 'sks_order_cancelled', deliveryCharge: 'sks_delivery_charge', request: 'sks_request_received',
+    dispatch: 'sks_order_on_the_way', closed: 'order_not_completed', cancelled: 'sks_order_cancelled', deliveryCharge: 'sks_delivery_charge', request: 'sks_request_received', newOrder: 'sks_new_order',
     shopAlert: { to: '+919000070001', template: 'shop_new_quote_order' } })
   assert.equal(readQuoteMessages({ ...shop, WHATSAPP_CLOSED_TEMPLATE: 'Order Not Completed' }), undefined)
   const halves = [{ SHOP_ALERT_WHATSAPP_TO: shop.SHOP_ALERT_WHATSAPP_TO }, { WHATSAPP_SHOP_ALERT_TEMPLATE: shop.WHATSAPP_SHOP_ALERT_TEMPLATE },
@@ -105,6 +106,26 @@ test('quote-order messages: default names, a bad name turns only them off, the s
   assert.deepEqual(warn.mock.calls.map(call => JSON.parse(call.arguments[0]).code),
     ['WHATSAPP_CONFIG_INVALID', ...halves.map(() => 'WHATSAPP_SHOP_ALERT_INVALID')])
   for (const call of warn.mock.calls) assert.ok(!/9000070001|shop_new_quote_order|Shop alert/.test(call.arguments[0]), call.arguments[0])
+})
+
+test('the new order message: short number, sweets and offer boxes, rupees, city and PIN; never the customer', () => {
+  const line = (productName, weightGrams, quantity) => ({ productName, weightGrams, quantity })
+  const order = { id: '8f3c2a71-d9cb-469f-a165-70867728950e', totalPaise: 125000,
+    deliveryAddress: { recipient: 'Priya Devi', contact: '+919000070002', street: '12 Car Street', city: 'Vellore', pincode: '632001' },
+    lines: [line('Ghee Mysore Pak', 500, 2), line('Kaju Katli', 1000, 1)], offerLines: [{ title: 'ASSORTED SWEETS', quantity: 1 }] }
+  const sent = newOrderParameters(order)
+  assert.deepEqual(sent, ['8F3C2A71', 'Ghee Mysore Pak 500g × 2, Kaju Katli 1kg × 1, ASSORTED SWEETS × 1', '1,250', 'Vellore, 632001'])
+  assert.doesNotMatch(sent.join(' '), /Priya|90000|Car Street/)
+  // Text that could break the template, or a link or number typed as the city, does not go out.
+  const odd = newOrderParameters({ ...order, lines: [line('Milk\n  Cake', 250, 1)], offerLines: [],
+    deliveryAddress: { ...order.deliveryAddress, city: 'https://evil.example/9000070002 Vellore\nTown' } })
+  assert.deepEqual([odd[1], odd[3]], ['Milk Cake 250g × 1', 'https evil example Vellore Town, 632001'])
+  // A long list keeps whole items and counts the rest.
+  const long = newOrderParameters({ ...order, lines: Array.from({ length: 40 }, (_, n) => line('Special Laddoo ' + n, 250, 1)), offerLines: [] })[1]
+  assert.ok([...long].length <= 420, String(long.length))
+  const [, shown, more] = /^(.*) and (\d+) more$/.exec(long)
+  assert.equal(shown.split(', ').length + Number(more), 40)
+  assert.match(shown, / 250g × 1$/)
 })
 
 test('quote-order message texts: at most 60 characters each, the link whole, times in IST across midnight (§7)', () => {

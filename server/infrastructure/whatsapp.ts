@@ -45,7 +45,7 @@ export function readWhatsAppConfig(env: Record<string, string | undefined> = pro
 // messages. They ride on R8's switch and credentials; a bad value turns off only what it names.
 export const QUOTE_OPT_IN_LABEL = 'wa-v2'
 export type QuoteMessageConfig = { quote: string, dispatch: string, closed: string, cancelled: string, deliveryCharge: string,
-  request: string, shopAlert?: { to: string, template: string } }
+  request: string, newOrder: string, shopAlert?: { to: string, template: string } }
 const templateName = /^[a-z0-9_]{1,512}$/
 const mobile = /^\+91[6-9]\d{9}$/
 export const whatsAppMobile = (phone: string) => mobile.test(phone)
@@ -58,6 +58,7 @@ export function readQuoteMessages(env: Record<string, string | undefined> = proc
     cancelled: env.WHATSAPP_CANCELLED_TEMPLATE || 'sks_order_cancelled',
     deliveryCharge: env.WHATSAPP_DELIVERY_CHARGE_TEMPLATE || 'sks_delivery_charge',
     request: env.WHATSAPP_REQUEST_TEMPLATE || 'sks_request_received',
+    newOrder: env.WHATSAPP_NEW_ORDER_TEMPLATE || 'sks_new_order',
   }
   if (!Object.values(config).every(name => templateName.test(name))) {
     console.warn(JSON.stringify({ event: 'whatsapp_config_invalid', code: 'WHATSAPP_CONFIG_INVALID' }))
@@ -146,6 +147,24 @@ export const closedParameters = (order: { id: string, buyerName: string | null, 
 export const shopAlertParameters = (order: { id: string, subtotalPaise: number, discountPaise: number, deliveryAddress: unknown, heldUntil: Date }) =>
   [order.id, rupees(order.subtotalPaise - order.discountPaise), String((order.deliveryAddress as { pincode?: unknown } | null)?.pincode ?? ''),
     istTime(order.heldUntil)].map(text => sanitize(text, 60))
+
+// "Ghee Mysore Pak 500g × 2, Kaju Katli 250g × 1": whole items only; what does not fit is counted ("and 3 more").
+const SWEETS_LENGTH = 400
+type OrderItems = { lines: { productName: string, weightGrams: number, quantity: number }[], offerLines: { title: string, quantity: number }[] }
+export function sweetsText({ lines, offerLines }: OrderItems) {
+  const items = [...lines.map(line => sanitize(line.productName, 120) + ' ' + (line.weightGrams === 1000 ? '1kg' : line.weightGrams + 'g') + ' × ' + line.quantity),
+    ...offerLines.map(line => sanitize(line.title, 120) + ' × ' + line.quantity)]
+  let shown = items.length
+  while (shown > 1 && [...items.slice(0, shown).join(', ')].length > SWEETS_LENGTH) shown--
+  return items.slice(0, shown).join(', ') + (shown < items.length ? ' and ' + (items.length - shown) + ' more' : '')
+}
+// sks_new_order's {{1}}..{{4}}, for the shop itself: the order number as the admin card shows it, the sweets, the rupees paid,
+// city and PIN. Never the customer's name, phone or street. The city is typed by the customer, so only letters go (no link, no number).
+export function newOrderParameters(order: { id: string, totalPaise: number, deliveryAddress: unknown } & OrderItems) {
+  const { city, pincode } = (order.deliveryAddress ?? {}) as { city?: unknown, pincode?: unknown }
+  const place = [String(city ?? '').replace(/[^\p{L}\p{M}'-]+/gu, ' '), String(pincode ?? '')].map(text => sanitize(text, 60)).filter(Boolean).join(', ')
+  return [order.id.slice(0, 8).toUpperCase(), sanitize(sweetsText(order), SWEETS_LENGTH + 20), rupees(order.totalPaise), place]
+}
 
 // The messages an admin sends by hand (owner, 21 Dec). The old confirmation consent (wa-v1) covers only the confirmation;
 // the cancelled and delivery charge messages need an order-updates consent (wa-v2 quote orders, wa-v3 other orders).
@@ -265,7 +284,7 @@ type Recheck = { id: string, totalPaise: number, dispatchDate: Date, deliverySlo
   buyerName: string | null, eligible: boolean, inWindow: boolean }
 type QuoteRecheck = { id: string, subtotalPaise: number, discountPaise: number, paymentState: string, quoteState: string | null, quoteEndReason: string | null,
   heldUntil: Date, dispatchedAt: Date | null, courierName: string | null, trackingNumber: string | null, deliveryAddress: unknown,
-  whatsappOptInLabel: string | null, buyerName: string | null, cancelledAt: Date | null, captured: boolean, totalPaise: number, refundedPaise: number,
+  whatsappOptInLabel: string | null, buyerName: string | null, paidAt: Date | null, cancelledAt: Date | null, captured: boolean, totalPaise: number, refundedPaise: number,
   deliveryChargeStatus: string, deliveryChargePaise: number | null, deliveryLinkId: string | null, deliveryLinkUrl: string | null }
 
 // `messages` adds the quote-order rows (§7); without it the sender claims R8's confirmations only, as before.
@@ -273,8 +292,15 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
   now = Date.now) {
 
   // Paid, opted-in orders paid within 24 h get one QUEUED row. Orders made while the feature was off have no opt-in.
-  function enqueue() {
-    return db.$executeRaw`INSERT INTO "CommerceNotification" ("id", "orderId", "channel", "state", "attempts", "nextAttemptAt", "createdAt")
+  // While a shop number is saved, every order paid within 24 h also gets one for the shop: no consent, it holds no customer contact.
+  async function enqueue() {
+    const shop = messages ? await db.$executeRaw`INSERT INTO "CommerceNotification" ("id", "orderId", "channel", "state", "attempts", "nextAttemptAt", "createdAt")
+      SELECT gen_random_uuid(), o."id", 'WA_SHOP_ORDER', 'QUEUED', 0, now(), now() FROM "CommerceOrder" o
+      WHERE o."paymentState" = 'PAID' AND o."cancelledAt" IS NULL AND o."paidAt" > now() - ${SEND_WINDOW_HOURS}::int * interval '1 hour'
+        AND EXISTS (SELECT 1 FROM "OrderAlert" WHERE "phone" IS NOT NULL)
+        AND NOT EXISTS (SELECT 1 FROM "CommerceNotification" n WHERE n."orderId" = o."id" AND n."channel" = 'WA_SHOP_ORDER')
+      ON CONFLICT ("orderId", "channel") DO NOTHING` : 0
+    return shop + await db.$executeRaw`INSERT INTO "CommerceNotification" ("id", "orderId", "channel", "state", "attempts", "nextAttemptAt", "createdAt")
       SELECT gen_random_uuid(), o."id", 'WHATSAPP', 'QUEUED', 0, now(), now() FROM "CommerceOrder" o
       WHERE o."paymentState" = 'PAID' AND o."cancelledAt" IS NULL AND o."whatsappOptInAt" IS NOT NULL AND o."paidAt" > now() - ${SEND_WINDOW_HOURS}::int * interval '1 hour'
         AND NOT EXISTS (SELECT 1 FROM "CommerceNotification" n WHERE n."orderId" = o."id" AND n."channel" = 'WHATSAPP')
@@ -333,7 +359,7 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
     const fail = (code: FailureCode): Outcome => ({ kind: 'fail', code })
     const [order] = await db.$queryRaw<QuoteRecheck[]>`
       SELECT o."id", o."subtotalPaise", o."discountPaise", o."paymentState"::text AS "paymentState", o."quoteState", o."quoteEndReason", o."heldUntil",
-        o."dispatchedAt", o."courierName", o."trackingNumber", o."deliveryAddress", o."whatsappOptInLabel", c."name" AS "buyerName", o."cancelledAt",
+        o."dispatchedAt", o."courierName", o."trackingNumber", o."deliveryAddress", o."whatsappOptInLabel", c."name" AS "buyerName", o."paidAt", o."cancelledAt",
         EXISTS (SELECT 1 FROM "CommerceCapture" k WHERE k."orderId" = o."id") AS "captured", o."totalPaise",
         GREATEST(COALESCE(o."cancelRefundPaise", 0), (SELECT COALESCE(SUM(r."amountPaise"), 0) FROM "CommerceRefund" r
           WHERE r."orderId" = o."id" AND r."providerPaymentId" IS NULL AND r."state" <> 'FAILED'))::int AS "refundedPaise",
@@ -348,6 +374,16 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
       if (!messages.shopAlert || order.quoteState !== 'AWAITING_QUOTE') return fail('NOT_ELIGIBLE')
       if (order.heldUntil.getTime() <= instant) return fail('GAVE_UP')
       return post(messages.shopAlert.to, messages.shopAlert.template, shopAlertParameters(order))
+    }
+    if (row.channel === 'WA_SHOP_ORDER') {
+      // Read now, so a number changed or removed after the payment counts.
+      const to = (await db.orderAlert.findUnique({ where: { id: 1 } }))?.phone
+      if (!to || order.paymentState !== 'PAID' || order.cancelledAt || order.refundedPaise >= order.totalPaise) return fail('NOT_ELIGIBLE')
+      if (!order.paidAt || order.paidAt.getTime() <= instant - sendWindow) return fail('GAVE_UP')
+      const [lines, offerLines] = await Promise.all([
+        db.commerceOrderLine.findMany({ where: { orderId: order.id }, orderBy: { variantId: 'asc' } }),
+        db.commerceOrderOfferLine.findMany({ where: { orderId: order.id }, orderBy: { offerId: 'asc' } })])
+      return post(to, messages.newOrder, newOrderParameters({ ...order, lines, offerLines }))
     }
     if (!consentLabels(row.channel).has(order.whatsappOptInLabel ?? '')) return fail('NOT_ELIGIBLE')
     const contact = (order.deliveryAddress as { contact?: unknown } | null)?.contact

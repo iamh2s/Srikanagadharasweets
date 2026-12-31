@@ -155,6 +155,13 @@
 .ks-admin-quote :is(button, input, select) { min-height: 44px; }
 .ks-admin-quote-sent { display: grid; gap: 8px; min-width: 0; }
 .ks-admin-quote-refund a { font-weight: 700; }
+/* The shop's own number for new order messages, on top of the Orders page. */
+.ks-order-alert { display: grid; gap: 10px; padding: 20px clamp(14px, 3vw, 26px); margin-bottom: 18px; }
+.ks-order-alert-row { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
+.ks-order-alert-row .ks-field { flex: 1 1 240px; max-width: 420px; }
+.gd-app .ks-order-alert h2 { color: var(--gd-ink); font: 800 clamp(17px, 2.4vw, 22px)/1.25 'Manrope Variable', sans-serif; letter-spacing: -.02em; }
+.gd-app .ks-order-alert .ks-admin-status { margin: 0; }
+.gd-app .ks-order-alert .ks-admin-status:not(:empty) { background: var(--gd-up-bg); color: var(--gd-up); font-weight: 650; }
 .ks-admin-status:focus { outline: 2px solid var(--gd-ink); outline-offset: 2px; }
 
 /* The stock control and the product card live with their components (ProductStock.css, AdminProductRow.css). */

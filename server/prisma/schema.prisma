@@ -523,6 +523,15 @@ model AnnouncementBar {
   updatedBy String   @db.VarChar(128)
 }
 
+// The number that gets a WhatsApp message for each paid order: at most one row (id 1, enforced by a CHECK).
+model OrderAlert {
+  id        Int      @id @default(1)
+  phone     String?  @db.VarChar(16)
+  version   Int
+  updatedAt DateTime @updatedAt @db.Timestamptz(3)
+  updatedBy String   @db.VarChar(128)
+}
+
 model CustomerEnquiry {
   id         String    @id @db.Uuid
   name       String    @db.VarChar(100)

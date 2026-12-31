@@ -433,6 +433,32 @@ test('the announcement editor keeps to the limits, and a stale save is reported,
   })
 })
 
+test('the new order message box: the saved number, what it says when WhatsApp is off, and what a save sends', async () => {
+  const { OrderAlertForm, saveOrderAlert, savedLine } = await vite.ssrLoadModule('/src/pages/AdminOrderAlert.tsx')
+  const box = initial => renderToString(createElement(OrderAlertForm, { initial, csrfToken: 'csrf-1', reload() {} }))
+  const on = box({ phone: '+919876543210', version: 3, whatsappOn: true })
+  assert.match(on, /<label for="([^"]+)">WhatsApp number<\/label>.*<span class="ks-field-prefix">\+91<\/span><input [^>]*id="\1"[^>]* value="9876543210"/)
+  assert.doesNotMatch(on, /This starts when|required/)
+  assert.match(box({ phone: null, version: 0, whatsappOn: false }), /This starts when WhatsApp is on\./)
+  assert.equal(savedLine('+919876543210'), 'Saved. New orders go to +91 98765 43210.')
+  assert.equal(savedLine(null), 'Saved. No message is sent for new orders.')
+
+  const saved = { phone: '+919876543210', version: 4, whatsappOn: true }
+  await withBrowser({ respond: () => json(200, { data: saved }) }, async ({ requests }) => {
+    assert.deepEqual(await saveOrderAlert('9876543210', 3, 'csrf-1'), saved)
+    await saveOrderAlert('', 4, 'csrf-1')
+    assert.deepEqual(requests.map(({ url, method, body }) => [url, method, JSON.parse(body)]), [
+      ['/api/v1/admin/order-alert', 'PUT', { phone: '+919876543210', version: 3 }], ['/api/v1/admin/order-alert', 'PUT', { phone: null, version: 4 }]])
+    assert.deepEqual([requests[0].headers['X-CSRF-Token'], requests[0].headers['X-SKS-Auth']], ['csrf-1', '1'])
+  })
+  await withBrowser({ respond: () => json(409, { error: { code: 'ORDER_ALERT_CHANGED', message: 'Changed.' } }) }, async () => {
+    assert.equal(await saveOrderAlert('9876543210', 3, 'csrf-1'), 'changed')
+  })
+  await withBrowser({ respond: () => json(400, { error: { code: 'INVALID_INPUT', message: 'Enter a 10-digit Indian mobile number.' } }) }, async () => {
+    await assert.rejects(saveOrderAlert('123', 3, 'csrf-1'), /10-digit/)
+  })
+})
+
 test('for 70 s after an admin saves, that browser shows the list it saved instead of the CDN copy from before', async () => {
   const client = await vite.ssrLoadModule('/src/data/announcementClient.ts')
   const saved = { messages: ['Fresh today'], version: 4, updatedAt: '2026-12-07T09:00:00.000Z' }

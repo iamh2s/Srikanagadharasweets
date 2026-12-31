@@ -468,6 +468,30 @@ test('admins edit the announcement bar with a version check; the public list nev
     assert.equal((await put({ messages: ['Refused'], version: 1 }, headers)).status, 403)
   }
   assert.deepEqual((await admin({}))[0], 403)
+
+  // The number for new order messages: the same guards, one saved row, and only its last 4 digits in the audit event.
+  t.after(() => db.orderAlert.deleteMany({}))
+  const phone = '+919876543210'
+  const alert = (body, headers = staff) => fetch(base + '/admin/order-alert', { headers: { ...headers, 'Content-Type': 'application/json' },
+    ...(body && { method: 'PUT', body: typeof body === 'string' ? body : JSON.stringify(body) }) })
+  const answer = async response => { const body = await response.json(); return [response.status, body.data ?? body.error.code] }
+  assert.deepEqual(await answer(await alert()), [200, { phone: null, version: 0, whatsappOn: false }])
+  assert.deepEqual(await answer(await alert({ phone, version: 0 })), [200, { phone, version: 1, whatsappOn: false }])
+  for (const version of [0, 2]) assert.deepEqual(await answer(await alert({ phone: null, version })), [409, 'ORDER_ALERT_CHANGED'])
+  for (const wrong of ['', '9876543210', '+915876543210', '+91987654321', '+9198765432101', '+6591234567', phone + '\n', 9876543210]) {
+    assert.deepEqual(await answer(await alert({ phone: wrong, version: 1 })), [400, 'INVALID_INPUT'], String(wrong))
+  }
+  for (const wrong of ['not json', '{"version":1}', JSON.stringify({ phone, version: 1, extra: true }), JSON.stringify({ phone, version: 2_147_483_647 })]) {
+    assert.deepEqual(await answer(await alert(wrong)), [400, 'INVALID_INPUT'], wrong)
+  }
+  for (const headers of [{}, customer, { ...staff, Origin: 'https://other.example.invalid' }, { ...staff, 'X-CSRF-Token': 'invalid' }]) {
+    assert.equal((await alert({ phone: null, version: 1 }, headers)).status, 403)
+  }
+  for (const headers of [{}, customer]) assert.equal((await alert(undefined, headers)).status, 403)
+  assert.deepEqual(await answer(await alert()), [200, { phone, version: 1, whatsappOn: false }])
+  assert.deepEqual(await answer(await alert({ phone: null, version: 1 })), [200, { phone: null, version: 2, whatsappOn: false }])
+  assert.deepEqual((await db.adminAuditEvent.findMany({ where: { action: 'New order message number saved', actor: owner }, orderBy: { occurredAt: 'asc' } }))
+    .map(event => event.detail), ['number ending 3210', 'no number'])
   assert.deepEqual((await admin())[2], saved)
   assert.equal(await saves(), 1)
 

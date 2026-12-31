@@ -313,6 +313,12 @@ The confirmed, cancelled, delivery charge, on-its-way and request-received messa
 
 `POST /api/v1/admin/orders/:orderId/dispatch` ("Mark as sent") also queues the automatic "on its way" message (template `sks_order_on_the_way`: name, order id, courier or "the shop's delivery", tracking number or "not available"), once per order, for buyers whose consent covers order updates. It goes only while WhatsApp messages are on, within 24 hours, and not for an order that was cancelled or refunded in full in the meantime. The answer is unchanged.
 
+### New order message for the shop
+
+`GET /api/v1/admin/order-alert` returns `{ data: { phone, version, whatsappOn } }`: the number that gets a WhatsApp message for each paid order (`+91` and ten digits, or null for no message), `version` 0 while nothing was saved, and whether WhatsApp messages are on. `PUT /api/v1/admin/order-alert` with exactly `{"phone": "+91…" | null, "version": n}` saves it and returns the same shape with version n+1. Both use the admin session; the write has the CSRF, origin and rate limits of the other admin writes. Any other body is `400 INVALID_INPUT` (over 1 KB `413`); a version that is not the saved one is `409 ORDER_ALERT_CHANGED`. The audit event `New order message number saved` holds the last four digits only.
+
+The message (template `sks_new_order`, `WHATSAPP_NEW_ORDER_TEMPLATE`) goes once per order that is paid, not cancelled or refunded in full, and paid within 24 hours, to the number saved at the moment of sending. Its values are the short order number, the sweets and offer boxes, the rupees paid, and city and PIN: never the customer's name, phone or street.
+
 ### Database summary for the owner
 
 `GET /api/v1/admin/database` returns `{ data: { version, sizeBytes, tables: [{ name, rows, sizeBytes }], migrations: { applied, unfinished, newestAt } } }` to the store owner only. Other Super Admins get 403 `OWNER_REQUIRED`, and signed-out requests get the usual 403 `ADMIN_ACCESS_DENIED` of every admin route. `version` is the PostgreSQL major and minor version, such as `"18.7"`. `tables` lists the tables of the `public` schema by name, with exact row counts and their size on disk in bytes, including indexes. `migrations` counts the applied and the unfinished schema migrations, and `newestAt` is when the newest one finished, or null. The answer holds names, counts and sizes only, never row contents, and is sent with `Cache-Control: no-store`. If the summary cannot be read in time, the route answers 503 `DATABASE_SUMMARY_UNAVAILABLE`.

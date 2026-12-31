@@ -493,3 +493,65 @@ test('enquiry forms: the contact type, the WhatsApp tick, and one request receiv
   assert.equal(await db.enquiryNotification.count({ where: { enquiryId: first.id } }), 0)
   for (const line of logs) assert.ok(!line.includes('9000071111') && !line.includes('9000071112') && !line.includes(config.token), line)
 })
+
+test('the shop gets one message per paid order, at the number saved when it is sent', async t => {
+  const logs = captureLogs(t)
+  await settle()
+  await db.$executeRaw`UPDATE "CommerceOrder" SET "paidAt" = now() - interval '2 days' WHERE "paidAt" IS NOT NULL` // earlier tests' orders
+  t.after(() => db.orderAlert.deleteMany({}))
+  const first = '+919876543210', second = '+919000070009'
+  const save = phone => db.orderAlert.upsert({ where: { id: 1 }, create: { id: 1, phone, version: 1, updatedBy: 'fixture' }, update: { phone } })
+  const messages = readQuoteMessages({})
+  const { calls, request } = graph(() => ok())
+  const sender = whatsAppSender(db, config, request, messages)
+  const alert = async id => (await rows(id)).filter(row => row.channel === 'WA_SHOP_ORDER').map(row => [row.state, row.lastError])
+  const pay = options => placeOrder({ optIn: false, ...options }).then(placed => placed.order)
+
+  // No number saved, or an empty one: nothing.
+  const order = await pay()
+  assert.equal((await sender.run()).enqueued, 0)
+  await save(null)
+  assert.equal((await sender.run()).enqueued, 0)
+  assert.deepEqual(await rows(order.id), [])
+
+  // Saved: the paid order only, without the customer's consent, once however often the sender runs.
+  await save(first)
+  const others = [await pay({ paid: null }), await pay({ paid: Date.now() - 25 * hour }), await pay()]
+  await db.commerceOrder.update({ where: { id: others[2].id }, data: { cancelledAt: new Date() } })
+  assert.deepEqual(await sender.run(), { enqueued: 1, claimed: 1, sent: 1, retried: 0, failed: 0 })
+  assert.equal((await sender.run()).claimed, 0)
+  for (const other of others) assert.deepEqual(await rows(other.id), [])
+  assert.equal(calls.length, 1)
+  assert.deepEqual([calls[0].body.to, calls[0].body.template.name], [first.slice(1), 'sks_new_order'])
+  assert.deepEqual(calls[0].body.template.components, [{ type: 'body', parameters:
+    [order.id.slice(0, 8).toUpperCase(), 'Fixture WhatsApp sweet 250g × 1', '1,249.50', '600001'].map(text => ({ type: 'text', text })) }], 'text header: no picture')
+
+  // Queued, then changed before it is sent: the new number; removed: none.
+  const moved = await pay()
+  await sender.enqueue()
+  await save(second)
+  await sender.run()
+  assert.equal(calls.at(-1).body.to, second.slice(1))
+  const count = calls.length
+  const removed = await pay()
+  await sender.enqueue()
+  await save(null)
+  await sender.run()
+  assert.deepEqual([await alert(moved.id), await alert(removed.id)], [[['SENT', null]], [['FAILED', 'NOT_ELIGIBLE']]])
+
+  // Queued, then cancelled, too old or erased: nothing goes.
+  await save(first)
+  for (const [data, code] of [[{ cancelledAt: new Date() }, 'NOT_ELIGIBLE'], [{ paidAt: new Date(Date.now() - 25 * hour) }, 'GAVE_UP'],
+    [{ deliveryAddress: { erased: true, state: 'Tamil Nadu', pincode: '600001' } }, 'ERASED']]) {
+    const late = await pay()
+    await sender.enqueue()
+    await db.commerceOrder.update({ where: { id: late.id }, data })
+    await sender.run()
+    assert.deepEqual(await alert(late.id), [['FAILED', code]])
+  }
+  assert.equal(calls.length, count)
+  // Without the message settings the sender leaves this channel alone.
+  await pay()
+  assert.equal((await whatsAppSender(db, config, request).run()).enqueued, 0)
+  for (const phone of [first, second]) clean(logs, phone)
+})

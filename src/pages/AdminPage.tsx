@@ -25,6 +25,7 @@ import { AdminProductRow } from '../components/AdminProductRow'
 import { AnnouncementsAdmin } from './AdminAnnouncements'
 import { AdminCourierCharge, CourierRefund, MarkSent, courierPanelShows, type SentAs } from './AdminCourierCharge'
 import { AdminWhatsAppPanel, type WhatsAppMessages } from './AdminWhatsAppPanel'
+import { AdminOrderAlert } from './AdminOrderAlert'
 import { AdminCancelRefund, ConfirmedLink } from './AdminCancelRefund'
 import { orderNumberIn } from '../data/orderNumber'
 import { CouponsAdmin } from './AdminCoupons'
@@ -1215,6 +1216,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
           </div>
         </article>)}
       </section>}
+      {persistent && section === ordersSection && <AdminOrderAlert csrfToken={csrfToken} />}
       {section === ordersSection && <section className="ks-admin-panel">
         <div className="ks-admin-panel-title"><h2 className="sr-only">{persistent ? 'Order history' : 'Verified orders'}</h2><div className="ks-admin-record-actions">
           <button type="button" className="ks-admin-edit" disabled={removing} onClick={() => setOrderRefresh(value => value + 1)}>Refresh</button>

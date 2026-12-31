@@ -10,6 +10,7 @@ import { adminCatalog, adminFailure, identifier, managementJson, noStore, rechec
 import { ownerOnly, superAdminRoutes, type GoogleDirectory } from './superAdminManagement.js'
 import { AdminMediaError, adminMedia } from './adminMedia.js'
 import { announcementAdminRoutes, announcementStore } from './announcements.js'
+import { orderAlertRoutes } from './orderAlert.js'
 import { couponAdminRoutes, orderCoupon, orderShares } from './couponStore.js'
 import { deliveryZoneAdminRoutes, deliveryZoneStore } from './deliveryZoneStore.js'
 import { deliveryZoneNames, type DeliveryZoneId } from '../deliveryZones.js'
@@ -224,6 +225,7 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
     }
   })
   router.use(announcementAdminRoutes(announcementStore(db), adminOnly))
+  router.use(orderAlertRoutes(db, adminOnly, whatsappEnabled))
   router.use(deliveryZoneAdminRoutes(deliveryZoneStore(db), adminOnly))
   router.use(couponAdminRoutes(db, adminOnly, now))
   if (erasures) router.use(erasures)
