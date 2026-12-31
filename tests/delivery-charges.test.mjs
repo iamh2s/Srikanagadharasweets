@@ -853,7 +853,9 @@ test('the admin courier panel shows its input, the live line, the button, and th
   assert.match(none.match(/<button[^>]*>Delivery charge on WhatsApp<\/button>/)[0], /disabled/, 'nothing typed yet')
   assert.match(none, /Not sent/)
   const sent = view({ deliveryChargeStatus: 'SENT', deliveryChargePaise: 10000, deliveryLinkUrl: 'https://rzp.io/l/x' })
-  assert.match(sent, /Sent/)
+  assert.match(sent, />Not paid yet</, 'the word "Sent" was taken for the parcel')
+  assert.match(sent, /When the customer pays, it shows here by itself\./)
+  assert.doesNotMatch(sent, /has paid/)
   assert.match(sent, /<a href="https:\/\/rzp\.io\/l\/x"[^>]*>Payment link<\/a>/)
   const paid = view({ deliveryChargeStatus: 'PAID', deliveryChargePaise: 10000 })
   assert.match(paid, /Paid ✓/)
@@ -864,6 +866,109 @@ test('the admin menu has no Delivery charges (areas) or Delivery quotes entry, a
   const admin = readFileSync(new URL('../src/pages/AdminPage.tsx', import.meta.url), 'utf8')
   assert.doesNotMatch(admin, /name: 'Delivery charges'|name: 'Delivery quotes'|<DeliveryZonesAdmin|<DeliveryQuotesAdmin/)
   assert.match(admin, /<AdminCourierCharge /)
+})
+
+// ---- The paid delivery charge (owner, 31 Dec) ----
+test('a paid delivery charge is a success message with the amount and the India time, read out when it arrives', async () => {
+  const { AdminCourierCharge } = await vite.ssrLoadModule('/src/pages/AdminCourierCharge.tsx')
+  const view = (order, children) => plain(renderToString(createElement(AdminCourierCharge, { csrfToken: 't', changed() {},
+    order: { reference: '3f2a9c1e-aaaa', recipient: 'Ravi', contact: '+919876543210', ...order } }, children)))
+  const paid = view({ deliveryChargeStatus: 'PAID', deliveryChargePaise: 20600, deliveryPaidAt: '2026-12-31T18:01:00.000Z' }, createElement('b', null, 'next step'))
+  assert.match(paid, /<div class="ks-courier-news" role="status"><p class="ks-courier-success"><strong>✓ The customer has paid the delivery charge: ₹206<\/strong>/)
+  assert.match(paid, /31 Dec 2026, 11:31 pm IST/)
+  assert.ok(paid.indexOf('has paid') < paid.indexOf('<b>next step</b>'), 'the next step is under the message, in the same box')
+  assert.match(paid, /<b>next step<\/b><\/section>$/)
+  assert.doesNotMatch(paid, /<input|<button|customer pays|shows here by itself/)
+  // The region is there before the news, or a screen reader may not read the change.
+  assert.match(view({ deliveryChargeStatus: 'SENT', deliveryChargePaise: 20600 }), /<div class="ks-courier-news" role="status"><\/div>/)
+  assert.match(view({ deliveryChargeStatus: 'PAID', deliveryChargePaise: 20600 }), /has paid the delivery charge: ₹206<\/strong><\/p>/, 'no time kept, none shown')
+})
+
+test('the next step: a big "on the way" button once paid, a quiet one while waiting, "Mark as sent" without a charge', async () => {
+  const { MarkSent } = await vite.ssrLoadModule('/src/pages/AdminCourierCharge.tsx')
+  const view = extra => plain(renderToString(createElement(MarkSent, { csrfToken: 't', changed() {},
+    order: { reference: '3f2a9c1e-aaaa', recipient: 'Ravi', contact: '+919876543210', sentAt: null, cancel: null, ...extra } })))
+  assert.match(view({ deliveryChargeStatus: 'PAID' }), /<button[^>]*class="ks-admin-primary ks-courier-next"[^>]*>Send: order is on the way<\/button>/)
+  assert.match(view({ deliveryChargeStatus: 'SENT' }), /<button[^>]*class="ks-admin-edit ks-courier-link"[^>]*>Paid another way\? Mark as sent<\/button>/)
+  for (const status of ['NONE', undefined]) assert.match(view({ deliveryChargeStatus: status }), /<button[^>]*class="ks-admin-edit ks-courier-link"[^>]*>Mark as sent<\/button>/)
+  assert.equal(view({ deliveryChargeStatus: 'PAID', sentAt: '2026-12-31T05:00:00.000Z' }), '', 'already on its way: only the message')
+  const source = readFileSync(new URL('../src/pages/AdminCourierCharge.tsx', import.meta.url), 'utf8')
+  assert.match(source, /Yes, it is sent/)
+  // One place in the box whatever the status, so an open question and what was typed stay when the payment arrives.
+  const admin = readFileSync(new URL('../src/pages/AdminPage.tsx', import.meta.url), 'utf8')
+  assert.match(admin, /\{order\.deliveryChargeStatus !== 'NONE' && markSent\}\s*<\/AdminCourierCharge>/)
+  assert.match(admin, /\{\(!courierPanelShows\(order\) \|\| order\.deliveryChargeStatus === 'NONE'\) && markSent\}/)
+  assert.match(admin, /deliveryPaidAt: order\.deliveryPaidAt/)
+})
+
+test('privacy says the shop inbox also hears of a paid delivery charge', async () => {
+  const { topics } = await vite.ssrLoadModule('/shared/supportTopics.ts')
+  assert.match(JSON.stringify(topics.privacy), /When a delivery charge is paid, it gets one more with the order number, the amount, town and PIN code\. These never have your name, your phone number or your street address\./)
+})
+
+test('the quiet refresh merges only the charge and the emails, only into cards that were waiting', async () => {
+  const { mergeCharges, waitingForCharge } = await vite.ssrLoadModule('/src/data/chargeWatch.ts')
+  const card = (reference, extra) => ({ reference, amountPaise: 1, adminNote: 'mine', deliveryChargeStatus: 'SENT', ...extra })
+  const items = [card('a'), card('b', { stage: 'confirmed' }), card('c', { deliveryChargeStatus: 'NONE' }), card('d', { stage: 'cancelled' }), card('gone')]
+  assert.deepEqual([...waitingForCharge(items).keys()], ['a', 'b', 'gone'])
+  const fresh = [
+    { reference: 'b', amountPaise: 999, adminNote: 'theirs', stage: 'sent', deliveryChargeStatus: 'PAID', deliveryPaidAt: 'then', deliveryLinkUrl: 'u', deliveryChargePaise: 20600, emails: { delivery_charge: 'sent' } },
+    { reference: 'a', deliveryChargeStatus: 'SENT' }, { reference: 'c', deliveryChargeStatus: 'PAID' }, { reference: 'new', deliveryChargeStatus: 'PAID' },
+  ]
+  const merged = mergeCharges(items, fresh, waitingForCharge(items))
+  assert.deepEqual(merged.map(item => item.reference), ['a', 'b', 'c', 'd', 'gone'], 'no card appears, vanishes or moves')
+  assert.deepEqual(merged[1], { ...items[1], deliveryChargeStatus: 'PAID', deliveryPaidAt: 'then', deliveryLinkUrl: 'u', deliveryChargePaise: 20600, emails: { delivery_charge: 'sent' } })
+  assert.equal(merged[2], items[2], 'a card that was not waiting is left alone: the answer may be older than what was just done')
+  assert.equal(merged[4], items[4], 'not in the answer (a filter): untouched')
+  // Sent while the read was on its way: not in the waiting set, so the older answer can't undo it.
+  assert.equal(mergeCharges([card('c')], [{ reference: 'c', deliveryChargeStatus: 'NONE' }], new Map())[0].deliveryChargeStatus, 'SENT')
+  // A read starts, the admin sends a new charge, then the old answer arrives: the new link and amount stay.
+  const before = [card('e', { deliveryLinkUrl: 'https://rzp.io/old', deliveryChargePaise: 10300 })]
+  const started = waitingForCharge(before)
+  const resent = [{ ...before[0], deliveryLinkUrl: 'https://rzp.io/new', deliveryChargePaise: 20600 }]
+  const old = [{ reference: 'e', deliveryChargeStatus: 'SENT', deliveryLinkUrl: 'https://rzp.io/old', deliveryChargePaise: 10300 }]
+  assert.equal(mergeCharges(resent, old, started)[0], resent[0])
+  // The link is still the one the read began with: a newer one from the server comes in.
+  assert.equal(mergeCharges(before, [{ ...old[0], deliveryLinkUrl: 'https://rzp.io/other' }], started)[0].deliveryLinkUrl, 'https://rzp.io/other')
+})
+
+test('the quiet refresh runs every 20 seconds on a visible page, at once when the tab is back, and ends at a refusal', async t => {
+  const { watchCharges } = await vite.ssrLoadModule('/src/data/chargeWatch.ts')
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const listeners = new Map()
+  const page = { visibilityState: 'visible',
+    addEventListener: (name, listener) => listeners.set(name, listener), removeEventListener: (name, listener) => { if (listeners.get(name) === listener) listeners.delete(name) } }
+  const settled = () => new Promise(done => setImmediate(done))
+  let reads = 0, answer = async () => 200
+  const read = () => { reads++; return answer() }
+  const stop = watchCharges(read, page)
+  assert.equal(reads, 0, 'the list was just read')
+  t.mock.timers.tick(20_000); t.mock.timers.tick(20_000)
+  assert.equal(reads, 2)
+  page.visibilityState = 'hidden'; listeners.get('visibilitychange')(); t.mock.timers.tick(20_000)
+  assert.equal(reads, 2, 'no request while hidden')
+  page.visibilityState = 'visible'; listeners.get('visibilitychange')()
+  assert.equal(reads, 3, 'at once when the tab comes back')
+  for (const trouble of [async () => 503, async () => { throw new Error('offline') }]) {
+    answer = trouble; t.mock.timers.tick(20_000); await settled()
+  }
+  t.mock.timers.tick(20_000)
+  assert.equal(reads, 6, 'a failed read is silent and the next one tries again')
+  stop(); t.mock.timers.tick(60_000)
+  assert.equal(reads, 6)
+  assert.equal(listeners.size, 0)
+  // Signed out (401) or no longer allowed (403): the first such answer ends it.
+  for (const status of [401, 403]) {
+    reads = 0; answer = async () => status
+    watchCharges(read, page)
+    t.mock.timers.tick(20_000); await settled()
+    t.mock.timers.tick(60_000)
+    assert.equal(reads, 1, String(status))
+    assert.equal(listeners.size, 0)
+  }
+  const admin = readFileSync(new URL('../src/pages/AdminPage.tsx', import.meta.url), 'utf8')
+  assert.match(admin, /'X-SKS-Quiet': '1'/)
+  assert.match(admin, /return response\.status/)
 })
 
 // ---- The admin "WhatsApp messages" panel (owner, 21 Dec) ----
