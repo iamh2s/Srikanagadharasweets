@@ -25,6 +25,7 @@ import { AdminProductRow } from '../components/AdminProductRow'
 import { AnnouncementsAdmin } from './AdminAnnouncements'
 import { AdminCourierCharge, CourierRefund, MarkSent, courierPanelShows, type OrderEmails, type SentAs } from './AdminCourierCharge'
 import { AdminWhatsAppPanel, type WhatsAppMessages } from './AdminWhatsAppPanel'
+import { mergeCharges, waitingForCharge, watchCharges } from '../data/chargeWatch'
 import { AdminOrderAlert } from './AdminOrderAlert'
 import { AdminCancelRefund, ConfirmedLink } from './AdminCancelRefund'
 import { orderNumberIn } from '../data/orderNumber'
@@ -79,7 +80,7 @@ type StoreOrder = Partial<AdminOrderStageFields> & {
   whatsappMessages?: WhatsAppMessages
   dispatch?: SentAs | null
   // The courier charge sent to the buyer on WhatsApp with a payment link.
-  courierRefundDue?: boolean; courierRefundedAt?: string | null; deliveryChargePaise?: number | null; deliveryChargeStatus?: 'NONE' | 'SENT' | 'PAID'; deliveryLinkUrl?: string | null
+  courierRefundDue?: boolean; courierRefundedAt?: string | null; deliveryChargePaise?: number | null; deliveryChargeStatus?: 'NONE' | 'SENT' | 'PAID'; deliveryLinkUrl?: string | null; deliveryPaidAt?: string | null
   // R17: the coupon snapshot (docs/coupon-codes-spec.md, asOrder).
   discountPaise?: number; coupon?: { code: string; percentOff: number } | null
   couponShare?: OrderShare | null
@@ -931,10 +932,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
   const [orderEdit, setOrderEdit] = useState<StoreOrder | null>(null)
   // Sent with the order list while WhatsApp is on.
   const [codesToday, setCodesToday] = useState<{ today: number; limit: number }>()
-  useEffect(() => {
-    if (section !== ordersSection && section !== 'Overview') return
-    const controller = new AbortController()
-    setOrderStatus('loading')
+  const orderListParams = () => {
     const params = new URLSearchParams()
     if (persistent && section === ordersSection) {
       if (orderCursor) params.set('cursor', orderCursor)
@@ -945,6 +943,13 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
       if (orderPayment) params.set('state', orderPayment)
       if (stageFilterParam(orderStage)) params.set('stage', orderStage)
     }
+    return params
+  }
+  useEffect(() => {
+    if (section !== ordersSection && section !== 'Overview') return
+    const controller = new AbortController()
+    setOrderStatus('loading')
+    const params = orderListParams()
     const timer = window.setTimeout(() => fetch('/api/v1/admin/orders?' + params, { signal: controller.signal, cache: 'no-store' }).then(async response => {
       if (!response.ok) throw new Error('Orders unavailable')
       const { data, nextCursor, whatsappCodes } = await response.json()
@@ -959,6 +964,24 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
     }), persistent ? 200 : 0)
     return () => { window.clearTimeout(timer); controller.abort() }
   }, [section, orderRefresh, persistent, orderCursor, orderQuery, orderFrom, orderTo, orderPayment, orderStage, orderArchived])
+  // A delivery charge waiting to be paid: the list is read again, quietly, so the payment shows by itself. No "Loading", nothing moves.
+  const charging = persistent && section === ordersSection && !orderArchived && orderStatus === 'ready' && waitingForCharge(orders).size > 0
+  const shownOrders = useRef(orders)
+  shownOrders.current = orders
+  useEffect(() => {
+    if (!charging) return
+    const controller = new AbortController()
+    const stop = watchCharges(() => {
+      const waiting = waitingForCharge(shownOrders.current)
+      fetch('/api/v1/admin/orders?' + orderListParams(), { signal: controller.signal, cache: 'no-store', headers: { 'X-SKS-Quiet': '1' } })
+        .then(async response => {
+          if (!response.ok) return
+          const { data } = await response.json()
+          if (!controller.signal.aborted) setOrders(items => mergeCharges(items, data, waiting))
+        }).catch(() => { /* the next one tries again */ })
+    })
+    return () => { stop(); controller.abort() }
+  }, [charging])
   const [inquiries, setInquiries] = useState<Inquiry[]>([])
   const [inquiryStatus, setInquiryStatus] = useState<'loading' | 'ready' | 'failed'>('loading')
   const [inquiryRefresh, setInquiryRefresh] = useState(0)
@@ -1105,6 +1128,22 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
   const catalogEmpty = catalog.length ? 'No products match these filters.' : archived ? 'No archived products.' : 'The managed catalog has no products yet.'
   const checkoutStatus = operating.checkoutMode === 'disabled' ? 'Online checkout is disabled in this environment.'
     : operating.checkoutMode === 'razorpay_test' ? 'Razorpay Test Mode is enabled. Payments in this environment are not real sales.' : undefined
+  // While a charge is out or paid, "Mark as sent" is the next step inside its box, at one place in it: an open question and
+  // what was typed stay when the payment arrives.
+  const orderCharge = (order: StoreOrder) => {
+    const markSent = order.orderStatus === 'Paid' && <MarkSent csrfToken={csrfToken}
+      order={{ ...order, recipient: chatName(order.quote?.customer), contact: order.quote?.customer?.contact }}
+      // Changed in place: reading the list again would drop the card under a "Confirmed" filter, and the message with it.
+      changed={sent => setOrders(items => items.map(item => item.reference === order.reference ? { ...item, ...sent, stage: 'sent' } : item))} />
+    return <>
+      {courierPanelShows(order) && <AdminCourierCharge csrfToken={csrfToken}
+        order={{ reference: order.reference, recipient: chatName(order.quote?.customer), contact: order.quote?.customer?.contact, deliveryChargeStatus: order.deliveryChargeStatus, deliveryChargePaise: order.deliveryChargePaise, deliveryLinkUrl: order.deliveryLinkUrl, deliveryPaidAt: order.deliveryPaidAt, emails: order.emails }}
+        changed={update => setOrders(items => items.map(item => item.reference === order.reference ? { ...item, ...update } : item))}>
+        {order.deliveryChargeStatus !== 'NONE' && markSent}
+      </AdminCourierCharge>}
+      {(!courierPanelShows(order) || order.deliveryChargeStatus === 'NONE') && markSent}
+    </>
+  }
   const orderRows = (data: StoreOrder[]) => <>
     {orderStatus === 'loading' && <p role="status">Loading orders…</p>}
     {orderStatus === 'ready' && !data.length && <p className="ks-admin-empty">{hasOrderFilters || orders.length ? 'No orders match these filters.' : persistent ? section === ordersSection && orderArchived ? 'No archived orders.' : 'No orders have been recorded yet.' : 'No active verified orders.'}</p>}
@@ -1137,13 +1176,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
         <AdminOrderMeta order={order} part="reference" />
       </div><div className="ks-order-side">
         <AdminOrderMeta order={order} part="status" />
-        {orderRoutes && persistent && section === ordersSection && !orderArchived && courierPanelShows(order) && <AdminCourierCharge csrfToken={csrfToken}
-          order={{ reference: order.reference, recipient: chatName(order.quote?.customer), contact: order.quote?.customer?.contact, deliveryChargeStatus: order.deliveryChargeStatus, deliveryChargePaise: order.deliveryChargePaise, deliveryLinkUrl: order.deliveryLinkUrl, emails: order.emails }}
-          changed={update => setOrders(items => items.map(item => item.reference === order.reference ? { ...item, ...update } : item))} />}
-        {orderRoutes && persistent && section === ordersSection && !orderArchived && order.orderStatus === 'Paid' && <MarkSent csrfToken={csrfToken}
-          order={{ ...order, recipient: chatName(order.quote?.customer), contact: order.quote?.customer?.contact }}
-          // Changed in place: reading the list again would drop the card under a "Confirmed" filter, and the message with it.
-          changed={sent => setOrders(items => items.map(item => item.reference === order.reference ? { ...item, ...sent, stage: 'sent' } : item))} />}
+        {orderRoutes && persistent && section === ordersSection && !orderArchived && orderCharge(order)}
         {orderRoutes && persistent && section === ordersSection && !orderArchived && <AdminWhatsAppPanel order={{ ...order, recipient: chatName(order.quote?.customer), contact: order.quote?.customer?.contact }} csrfToken={csrfToken} refresh={() => setOrderRefresh(value => value + 1)} />}
         {orderRoutes && persistent && section === ordersSection && !orderArchived && order.orderStatus === 'Paid' && <ConfirmedLink
           order={{ ...order, totalPaise: order.amountPaise, recipient: chatName(order.quote?.customer), contact: order.quote?.customer?.contact }} />}

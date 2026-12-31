@@ -22,6 +22,13 @@
 .ks-courier-send { justify-self: start; min-height: 48px; padding-inline: 22px; cursor: pointer; }
 .ks-courier-send:disabled { background: var(--gd-track); color: var(--gd-muted); cursor: not-allowed; }
 .ks-courier-error { padding: 8px 12px; border-radius: 14px; background: var(--gd-down-bg); color: var(--gd-down); font-weight: 650; }
+.ks-admin-courier .ks-admin-courier { margin: 0; padding: 0; border-radius: 0; background: none; box-shadow: none; }
+.ks-courier-news:empty { position: absolute; }
+.ks-courier-success { display: grid; gap: 4px; margin: 0; padding: 14px 16px; border-radius: 14px; background: var(--gd-up-bg); color: var(--gd-up); overflow-wrap: anywhere; }
+.ks-courier-success strong { font-size: 17px; font-weight: 800; line-height: 1.35; }
+.ks-courier-success span { font-size: 13px; font-weight: 650; }
+.gd-app .ks-admin-primary.ks-courier-next { width: 100%; min-height: 56px; background: var(--gd-up); color: var(--gd-on-black); font-size: 17px; font-weight: 800; cursor: pointer; }
+.gd-app .ks-admin-primary.ks-courier-next:hover:not(:disabled) { background: var(--gd-up); filter: brightness(1.12); }
 @media (max-width: 480px) {
     .ks-courier-field { max-width: none; }
   .ks-courier-send { justify-self: stretch; }

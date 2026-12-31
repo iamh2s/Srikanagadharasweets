@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { formatOfferPrice } from '../data/specialOfferClient'
 import { storePhone } from '../data/storeContact'
 import type { WhatsAppMessages } from './AdminWhatsAppPanel'
@@ -15,7 +15,7 @@ export const mailComing = (emails: OrderEmails | undefined, kind: keyof OrderEma
 export type CourierOrder = {
   reference: string; recipient?: string; contact?: string
   deliveryChargeStatus?: ChargeStatus; deliveryChargePaise?: number | null; deliveryLinkUrl?: string | null
-  quote?: { deliveryPaise?: number } | null; emails?: OrderEmails
+  quote?: { deliveryPaise?: number } | null; emails?: OrderEmails; deliveryPaidAt?: string | null
 }
 
 // The customer pays the courier's charge plus the 3% online payment fee, rounded up to the whole rupee (the server's rule; its answer is the one sent).
@@ -38,6 +38,7 @@ export const courierPanelShows = (order: { orderStatus?: string; stage?: string;
 export const courierRefundNote = (order: { courierRefundDue?: boolean; deliveryChargePaise?: number | null }) =>
   order.courierRefundDue && order.deliveryChargePaise ? `Refund the courier charge (${formatOfferPrice(order.deliveryChargePaise)}) in Razorpay, then press here.` : null
 
+const paidTime = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' })
 const refundDay = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' })
 
 /** The reminder to refund a paid courier charge by hand, and the button that says it was done (a second press is harmless). */
@@ -100,7 +101,7 @@ export function sentChat({ reference, recipient = '', contact = '' }: SentChatOr
 }
 
 export type SentAs = { at: string; courier: string | null; tracking: string | null }
-type MarkedOrder = SentChatOrder & { whatsappMessages?: WhatsAppMessages; emails?: OrderEmails }
+type MarkedOrder = SentChatOrder & { whatsappMessages?: WhatsAppMessages; emails?: OrderEmails; deliveryChargeStatus?: ChargeStatus }
 
 /** True when the server queued its own "on its way" message and messages are on, so nobody has to send one by hand. */
 export const sendsItself = (messages?: WhatsAppMessages) => Boolean(messages?.enabled && ['queued', 'sent'].includes(messages.status.order_on_its_way ?? ''))
@@ -158,12 +159,15 @@ export function MarkSent({ order, csrfToken, changed }: {
     setPending(false)
   }
   const byMail = mailComing(order.emails, 'order_on_its_way')
+  // Paid: sending is the next step. Still waiting: the parcel may have been paid for some other way.
+  const paid = order.deliveryChargeStatus === 'PAID'
   const chat = sent && !sent.itself && !byMail && sentChat(order, sent.courier, sent.tracking)
   return <div className="ks-admin-courier ks-admin-refund">
     {sent ? <>
       <p ref={result} tabIndex={-1} role="status">{sent.itself ? 'Marked as sent. The customer gets a WhatsApp message by itself.' : byMail ? 'Marked as sent. The customer gets it by email in a minute.' : 'Marked as sent.'}</p>
       {chat && <a href={chat} className="ks-admin-edit ks-courier-link" target="_blank" rel="noopener noreferrer">Tell the customer on WhatsApp</a>}
-    </> : !asking ? <button type="button" className="ks-admin-edit ks-courier-link" autoFocus={asking === false} onClick={() => setAsking(true)}>Mark as sent</button>
+    </> : !asking ? <button type="button" className={paid ? 'ks-admin-primary ks-courier-next' : 'ks-admin-edit ks-courier-link'} autoFocus={asking === false} onClick={() => setAsking(true)}>
+      {paid ? 'Send: order is on the way' : order.deliveryChargeStatus === 'SENT' ? 'Paid another way? Mark as sent' : 'Mark as sent'}</button>
       : <div className="ks-refund-confirm" role="group" aria-labelledby={id + 'question'}>
         <p id={id + 'question'} ref={question} tabIndex={-1}><strong>Is the parcel with the courier? You can’t undo this.</strong></p>
         {([['Courier', courier, setCourier], ['Tracking number', tracking, setTracking]] as const).map(([label, value, set]) => <label key={label} className="ks-courier-field">
@@ -192,8 +196,8 @@ export function whatsappLink({ recipient = '', contact = '', id, amountPaise, sh
 }
 
 /** On an order: the admin types the courier's charge, and the customer gets it with a Razorpay link, by email or on WhatsApp. */
-export function AdminCourierCharge({ order, csrfToken, changed }: {
-  order: CourierOrder; csrfToken: string
+export function AdminCourierCharge({ order, csrfToken, changed, children }: {
+  order: CourierOrder; csrfToken: string; children?: ReactNode
   changed: (update: { deliveryChargePaise: number; deliveryChargeStatus: ChargeStatus; deliveryLinkUrl: string }) => void
 }) {
   const fieldId = useId()
@@ -233,9 +237,15 @@ export function AdminCourierCharge({ order, csrfToken, changed }: {
   return <section className="ks-admin-courier" aria-label="Courier charge">
     <div className="ks-courier-head">
       <strong>Delivery charge</strong>
-      <span className="ks-courier-pill" data-state={status}><i aria-hidden="true" />{status === 'PAID' ? 'Paid ✓' : status === 'SENT' ? 'Sent' : 'Not sent'}</span>
-      {order.deliveryChargePaise ? <span className="ks-courier-paid">{`(customer pays ${formatOfferPrice(order.deliveryChargePaise)})`}</span> : null}
+      <span className="ks-courier-pill" data-state={status}><i aria-hidden="true" />{status === 'PAID' ? 'Paid ✓' : status === 'SENT' ? 'Not paid yet' : 'Not sent'}</span>
+      {status !== 'PAID' && order.deliveryChargePaise ? <span className="ks-courier-paid">{`(customer pays ${formatOfferPrice(order.deliveryChargePaise)})`}</span> : null}
     </div>
+    {/* Empty until paid, and always here: a screen reader reads what appears in it. */}
+    <div className="ks-courier-news" role="status">{status === 'PAID' && <p className="ks-courier-success">
+      <strong>✓ The customer has paid the delivery charge{order.deliveryChargePaise ? `: ${formatOfferPrice(order.deliveryChargePaise)}` : ''}</strong>
+      {order.deliveryPaidAt && <span>{paidTime.format(new Date(order.deliveryPaidAt))} IST</span>}
+    </p>}</div>
+    {status === 'SENT' && <p className="ks-field-hint">When the customer pays, it shows here by itself.</p>}
     {status !== 'PAID' && <>
       <div className="ks-courier-field">
         <label htmlFor={fieldId}>Courier charge (₹)</label>
@@ -252,5 +262,6 @@ export function AdminCourierCharge({ order, csrfToken, changed }: {
       {handChat && <p><a href={handChat} className="ks-admin-edit ks-courier-link" target="_blank" rel="noopener noreferrer">Open WhatsApp</a></p>}
       {error && <p role="alert" className="ks-courier-error">{error}</p>}
     </>}
+    {children}
   </section>
 }
