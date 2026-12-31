@@ -284,8 +284,8 @@ test('WhatsApp number check: codes, tries, sessions, phones and caps', { skip: !
     await redis.del('sks:wa-cap:phone-wait:' + hash)
   }
   await redis.del('sks:wa-cap:phone-wait:' + hash)
-  const [full, why, seconds] = await wait()
-  assert.deepEqual([full, why, seconds > 23 * 3600], [429, 'TOO_MANY_CODES', true], 'the 11th that day')
+  const [last, why, seconds] = await wait()
+  assert.deepEqual([last, why, seconds > 23 * 3600], [429, 'TOO_MANY_CODES', true], 'the 11th that day')
 
   // One answer whether or not the number is on WhatsApp; other provider errors are generic, and the code is removed.
   answer = () => Response.json({ error: { code: 131026 } }, { status: 400 })

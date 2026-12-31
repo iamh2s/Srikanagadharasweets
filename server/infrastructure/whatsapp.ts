@@ -216,7 +216,11 @@ export async function sendTemplate(config: WhatsAppConfig, request: typeof fetch
         template: { name: template, language: { code: config.language }, components } }),
       signal: AbortSignal.timeout(10_000),
     })
-    return classify(response.status, await response.json().catch(() => undefined))
+    const body = await response.json().catch(() => undefined) as { error?: { code?: unknown } } | undefined
+    const outcome = classify(response.status, body)
+    // Meta's own number says why; the row keeps only our word for it.
+    if (outcome.kind === 'fail') console.warn(JSON.stringify({ event: 'whatsapp_message_refused', template, code: outcome.code, meta: Number(body?.error?.code) || null }))
+    return outcome
   } catch (error) {
     return { kind: 'retry', code: (error as Error)?.name === 'TimeoutError' ? 'TIMEOUT' : 'PROVIDER_ERROR' }
   }

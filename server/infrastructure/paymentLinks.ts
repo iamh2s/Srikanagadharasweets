@@ -34,8 +34,10 @@ export const trustedShortUrl = (value: string) => {
 
 // The thrown error's status, when Razorpay answered at all; undefined for a timeout, a network error or a malformed body.
 export const providerStatus = (error: unknown) => (error as { status?: unknown } | null)?.status as number | undefined
+export const providerWords = (error: unknown) => (error as { words?: unknown } | null)?.words as string | undefined
 
-export type LinkCustomer = { name?: string, contact?: string, email?: string }
+// Razorpay refuses a link without a customer name (400 "customer name is a mandatory field").
+export type LinkCustomer = { name: string, contact?: string, email?: string }
 export type LinkRequest = { amountPaise: number, referenceId: string, expireBy: Date, orderId: string, version: number,
   description: string, customer: LinkCustomer }
 

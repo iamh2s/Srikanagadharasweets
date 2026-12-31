@@ -54,7 +54,11 @@ export async function requestRazorpay(request: typeof fetch, key: string, secret
     signal: AbortSignal.timeout(timeoutMs),
     redirect: 'error',
   })
-  if (!response.ok) throw Object.assign(new Error('Provider request failed'), { status: response.status })
+  if (!response.ok) {
+    // Razorpay's own sentence about a refusal: for the log and the shop's admin, never for a customer.
+    const words = (await response.json().catch(() => null) as { error?: { description?: unknown } } | null)?.error?.description
+    throw Object.assign(new Error('Provider request failed'), { status: response.status, words: typeof words === 'string' ? words.slice(0, 200) : undefined })
+  }
   return response.json()
 }
 

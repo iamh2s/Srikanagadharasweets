@@ -7,7 +7,7 @@ import {
 import { checkoutDetails } from '../security/identity.js'
 import { isDependencyUnavailable } from './dependencyUnavailable.js'
 import type { ApplyCapture, CaptureEvent, CaptureTarget } from './commercePayments.js'
-import { providerStatus, trustedShortUrl, type LinkCustomer, type PaymentLinkClient, type ProviderLink } from './paymentLinks.js'
+import { providerStatus, providerWords, trustedShortUrl, type LinkCustomer, type PaymentLinkClient, type ProviderLink } from './paymentLinks.js'
 import { enqueueMessage } from './whatsapp.js'
 
 // The shop's delivery quote (docs/delivery-quotes-spec.md §3–§5): claim, Razorpay Payment Link, commit, then notify.
@@ -15,7 +15,7 @@ import { enqueueMessage } from './whatsapp.js'
 
 export type Actor = { uid: string, requestId: string }
 // Never 502 or 504: Cloudflare puts its own page over those answers, so no page could read the code.
-export type Refusal = { status: 400 | 404 | 409 | 503, code: string }
+export type Refusal = { status: 400 | 404 | 409 | 503, code: string, words?: string }
 // The fixed system actors of the audit rows the server writes on its own (§12, as provisionAdmin.ts does).
 export const systemActor = (uid: 'payment-sweep' | 'payment-webhook' = 'payment-sweep'): Actor => ({ uid, requestId: randomUUID() })
 const sweepActor = () => systemActor()
@@ -98,7 +98,7 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
     const name = saved.success ? saved.data.name : customer.name
     const email = saved.success ? saved.data.email : customer.email
     const contact = saved.success ? '+91' + saved.data.contact : /^\+91[6-9]\d{9}$/.test(customer.phone ?? '') ? customer.phone : null
-    return { ...(name && { name }), ...(contact && { contact }), ...(email && { email }) }
+    return { name: name || 'Customer', ...(contact && { contact }), ...(email && { email }) }
   }
 
   // Razorpay cancels only a `created` link. After any 400 the link is re-fetched and its status decides; the error text
@@ -666,7 +666,7 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
           if (old.status !== 'cancelled' && old.status !== 'expired') throw new Error('The open courier link was not cancelled.')
         }
         const link = await links.create({ amountPaise, referenceId: 'dc-' + randomUUID().replaceAll('-', ''), orderId, version: 0,
-          expireBy: new Date(now() + 7 * 86_400_000), description: 'Courier charge for your sweets order', customer: {} }, deadline, 8_000)
+          expireBy: new Date(now() + 7 * 86_400_000), description: 'Courier charge for your sweets order', customer: { name: 'Customer' } }, deadline, 8_000)
         if (link.amount !== amountPaise || !trustedShortUrl(link.short_url)) throw new Error('The courier link does not match.')
         await tx.commerceOrder.update({ where: { id: orderId }, data: { deliveryChargePaise: amountPaise, deliveryLinkId: link.id,
           deliveryLinkUrl: link.short_url, deliveryChargeStatus: 'SENT' } })
@@ -674,9 +674,10 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
         return { status: 200 as const, data: { courierPaise, amountPaise, shortUrl: link.short_url, status: 'SENT' } }
       }, { maxWait: 5_000, timeout: 20_000 })
     } catch (error) {
+      const words = providerWords(error)
       console.warn(JSON.stringify({ event: 'delivery_charge_failed', orderId, status: providerStatus(error) ?? null,
-        reason: error instanceof Error ? error.name : null }))
-      return refusal('PAYMENT_LINK_UNAVAILABLE', 503)
+        reason: error instanceof Error ? error.name : null, words: words?.replace(/\d/g, '#') ?? null }))
+      return { ...refusal('PAYMENT_LINK_UNAVAILABLE', 503), words }
     }
   }
 

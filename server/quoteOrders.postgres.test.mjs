@@ -43,6 +43,7 @@ function fakeRazorpay() {
   const slow = new Map()
   let serial = 0
   let loseNextCreate = false
+  let refuseCreate
   let onCreate
   let shortUrl
   const reply = (body, status = 200) => Response.json(body, { status })
@@ -78,6 +79,8 @@ function fakeRazorpay() {
         onCreate = undefined
         await hook()
       }
+      const refusal = refuseCreate ?? (body.customer?.name ? undefined : 'customer name is a mandatory field.')
+      if (refusal) return reply({ error: { code: 'BAD_REQUEST_ERROR', description: refusal } }, 400)
       if ([...links.values()].some(link => link.reference_id === body.reference_id)) return reply({ error: { code: 'BAD_REQUEST_ERROR' } }, 400)
       const link = addLink(body)
       if (!loseNextCreate) return reply(link)
@@ -125,7 +128,7 @@ function fakeRazorpay() {
     link.status = link.amount_paid >= link.amount ? 'paid' : 'partially_paid'
     return payment
   }
-  return { request, links, calls, down, slow, pay, addLink, loseNextCreate: () => { loseNextCreate = true },
+  return { request, links, calls, down, slow, pay, addLink, loseNextCreate: () => { loseNextCreate = true }, refuseCreates: words => { refuseCreate = words },
     beforeCreate: hook => { onCreate = hook }, shortUrlNext: url => { shortUrl = url } }
 }
 
@@ -1297,7 +1300,13 @@ test('courier charge: the shop sends the courier fee plus 3 % on its own link, a
   // Sweets paid (set here; the paid flow is tested above). ₹100 → ₹103 on a fresh link.
   await db.commerceOrder.update({ where: { id: placed.id }, data: { paymentState: 'PAID', paidAt: new Date(now) } })
   const sweets = await row(placed.id)
-  // Razorpay may take longer than the 2 s of the other calls to make a link (31 Dec: the first live one failed).
+  // A refusal changes nothing, and the admin reads Razorpay's own words (31 Dec: the first live link got a 400).
+  razorpay.refuseCreates('Fixture refusal 42')
+  const no = await send(placed.id, { courierRupees: 100 })
+  razorpay.refuseCreates()
+  assert.deepEqual([no.status, no.body.error.code, no.body.error.message.endsWith(' Razorpay says: "Fixture refusal 42"')], [503, 'PAYMENT_LINK_UNAVAILABLE', true])
+  assert.deepEqual(await row(placed.id), sweets)
+  // Razorpay may take longer than the 2 s of the other calls to make a link.
   razorpay.slow.set('payment_links', 2_500)
   const first = await send(placed.id, { courierRupees: 100 })
   razorpay.slow.delete('payment_links')
@@ -1306,6 +1315,7 @@ test('courier charge: the shop sends the courier fee plus 3 % on its own link, a
   const firstLink = linkOf(first)
   assert.deepEqual([first.body.data, firstLink.amount], [{ courierPaise: 10000, amountPaise: 10300, shortUrl: firstLink.short_url, status: 'SENT' }, 10300])
   assert.match(firstLink.reference_id, /^dc-[0-9a-f]{32}$/)
+  assert.deepEqual(razorpay.calls.findLast(call => call.path === 'payment_links').body.customer, { name: 'Customer' }, 'a name, as Razorpay asks, but not the buyer\'s')
   // Sent again, ₹85 → ₹87.55, rounded up to ₹88: the open link is cancelled first.
   const second = await send(placed.id, { courierRupees: 85 })
   assert.equal(second.status, 200, JSON.stringify(second.body))

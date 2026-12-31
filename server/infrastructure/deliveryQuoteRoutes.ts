@@ -78,10 +78,10 @@ export async function capturesNotVerified(db: PrismaClient) {
 // order routes are (§13), so they are 404 everywhere else.
 export function deliveryQuoteAdminRoutes(db: PrismaClient, quotes: DeliveryQuoteService, adminOnly: RequestHandler, now = Date.now) {
   const routes = Router()
-  const fail = (res: Response, status: number, code: string) =>
-    res.status(status).json({ error: { code, message: quoteMessages[code] }, requestId: res.locals.requestId })
+  const fail = (res: Response, status: number, code: string, words?: string) =>
+    res.status(status).json({ error: { code, message: quoteMessages[code] + (words ? ` Razorpay says: "${words}"` : '') }, requestId: res.locals.requestId })
   const answer = (res: Response, result: Refusal | { status: 200, data: unknown }) =>
-    'code' in result ? fail(res, result.status, result.code) : res.json({ data: result.data })
+    'code' in result ? fail(res, result.status, result.code, result.words) : res.json({ data: result.data })
   const actor = (res: Response) => ({ uid: String(res.locals.adminUid), requestId: String(res.locals.requestId) })
   // Read after the cancel or check, so the admin's text says whether money was taken (§5).
   const charged = async (id: string) => {
