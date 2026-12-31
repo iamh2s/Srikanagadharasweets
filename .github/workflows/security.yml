@@ -37,6 +37,9 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || inputs.inspect_sha == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    # The log needs a GitHub sign-in, an annotation does not: a red run names its failed tests for everybody.
+    env:
+      NODE_OPTIONS: --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./scripts/ci-failed-tests.mjs --test-reporter-destination=stdout
     services:
       redis:
         image: redis:7
@@ -113,6 +116,9 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || inputs.inspect_sha == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    # The log needs a GitHub sign-in, an annotation does not: a red run names its failed tests for everybody.
+    env:
+      NODE_OPTIONS: --test-reporter=spec --test-reporter-destination=stdout --test-reporter=./scripts/ci-failed-tests.mjs --test-reporter-destination=stdout
     services:
       postgres:
         image: postgres:17

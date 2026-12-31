@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
+import failedTests from '../scripts/ci-failed-tests.mjs'
 import { annotation, apiRouteHeaderProblem, buildSummary, stageTimer, eventReasons, failedDeploysToInspect, httpsOrigin, ingestionDelay, logSignals, logSummary, logTimeline, logTokens,
   logWindow, oldestFirst, provisionAlert, readLogPages, renderDiagnostics, renderSettingsCheck, requestPromotion, smoke, vercelIdle, vercelRecovery, vercelRollbackTarget } from '../scripts/release-production.mjs'
 
@@ -650,4 +651,12 @@ test('the release timing notice holds stage names and whole seconds only, one li
   assert.equal(annotation('notice', 'Release timing', timer.line()),
     '::notice title=Release timing::vercel_pull_build_scan 45s | render_deploy_wait 121s | staged_upload 30s')
   assert.equal(stageTimer(() => 0).line(), '')
+})
+
+test('a red run on GitHub names each failed test in one public line, and a green one prints nothing', async () => {
+  const fail = (name, error) => ({ type: 'test:fail', data: { name, file: 'server/a.test.mjs', line: 7, details: { error } } })
+  const lines = events => Array.fromAsync(failedTests(events))
+  assert.deepEqual(await lines([{ type: 'test:pass', data: { name: 'good' } }]), [])
+  assert.deepEqual(await lines([fail('limits: 5, then stop', { failureType: 'testCodeFailure', cause: new Error('50% of\n10') }), fail('the group', { failureType: 'subtestsFailed' })]),
+    ['::error title=Failed test%3A limits%3A 5%2C then stop::50%25 of%0A10%0Aserver/a.test.mjs:7\n'])
 })
