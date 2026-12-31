@@ -24,6 +24,7 @@ import { customerOrderRoutes } from './infrastructure/customerOrders.js'
 import { commercePaymentRoutes } from './infrastructure/commercePayments.js'
 import { startReferenceNotifications } from './referenceNotifications.js'
 import { originLock } from './security/originLock.js'
+import { messageRound, orderEmailSender, readOrderEmail } from './infrastructure/orderEmail.js'
 import { readQuoteMessages, readWhatsAppConfig, startWhatsAppLoop, whatsAppSender } from './infrastructure/whatsapp.js'
 import { codesToday, formWhatsAppCodes, readVerifyLimits, verifiedWhatsApp, whatsappVerifyRoutes } from './infrastructure/whatsappVerify.js'
 
@@ -118,6 +119,8 @@ const whatsapp = foundation ? readWhatsAppConfig() : undefined
 // R16's quote-order messages and shop alert (docs/delivery-quotes-spec.md §7) ride on the same switch and credentials.
 const quoteMessages = whatsapp ? readQuoteMessages() : undefined
 const otpTemplate = /^[a-z0-9_]{1,512}$/.test(process.env.WHATSAPP_OTP_TEMPLATE ?? '') ? process.env.WHATSAPP_OTP_TEMPLATE! : 'sks_otp_for_whatsapp_confirmation'
+// The shop's own email for each paid order: off without RESEND_API_KEY, independent of WhatsApp.
+const orderMail = foundation ? readOrderEmail() : undefined
 // Started after the erasure ledger sync (below), like every background loop.
 let stopWhatsApp: ReturnType<typeof startWhatsAppLoop> | undefined
 
@@ -226,9 +229,10 @@ const firebaseAccounts = env.FIREBASE_PROJECT_ID ? getAuth(firebaseAdminApp(env.
 const startup = foundation
   ? erasureStartup(foundation.prisma, foundation.redis, () => {
     if (stopping) return
-    if (whatsapp) {
-      const sender = whatsAppSender(foundation.prisma, whatsapp, fetch, quoteMessages)
-      stopWhatsApp = startWhatsAppLoop(async () => { await sender.run(); await sender.runEnquiries() })
+    if (whatsapp || orderMail) {
+      const sender = whatsapp && whatsAppSender(foundation.prisma, whatsapp, fetch, quoteMessages)
+      const email = orderMail && orderEmailSender(foundation.prisma, orderMail)
+      stopWhatsApp = startWhatsAppLoop(() => messageRound(sender, email))
     }
     if (payments) {
       stopQuoteSweep = startWhatsAppLoop(async () => {

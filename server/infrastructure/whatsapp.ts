@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import type { Prisma, PrismaClient } from '../generated/prisma/client.js'
+import { Prisma, type PrismaClient } from '../generated/prisma/client.js'
 import { deliverySlotLabel } from '../delivery.js'
 import { storedSend } from '../deliveryQuotes.js'
 import type { WhatsAppError } from '../../shared/whatsapp.js'
@@ -235,7 +235,7 @@ const templatePost = (config: WhatsAppConfig, request: typeof fetch) =>
 
 export type FailureCode = WhatsAppError
 // `accepted`: Meta took the message but its answer was unreadable, so it is never sent a second time.
-export type Outcome = { kind: 'sent', id: string } | { kind: 'retry' | 'auth' | 'fail', code: FailureCode, accepted?: true }
+export type Outcome = { kind: 'sent', id: string | null } | { kind: 'retry' | 'auth' | 'fail', code: FailureCode, accepted?: true }
 const throttling = new Set([4, 80007, 130429, 131048, 131056])
 
 export function classify(status: number, body: unknown): Outcome {
@@ -292,6 +292,53 @@ type QuoteRecheck = { id: string, subtotalPaise: number, discountPaise: number, 
   whatsappOptInLabel: string | null, buyerName: string | null, paidAt: Date | null, cancelledAt: Date | null, captured: boolean, totalPaise: number, refundedPaise: number,
   deliveryChargeStatus: string, deliveryChargePaise: number | null, deliveryLinkId: string | null, deliveryLinkUrl: string | null }
 
+// What went back of an order "o", or goes back.
+export const refundedPaise = Prisma.sql`GREATEST(COALESCE(o."cancelRefundPaise", 0), (SELECT COALESCE(SUM(r."amountPaise"), 0) FROM "CommerceRefund" r
+  WHERE r."orderId" = o."id" AND r."providerPaymentId" IS NULL AND r."state" <> 'FAILED'))::int`
+
+// One row at a time, on the database clock: a due QUEUED row, or a SENDING row whose lease ran out (its holder died).
+// 'email' takes the shop's email rows only and the WhatsApp sender never does; 'confirmations' is R8's channel alone.
+export async function claimNotification(db: PrismaClient, kind: 'email' | 'whatsapp' | 'confirmations') {
+  const [row] = await db.$queryRaw<Claimed[]>`
+    WITH due AS (
+      SELECT "id" FROM "CommerceNotification"
+      WHERE ("channel" = 'MAIL_SHOP_ORDER') = ${kind === 'email'} AND (${kind !== 'confirmations'} OR "channel" = 'WHATSAPP') AND (("state" = 'QUEUED' AND "nextAttemptAt" <= now()) OR ("state" = 'SENDING' AND "leaseUntil" < now()))
+      ORDER BY "nextAttemptAt", "id" LIMIT 1 FOR UPDATE SKIP LOCKED
+    )
+    UPDATE "CommerceNotification" AS n
+    SET "state" = 'SENDING', "leaseUntil" = now() + interval '2 minutes', "claimToken" = gen_random_uuid(), "attempts" = n."attempts" + 1
+    FROM due WHERE n."id" = due."id"
+    RETURNING n."id", n."orderId", n."channel", n."attempts", n."claimToken"::text AS "claimToken"`
+  return row
+}
+
+// Every result write is fenced by the claim token, so a late worker can't overwrite a newer claim.
+export async function recordNotification(db: PrismaClient, row: Claimed, outcome: Outcome) {
+  if (outcome.kind === 'sent') {
+    return db.$queryRaw<{ state: string }[]>`UPDATE "CommerceNotification" SET "state" = 'SENT', "providerMessageId" = ${outcome.id},
+      "sentAt" = now(), "leaseUntil" = NULL, "lastError" = NULL
+      WHERE "id" = ${row.id}::uuid AND "claimToken" = ${row.claimToken}::uuid RETURNING "state"`
+  }
+  if (outcome.kind === 'fail') {
+    return db.$queryRaw<{ state: string }[]>`UPDATE "CommerceNotification" SET "state" = 'FAILED', "lastError" = ${outcome.code},
+      "leaseUntil" = NULL WHERE "id" = ${row.id}::uuid AND "claimToken" = ${row.claimToken}::uuid RETURNING "state"`
+  }
+  // An auth error undoes the claim's attempt, so fixing the token sends the row. A confirmation and the
+  // shop's email give up 24 h after payment, the email only then (a used-up daily allowance lasts for hours); a quote-order
+  // row gives up at its own check (§7).
+  const counted = outcome.kind === 'retry'
+  const minutes = counted ? backoffMinutes[Math.min(row.attempts, backoffMinutes.length) - 1] : authBackoffMinutes
+  const exhausted = counted && row.attempts >= maxAttempts && row.channel !== 'MAIL_SHOP_ORDER'
+  return db.$queryRaw<{ state: string }[]>`UPDATE "CommerceNotification" AS n SET
+    "state" = CASE WHEN ${exhausted} OR (n."channel" IN ('WHATSAPP', 'MAIL_SHOP_ORDER') AND o."paidAt" <= now() - ${SEND_WINDOW_HOURS}::int * interval '1 hour')
+      THEN 'FAILED' ELSE 'QUEUED' END,
+    "lastError" = CASE WHEN ${exhausted} OR (n."channel" IN ('WHATSAPP', 'MAIL_SHOP_ORDER') AND o."paidAt" <= now() - ${SEND_WINDOW_HOURS}::int * interval '1 hour')
+      THEN 'GAVE_UP' ELSE ${outcome.code} END,
+    "attempts" = n."attempts" - ${counted ? 0 : 1}, "nextAttemptAt" = now() + ${minutes}::int * interval '1 minute', "leaseUntil" = NULL
+    FROM "CommerceOrder" o
+    WHERE o."id" = n."orderId" AND n."id" = ${row.id}::uuid AND n."claimToken" = ${row.claimToken}::uuid RETURNING n."state"`
+}
+
 // `messages` adds the quote-order rows (§7); without it the sender claims R8's confirmations only, as before.
 export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request: typeof fetch = fetch, messages?: QuoteMessageConfig,
   now = Date.now) {
@@ -316,21 +363,6 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
       console.warn(JSON.stringify({ event: 'whatsapp_shop_order_unavailable' }))
       return 0
     })
-  }
-
-  // One row at a time, on the database clock: a due QUEUED row, or a SENDING row whose lease ran out (its holder died).
-  async function claim() {
-    const [row] = await db.$queryRaw<Claimed[]>`
-      WITH due AS (
-        SELECT "id" FROM "CommerceNotification"
-        WHERE (${Boolean(messages)} OR "channel" = 'WHATSAPP') AND (("state" = 'QUEUED' AND "nextAttemptAt" <= now()) OR ("state" = 'SENDING' AND "leaseUntil" < now()))
-        ORDER BY "nextAttemptAt", "id" LIMIT 1 FOR UPDATE SKIP LOCKED
-      )
-      UPDATE "CommerceNotification" AS n
-      SET "state" = 'SENDING', "leaseUntil" = now() + interval '2 minutes', "claimToken" = gen_random_uuid(), "attempts" = n."attempts" + 1
-      FROM due WHERE n."id" = due."id"
-      RETURNING n."id", n."orderId", n."channel", n."attempts", n."claimToken"::text AS "claimToken"`
-    return row
   }
 
   // An erased order's contact is gone (docs/customer-data-deletion-spec.md §5 step 6): end the row and send nothing.
@@ -359,8 +391,7 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
       SELECT o."id", o."subtotalPaise", o."discountPaise", o."paymentState"::text AS "paymentState", o."quoteState", o."quoteEndReason", o."heldUntil",
         o."dispatchedAt", o."courierName", o."trackingNumber", o."deliveryAddress", o."whatsappOptInLabel", c."name" AS "buyerName", o."paidAt", o."cancelledAt",
         EXISTS (SELECT 1 FROM "CommerceCapture" k WHERE k."orderId" = o."id") AS "captured", o."totalPaise",
-        GREATEST(COALESCE(o."cancelRefundPaise", 0), (SELECT COALESCE(SUM(r."amountPaise"), 0) FROM "CommerceRefund" r
-          WHERE r."orderId" = o."id" AND r."providerPaymentId" IS NULL AND r."state" <> 'FAILED'))::int AS "refundedPaise",
+        ${refundedPaise} AS "refundedPaise",
         o."deliveryChargeStatus"::text AS "deliveryChargeStatus", o."deliveryChargePaise", o."deliveryLinkId", o."deliveryLinkUrl"
       FROM "CommerceOrder" o JOIN "Customer" c ON c."id" = o."customerId" WHERE o."id" = ${row.orderId}::uuid`
     // The shop's own alert has no customer contact in it; every other channel ends for an erased order.
@@ -417,37 +448,11 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
     return fail('NOT_ELIGIBLE')
   }
 
-  // Every result write is fenced by the claim token, so a late worker can't overwrite a newer claim.
-  async function record(row: Claimed, outcome: Outcome) {
-    if (outcome.kind === 'sent') {
-      return db.$queryRaw<{ state: string }[]>`UPDATE "CommerceNotification" SET "state" = 'SENT', "providerMessageId" = ${outcome.id},
-        "sentAt" = now(), "leaseUntil" = NULL, "lastError" = NULL
-        WHERE "id" = ${row.id}::uuid AND "claimToken" = ${row.claimToken}::uuid RETURNING "state"`
-    }
-    if (outcome.kind === 'fail') {
-      return db.$queryRaw<{ state: string }[]>`UPDATE "CommerceNotification" SET "state" = 'FAILED', "lastError" = ${outcome.code},
-        "leaseUntil" = NULL WHERE "id" = ${row.id}::uuid AND "claimToken" = ${row.claimToken}::uuid RETURNING "state"`
-    }
-    // An auth error undoes the claim's attempt, so fixing the token sends the row. A confirmation gives up 24 h after
-    // payment; a quote-order row gives up at its own check (§7).
-    const counted = outcome.kind === 'retry'
-    const minutes = counted ? backoffMinutes[Math.min(row.attempts, backoffMinutes.length) - 1] : authBackoffMinutes
-    const exhausted = counted && row.attempts >= maxAttempts
-    return db.$queryRaw<{ state: string }[]>`UPDATE "CommerceNotification" AS n SET
-      "state" = CASE WHEN ${exhausted} OR (n."channel" = 'WHATSAPP' AND o."paidAt" <= now() - ${SEND_WINDOW_HOURS}::int * interval '1 hour')
-        THEN 'FAILED' ELSE 'QUEUED' END,
-      "lastError" = CASE WHEN ${exhausted} OR (n."channel" = 'WHATSAPP' AND o."paidAt" <= now() - ${SEND_WINDOW_HOURS}::int * interval '1 hour')
-        THEN 'GAVE_UP' ELSE ${outcome.code} END,
-      "attempts" = n."attempts" - ${counted ? 0 : 1}, "nextAttemptAt" = now() + ${minutes}::int * interval '1 minute', "leaseUntil" = NULL
-      FROM "CommerceOrder" o
-      WHERE o."id" = n."orderId" AND n."id" = ${row.id}::uuid AND n."claimToken" = ${row.claimToken}::uuid RETURNING n."state"`
-  }
-
   async function run() {
     const counts = { enqueued: await enqueue(), claimed: 0, sent: 0, retried: 0, failed: 0 }
     let authFailed = false
     while (counts.claimed < maxRowsPerRun) {
-      const row = await claim()
+      const row = await claimNotification(db, messages ? 'whatsapp' : 'confirmations')
       if (!row) break
       counts.claimed++
       let outcome: Outcome
@@ -457,7 +462,7 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
         outcome = { kind: 'retry', code: 'PROVIDER_ERROR' }
       }
       if (outcome.kind === 'auth') authFailed = true
-      const [saved] = await record(row, outcome)
+      const [saved] = await recordNotification(db, row, outcome)
       if (saved?.state === 'SENT') counts.sent++
       else if (saved?.state === 'FAILED') counts.failed++
       else if (saved?.state === 'QUEUED') counts.retried++
