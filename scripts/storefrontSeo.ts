@@ -6,8 +6,8 @@ import { catalogSlug } from '../shared/catalogSlug'
 import { getSeoPage, publicPages, seoAliases, sweetLines } from '../shared/seo'
 import { defaultSiteOrigin, getHeadFields } from '../shared/seoHead'
 import { legalLine, phoneHoursText, storeAddress, storeEmail, storePhone, internationalPhone } from '../shared/storeLocation'
-import { topics } from '../shared/supportTopics'
-import { ingredientLines } from '../shared/sweetIngredients'
+import { isCurrent, topics } from '../shared/supportTopics'
+import { ingredientLines, kitchenLine } from '../shared/sweetIngredients'
 import { deliveryPage } from '../shared/deliveryPage'
 import { sweetsStory } from '../shared/storyPage'
 import { cloudinaryMedia, firstHomeSlide, heroImageSources } from '../shared/cloudinaryMedia'
@@ -49,12 +49,17 @@ function llmsText(origin: string) {
     '## Contact', '', `${shopQuestion} ${answer(shopQuestion)}`, '', `- Business address: ${storeAddress}`, `- ${phoneHoursText}`, `- Phone: ${storePhone}`, `- Email: ${storeEmail}`, '',
     '## How to order', '', answer('How do I order?'), '',
     '## Delivery', '', answer('Do you deliver all over Tamil Nadu and India?'), '',
-    '## Sweets', '', 'Pack sizes are listed here. Prices can change: see the page of each sweet.', '',
+    '## Sweets', '', `Pack sizes and ingredients are listed here. Prices can change: see the page of each sweet. ${kitchenLine}`, '',
     ...catalogProducts.map(product => `- [${product.name}](${url(productPath(product.name))}): ${
-      Object.keys(product.prices).join(', ')}`), '',
+      Object.keys(product.prices).join(', ')}. ${ingredientLines(catalogSlug(product.name)).slice(0, 2).join(' ')}`), '',
     '## Pages', '',
     ...publicPages.filter(page => page.indexable && !page.path.startsWith('/products/')).map(page => `- [${page.heading}](${url(page.path)})`),
   ].join('\n') + '\n'
+}
+
+function sweetLine(slug: string) {
+  const line = sweetLines[slug]
+  return line ? `<p>${escape(line.text)}${line.link ? ` ${link(productPath(line.link), line.link)}.` : ''}</p>` : ''
 }
 
 function renderBody(page: Page) {
@@ -76,15 +81,14 @@ function renderBody(page: Page) {
   } else if (page.path === '/our-story') {
     details = `<h2>${escape(sweetsStory.heading)}</h2><p>${escape(sweetsStory.text)}</p>`
   } else if (topic) {
-    const sections = topic.entries.map(([heading, text, id]) => `<section${id ? ` id="${id}"` : ''}><h2>${escape(heading)}</h2><p>${escape(text)}</p></section>`)
+    const sections = topic.entries.filter(isCurrent).map(([heading, text, id, until]) =>
+      `<section${id ? ` id="${id}"` : ''}${until ? ` data-until="${until}"` : ''}><h2>${escape(heading)}</h2><p>${escape(text)}</p></section>`)
     const delivery = page.path === '/shipping' ? `<p>${link(deliveryPage.path, deliveryPage.heading)}</p>` : ''
     details = `<p>${escape(topic.intro)}</p>${delivery}${sections.join('')}<p>${link('/contact', 'Contact the shop')}</p>`
   } else if (product) {
     const packs = Object.entries(product.prices).map(([weight, price]) =>
       `<li>${escape(weight)} — ₹${price}</li>`).join('')
-    const line = sweetLines[catalogSlug(product.name)]
-    const more = line?.link ? ` ${link(productPath(line.link), line.link)}.` : ''
-    details = `${line ? `<p>${escape(line.text)}${more}</p>` : ''}<h2>Pack sizes and indicative prices</h2><ul>${packs}</ul>` +
+    details = `${sweetLine(catalogSlug(product.name))}<h2>Pack sizes and indicative prices</h2><ul>${packs}</ul>` +
       '<h2>Ingredients and allergens</h2>' + ingredientLines(catalogSlug(product.name)).map(text => `<p>${escape(text)}</p>`).join('')
   } else if (page.path === '/gift-boxes') {
     details = `<h2>${escape(assortedSweetsOffer.title)}</h2><p>${escape(assortedSweetsOffer.description)}</p><p>₹${
@@ -95,7 +99,8 @@ function renderBody(page: Page) {
   } else if (category || ['/shop-all', '/sweets'].includes(page.path)) {
     const rows = catalogProducts.filter(item => category ? item.category === category.name :
       page.path === '/shop-all' || item.category.includes('Sweet'))
-    if (rows.length) details = '<h2>Products</h2>' + linkList(rows.map(item => ({ path: productPath(item.name), heading: item.name })))
+    if (category) details = sweetLine(catalogSlug(category.name))
+    if (rows.length) details += '<h2>Products</h2>' + linkList(rows.map(item => ({ path: productPath(item.name), heading: item.name })))
     if (page.path === '/shop-all') details += '<h2>Shop by category</h2>' + linkList(categories.map(item => ({path: categoryPath(item), heading: item.name})))
   }
 

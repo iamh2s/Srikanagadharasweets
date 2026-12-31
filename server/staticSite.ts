@@ -33,6 +33,7 @@ export function staticSite(directory: string, catalog?: LiveCatalog) {
   const assets = join(root, 'assets') + sep
   const read = (file: string) => readFileSync(join(root, file), 'utf8')
   const live = catalog && liveSeo(catalog, { index: read('index.html'), private: read('private.html'), sitemap: read('sitemap.xml'), pages })
+  const festival = read('festival-preorders/index.html')
   // With root, send checks dotfiles only below the build, so a deploy path like /srv/.builds/shop still works.
   const send = (res: express.Response, file: string, status = 200) => res.status(status).sendFile(file, { root })
 
@@ -57,6 +58,9 @@ export function staticSite(directory: string, catalog?: LiveCatalog) {
       if (page?.noindex) res.set('X-Robots-Tag', 'noindex, follow')
       return page?.html ? res.type('html').send(page.html) : next()
     })
+    // An answer with an end date leaves the built page by itself when its time is over.
+    .get(/^\/festival(?:-preorders(?:\/index\.html)?|\/[^/]+)\/?$/, (_req, res) => res.type('html').send(
+      festival.replace(/<section data-until="([^"]+)">[\s\S]*?<\/section>/g, (section, until) => Date.now() < Date.parse(until) ? section : '')))
     .use(express.static(root, {
       redirect: false,
       // Vite puts a content hash in every file name under assets/.

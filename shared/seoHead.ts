@@ -40,15 +40,16 @@ function graphFor(page: SeoPage, origin: string, canonical: string, image: strin
     return graph
   }
   const product = page.path.startsWith('/products/')
-  if (product) {
+  // Google takes a product only with something to buy; while online payment is closed the page has no offer, so no product.
+  if (product && offers?.length) {
     graph.push({
       '@type': 'Product', name: page.heading, description: page.description, url: canonical, image,
       brand: { '@type': 'Brand', name: businessName },
-      ...(offers?.length && { offers: offers.map(offer => ({
+      offers: offers.map(offer => ({
         '@type': 'Offer', name: offer.weight, price: offer.price, priceCurrency: 'INR',
         availability: 'https://schema.org/' + offer.availability, url: canonical,
         seller: { '@type': 'OnlineStore', '@id': storeId, name: businessName },
-      })) }),
+      })),
     })
   }
   const middle = product || page.path.startsWith('/sweets/') ? [getSeoPage('/shop-all')] : []
@@ -63,7 +64,7 @@ function graphFor(page: SeoPage, origin: string, canonical: string, image: strin
       ({ '@type': 'ListItem', position: index + 1, name: item.name, url: url('/products/' + catalogSlug(item.name)) })) })
   }
   // The visible questions and answers, word for word.
-  const questions: readonly (readonly [string, string, string?])[] = page.path === '/faq' ? topics.faq.entries : page.path === deliveryPage.path ? deliveryPage.questions : []
+  const questions: readonly (readonly [string, string, ...unknown[]])[] = page.path === '/faq' ? topics.faq.entries : page.path === deliveryPage.path ? deliveryPage.questions : []
   if (questions.length) {
     graph.push({ '@type': 'FAQPage', mainEntity: questions.map(([name, text]) =>
       ({ '@type': 'Question', name, acceptedAnswer: { '@type': 'Answer', text } })) })

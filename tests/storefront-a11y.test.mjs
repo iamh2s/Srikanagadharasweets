@@ -914,6 +914,24 @@ test('the product count equals the product tiles on the shop, a category page an
   assert.equal(shown(none), 0)
 })
 
+test('a category page says what is in its sweets, and the festival page drops the Pongal date once it is over', async t => {
+  const { ProductPage } = await vite.ssrLoadModule('/src/pages/ProductPage.tsx')
+  const shop = (path, page, wishlistOnly = false) => renderToString(createElement(MemoryRouter, { initialEntries: [path] }, createElement(ProductPage, {
+    page, products: [], categories: [{ name: 'Ghee Sweets', slug: 'ghee-sweets', route: 'sweets', image: '/brand/x.webp' }], weights: {}, onWeightChange() {}, onAddToCart() {},
+    wishlist: [], onToggleWishlist() {}, catalogSearch: '', onNavigate() {}, wishlistOnly, offerFeed: {}, collections: [], onViewProduct() {},
+  }))).replaceAll('<!-- -->', '')
+  assert.match(shop('/sweets/ghee-sweets', 'sweets'), /<p class="shop-category-line module-content-wrap">Two of our sweets are made only with ghee, with no oil: Ghee Mysore Pak and <a href="\/products\/special-laddoo"[^>]*>Special Laddoo<\/a>\.<\/p>/)
+  for (const html of [shop('/shop-all', 'shop-all'), shop('/sweets/ghee-sweets', 'sweets', true)]) assert.doesNotMatch(html, /shop-category-line/)
+  globalThis.window = { location: { hostname: 'shop.test' } }
+  const { InfoPage } = await vite.ssrLoadModule('/src/pages/InfoPage.tsx').finally(() => { delete globalThis.window })
+  const asked = () => [...renderToString(createElement(MemoryRouter, null, createElement(InfoPage, { page: 'festival-preorders' }))).matchAll(/<h3[^>]*>([^<]+)<\/h3>/g)].map(match => match[1])
+  const last = 'What is the last date to order for Pongal?', which = 'Which sweets can I order for Pongal?'
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2027-01-10T23:59:59+05:30') })
+  assert.deepEqual(asked().filter(heading => /Pongal/.test(heading)), [last, which])
+  t.mock.timers.setTime(Date.parse('2027-01-11T00:00:00+05:30'))
+  assert.deepEqual(asked().filter(heading => /Pongal/.test(heading)), [which])
+})
+
 test('the search dropdown lists a sweet once: its "Enquire by phone" twin hides when a real product has the same name', async () => {
   const { ProductSearch, withoutPricedTwins } = await vite.ssrLoadModule('/src/components/ProductSearch.tsx')
   const laddoo = { id: 'p1', name: 'Special Laddoo', category: 'Traditional Sweets', description: '', slug: 'special-laddoo' }

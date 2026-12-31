@@ -50,10 +50,12 @@ test('every sitemap URL has distinct, indexable HTML with its own canonical and 
 })
 
 test('product and local business details are available before JavaScript runs', async () => {
-  for (const [path, type] of [['/contact', 'OnlineStore'], ['/products/mysore-pak', 'Product']]) {
+  // Google wants a price in a product's data. Only the browser knows it (and only while online payment is open), so it adds the product.
+  for (const [path, type] of [['/contact', 'OnlineStore'], ['/products/mysore-pak', 'BreadcrumbList']]) {
     const html = await htmlFor(path)
     const schema = node(graphOf(html), type)
     assert.ok(schema, path + ' ' + type)
+    assert.equal(node(graphOf(html), 'Product'), undefined, path)
     const detail = type === 'OnlineStore' ? schema.address.postalCode : '250g'
     assert.ok(html.slice(html.indexOf('<body>')).includes(detail))
   }
@@ -282,7 +284,7 @@ test('the FAQ answers the questions people ask, and its data matches the visible
   const answer = question => visible.find(([asked]) => asked === question)?.[1] ?? ''
   for (const [question, words] of [
     ['Do you have a shop I can visit?', ['No. We sell online only', 'by courier from Ambur', '7603-945699']],
-    ['How do I order?', ['pay online', '7603-945699', 'Contact page']],
+    ['How do I order?', ['pay online', '7603-945699', 'Contact page', 'When online payment is closed, order by phone on 7603-945699.']],
     ['Do you deliver all over Tamil Nadu and India?', ['every district', 'all over India', 'on WhatsApp', 'not in the price']],
     ['Which sweets do you sell?', ['Mysore Pak', 'Kaju Katli', 'Kalakand', 'Sonpapdi', 'Dry Fruit Halwa']],
     ['Which sweets are made only with ghee?', ['Ghee Mysore Pak and Special Laddoo.', 'oil and a little ghee']],
@@ -321,6 +323,31 @@ test('the wedding, festival and sweet pages carry the words people search for', 
   }
   assert.doesNotMatch(await htmlFor('/products/kalakand'), /Also (called|spelled)|Made (only )?with/)
   assert.ok((await htmlFor('/products/kaju-katli')).includes('<h2>Ingredients and allergens</h2><p>Ingredients: cashew, sugar, sunflower oil, a little ghee, silver leaf.</p><p>Contains: nuts, milk.</p>'))
+})
+
+test('the answers about ghee, nuts and Pongal agree with the ingredient list and the catalogue', async t => {
+  const [{ ingredientLines }, { catalogProducts }, { catalogSlug }] = await fromSource(t, '/shared/sweetIngredients.ts', '/shared/catalog.ts', '/shared/catalogSlug.ts')
+  const sweets = matches => catalogProducts.filter(product => matches(ingredientLines(catalogSlug(product.name)))).map(product => product.name).sort()
+  const answers = async path => Object.fromEntries([...(await htmlFor(path)).matchAll(/<section[^>]*><h2>([^<]+)<\/h2><p>([^<]+)<\/p><\/section>/g)].map(match => [match[1], match[2]]))
+  const named = text => text.split('.')[0].split(/, | and /).sort()
+  // For people with an allergy: every sweet whose list says nuts, and no other.
+  const faq = await answers('/faq')
+  assert.deepEqual(named(faq['Which sweets have nuts?']), sweets(([, contains]) => /nuts/.test(contains)))
+  assert.match(faq['Which sweets have nuts?'], /any sweet may have small traces of nuts\. If you have a nut allergy, please call us before you order\.$/)
+  assert.deepEqual(named(faq['Which sweets are made only with ghee?']), sweets(([ingredients]) => !/oil/.test(ingredients)))
+  for (const [slug, line] of [['ghee-sweets', 'Two of our sweets are made only with ghee, with no oil: Ghee Mysore Pak and <a href="/products/special-laddoo">Special Laddoo</a>.'],
+    ['dry-fruit-sweets', 'Kaju Katli and Kaju Roll are made with cashew. Dry Fruit Halwa has cashew, almond and pista.'],
+    ['milk-sweets', 'Milk Cake and Kalakand are made with milk. Khoya Samosa has a khoya and cashew filling.']]) {
+    assert.ok((await htmlFor('/sweets/' + slug)).includes(`<p>${line}</p><h2>Products</h2>`), slug)
+  }
+  assert.doesNotMatch(await htmlFor('/sweets/traditional-sweets'), /made (only )?with/)
+  const pongal = await answers('/festival-preorders')
+  // The date is only there until it is over; the server and the page drop it too (server/liveSeo.test.mjs, storefront-a11y.test.mjs).
+  assert.equal(pongal['What is the last date to order for Pongal?'], Date.now() < Date.parse('2027-01-11T00:00:00+05:30')
+    ? 'Sunday, 10 January 2027. Call 7603-945699 to order. We confirm the price and availability first.' : undefined)
+  assert.equal(pongal['Which sweets can I order for Pongal?'],
+    'Choose from our 16 sweets, including Ghee Mysore Pak, Special Laddoo, Kaju Katli and Halwa. Packs are 250 g, 500 g and 1 kg.')
+  assert.equal(catalogProducts.length, 16)
 })
 
 test('titles name Tamil Nadu and stay short, the same when the page is live', async t => {
@@ -362,12 +389,12 @@ test('a live product offers its pack prices, with the availability the shop real
   assert.deepEqual(node(schema, 'Product').offers[0], { '@type': 'Offer', name: '250g', price: 170, priceCurrency: 'INR',
     availability: 'https://schema.org/InStock', url: 'https://shop.example/products/mysore-pak',
     seller: { '@type': 'OnlineStore', '@id': 'https://shop.example/#store', name: 'Sri Kanagadhara Sweets' } })
-  assert.equal(node(getHeadFields(page, 'https://shop.example', true).schema['@graph'], 'Product').offers, undefined)
+  assert.equal(node(getHeadFields(page, 'https://shop.example', true).schema['@graph'], 'Product'), undefined, 'nothing to buy, no product')
 })
 
 test('the home, product and category descriptions say where the sweets are sent from', async () => {
   const categories = ['/sweets', '/gift-boxes']
-  assert.doesNotMatch(await artifact('llms.txt'), /made in/i)
+  assert.doesNotMatch(await artifact('llms.txt'), /made in our/i)
   for (const path of await sitemapPaths()) {
     // Nothing says where the sweets are made until the owner does.
     assert.doesNotMatch(await htmlFor(path), /made in our/i, path)
@@ -399,11 +426,12 @@ test('llms.txt says who and where the shop is, how to order, and lists its pages
   assert.match(text, /^# Sri Kanagadhara Sweets\n/)
   assert.match(text, /\nDo you have a shop I can visit\? No\. We sell online only/)
   for (const words of ['Kanagadhara Sweets', 'No. 3, Gandhi Road, Krishnapuram', '7603-945699', 'srikanagadharasweets@gmail.com',
-    'How to order', 'all over India', 'on WhatsApp', 'Prices can change']) assert.ok(text.includes(words), words)
+    'How to order', 'all over India', 'on WhatsApp', 'Prices can change', 'any sweet may have small traces of nuts, milk and wheat']) assert.ok(text.includes(words), words)
   // CI builds with its own address, so the links are checked against the one the build used.
   const origin = new URL((await artifact('sitemap.xml')).match(/<loc>([^<]+)<\/loc>/)[1]).origin
   for (const path of await sitemapPaths()) assert.ok(text.includes('](' + origin + path + ')'), path)
-  assert.match(text, /\[Mysore Pak\]\([^)]+\/products\/mysore-pak\): 250g, 500g, 1kg\r?\n/)
+  assert.match(text, /\[Mysore Pak\]\([^)]+\/products\/mysore-pak\): 250g, 500g, 1kg\. Ingredients: gram flour, sugar, sunflower oil, a little ghee\. Contains: milk\.\r?\n/)
+  assert.equal(text.match(/\. Ingredients: [^.]+\. Contains: [^.]+\.$/gm).length, (await sitemapPaths()).filter(path => path.startsWith('/products/')).length)
   // Only the box offer has a fixed price; product prices are on the pages, where the shop's own figures show.
   assert.doesNotMatch(text.slice(text.indexOf('## Sweets')), /₹/)
 })

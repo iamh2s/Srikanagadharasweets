@@ -24,7 +24,7 @@ const files = {
     <div id="root"></div>
     <noscript><main><h1>Private</h1></main></noscript></body>`,
   '404.html': 'NOT FOUND PAGE',
-  'festival-preorders/index.html': 'FESTIVAL',
+  'festival-preorders/index.html': 'FESTIVAL<section data-until="2027-01-11T00:00:00+05:30"><h2>Last date?</h2><p>10 January.</p></section><section><h2>Which?</h2></section>',
   'products/mysore-pak/index.html': 'BUILT MYSORE PAK',
   'products/kaju-katli/index.html': 'BUILT KAJU KATLI',
   'products/photo.webp': 'PHOTO',
@@ -78,6 +78,23 @@ async function shop(t, catalog) {
 }
 const schemaOf = html => JSON.parse(html.match(/<script type="application\/ld\+json" id="store-seo-schema">([^<]*)<\/script>/)[1])['@graph']
 
+test('an answer with an end date leaves the built page by itself when its time is over', async t => {
+  const get = await shop(t)
+  t.mock.timers.enable({ apis: ['Date'], now: Date.parse('2027-01-10T23:59:59+05:30') })
+  const bodies = async () => {
+    const seen = new Set()
+    for (const path of ['/festival-preorders', '/festival-preorders/', '/festival-preorders/index.html', '/festival/pongal']) {
+      const { status, headers, body } = await get(path)
+      assert.deepEqual([status, headers['cache-control'], headers['content-type']], [200, 'no-cache', 'text/html; charset=utf-8'], path)
+      seen.add(body)
+    }
+    return [...seen]
+  }
+  assert.deepEqual(await bodies(), [files['festival-preorders/index.html']])
+  t.mock.timers.setTime(Date.parse('2027-01-11T00:00:00+05:30'))
+  assert.deepEqual(await bodies(), ['FESTIVAL<section><h2>Which?</h2></section>'])
+})
+
 test('a product added after the build has its own indexable page and a sitemap line', async t => {
   const get = await shop(t, fakeCatalog([mysorePak, kajuKatli, product('palkova', 'Palkova', { image: '/api/v1/catalog-images/1' })]).catalog)
   for (const path of ['/products/palkova', '/products/palkova/']) {
@@ -95,7 +112,7 @@ test('a product added after the build has its own indexable page and a sitemap l
     assert.doesNotMatch(page.body, /noindex|Private|<noscript>/)
     // The browser adds the live offers; a price in the HTML could be out of date.
     assert.doesNotMatch(page.body, /987|₹|"offers"/)
-    assert.equal(schemaOf(page.body).find(item => item['@type'] === 'Product').url, origin + '/products/palkova')
+    assert.deepEqual(schemaOf(page.body).map(item => item['@type']), ['BreadcrumbList'], 'no offer yet, so no product')
   }
   const sitemap = await get('/sitemap.xml')
   assert.equal(sitemap.status, 200)

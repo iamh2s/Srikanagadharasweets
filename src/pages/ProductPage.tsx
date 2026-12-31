@@ -8,6 +8,7 @@ import { catalogSlug } from '../../shared/catalogSlug'
 import { optimizedCloudinaryImage } from '../../shared/cloudinaryMedia'
 import { categoryShopPath, isSoldOut, productSlug, soldOutLabel } from '../data/catalogClient'
 import { StockLeft } from '../components/StockLeft'
+import { SweetLine } from '../components/SweetLine'
 import {
   enquirySweets,
   formatPrice,
@@ -368,6 +369,8 @@ export function ProductPage({
           onNavigate={onNavigate}
         />
       </section>
+
+      {activeCategory && !wishlistOnly && <SweetLine slug={activeCategory.slug} className="shop-category-line module-content-wrap" />}
 
       {/* CATEGORY NAVIGATION */}
       <nav

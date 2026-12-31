@@ -7,10 +7,12 @@ import { kitchenLine } from './sweetIngredients.js'
 export type Topic = {
   title: string
   intro: string
-  // An entry may carry a stable anchor id, for links from outside the site.
-  entries: [heading: string, copy: string, id?: string][]
+  // An entry may carry a stable anchor id, for links from outside the site, and a moment from which it is no longer shown.
+  entries: [heading: string, copy: string, id?: string, until?: string][]
   request?: 'bulk' | 'festival' | 'grievance'
 }
+
+export const isCurrent = ([, , , until]: Topic['entries'][number]) => !until || Date.now() < Date.parse(until)
 
 const cancelFee = `we keep a cancellation fee of ${CANCEL_FEE_PERCENT}% of the amount you paid for the sweets and send ${100 - CANCEL_FEE_PERCENT}% back to you`
 
@@ -24,7 +26,7 @@ export const topics: Record<string, Topic> = {
     entries: [
       ['Do you deliver all over Tamil Nadu and India?', 'Yes, by courier to every district of Tamil Nadu and all over India. The delivery charge is not in the price of the sweets. After you order, we tell you the charge on WhatsApp and send you a payment link; the link adds a 3% online payment fee.'],
       ['Do you have a shop I can visit?', `No. We sell online only and send your sweets by courier from Ambur. For any question, call us on ${storePhone}.`],
-      ['How do I order?', `Choose your sweets on this site and pay online. You can also call us on ${storePhone} or send a message from our Contact page. We confirm every order on WhatsApp.`],
+      ['How do I order?', `Choose your sweets on this site and pay online. You can also call us on ${storePhone} or send a message from our Contact page. We confirm every order on WhatsApp. When online payment is closed, order by phone on ${storePhone}.`],
       ['Which sweets do you sell?', `We sell sweets only, including ${sweetList}. Each sweet’s page shows its pack sizes and prices.`],
       ['Which sweets are made only with ghee?', 'Ghee Mysore Pak and Special Laddoo. Our other sweets are made with oil and a little ghee.'],
       ['Do you take orders for weddings and offices?', 'Yes. Send your preferred sweets, the approximate quantity and the date you need them from our Bulk enquiries page. An enquiry becomes a booking only after we confirm the price and availability.'],
@@ -34,6 +36,7 @@ export const topics: Record<string, Topic> = {
       ['How do I choose a pack size?', 'Open a product, choose its weight and check the displayed price before adding it to your bag. Different weights appear as separate items.'],
       ['Where can I see my favourites?', 'Select the heart on a product, then open the wishlist from the navigation bar. Your saved selection is specific to this browser.'],
       ['Can I check ingredients or allergens?', `Yes. The page of each sweet lists its ingredients and what it contains. ${kitchenLine} If you have an allergy, please ask the shop before you order.`],
+      ['Which sweets have nuts?', 'Kaju Katli, Kaju Roll, Special Laddoo, Chandrakala, Suryakala, Khoya Samosa and Dry Fruit Halwa. All our sweets are made in the same kitchen, so any sweet may have small traces of nuts. If you have a nut allergy, please call us before you order.'],
       ['How do I arrange gifts for an event?', 'Use Bulk enquiries to share the number of boxes, your preferred selection and the date you need them.'],
       ['What is the difference between Mysore Pak and Ghee Mysore Pak?', 'The difference is the ghee. Our Ghee Mysore Pak has only three ingredients: gram flour, sugar and ghee. It is rich, aromatic and melts in your mouth. Our regular Mysore Pak is made with oil and a little ghee, so it costs less. Choose Ghee Mysore Pak for a special gift, and regular Mysore Pak for everyday sweetness.'],
       ['What is the difference between Chandrakala and Suryakala?', 'The shape and the name. Chandrakala is named after the moon and looks like a half moon. Suryakala is named after the sun and is round. Inside, both have the same rich filling of khoya and cashew.'],
@@ -128,7 +131,11 @@ export const topics: Record<string, Topic> = {
   'festival-preorders': {
     title: 'Festival preorders',
     intro: 'Need sweets for Pongal, Tamil New Year or Diwali? Tell us the sweets, the quantity and the date you need them. We will confirm the price and availability before you order.',
-    entries: [],
+    entries: [
+      // Gone from the page and from the built HTML once 10 January is over in India.
+      ['What is the last date to order for Pongal?', `Sunday, 10 January 2027. Call ${storePhone} to order. We confirm the price and availability first.`, undefined, '2027-01-11T00:00:00+05:30'],
+      ['Which sweets can I order for Pongal?', `Choose from our ${sweetNames.length} sweets, including Ghee Mysore Pak, Special Laddoo, Kaju Katli and Halwa. Packs are 250 g, 500 g and 1 kg.`],
+    ],
     request: 'festival',
   },
 }

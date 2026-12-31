@@ -7,7 +7,7 @@ import { isSoldOut, soldOutLabel } from '../data/catalogClient'
 import { StockLeft } from '../components/StockLeft'
 import { catalogSlug } from '../../shared/catalogSlug'
 import { optimizedCloudinaryImage } from '../../shared/cloudinaryMedia'
-import { sweetLines } from '../../shared/seo'
+import { SweetLine } from '../components/SweetLine'
 import { ingredientLines } from '../../shared/sweetIngredients'
 import type { Product, Weight } from './ModulePages'
 
@@ -29,7 +29,6 @@ function ProductDetails({ product, weight, onWeightChange, onAdd }: Props) {
   const [justAdded, setJustAdded] = useState(false)
   const timer = useRef<number | undefined>(undefined)
   const zoomDialog = useRef<HTMLDialogElement>(null)
-  const line = sweetLines[catalogSlug(product.name)]
   useEffect(() => () => window.clearTimeout(timer.current), [])
 
   function handleAdd() {
@@ -60,7 +59,7 @@ function ProductDetails({ product, weight, onWeightChange, onAdd }: Props) {
           <p className="product-category"><span aria-hidden="true">✦</span> {product.category}</p>
           <h1 aria-label={product.name}>{product.name.split(/\s+/).map((word, index) => <span key={`${word}-${index}`} className="word" style={{ '--w': Math.min(index, 5) } as CSSProperties} aria-hidden="true">{word}{' '}</span>)}</h1>
           <p className="product-description">{product.description}</p>
-          {line && <p className="product-description">{line.text}{line.link && <> <Link to={'/products/' + catalogSlug(line.link)}>{line.link}</Link>.</>}</p>}
+          <SweetLine slug={catalogSlug(product.name)} className="product-description" />
           <p>{isSoldOut(product, weight) ? soldOutLabel(product, weight) : 'In stock'}</p>
           <StockLeft product={product} />
           <div className="pd-price-panel">

@@ -29,13 +29,16 @@ export const productDescription = (name: string, description: string) =>
 export const categoryDescription = (name: string, examples = '') =>
   `Explore our ${name.toLowerCase()}${examples && ', including ' + examples}. Sent ${sentence}`
 
-// One more line under a sweet's description, by its slug, on the page and in the built HTML: other spellings people search for,
-// and what the owner says is in it (30 Dec 2026). The meta description stays without it, so it stays short.
+// One more line about a sweet or a category, by its slug, on the page and in the built HTML: other spellings people search for,
+// and what the owner says is in it (30 and 31 Dec 2026). The meta description stays without it, so it stays short.
 export const sweetLines: Partial<Record<string, { text: string, link?: string }>> = {
   baatusha: { text: 'Also called Badusha.' },
+  'dry-fruit-sweets': { text: 'Kaju Katli and Kaju Roll are made with cashew. Dry Fruit Halwa has cashew, almond and pista.' },
   'ghee-mysore-pak': { text: 'Made only with ghee. We do not add oil or vanaspati.' },
+  'ghee-sweets': { text: 'Two of our sweets are made only with ghee, with no oil: Ghee Mysore Pak and', link: 'Special Laddoo' },
   laddu: { text: 'Also spelled Laddoo or Ladoo.' },
-  // The text ends in a link to the other sweet.
+  'milk-sweets': { text: 'Milk Cake and Kalakand are made with milk. Khoya Samosa has a khoya and cashew filling.' },
+  // A text with a link ends in it.
   'mysore-pak': { text: 'Made with oil and a little ghee. Want it made only with ghee? See our', link: 'Ghee Mysore Pak' },
   sonpapdi: { text: 'Also called Soan Papdi.' },
   'special-laddoo': { text: 'Made only with ghee. We do not add oil or vanaspati.' },
