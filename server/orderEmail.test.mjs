@@ -12,7 +12,7 @@ const order = { id: '8f3c2a71-0000-4000-8000-000000000001', totalPaise: 124950,
 
 test('the order email is off without a key, and a bad key turns it off without showing it', t => {
   const warn = t.mock.method(console, 'warn', () => {})
-  assert.deepEqual(config, { key, ordersPage: 'https://shop.example.test/adminofkanagadhara/orders', subject: 'New order ' })
+  assert.deepEqual(config, { key, from: 'Sri Kanagadhara Sweets <orders@shop.example.test>', ordersPage: 'https://shop.example.test/adminofkanagadhara/orders', subject: 'New order ' })
   assert.equal(readOrderEmail({ AUTH_ORIGIN: env.AUTH_ORIGIN }), undefined)
   assert.equal(readOrderEmail({ ...env, RESEND_API_KEY: '' }), undefined)
   assert.equal(warn.mock.callCount(), 0)
@@ -23,12 +23,13 @@ test('the order email is off without a key, and a bad key turns it off without s
 
 test('the email holds the order number, total, sweets, town and PIN and the fixed link, and nothing about the customer', () => {
   const mail = orderEmail(config, order)
-  assert.deepEqual(mail, { from: 'onboarding@resend.dev', to: 'srikanagadharasweets@gmail.com', subject: 'New order 8F3C2A71',
+  assert.deepEqual(mail, { from: 'Sri Kanagadhara Sweets <orders@shop.example.test>', to: 'srikanagadharasweets@gmail.com', subject: 'New order 8F3C2A71',
     text: ['Order: 8F3C2A71', 'Total: ₹1,249.50', 'Sweets: Ghee Mysore Pak 500g × 2, ASSORTED SWEETS × 1', 'Town and PIN code: Chennai, 600001', '',
       'Open the orders: https://shop.example.test/adminofkanagadhara/orders'].join('\n') })
   assert.doesNotMatch(JSON.stringify(mail), /Gift|9000000001|Fixture Street/)
   assert.equal(orderEmail(readOrderEmail({ ...env, CHECKOUT_MODE: 'live' }), order).subject, 'New order 8F3C2A71')
-  assert.equal(orderEmail(readOrderEmail({ ...env, CHECKOUT_MODE: 'staging' }), order).subject, 'TEST: New order 8F3C2A71')
+  const testShop = orderEmail(readOrderEmail({ ...env, CHECKOUT_MODE: 'staging' }), order)
+  assert.deepEqual([testShop.from, testShop.to, testShop.subject], ['onboarding@resend.dev', mail.to, 'TEST: New order 8F3C2A71'], 'this sender reaches the shop alone')
   const many = orderEmail(config, { ...order, lines: Array.from({ length: 7 }, (_, n) => ({ productName: 'Sweet ' + n, weightGrams: 250, quantity: 1 })) })
   assert.match(many.text, /Sweet 4 250g × 1 and 3 more\n/)
 })

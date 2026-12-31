@@ -321,7 +321,7 @@ The message (template `sks_new_order`, `WHATSAPP_NEW_ORDER_TEMPLATE`) goes once 
 
 ### New order email for the shop
 
-With `RESEND_API_KEY` set, every order that is paid, not cancelled, refunded in full or erased, and paid within 24 hours sends one plain email through Resend to the shop's own address, whether WhatsApp messages are on or off. Without the key nothing is queued or sent. It holds the short order number, the rupees paid, the sweets and offer boxes, city and PIN, and the address of the admin's Order history page: never the customer's name, phone, street or email. On the test shop the subject starts with `TEST: `. It uses the message outbox (channel `MAIL_SHOP_ORDER`) with the row id as `Idempotency-Key`. A busy or failing Resend is tried again until 24 hours after the payment. There is no route or admin setting for it.
+With `RESEND_API_KEY` set, every order that is paid, not cancelled, refunded in full or erased, and paid within 24 hours sends one plain email through Resend to the shop's own address, whether WhatsApp messages are on or off. The real shop sends it as `orders@` its own host, which must be verified at Resend; the test shop uses Resend's test sender, which reaches only the shop's own address. Without the key nothing is queued or sent. It holds the short order number, the rupees paid, the sweets and offer boxes, city and PIN, and the address of the admin's Order history page: never the customer's name, phone, street or email. On the test shop the subject starts with `TEST: `. It uses the message outbox (channel `MAIL_SHOP_ORDER`) with the row id as `Idempotency-Key`. A busy or failing Resend is tried again until 24 hours after the payment. There is no route or admin setting for it.
 
 ### Database summary for the owner
 

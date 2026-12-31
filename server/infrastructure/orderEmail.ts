@@ -6,17 +6,19 @@ import { claimNotification, newOrderParameters, type Outcome, recordNotification
 
 // One plain email to the shop for every paid order (owner, 31 Dec), sent through Resend over the order outbox. Off without
 // RESEND_API_KEY; it does not need WhatsApp. Never the customer's name, phone, street or email. Logs carry fixed events only.
-// The sender is Resend's own test address, which reaches only the address of the Resend account: the shop's.
+// The real shop sends from its own host, which is verified at Resend, so its key can be limited to that host. The test shop
+// sends from Resend's own test address, which reaches only the address of the Resend account: the shop's.
 const RESEND_API = 'https://api.resend.com/emails'
-const SENDER = 'onboarding@resend.dev'
-export type OrderEmailConfig = { key: string, ordersPage: string, subject: string }
+const TEST_SENDER = 'onboarding@resend.dev'
+export type OrderEmailConfig = { key: string, from: string, ordersPage: string, subject: string }
 
 export function readOrderEmail(env: Record<string, string | undefined> = process.env): OrderEmailConfig | undefined {
   const key = env.RESEND_API_KEY
   if (!key) return undefined
   if (/^re_[A-Za-z0-9_-]{10,200}$/.test(key) && URL.canParse(env.AUTH_ORIGIN ?? '')) {
+    const page = new URL(adminPath + '/orders', env.AUTH_ORIGIN)
     const test = paymentModeOf({ CHECKOUT_MODE: env.CHECKOUT_MODE ?? 'off', AUTH_ORIGIN: env.AUTH_ORIGIN }) === 'test'
-    return { key, ordersPage: new URL(adminPath + '/orders', env.AUTH_ORIGIN).href, subject: test ? 'TEST: New order ' : 'New order ' }
+    return { key, from: test ? TEST_SENDER : `Sri Kanagadhara Sweets <orders@${page.hostname}>`, ordersPage: page.href, subject: test ? 'TEST: New order ' : 'New order ' }
   }
   console.warn(JSON.stringify({ event: 'shop_mail_config_invalid' }))
   return undefined
@@ -24,7 +26,7 @@ export function readOrderEmail(env: Record<string, string | undefined> = process
 
 export function orderEmail(config: OrderEmailConfig, order: Parameters<typeof newOrderParameters>[0]) {
   const [number, sweets, total, place] = newOrderParameters(order)
-  return { from: SENDER, to: storeEmail, subject: config.subject + number,
+  return { from: config.from, to: storeEmail, subject: config.subject + number,
     text: [`Order: ${number}`, `Total: ₹${total}`, `Sweets: ${sweets}`, `Town and PIN code: ${place}`, '', `Open the orders: ${config.ordersPage}`].join('\n') }
 }
 
