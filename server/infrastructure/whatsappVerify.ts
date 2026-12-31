@@ -18,6 +18,8 @@ const KNOWN_NUMBERS = 20
 const MAX_ATTEMPTS = 5
 const RESEND_SECONDS = 60
 const hourMs = 60 * 60_000
+// How long a person waits after too many codes (owner, 31 Dec: 2 minutes, not 1 hour); the day caps below hold the total.
+const waitMs = 2 * 60_000
 const india = /^\+91[6-9]\d{9}$/
 const e164 = /^\+[1-9]\d{7,14}$/
 // shortcut: one HMAC key per process, so a restart ends the codes in flight; a second API instance needs a shared key.
@@ -35,6 +37,8 @@ export const FORM_CODES_PER_DAY = 30
 // And one customer account can't use up the buyers' day.
 export const CODES_PER_CUSTOMER_DAY = 10
 export const CODES_PER_ADDRESS_DAY = 40
+// All codes a day to one number, checkout and forms together, so nobody can fill a stranger's phone.
+export const CODES_PER_PHONE_DAY = 10
 // And at most this many form codes a day to one number.
 export const FORM_CODES_PER_PHONE_DAY = 5
 // Form ids are kept in Redis only as a hash.
@@ -69,7 +73,7 @@ export function readVerifyLimits(env: Record<string, string | undefined> = proce
     const number = Number(value)
     return value && Number.isInteger(number) && number > 0 && number <= 100_000 ? number : fallback
   }
-  return { perSession: read(env.WHATSAPP_OTP_PER_SESSION_HOUR, 5), perPhone: read(env.WHATSAPP_OTP_PER_PHONE_HOUR, 3),
+  return { perSession: read(env.WHATSAPP_OTP_PER_SESSION, 5), perPhone: read(env.WHATSAPP_OTP_PER_PHONE, 3),
     perDay: read(env.WHATSAPP_OTP_PER_DAY, 170), perAddress: read(env.WHATSAPP_OTP_PER_IP_HOUR, 10) }
 }
 
@@ -145,7 +149,7 @@ function codeSteps(redis: Redis, config: WhatsAppConfig, template: string, reque
       if (outcome.kind === 'sent' || outcome.code === 'NOT_WHATSAPP_USER') return undefined
       await redis.del(key)
       console.warn(JSON.stringify({ event: 'whatsapp_code_failed', requestId, code: outcome.code }))
-      return { status: 502, code: 'WHATSAPP_SEND_FAILED', message: 'We could not send the code. Please try again.' }
+      return { status: 503, code: 'WHATSAPP_SEND_FAILED', message: 'We could not send the code. Please try again.' }
     },
     // Undefined when the code is right; the caller then records the proof.
     async check(scope: string, id: string, phone: string, code: string): Promise<Failure | undefined> {
@@ -166,6 +170,9 @@ function codeSteps(redis: Redis, config: WhatsAppConfig, template: string, reque
   }
 }
 
+// One number's caps, the same keys for checkout and the forms.
+const phoneCaps = (limits: VerifyLimits, phone: string): [string, number, number][] => [['phone-wait:' + phoneHash(phone), limits.perPhone, waitMs],
+  ['phone-day:' + phoneHash(phone), CODES_PER_PHONE_DAY, 24 * hourMs]]
 const perAddressLimit = (stores: LimitStores | undefined, limits: VerifyLimits) => formLimit(stores, { name: 'whatsapp-code',
   limit: limits.perAddress, windowMs: hourMs, message: 'Too many codes. Please try again later.' })
 
@@ -203,8 +210,7 @@ export function whatsappVerifyRoutes(redis: Redis, customerOnly: RequestHandler,
     const session: string = res.locals.customerSession
     const { phone } = res.locals.whatsappVerify as { phone: string }
     if (await known.has(customerOwner(res.locals.customerUid), phone)) return res.json({ data: { status: 'verified' } })
-    const failure = await steps!.send(CHECKOUT, session, phone, [['session:' + session, limits.perSession, hourMs],
-      ['phone:' + phoneHash(phone), limits.perPhone, hourMs],
+    const failure = await steps!.send(CHECKOUT, session, phone, [['session-wait:' + session, limits.perSession, waitMs], ...phoneCaps(limits, phone),
       ['customer-day:' + sha('sks:wa-cap:' + res.locals.customerUid), CODES_PER_CUSTOMER_DAY, 24 * hourMs],
       ['day', limits.perDay, 24 * hourMs]], res.locals.requestId)
     if (failure) return sendFailure(res, failure)
@@ -269,8 +275,8 @@ export function formWhatsAppCodes(redis: Redis, config: WhatsAppConfig, template
     perAddress: (stores?: LimitStores) => perAddressLimit(stores, limits),
     async start(phone: string, requestId: unknown): Promise<Failure | { verificationId: string, resendInSeconds: number }> {
       const id = randomBytes(32).toString('base64url')
-      // The per-phone hour is shared with checkout; the form caps are checked with it in one step.
-      const failure = await steps.send(FORM, formKey(id), phone, [['phone:' + phoneHash(phone), limits.perPhone, hourMs],
+      // The number's caps are shared with checkout; the form caps are checked with it in one step.
+      const failure = await steps.send(FORM, formKey(id), phone, [...phoneCaps(limits, phone),
         ['form-phone-day:' + phoneHash(phone), FORM_CODES_PER_PHONE_DAY, 24 * hourMs], ['form-day', FORM_CODES_PER_DAY, 24 * hourMs]], requestId)
       return failure ?? { verificationId: id, resendInSeconds: RESEND_SECONDS }
     },

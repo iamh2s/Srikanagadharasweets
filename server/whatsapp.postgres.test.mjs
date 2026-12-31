@@ -23,8 +23,7 @@ assert.match(url.pathname, /^\/sks_order_test_[a-z0-9]+$/)
 const db = new PrismaClient({ adapter: new PrismaPg({ connectionString }) })
 test.after(() => db.$disconnect())
 
-const config = { phoneNumberId: '1234567890', templateName: 'order_confirmed', language: 'en', token: 'EAAfixture' + 'y'.repeat(40),
-  headerImageBase: 'https://images.example.test/brand/' }
+const config = { phoneNumberId: '1234567890', templateName: 'order_confirmed', language: 'en', token: 'EAAfixture' + 'y'.repeat(40) }
 const credentials = { keyId: 'rzp_test_whatsapp', keySecret: randomUUID() }
 const day = new Date('2026-12-12T00:00:00Z')
 const hour = 60 * 60_000
@@ -129,7 +128,7 @@ test('the payment path stays untouched: a capture queues nothing, and the next s
   assert.deepEqual(calls[0].body, {
     messaging_product: 'whatsapp', to: contact.slice(1), type: 'template',
     template: { name: 'order_confirmed', language: { code: 'en' }, components: [
-      { type: 'header', parameters: [{ type: 'image', image: { link: 'https://images.example.test/brand/whatsapp-confirmed.jpg' } }] }, { type: 'body', parameters:
+      { type: 'body', parameters:
       ['Priya', order.id, '1,249.50', '12 December 2026', '09:00–12:00 IST'].map(text => ({ type: 'text', text })) }] },
   }, 'the buyer name, never the gift receiver on the address')
   const [row] = await rows(order.id)
@@ -172,10 +171,10 @@ test('permanent errors fail once with a fixed code, and a bad stored number neve
   assert.equal(calls.length, 1)
 
   const template = await placeOrder()
-  const missing = graph([1, 2].map(() => ({ status: 400, body: { error: { code: 132001 } } })))
+  const missing = graph([{ status: 400, body: { error: { code: 132001 } } }])
   await whatsAppSender(db, config, missing.request).run()
   assert.deepEqual((await rows(template.order.id)).map(row => [row.state, row.lastError, row.attempts]), [['FAILED', 'TEMPLATE_ERROR', 1]])
-  assert.equal(missing.calls.length, 2, 'with the picture and once without it')
+  assert.equal(missing.calls.length, 1)
 
   const badNumber = await placeOrder({ contact: '+911234567890' })
   const none = graph([])
@@ -186,28 +185,24 @@ test('permanent errors fail once with a fixed code, and a bad stored number neve
   clean(logs, badNumber.contact)
 })
 
-// The template at Meta may have a picture header or a plain text one; nobody has to tell the shop which (owner, 30 Dec).
-test('a picture that the template refuses is left out at once; every other answer means one call', async t => {
+// Every message at Meta has a plain text header; a header of ours would make Meta refuse it (owner, 31 Dec: no pictures).
+test('a message goes once and as text only, whatever Meta answers', async t => {
   const logs = captureLogs(t)
-  const refused = { status: 400, body: { error: { code: 132012, message: 'Fixture provider text' } } }
-  const parts = call => call.body.template.components.map(part => part.type)
-  for (const [answers, expected, state, lastError] of [
-    [[ok()], [['header', 'body']], 'SENT', null],
-    [[refused, ok()], [['header', 'body'], ['body']], 'SENT', null],
-    [[refused, { status: 500 }], [['header', 'body'], ['body']], 'QUEUED', 'PROVIDER_ERROR'],
-    [[{ status: 429 }], [['header', 'body']], 'QUEUED', 'RATE_LIMITED'],
-    [[Object.assign(new Error('slow'), { name: 'TimeoutError' })], [['header', 'body']], 'QUEUED', 'TIMEOUT'],
-    [[{ status: 400, body: { error: { code: 131026 } } }], [['header', 'body']], 'FAILED', 'NOT_WHATSAPP_USER'],
+  for (const [answer, state, lastError] of [
+    [ok(), 'SENT', null],
+    [{ status: 400, body: { error: { code: 132012, message: 'Fixture provider text' } } }, 'FAILED', 'TEMPLATE_ERROR'],
+    [{ status: 429 }, 'QUEUED', 'RATE_LIMITED'],
+    [Object.assign(new Error('slow'), { name: 'TimeoutError' }), 'QUEUED', 'TIMEOUT'],
+    [{ status: 400, body: { error: { code: 131026 } } }, 'FAILED', 'NOT_WHATSAPP_USER'],
   ]) {
     await settle()
     const { order } = await placeOrder()
-    const meta = graph(answers)
+    const meta = graph([answer])
     await whatsAppSender(db, config, meta.request).run()
-    assert.deepEqual([meta.calls.map(parts), (await rows(order.id)).map(row => [row.state, row.lastError, row.attempts])],
-      [expected, [[state, lastError, 1]]], lastError ?? state)
-    if (meta.calls[1]) assert.deepEqual(meta.calls[1].body.template.components[0], meta.calls[0].body.template.components[1], 'the same text')
+    assert.deepEqual([meta.calls.map(call => call.body.template.components.map(part => part.type)), (await rows(order.id)).map(row => [row.state, row.lastError, row.attempts])],
+      [[['body']], [[state, lastError, 1]]], lastError ?? state)
   }
-  assert.ok(logs.length && !logs.some(line => line.includes('Fixture provider text')), 'the text from Meta is not logged')
+  assert.ok(!logs.some(line => line.includes('Fixture provider text')), 'the text from Meta is not logged')
   await settle()
 })
 
@@ -469,12 +464,10 @@ test('enquiry forms: the contact type, the WhatsApp tick, and one request receiv
   const graphed = graph(() => ({ body: { messages: [{ id: 'wamid.enquiry' }] } }))
   const sender = whatsAppSender(db, config, graphed.request, readQuoteMessages({}))
   assert.deepEqual(await sender.runEnquiries(), { claimed: 2, sent: 2, retried: 0, failed: 0 })
-  const sent = graphed.calls.map(call => [call.body.to, call.body.template.name, call.body.template.components[0].parameters[0].image.link,
-    ...call.body.template.components[1].parameters.map(parameter => parameter.text)])
-  const picture = 'https://images.example.test/brand/whatsapp-request-received.jpg'
+  const sent = graphed.calls.map(call => [call.body.to, call.body.template.name, ...call.body.template.components[0].parameters.map(parameter => parameter.text)])
   assert.deepEqual(sent.sort(), [
-    ['919000071111', 'sks_request_received', picture, 'there', first.id, 'Message to the shop'],
-    ['919000071112', 'sks_request_received', picture, 'there', bulk.id, 'Bulk order'],
+    ['919000071111', 'sks_request_received', 'there', first.id, 'Message to the shop'],
+    ['919000071112', 'sks_request_received', 'there', bulk.id, 'Bulk order'],
   ].sort())
   assert.deepEqual(await sender.runEnquiries(), { claimed: 0, sent: 0, retried: 0, failed: 0 }, 'sent once')
   // 50 a day in all: with 50 rows today, a new number gets none.
@@ -525,7 +518,7 @@ test('the shop gets one message per paid order, at the number saved when it is s
   assert.equal(calls.length, 1)
   assert.deepEqual([calls[0].body.to, calls[0].body.template.name], [first.slice(1), 'sks_new_order'])
   assert.deepEqual(calls[0].body.template.components, [{ type: 'body', parameters:
-    [order.id.slice(0, 8).toUpperCase(), 'Fixture WhatsApp sweet 250g × 1', '1,249.50', '600001'].map(text => ({ type: 'text', text })) }], 'text header: no picture')
+    [order.id.slice(0, 8).toUpperCase(), 'Fixture WhatsApp sweet 250g × 1', '1,249.50', '600001'].map(text => ({ type: 'text', text })) }], 'text only')
 
   // Queued, then changed before it is sent: the new number; removed: none.
   const moved = await pay()

@@ -230,7 +230,7 @@ export function commerceRefundRoutes(db: PrismaClient, adminOnly: RequestHandler
     } catch (error) {
       if (isDependencyUnavailable(error)) throw error
       if (error instanceof RefundBusy) fail(res, 409, 'REFUND_CHECK_IN_PROGRESS', 'This refund is being checked. Try again shortly.')
-      else fail(res, 502, 'REFUND_UNCONFIRMED', 'Could not confirm the refund with Razorpay.')
+      else fail(res, 503, 'REFUND_UNCONFIRMED', 'Could not confirm the refund with Razorpay.')
     }
   })
   const bodyError: ErrorRequestHandler = (error, _req, res, next) => {

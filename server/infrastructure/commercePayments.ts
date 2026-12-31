@@ -285,7 +285,7 @@ export function commercePaymentRoutes(
           data: { nextReconcileAt: null } }).catch(() => undefined)
       }
       if (isDependencyUnavailable(error)) throw error
-      fail(res, 502, 'PAYMENT_UNCONFIRMED', 'The provider order could not be confirmed.')
+      fail(res, 503, 'PAYMENT_UNCONFIRMED', 'The provider order could not be confirmed.')
     }
   })
   routes.get('/payments/attempts/:id/status', customerOnly, async (req, res) => {
@@ -321,7 +321,7 @@ export function commercePaymentRoutes(
       if (!latest) return fail(res, 404, 'ORDER_NOT_FOUND', 'Order unavailable.')
       res.json({ data: describe(latest) })
     } catch {
-      fail(res, 502, 'PAYMENT_UNCONFIRMED', 'The payment could not be checked. Check its status again.')
+      fail(res, 503, 'PAYMENT_UNCONFIRMED', 'The payment could not be checked. Check its status again.')
     }
   })
   routes.post('/webhooks/razorpay', raw({ type: 'application/json', limit: '64kb', inflate: false }), async (req, res) => {
@@ -468,7 +468,7 @@ export function commercePaymentRoutes(
         if (outcome === 'multiple') return fail(res, 409, 'MULTIPLE_CAPTURES', 'More than one capture needs manual review.')
         res.json({ data: { outcome } })
       } catch {
-        fail(res, 502, 'PAYMENT_UNCONFIRMED', 'The provider status could not be confirmed.')
+        fail(res, 503, 'PAYMENT_UNCONFIRMED', 'The provider status could not be confirmed.')
       }
     })
     routes.use('/admin', deliveryQuoteAdminRoutes(db, quotes, adminOnly, now))

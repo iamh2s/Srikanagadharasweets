@@ -544,3 +544,10 @@ test('prices, totals, status and the order owner come from the server: a client 
   assert.notEqual((await attempt({ orderId: randomUUID() })).status, 400)
   for (const body of [{ orderId: randomUUID(), amount: 1 }, { orderId: randomUUID(), currency: 'USD' }]) assert.equal((await attempt(body)).status, 400)
 })
+
+// Cloudflare puts its own page over a 502 or 504 from the server, so the shop's pages could never read the reason.
+test('no answer of ours uses 502 or 504', () => {
+  const files = readdirSync('server', { recursive: true }).map(String).filter(file => file.endsWith('.ts') && !/^(dist|generated)\b/.test(file))
+  assert.ok(files.length > 20)
+  for (const file of files) assert.doesNotMatch(readFileSync('server/' + file, 'utf8').replace(/\/\/.*$/gm, ''), /\b50[24]\b/, file)
+})

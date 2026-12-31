@@ -14,7 +14,8 @@ import { enqueueMessage } from './whatsapp.js'
 // Lock order everywhere: the order row, then its DeliveryQuote rows, then Product rows.
 
 export type Actor = { uid: string, requestId: string }
-export type Refusal = { status: 400 | 404 | 409 | 502 | 503, code: string }
+// Never 502 or 504: Cloudflare puts its own page over those answers, so no page could read the code.
+export type Refusal = { status: 400 | 404 | 409 | 503, code: string }
 // The fixed system actors of the audit rows the server writes on its own (§12, as provisionAdmin.ts does).
 export const systemActor = (uid: 'payment-sweep' | 'payment-webhook' = 'payment-sweep'): Actor => ({ uid, requestId: randomUUID() })
 const sweepActor = () => systemActor()
@@ -284,7 +285,7 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
           db.deliveryQuote.updateMany({ where: { id: cancelling.id, state: 'CANCELLING' }, data: { state: 'ACTIVE', leaseUntil: null } }),
           endLease(row),
         ])
-        return refusal('PAYMENT_LINK_UNAVAILABLE', 502)
+        return refusal('PAYMENT_LINK_UNAVAILABLE', 503)
       }
     }
     const customer = await buyer(customerId)
@@ -298,13 +299,13 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
     }
     if (!link) {
       await endLease(row)
-      return refusal('PAYMENT_LINK_UNAVAILABLE', 502)
+      return refusal('PAYMENT_LINK_UNAVAILABLE', 503)
     }
     if (!adoptable(link, row)) {
       // A bad answer is a provider error: nothing is stored and the link is cancelled.
       await failRow(row)
       if (link.status === 'created' || link.status === 'paid') await cancelOrphan(link)
-      return refusal('PAYMENT_LINK_UNAVAILABLE', 502)
+      return refusal('PAYMENT_LINK_UNAVAILABLE', 503)
     }
     const finished = await finish(row, link, actor)
     if (finished.refused) {
@@ -332,7 +333,7 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
     })
     if ('code' in claimed) return claimed
     const notified = await notify(claimed.row, await buyer(claimed.customerId))
-    return notified.sms || notified.email ? { status: 200, data: notified } : refusal('PAYMENT_LINK_UNAVAILABLE', 502)
+    return notified.sms || notified.email ? { status: 200, data: notified } : refusal('PAYMENT_LINK_UNAVAILABLE', 503)
   }
 
   // Unfinished rows (§3), without the original key. CANCELLING rows first, so an old link is dead before any adopt.
@@ -491,7 +492,7 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
         await applyLinkPayment(live, result.link)
         return refusal('ALREADY_PAID')
       }
-      if (result.outcome === 'unavailable') return refusal('PAYMENT_LINK_UNAVAILABLE', 502)
+      if (result.outcome === 'unavailable') return refusal('PAYMENT_LINK_UNAVAILABLE', 503)
     }
     let failed: string[] = []
     const outcome = await db.$transaction(async tx => {
@@ -527,7 +528,7 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
     } catch (error) {
       // A database outage is the usual 503, not "Razorpay couldn't be reached" (I-5).
       if (isDependencyUnavailable(error)) throw error
-      return refusal('PAYMENT_UNCONFIRMED', 502)
+      return refusal('PAYMENT_UNCONFIRMED', 503)
     }
     const order = await db.commerceOrder.findUniqueOrThrow({ where: { id: orderId }, select: { paymentState: true, quoteState: true } })
     const outcome = order.paymentState === 'PAID' ? 'paid' : order.paymentState === 'PAYMENT_REVIEW' ? 'review'
@@ -674,7 +675,7 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
       }, { maxWait: 5_000, timeout: 20_000 })
     } catch (error) {
       console.warn(JSON.stringify({ event: 'delivery_charge_failed', orderId, status: providerStatus(error) ?? null }))
-      return refusal('PAYMENT_LINK_UNAVAILABLE', 502)
+      return refusal('PAYMENT_LINK_UNAVAILABLE', 503)
     }
   }
 

@@ -595,7 +595,7 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
   const handleError: ErrorRequestHandler = (error: unknown, _req, res, next) => {
     if (error instanceof AdminMediaError) {
       return error.kind === 'invalid' ? adminFailure(res, 400, 'INVALID_MEDIA', 'Use an approved image or a downloadable JPEG, PNG or WebP up to 2 MB.')
-        : adminFailure(res, 502, 'MEDIA_UNAVAILABLE', 'Cloudinary upload could not be completed.')
+        : adminFailure(res, 503, 'MEDIA_UNAVAILABLE', 'Cloudinary upload could not be completed.')
     }
     const status = (error as { status?: number })?.status
     if (status === 400 || status === 413 || status === 415) return adminFailure(res, status, 'INVALID_BODY', 'Check the request body and size.')

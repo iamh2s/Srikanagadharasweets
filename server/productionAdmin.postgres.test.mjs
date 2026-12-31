@@ -201,7 +201,7 @@ test('persistent admin enforces production identity and edits only PostgreSQL re
   cloudOffline = true
   assert.equal((await change('PATCH', '/admin/products/' + row.id, {
     ...product, image: undefined, imageData: 'data:image/png;base64,' + fixtureImage.toString('base64'),
-  })).status, 502)
+  })).status, 503)
   cloudOffline = false
   assert.equal((await data(await get('/products/' + row.slug))).image, (await data(imported)).image)
   const { id: variant } = await db.productVariant.findFirstOrThrow({ where: { productId: row.id, weightGrams: 250 } })

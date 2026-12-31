@@ -100,7 +100,7 @@ export function WaitingCard({ order, csrfToken, now, today, reload }: {
   const [copied, setCopied] = useState('')
   const statusLine = useRef<HTMLParagraphElement>(null)
   const linkBox = useRef<HTMLInputElement>(null)
-  // One Idempotency-Key per intent (version, charge and send): reused after a network error or a 502, new when anything changes.
+  // One Idempotency-Key per intent (version, charge and send): reused after a network error or a 503, new when anything changes.
   const intent = useRef<{ text: string; key: string } | null>(null)
   // Focus moves to the status line once it is on the page (the effect-after-commit pattern).
   const [announce, setAnnounce] = useState(0)
@@ -136,9 +136,9 @@ export function WaitingCard({ order, csrfToken, now, today, reload }: {
       report(`Sent the total of ${rupees(sent.totalPaise)}. The order goes out ${sent.sendText}. ` + (sent.notified ? 'The link reached the customer.' : 'The link hasn’t reached the customer yet: use Send again.'))
       reload(id)
     } catch (err) {
-      // A refusal is final for this intent; a lost answer or a 502 keeps the key for the retry.
+      // A refusal is final for this intent; a lost answer or a 503 keeps the key for the retry.
       const { status: code } = failure(err)
-      if (code && code !== 502) intent.current = null
+      if (code && code !== 503) intent.current = null
       refused(err)
     } finally { setBusy(false) }
   }

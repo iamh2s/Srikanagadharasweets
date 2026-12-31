@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { stat } from 'node:fs/promises'
-import { buyerFirstName, classify, HEADER_IMAGES, orderParameters, readWhatsAppConfig, sanitize, sendTemplate, startWhatsAppLoop, templatePoster } from './dist/server/infrastructure/whatsapp.js'
+import { buyerFirstName, classify, orderParameters, readWhatsAppConfig, sanitize, sendTemplate, startWhatsAppLoop } from './dist/server/infrastructure/whatsapp.js'
 import { once } from 'node:events'
 import { createHash, randomUUID } from 'node:crypto'
 import express from 'express'
@@ -13,25 +12,15 @@ import { inquiryRoutes } from './dist/server/inquiries.js'
 const token = 'EAAfixture' + 'x'.repeat(40)
 const full = { WHATSAPP_ORDER_MESSAGES: '1', WHATSAPP_PHONE_NUMBER_ID: '1234567890', WHATSAPP_ACCESS_TOKEN: token }
 
-// Meta fetches these after it accepted the message: a missing file would lose the message, with no second try.
-test('every header picture lies in the public folder', async () => {
-  for (const file of Object.values(HEADER_IMAGES)) assert.ok((await stat('public/brand/' + file)).size > 10_000, file)
-})
-
 test('WhatsApp config is off unless switched on and fully valid, and never logs a value', t => {
   const warn = t.mock.method(console, 'warn', () => {})
   assert.equal(readWhatsAppConfig({}), undefined)
   assert.equal(readWhatsAppConfig({ ...full, WHATSAPP_ORDER_MESSAGES: 'true' }), undefined)
   assert.equal(warn.mock.callCount(), 0, 'switched off is not a warning')
-  const headerImageBase = 'https://raw.githubusercontent.com/iamh2s/Srikanagadharasweets/main/public/brand/'
   assert.deepEqual(readWhatsAppConfig({ ...full, WHATSAPP_TEMPLATE_NAME: 'order_confirmed' }),
-    { phoneNumberId: '1234567890', templateName: 'sks_order_confirmed', language: 'en', token, headerImageBase }, 'the old plain name is ignored')
-  assert.deepEqual(readWhatsAppConfig({ ...full, WHATSAPP_CONFIRMED_TEMPLATE: 'sks_order_confirmed_v2', WHATSAPP_TEMPLATE_LANGUAGE: 'en_US',
-    WHATSAPP_HEADER_IMAGE_BASE_URL: 'https://images.example.test/brand/' }), { phoneNumberId: '1234567890', templateName: 'sks_order_confirmed_v2',
-    language: 'en_US', token, headerImageBase: 'https://images.example.test/brand/' })
-  for (const bad of ['http://images.example.test/brand/', 'https://images.example.test/brand', 'not a url/', 'javascript:alert(1)/']) {
-    assert.equal(readWhatsAppConfig({ ...full, WHATSAPP_HEADER_IMAGE_BASE_URL: bad }).headerImageBase, headerImageBase, bad)
-  }
+    { phoneNumberId: '1234567890', templateName: 'sks_order_confirmed', language: 'en', token }, 'the old plain name is ignored')
+  assert.deepEqual(readWhatsAppConfig({ ...full, WHATSAPP_CONFIRMED_TEMPLATE: 'sks_order_confirmed_v2', WHATSAPP_TEMPLATE_LANGUAGE: 'en_US' }), { phoneNumberId: '1234567890', templateName: 'sks_order_confirmed_v2',
+    language: 'en_US', token })
   const broken = [
     { WHATSAPP_PHONE_NUMBER_ID: undefined }, { WHATSAPP_PHONE_NUMBER_ID: '12345abc' }, { WHATSAPP_ACCESS_TOKEN: undefined },
     { WHATSAPP_ACCESS_TOKEN: token + ' x' }, { WHATSAPP_ACCESS_TOKEN: '********' }, { WHATSAPP_CONFIRMED_TEMPLATE: 'Order Confirmed' },
@@ -167,121 +156,6 @@ test('staging sends WhatsApp only to the allowlist, and an empty list sends noth
 })
 
 const redisUrl = process.env.SKS_RATE_LIMIT_TEST_REDIS_URL
-// A stand-in for the picture host and Meta: `answers` holds the next answers per step; without one the step succeeds.
-function pictureWorld(t, { answers = {}, settings = {}, clock } = {}) {
-  const warn = t.mock.method(console, 'warn', () => {})
-  const steps = []
-  const sends = []
-  let uploads = 0
-  const request = async (target, init = {}) => {
-    const step = target.endsWith('/media') ? 'upload' : target.endsWith('/messages') ? 'send' : 'read'
-    steps.push(step)
-    if (step === 'send') {
-      const [first] = JSON.parse(init.body).template.components
-      sends.push(first.type === 'header' ? first.parameters[0].image : first.type)
-    }
-    const answer = answers[step]?.shift()
-    if (answer instanceof Error) throw answer
-    if (typeof answer === 'function') return answer(target, init)
-    if (answer) return answer
-    if (step === 'read') return new Response('fixture picture', { headers: { 'Content-Type': 'image/jpeg' } })
-    return Response.json(step === 'upload' ? { id: '90' + ++uploads } : { messages: [{ id: 'wamid.picture' }] })
-  }
-  const config = { ...readWhatsAppConfig({ ...full, WHATSAPP_HEADER_IMAGE_BASE_URL: 'https://images.example.test/brand/' }), ...settings }
-  const post = templatePoster(config, request, clock)
-  const send = (header = HEADER_IMAGES.confirmed, to = '+919000000001') => post(to, 'sks_order_confirmed', ['there'], { header })
-  return { steps, sends, send, post, events: () => warn.mock.calls.map(call => call.arguments) }
-}
-const link = { link: 'https://images.example.test/brand/whatsapp-confirmed.jpg' }
-const unavailable = [['{"event":"whatsapp_picture_upload_failed"}']]
-const refused = code => Response.json({ error: { code, message: 'Fixture provider text' } }, { status: 400 })
-
-test('a header picture is uploaded once and goes by its id; each picture has its own, renewed after 25 days', async t => {
-  let read, upload, now = Date.now()
-  const world = pictureWorld(t, { clock: () => now, answers: {
-    read: [async (target, init) => { read = [target, init]; return new Response('fixture picture', { headers: { 'Content-Type': 'image/jpeg' } }) }],
-    upload: [async (target, init) => { upload = [target, init]; return Response.json({ id: '900' }) }] } })
-  assert.deepEqual(await world.send(), { kind: 'sent', id: 'wamid.picture' })
-  assert.deepEqual([world.steps, world.sends], [['read', 'upload', 'send'], [{ id: '900' }]])
-  assert.deepEqual([read[0], read[1].redirect], [link.link, 'error'])
-  assert.equal(read[1].headers, undefined, 'the picture host never sees the token')
-  const [target, { method, headers, body, redirect }] = upload
-  assert.deepEqual([target, method, headers, redirect],
-    ['https://graph.facebook.com/v23.0/1234567890/media', 'POST', { Authorization: 'Bearer ' + token }, 'error'])
-  assert.deepEqual([body.get('messaging_product'), body.get('type'), body.get('file').type, await body.get('file').text()],
-    ['whatsapp', 'image/jpeg', 'image/jpeg', 'fixture picture'])
-
-  now += 24 * 86_400_000
-  await world.send()
-  assert.deepEqual([world.steps.slice(3), world.sends[1]], [['send'], { id: '900' }], 'the kept id, no upload')
-  await world.send(HEADER_IMAGES.cancelled)
-  assert.deepEqual([world.steps.slice(4), world.sends[2]], [['read', 'upload', 'send'], { id: '901' }])
-  now += 2 * 86_400_000
-  await world.send()
-  assert.deepEqual([world.steps.slice(7), world.sends[3]], [['read', 'upload', 'send'], { id: '902' }], 'past 25 days')
-  assert.deepEqual(world.events(), [])
-})
-
-test('two sends at once upload the picture once', async t => {
-  const world = pictureWorld(t)
-  await Promise.all([world.send(), world.send()])
-  assert.deepEqual([world.steps.filter(step => step !== 'send'), world.sends], [['read', 'upload'], [{ id: '901' }, { id: '901' }]])
-})
-
-test('a fault with the picture sends the link, logs a fixed event only, and a later message tries again', async t => {
-  const picture = (body, type = 'image/jpeg', status = 200) => new Response(body, { status, headers: { 'Content-Type': type } })
-  for (const [name, answers] of Object.entries({
-    'host down': { read: [new Error('getaddrinfo images.example.test')] }, 'not found': { read: [picture('none', 'image/jpeg', 404)] },
-    'not a picture': { read: [picture('<html>', 'text/html')] }, 'empty': { read: [picture('')] },
-    'too large': { read: [picture(new Uint8Array(5 * 1024 * 1024 + 1))] },
-    'upload refused': { upload: [refused(100)] }, 'upload timed out': { upload: [Object.assign(new Error('slow'), { name: 'TimeoutError' })] },
-    'no id': { upload: [Response.json({})] }, 'odd id': { upload: [Response.json({ id: 'a b"' })] },
-  })) await t.test(name, async t => {
-    const world = pictureWorld(t, { answers })
-    assert.deepEqual(await world.send(), { kind: 'sent', id: 'wamid.picture' })
-    await world.send()
-    assert.deepEqual(world.sends[0], link)
-    assert.match(world.sends[1].id, /^90\d$/, 'the next message has its picture by id')
-    assert.deepEqual(world.events(), unavailable)
-  })
-})
-
-test('an id that Meta refuses is forgotten, and the message goes once more with the link', async t => {
-  const world = pictureWorld(t, { answers: { send: [undefined, refused(131009)] } })
-  await world.send()
-  assert.deepEqual(await world.send(), { kind: 'sent', id: 'wamid.picture' })
-  assert.deepEqual(world.sends, [{ id: '901' }, { id: '901' }, link])
-  await world.send()
-  assert.deepEqual(world.sends[3], { id: '902' }, 'uploaded again')
-  // The longest way: id refused, then a template with a text header.
-  const longest = pictureWorld(t, { answers: { send: [refused(131009), refused(132012)] } })
-  assert.deepEqual(await longest.send(), { kind: 'sent', id: 'wamid.picture' })
-  assert.deepEqual([longest.steps, longest.sends], [['read', 'upload', 'send', 'send', 'send'], [{ id: '901' }, link, 'body']])
-})
-
-test('with a picture id every other answer is handled as before: no second send with the link', async t => {
-  for (const [name, answer, sends, outcome] of [
-    ['template', refused(132012), [{ id: '901' }, 'body'], { kind: 'sent', id: 'wamid.picture' }],
-    ['not on WhatsApp', refused(131026), [{ id: '901' }], { kind: 'fail', code: 'NOT_WHATSAPP_USER' }],
-    ['token', refused(190), [{ id: '901' }], { kind: 'auth', code: 'AUTH_ERROR' }],
-    ['busy', new Response('', { status: 429 }), [{ id: '901' }], { kind: 'retry', code: 'RATE_LIMITED' }],
-    ['down', new Response('', { status: 503 }), [{ id: '901' }], { kind: 'retry', code: 'PROVIDER_ERROR' }],
-    // Meta took it but its answer was unreadable: a second send could reach the customer twice.
-    ['accepted, unclear', Response.json({}), [{ id: '901' }], { kind: 'fail', code: 'PROVIDER_ERROR', accepted: true }],
-  ]) await t.test(name, async t => {
-    const world = pictureWorld(t, { answers: { send: [answer] } })
-    assert.deepEqual(await world.send(), outcome)
-    assert.deepEqual(world.sends, sends)
-  })
-})
-
-test('nothing is uploaded for a message without a picture, a code, or a number off the list', async t => {
-  const world = pictureWorld(t, { settings: { allowedTo: ['919000000001'] } })
-  await world.post('+919000000001', 'sks_new_order', ['8F3C2A71'])
-  assert.deepEqual(await world.send(HEADER_IMAGES.confirmed, '+919000000002'), { kind: 'fail', code: 'NOT_ELIGIBLE' })
-  assert.deepEqual(world.steps, ['send'])
-})
-
 test('WhatsApp number check: codes, tries, sessions, phones and caps', { skip: !redisUrl && 'requires disposable Redis' }, async t => {
   const redis = createClient({ url: redisUrl })
   await redis.connect()
@@ -398,12 +272,27 @@ test('WhatsApp number check: codes, tries, sessions, phones and caps', { skip: !
   for (let i = 0; i < 2; i++) assert.equal((await call(limited, '/start', randomUUID(), { phone: shared }))[0], 202)
   assert.deepEqual((await call(limited, '/start', randomUUID(), { phone: shared })).slice(0, 2), [429, 'TOO_MANY_CODES'])
 
+  // The default wait after 3 codes to one number is at most 2 minutes; 10 codes a day to it, checkout and forms together.
+  const eager = phone(), hash = createHash('sha256').update('sks:wa-phone:' + eager).digest('hex').slice(0, 32)
+  const usual = await serve(config, { perAddress: 100 })
+  const wait = async () => { const [status, code, error] = await call(usual, '/start', randomUUID(), { phone: eager }, randomUUID()); return [status, code, error?.details?.retryAfterSeconds] }
+  for (let i = 1; i <= 10; i++) {
+    assert.equal((await wait())[0], 202, 'code ' + i)
+    if (i % 3) continue
+    const [status, code, seconds] = await wait()
+    assert.deepEqual([status, code, seconds > 0 && seconds <= 120], [429, 'TOO_MANY_CODES', true], 'after code ' + i)
+    await redis.del('sks:wa-cap:phone-wait:' + hash)
+  }
+  await redis.del('sks:wa-cap:phone-wait:' + hash)
+  const [full, why, seconds] = await wait()
+  assert.deepEqual([full, why, seconds > 23 * 3600], [429, 'TOO_MANY_CODES', true], 'the 11th that day')
+
   // One answer whether or not the number is on WhatsApp; other provider errors are generic, and the code is removed.
   answer = () => Response.json({ error: { code: 131026 } }, { status: 400 })
   assert.deepEqual((await call(base, '/start', randomUUID(), { phone: phone() }))[0], 202)
   answer = () => Response.json({ error: { code: 1 } }, { status: 500 })
   const failed = randomUUID()
-  assert.deepEqual((await call(base, '/start', failed, { phone: phone() })).slice(0, 2), [502, 'WHATSAPP_SEND_FAILED'])
+  assert.deepEqual((await call(base, '/start', failed, { phone: phone() })).slice(0, 2), [503, 'WHATSAPP_SEND_FAILED'])
   assert.equal(await redis.exists('sks:wa-code:' + failed), 0)
 
   // Logs carry codes only: no code and no phone.

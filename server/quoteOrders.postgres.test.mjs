@@ -633,7 +633,7 @@ test('a quote past the cap, past the hold, or with a foreign short_url never lea
   const placed = await placeOrder(await newBuyer())
   razorpay.shortUrlNext('https://rzp.example.test/i/1')
   const refused = await quote(placed.id, dateQuote(0))
-  assert.deepEqual([refused.status, refused.body.error?.code], [502, 'PAYMENT_LINK_UNAVAILABLE'])
+  assert.deepEqual([refused.status, refused.body.error?.code], [503, 'PAYMENT_LINK_UNAVAILABLE'])
   assert.equal(razorpay.links.get(linkFor(placed.id, 1).id).status, 'cancelled')
   const stored = await order(placed.id)
   assert.deepEqual([stored.quoteState, stored.quotes.some(row => row.state === 'ACTIVE' || row.shortUrl)], ['AWAITING_QUOTE', false])
@@ -648,7 +648,7 @@ test('a re-quote whose old-link cancel fails changes nothing, and the same key t
   const key = randomUUID()
   razorpay.down.add('payment_links/' + link.id)
   const failed = await quote(placed.id, soonQuote(1), key)
-  assert.deepEqual([failed.status, failed.body.error?.code], [502, 'PAYMENT_LINK_UNAVAILABLE'])
+  assert.deepEqual([failed.status, failed.body.error?.code], [503, 'PAYMENT_LINK_UNAVAILABLE'])
   const after = await order(placed.id)
   assert.deepEqual([after.quoteVersion, after.dispatchDate.toISOString(), after.totalPaise],
     [1, before.dispatchDate.toISOString(), before.totalPaise])
@@ -704,10 +704,10 @@ test('a failed or lost link create retries safely with the same key: one link pe
   razorpay.down.add('payment_links')
   const failed = await quote(placed.id, dateQuote(0), key)
   razorpay.down.clear()
-  assert.deepEqual([failed.status, failed.body.error.code], [502, 'PAYMENT_LINK_UNAVAILABLE'])
+  assert.deepEqual([failed.status, failed.body.error.code], [503, 'PAYMENT_LINK_UNAVAILABLE'])
   assert.equal((await order(placed.id)).quoteState, 'AWAITING_QUOTE')
   razorpay.loseNextCreate()
-  assert.equal((await quote(placed.id, dateQuote(0), key)).status, 502)
+  assert.equal((await quote(placed.id, dateQuote(0), key)).status, 503)
   const retried = await quote(placed.id, dateQuote(0), key)
   assert.equal(retried.status, 200, JSON.stringify(retried.body))
   assert.equal([...razorpay.links.values()].filter(link => link.reference_id === placed.id + ':1').length, 1)
@@ -836,7 +836,7 @@ test('quote-order WhatsApp messages: one row with each change, each checked agai
     calls.push(JSON.parse(init.body))
     return Response.json({ messages: [{ id: 'wamid.R16W' + calls.length }] })
   }
-  const sender = whatsAppSender(db, { phoneNumberId: '1234567890', templateName: 'order_confirmed', language: 'en', token: 'EAAfixture' + 'x'.repeat(40), headerImageBase: 'https://images.example.test/brand/' },
+  const sender = whatsAppSender(db, { phoneNumberId: '1234567890', templateName: 'order_confirmed', language: 'en', token: 'EAAfixture' + 'x'.repeat(40) },
     graph, readQuoteMessages({ SHOP_ALERT_WHATSAPP_TO: '+919000070001', WHATSAPP_SHOP_ALERT_TEMPLATE: 'shop_new_quote_order' }), () => now)
   const run = async () => {
     calls.length = 0
@@ -907,7 +907,7 @@ test('AUDIT-A: after an attempt fails on a foreign short_url, a changed quote wi
   const placed = await placeOrder(await newBuyer())
   razorpay.shortUrlNext('https://rzp.example.test/i/1')
   const first = await quote(placed.id, dateQuote(0))
-  assert.equal(first.status, 502) // the row ends FAILED and the link is cancelled
+  assert.equal(first.status, 503) // the row ends FAILED and the link is cancelled
   const again = await quote(placed.id, dateQuote(0, 7000))
   assert.equal(again.status, 200)
   assert.equal((await states(placed.id)).at(-1)[1], 'ACTIVE')
@@ -921,7 +921,7 @@ test('AUDIT-A: after an attempt fails on a foreign short_url, a changed quote wi
 test('AUDIT-B: after a create Razorpay could not answer, a changed quote with a new key goes through', async () => {
   const placed = await placeOrder(await newBuyer())
   razorpay.down.add('payment_links')
-  assert.equal((await quote(placed.id, dateQuote(0))).status, 502) // the row stays CREATING until the resolver fails it
+  assert.equal((await quote(placed.id, dateQuote(0))).status, 503) // the row stays CREATING until the resolver fails it
   razorpay.down.clear()
   const again = await quote(placed.id, dateQuote(0, 7000))
   assert.equal(again.status, 200)
@@ -1020,7 +1020,7 @@ test('a quote order with a coupon: sweets after the discount, then the charge, o
       calls.push(JSON.parse(init.body))
       return Response.json({ messages: [{ id: 'wamid.R17C' + calls.length }] })
     }
-    const sender = whatsAppSender(db, { phoneNumberId: '1234567890', templateName: 'order_confirmed', language: 'en', token: 'EAAfixture' + 'x'.repeat(40), headerImageBase: 'https://images.example.test/brand/' },
+    const sender = whatsAppSender(db, { phoneNumberId: '1234567890', templateName: 'order_confirmed', language: 'en', token: 'EAAfixture' + 'x'.repeat(40) },
       graph, readQuoteMessages({ SHOP_ALERT_WHATSAPP_TO: '+919000070001', WHATSAPP_SHOP_ALERT_TEMPLATE: 'shop_new_quote_order' }), () => now)
     await sender.run()
     const alert = calls.find(call => call.template.name === 'shop_new_quote_order')
@@ -1598,7 +1598,7 @@ test('admin WhatsApp messages: the shop sends the confirmed, cancelled and deliv
   await db.$executeRaw`UPDATE "CommerceNotification" SET "state" = 'FAILED', "lastError" = 'GAVE_UP', "leaseUntil" = NULL
     WHERE "state" IN ('QUEUED', 'SENDING')`
   const calls = []
-  const sender = whatsAppSender(db, { phoneNumberId: '1234567890', templateName: 'order_confirmed', language: 'en', token: 'EAAfixture' + 'x'.repeat(40), headerImageBase: 'https://images.example.test/brand/' },
+  const sender = whatsAppSender(db, { phoneNumberId: '1234567890', templateName: 'order_confirmed', language: 'en', token: 'EAAfixture' + 'x'.repeat(40) },
     async (_target, init) => { calls.push(JSON.parse(init.body)); return Response.json({ messages: [{ id: 'wamid.ADM' + calls.length }] }) },
     readQuoteMessages({}), () => now)
   const sent = async () => {
@@ -1650,9 +1650,8 @@ test('admin WhatsApp messages: the shop sends the confirmed, cancelled and deliv
     assert.deepEqual(await say(order.id, { message: 'delivery_charge' }), [202, 'queued'])
     assert.deepEqual(await say(order.id, { message: 'delivery_charge' }), [409, 'ALREADY_SENT'])
     assert.deepEqual(await sent(), [['sks_delivery_charge', 'Quote', order.id, '100', '3', '103']])
-    assert.deepEqual(calls[0].template.components.map(part => part.type), ['header', 'body', 'button'])
-    assert.equal(calls[0].template.components[0].parameters[0].image.link, 'https://images.example.test/brand/whatsapp-delivery-charge.jpg')
-    assert.deepEqual(calls[0].template.components[2], { type: 'button', sub_type: 'url', index: '0',
+    assert.deepEqual(calls[0].template.components.map(part => part.type), ['body', 'button'])
+    assert.deepEqual(calls[0].template.components[1], { type: 'button', sub_type: 'url', index: '0',
       parameters: [{ type: 'text', text: link.deliveryLinkUrl.slice('https://rzp.io/'.length) }] })
     assert.equal((await admin('/orders/' + order.id + '/delivery-charge', { method: 'POST', body: { courierRupees: 85 } })).status, 200)
     const relinked = await db.commerceOrder.findUniqueOrThrow({ where: { id: order.id } })
@@ -1696,7 +1695,7 @@ test('admin WhatsApp messages: the shop sends the confirmed, cancelled and deliv
     assert.deepEqual(await say(none.id, { message: 'order_confirmed' }), [409, 'NO_WHATSAPP_OPT_IN'])
     assert.equal((await shown(none.id)).optedIn, false)
 
-    // "On its way" goes by itself with "Mark as sent", once, on any order-updates consent, with its picture.
+    // "On its way" goes by itself with "Mark as sent", once, on any order-updates consent.
     const dispatch = (id, body = {}) => admin('/orders/' + id + '/dispatch', { method: 'POST', body })
     const onItsWay = async () => (await sent()).filter(([template]) => template === 'sks_order_on_the_way').map(([, ...parameters]) => parameters)
     const outcome = async id => (await db.commerceNotification.findMany({ where: { orderId: id, channel: 'WA_DISPATCH' } })).map(row => [row.state, row.lastError])
@@ -1705,8 +1704,7 @@ test('admin WhatsApp messages: the shop sends the confirmed, cancelled and deliv
     assert.deepEqual(presses.map(({ status }) => status).sort(), [200, 409])
     assert.equal((await shown(parcel.id)).status.order_on_its_way, 'queued')
     assert.deepEqual(await onItsWay(), [['Quote', parcel.id, 'Speed Post', 'EE123456789IN']])
-    assert.deepEqual(calls.find(call => call.template.name === 'sks_order_on_the_way').template.components.map(part => part.parameters[0].image?.link ?? part.type),
-      ['https://images.example.test/brand/whatsapp-on-the-way.jpg', 'body'])
+    assert.deepEqual(calls.find(call => call.template.name === 'sks_order_on_the_way').template.components.map(part => part.type), ['body'])
     assert.deepEqual([await onItsWay(), await outcome(parcel.id)], [[], [['SENT', null]]])
     assert.equal((await shown(parcel.id)).status.order_on_its_way, 'sent')
     // Without courier details, and with a part of the money sent back: it still goes.

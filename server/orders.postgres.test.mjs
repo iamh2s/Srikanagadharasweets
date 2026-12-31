@@ -559,9 +559,9 @@ test('refunds look up their receipt before any POST, and one caller at a time ta
   await lease(odd.id, -1)
   const listed = { id: 'rfnd_' + suffix + 'odd', payment_id: 'pay_' + suffix, amount: 1000, receipt: odd.id, currency: 'INR' }
   ledger.push({ ...listed, status: 'unknown' })
-  assert.deepEqual([(await check(odd.id)).status, posts], [502, 9])
+  assert.deepEqual([(await check(odd.id)).status, posts], [503, 9])
   ledger.splice(-1, 1, { ...listed, status: 'pending' }, { ...listed, id: 'rfnd_' + suffix + 'twin', status: 'pending' })
-  assert.deepEqual([(await check(odd.id)).status, posts], [502, 9])
+  assert.deepEqual([(await check(odd.id)).status, posts], [503, 9])
   assert.equal((await db.commerceRefund.findUniqueOrThrow({ where: { id: odd.id } })).state, 'UNCONFIRMED')
   ledger.splice(-2)
 
@@ -659,12 +659,12 @@ test('a lost Razorpay order save is adopted by receipt, and racing attempts crea
   const resumed = await attempt(stale.id)
   assert.deepEqual([resumed.status, [(await resumed.json()).data.providerOrderId]], [201, orders(stale.id)])
 
-  // PL-1 (audit O2): Razorpay records the order but its reply is lost: 502. The sender keeps its lease, so a retry
+  // PL-1 (audit O2): Razorpay records the order but its reply is lost: 503. The sender keeps its lease, so a retry
   // before Razorpay lists the order answers 409 and creates nothing. Once it is listed, the next attempt adopts it.
   const lostReply = await newOrder()
   lose = true
   const cut = await attempt(lostReply.id)
-  assert.deepEqual([cut.status, (await cut.json()).error.code], [502, 'PAYMENT_UNCONFIRMED'])
+  assert.deepEqual([cut.status, (await cut.json()).error.code], [503, 'PAYMENT_UNCONFIRMED'])
   const sentCreates = creates
   const early = await attempt(lostReply.id)
   assert.deepEqual([early.status, (await early.json()).error.code, creates], [409, 'PAYMENT_UNCONFIRMED', sentCreates])
@@ -695,7 +695,7 @@ test('a lost Razorpay order save is adopted by receipt, and racing attempts crea
   await db.commercePayment.create({ data: { orderId: odd.id } })
   ledger.push({ id: 'order_' + odd.id.replaceAll('-', '') + 'x', amount: 23000, currency: 'USD', receipt: odd.id })
   const blocked = await attempt(odd.id)
-  assert.deepEqual([blocked.status, orders(odd.id).length], [502, 1])
+  assert.deepEqual([blocked.status, orders(odd.id).length], [503, 1])
 })
 
 test('identity adapter synchronizes customer records and stores sessions with expiry', {

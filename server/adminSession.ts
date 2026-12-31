@@ -144,7 +144,7 @@ export function adminManagement(
       }
       return true
     } catch {
-      adminError(res, 502, 'MEDIA_UPLOAD_FAILED', 'Cloudinary upload failed. Check the server settings and try again.')
+      adminError(res, 503, 'MEDIA_UPLOAD_FAILED', 'Cloudinary upload failed. Check the server settings and try again.')
       return false
     }
   }

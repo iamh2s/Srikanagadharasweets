@@ -191,13 +191,13 @@ test('endedCharge: null with no capture or once paid; else every capture, refund
   assert.deepEqual(endedCharge('UNPAID', [two[0], { amountPaise: 26000, refunds: [refund(20000), refund(6000)] }]), { amountPaise: 50000, refunded: true })
 })
 
-// I-5: "Check payment" answers 502 PAYMENT_UNCONFIRMED only for Razorpay; a database outage reaches the app's 503.
-test('"Check payment" lets a database outage through to the usual 503 and keeps 502 for anything else (I-5)', async () => {
+// I-5: "Check payment" answers 503 PAYMENT_UNCONFIRMED only for Razorpay; a database outage reaches the app's 503.
+test('"Check payment" lets a database outage through to the usual 503 and names Razorpay for anything else (I-5)', async () => {
   const actor = { uid: 'fixture-admin', requestId: 'fixture-request' }
   const failingWith = error => deliveryQuoteService({ commerceOrder: { count: async () => 1 },
     deliveryQuote: { findMany: async () => { throw error } } }, {}, async () => 'unknown')
   const outage = Object.assign(new Error('Can\'t reach database server'), { code: 'P1001' })
   await assert.rejects(failingWith(outage).check('00000000-0000-4000-8000-000000000001', actor), outage)
   assert.deepEqual(await failingWith(new Error('Razorpay answered 500')).check('00000000-0000-4000-8000-000000000001', actor),
-    { status: 502, code: 'PAYMENT_UNCONFIRMED' })
+    { status: 503, code: 'PAYMENT_UNCONFIRMED' })
 })

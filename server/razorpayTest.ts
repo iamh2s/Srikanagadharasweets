@@ -234,7 +234,7 @@ export function razorpayTestPayments(store: ReturnType<typeof testPaymentStore>,
       }
       res.json({ data: describe(store.find.get(hash(token)) as Attempt) })
     } catch {
-      fail(res, 502, 'PAYMENT_CHECK_UNAVAILABLE', 'Could not check the payment. Its status is pending.')
+      fail(res, 503, 'PAYMENT_CHECK_UNAVAILABLE', 'Could not check the payment. Its status is pending.')
     }
   })
   router.post('/webhooks/razorpay', raw({ limit: '64kb', type: 'application/json', inflate: false }), (req, res) => {
@@ -282,7 +282,7 @@ export function razorpayTestPayments(store: ReturnType<typeof testPaymentStore>,
         store.attach.run(order.id, reference)
         res.status(201).json({ data: describe(store.find.get(owner) as Attempt) })
       } catch {
-        fail(res, 502, 'PAYMENT_START_UNAVAILABLE', 'The payment could not be started. Please try again.')
+        fail(res, 503, 'PAYMENT_START_UNAVAILABLE', 'The payment could not be started. Please try again.')
       }
     },
   }

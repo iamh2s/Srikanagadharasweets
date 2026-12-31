@@ -13,18 +13,10 @@ export const GRAPH_API = 'https://graph.facebook.com/v23.0'
 // The checkout label version the buyer saw when opting in; change it whenever the label text changes.
 // wa-v1 (until 21 Dec): "Send my order confirmation here." wa-v3: "Send my order confirmation, delivery charge link and order updates here."
 export const WHATSAPP_OPT_IN_LABEL = 'wa-v3'
-export type WhatsAppConfig = { phoneNumberId: string, templateName: string, language: string, token: string, headerImageBase: string,
+export type WhatsAppConfig = { phoneNumberId: string, templateName: string, language: string, token: string,
   // On staging, or whenever WHATSAPP_ALLOWED_TO is set: the numbers (digits with country code) any message may go to;
   // empty or invalid sends nothing.
   allowedTo?: string[] }
-// The owner's picture in the header of each order and request message (21 and 30 Dec). The server uploads them to Meta;
-// Meta fetches the link itself when that fails, so the folder must be public: the real shop sets its own by env.
-export const DEFAULT_HEADER_IMAGE_BASE = 'https://raw.githubusercontent.com/iamh2s/Srikanagadharasweets/main/public/brand/'
-const headerImageBase = (value?: string) => value && value.length <= 2000 && value.endsWith('/') && URL.canParse(value)
-  && new URL(value).protocol === 'https:' ? value : DEFAULT_HEADER_IMAGE_BASE
-export const HEADER_IMAGES = { confirmed: 'whatsapp-confirmed.jpg', cancelled: 'whatsapp-cancelled.jpg',
-  deliveryCharge: 'whatsapp-delivery-charge.jpg', dispatch: 'whatsapp-on-the-way.jpg', request: 'whatsapp-request-received.jpg' } as const
-
 export function readWhatsAppConfig(env: Record<string, string | undefined> = process.env): WhatsAppConfig | undefined {
   if (env.WHATSAPP_ORDER_MESSAGES !== '1') return undefined
   const config = {
@@ -32,7 +24,6 @@ export function readWhatsAppConfig(env: Record<string, string | undefined> = pro
     templateName: env.WHATSAPP_CONFIRMED_TEMPLATE || 'sks_order_confirmed',
     language: env.WHATSAPP_TEMPLATE_LANGUAGE || 'en',
     token: env.WHATSAPP_ACCESS_TOKEN ?? '',
-    headerImageBase: headerImageBase(env.WHATSAPP_HEADER_IMAGE_BASE_URL),
     ...((env.CHECKOUT_MODE === 'staging' || env.WHATSAPP_ALLOWED_TO?.trim()) && { allowedTo: allowList(env.WHATSAPP_ALLOWED_TO) }),
   }
   if (/^\d{5,20}$/.test(config.phoneNumberId) && /^[a-z0-9_]{1,512}$/.test(config.templateName)
@@ -231,65 +222,12 @@ export async function sendTemplate(config: WhatsAppConfig, request: typeof fetch
   }
 }
 
-const pictureLimit = 5 * 1024 * 1024
-const pictureKeptMs = 25 * 86_400_000 // Meta keeps an upload for 30 days.
-
-// Sends one template message. A header picture goes by the id of an upload: a link is fetched by Meta only after it
-// accepted the message, so a failed fetch would lose the message unseen. The link stays the fallback.
-// Slowest way: read, upload and three sends of 10 s each, well inside the 2-minute lease.
-export function templatePoster(config: WhatsAppConfig, request: typeof fetch = fetch, now = Date.now) {
-  const pictures = new Map<string, { id: Promise<string | undefined>, until: number }>()
-
-  async function upload(file: string) {
-    try {
-      const picture = await request(config.headerImageBase + file, { redirect: 'error', signal: AbortSignal.timeout(10_000) })
-      if (!picture.ok || !/^image\/jpeg\b/i.test(picture.headers.get('content-type') ?? '')
-        || Number(picture.headers.get('content-length')) > pictureLimit) throw new Error('PICTURE')
-      const bytes = await picture.arrayBuffer()
-      if (!bytes.byteLength || bytes.byteLength > pictureLimit) throw new Error('PICTURE')
-      const body = new FormData()
-      body.set('messaging_product', 'whatsapp')
-      body.set('type', 'image/jpeg')
-      body.set('file', new Blob([bytes], { type: 'image/jpeg' }), file)
-      const response = await request(`${GRAPH_API}/${config.phoneNumberId}/media`, { method: 'POST',
-        headers: { Authorization: 'Bearer ' + config.token }, body, redirect: 'error', signal: AbortSignal.timeout(10_000) })
-      const id = response.ok ? (await response.json() as { id?: unknown } | null)?.id : undefined
-      if (typeof id !== 'string' || !/^[\w.:-]{1,128}$/.test(id)) throw new Error('UPLOAD')
-      return id
-    } catch {
-      pictures.delete(file)
-      console.warn(JSON.stringify({ event: 'whatsapp_picture_upload_failed' }))
-      return undefined
-    }
-  }
-
-  // The order and request messages carry their header picture; delivery charge also a Pay now button.
-  return async function post(contact: string, template: string, parameters: string[], extra: { header?: string, button?: string } = {}): Promise<Outcome> {
-    const rest = [
-      { type: 'body', parameters: parameters.map(text => ({ type: 'text', text })) },
-      ...extra.button ? [{ type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: extra.button }] }] : [],
-    ]
-    const { header } = extra
-    if (!header) return sendTemplate(config, request, contact, template, rest)
-    const send = (image: { id: string } | { link: string }) => sendTemplate(config, request, contact, template,
-      [{ type: 'header', parameters: [{ type: 'image', image }] }, ...rest])
-    let kept = pictures.get(header)
-    if (!offList(config, contact) && !(kept && kept.until > now())) {
-      kept = { id: upload(header), until: now() + pictureKeptMs }
-      pictures.set(header, kept)
-    }
-    const link = { link: config.headerImageBase + header }
-    const id = await kept?.id
-    let outcome = await send(id ? { id } : link)
-    // Meta sent nothing and names no other reason: the id may be gone.
-    if (id && outcome.kind === 'fail' && outcome.code === 'PROVIDER_ERROR' && !outcome.accepted) {
-      if (pictures.get(header) === kept) pictures.delete(header)
-      outcome = await send(link)
-    }
-    // Meta refuses the picture when the template has a plain text header, and sends nothing then: once more without it.
-    return outcome.kind === 'fail' && outcome.code === 'TEMPLATE_ERROR' ? sendTemplate(config, request, contact, template, rest) : outcome
-  }
-}
+// One template message: the body values and, for a delivery charge, the end of the Pay now link.
+const templatePost = (config: WhatsAppConfig, request: typeof fetch) =>
+  (contact: string, template: string, parameters: string[], button?: string) => sendTemplate(config, request, contact, template, [
+    { type: 'body', parameters: parameters.map(text => ({ type: 'text', text })) },
+    ...button ? [{ type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: button }] }] : [],
+  ])
 
 export type FailureCode = WhatsAppError
 // `accepted`: Meta took the message but its answer was unreadable, so it is never sent a second time.
@@ -353,7 +291,7 @@ type QuoteRecheck = { id: string, subtotalPaise: number, discountPaise: number, 
 // `messages` adds the quote-order rows (§7); without it the sender claims R8's confirmations only, as before.
 export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request: typeof fetch = fetch, messages?: QuoteMessageConfig,
   now = Date.now) {
-  const post = templatePoster(config, request, now)
+  const post = templatePost(config, request)
 
   // Paid, opted-in orders paid within 24 h get one QUEUED row. Orders made while the feature was off have no opt-in.
   // While a shop number is saved, every order paid within 24 h also gets one for the shop: no consent, it holds no customer contact.
@@ -407,7 +345,7 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
     if (!order.inWindow) return { kind: 'fail', code: 'GAVE_UP' }
     const contact = (order.deliveryAddress as { contact?: unknown } | null)?.contact
     if (typeof contact !== 'string' || !mobile.test(contact)) return { kind: 'fail', code: 'INVALID_NUMBER' }
-    return post(contact, config.templateName, orderParameters(order), { header: HEADER_IMAGES.confirmed })
+    return post(contact, config.templateName, orderParameters(order))
   }
 
   // §7: re-read the order, then send unless the message no longer fits. Times on the injected clock, as holds are.
@@ -447,14 +385,13 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
     // An admin's message (owner, 21 Dec): sent only while the order still fits it.
     if (row.channel === 'WA_CANCELLED') {
       if (order.paymentState !== 'PAID' || !order.refundedPaise || (!order.cancelledAt && order.refundedPaise < order.totalPaise)) return fail('NOT_ELIGIBLE')
-      return post(contact, messages.cancelled, cancelledParameters(order), { header: HEADER_IMAGES.cancelled })
+      return post(contact, messages.cancelled, cancelledParameters(order))
     }
     if (row.channel.startsWith('WA_DC_')) {
       const button = payButtonSuffix(order.deliveryLinkUrl)
       if (order.cancelledAt || order.deliveryChargeStatus !== 'SENT' || !order.deliveryLinkId || !button || order.deliveryChargePaise === null
         || courierChannel(order.deliveryLinkId) !== row.channel || order.refundedPaise >= order.totalPaise) return fail('NOT_ELIGIBLE')
-      return post(contact, messages.deliveryCharge, deliveryChargeParameters({ ...order, deliveryChargePaise: order.deliveryChargePaise }),
-        { header: HEADER_IMAGES.deliveryCharge, button })
+      return post(contact, messages.deliveryCharge, deliveryChargeParameters({ ...order, deliveryChargePaise: order.deliveryChargePaise }), button)
     }
     const version = /^WA_QUOTE_(\d+)$/.exec(row.channel)?.[1]
     if (version) {
@@ -466,7 +403,7 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
     if (row.channel === 'WA_DISPATCH') {
       if (order.paymentState !== 'PAID' || order.cancelledAt || !order.dispatchedAt || order.refundedPaise >= order.totalPaise) return fail('NOT_ELIGIBLE')
       if (order.dispatchedAt.getTime() <= instant - sendWindow) return fail('GAVE_UP')
-      return post(contact, messages.dispatch, dispatchParameters(order), { header: HEADER_IMAGES.dispatch })
+      return post(contact, messages.dispatch, dispatchParameters(order))
     }
     // "Nothing was charged" must be true, so a recorded capture, even one to refund, stops the message.
     if (row.channel === 'WA_CLOSED' && order.paymentState === 'UNPAID' && !order.captured && order.quoteEndReason && endTexts[order.quoteEndReason]) {
@@ -547,7 +484,7 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
       select: { id: true, subject: true, phone: true, whatsappOptIn: true } })
     if (!enquiry || !enquiry.whatsappOptIn) return { kind: 'fail', code: 'NOT_ELIGIBLE' }
     if (!enquiry.phone || !mobile.test(enquiry.phone)) return { kind: 'fail', code: 'INVALID_NUMBER' }
-    return post(enquiry.phone, messages!.request, requestParameters(enquiry), { header: HEADER_IMAGES.request })
+    return post(enquiry.phone, messages!.request, requestParameters(enquiry))
   }
 
   async function recordEnquiry(row: { id: string, attempts: number, claimToken: string }, outcome: Outcome) {
