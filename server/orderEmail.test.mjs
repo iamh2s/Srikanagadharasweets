@@ -30,6 +30,7 @@ test('the email holds the order number, total, sweets, town and PIN and the fixe
   assert.equal(orderEmail(readOrderEmail({ ...env, CHECKOUT_MODE: 'live' }), order).subject, 'New order 8F3C2A71')
   const testShop = orderEmail(readOrderEmail({ ...env, CHECKOUT_MODE: 'staging' }), order)
   assert.deepEqual([testShop.from, testShop.to, testShop.subject], ['onboarding@resend.dev', mail.to, 'TEST: New order 8F3C2A71'], 'this sender reaches the shop alone')
+  assert.match(orderEmail(readOrderEmail({ ...env, CHECKOUT_MODE: 'closing', AUTH_ORIGIN: 'https://shop-staging.example.test' }), order).subject, /^TEST: /, 'also while the test shop closes')
   const many = orderEmail(config, { ...order, lines: Array.from({ length: 7 }, (_, n) => ({ productName: 'Sweet ' + n, weightGrams: 250, quantity: 1 })) })
   assert.match(many.text, /Sweet 4 250g × 1 and 3 more\n/)
 })

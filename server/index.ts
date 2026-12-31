@@ -24,6 +24,7 @@ import { customerOrderRoutes } from './infrastructure/customerOrders.js'
 import { commercePaymentRoutes } from './infrastructure/commercePayments.js'
 import { startReferenceNotifications } from './referenceNotifications.js'
 import { originLock } from './security/originLock.js'
+import { customerEmailSender, readCustomerMail } from './infrastructure/customerEmail.js'
 import { messageRound, orderEmailSender, readOrderEmail } from './infrastructure/orderEmail.js'
 import { readQuoteMessages, readWhatsAppConfig, startWhatsAppLoop, whatsAppSender } from './infrastructure/whatsapp.js'
 import { codesToday, formWhatsAppCodes, readVerifyLimits, verifiedWhatsApp, whatsappVerifyRoutes } from './infrastructure/whatsappVerify.js'
@@ -121,6 +122,8 @@ const quoteMessages = whatsapp ? readQuoteMessages() : undefined
 const otpTemplate = /^[a-z0-9_]{1,512}$/.test(process.env.WHATSAPP_OTP_TEMPLATE ?? '') ? process.env.WHATSAPP_OTP_TEMPLATE! : 'sks_otp_for_whatsapp_confirmation'
 // The shop's own email for each paid order: off without RESEND_API_KEY, independent of WhatsApp.
 const orderMail = foundation ? readOrderEmail() : undefined
+// The customers' order emails: on with the same key, while the checkout says which shop this is.
+const customerMail = readCustomerMail(orderMail)
 // Started after the erasure ledger sync (below), like every background loop.
 let stopWhatsApp: ReturnType<typeof startWhatsAppLoop> | undefined
 
@@ -232,7 +235,8 @@ const startup = foundation
     if (whatsapp || orderMail) {
       const sender = whatsapp && whatsAppSender(foundation.prisma, whatsapp, fetch, quoteMessages)
       const email = orderMail && orderEmailSender(foundation.prisma, orderMail)
-      stopWhatsApp = startWhatsAppLoop(() => messageRound(sender, email))
+      const customers = customerMail && customerEmailSender(foundation.prisma, customerMail)
+      stopWhatsApp = startWhatsAppLoop(() => messageRound(sender, email, customers))
     }
     if (payments) {
       stopQuoteSweep = startWhatsAppLoop(async () => {
@@ -290,7 +294,7 @@ const persistentManagement = foundation && identity && env.POSTGRES_ADMIN_ENABLE
         catalogSource: env.CATALOG_SOURCE, checkoutMode: enableTestPayments || env.CHECKOUT_MODE === 'staging' ? 'razorpay_test'
           : env.CHECKOUT_MODE === 'live' ? 'razorpay_live' : closing ? 'closing' : 'disabled',
       }, firebaseAccounts && customerErasureRoutes(foundation.prisma, foundation.redis, firebaseAccounts, identity.adminOnly, rateLimitStore), Date.now,
-        Boolean(whatsapp && quoteMessages), whatsapp && codesToday(foundation.redis, readVerifyLimits().perDay)),
+        Boolean(whatsapp && quoteMessages), whatsapp && codesToday(foundation.redis, readVerifyLimits().perDay), Boolean(customerMail)),
       enquiries: postgresEnquiries(foundation.prisma, Boolean(whatsapp && quoteMessages)), origin: env.AUTH_ORIGIN,
       gift: giftRoutes(foundation.prisma, rateLimitStore), receipt: googleDirectory && receiptRoutes(foundation.prisma, identity.customerOnly, googleDirectory, rateLimitStore),
       ...(whatsapp && quoteMessages && { whatsappCodes: formWhatsAppCodes(foundation.redis, whatsapp, otpTemplate, readVerifyLimits(), fetch, identity.customerUid) }) }

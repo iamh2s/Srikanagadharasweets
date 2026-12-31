@@ -30,7 +30,7 @@ export function orderEmail(config: OrderEmailConfig, order: Parameters<typeof ne
     text: [`Order: ${number}`, `Total: ₹${total}`, `Sweets: ${sweets}`, `Town and PIN code: ${place}`, '', `Open the orders: ${config.ordersPage}`].join('\n') }
 }
 
-export async function sendOrderEmail(config: OrderEmailConfig, mail: ReturnType<typeof orderEmail>, rowId: string, request: typeof fetch = fetch): Promise<Outcome> {
+export async function sendOrderEmail(config: { key: string }, mail: object, rowId: string, request: typeof fetch = fetch): Promise<Outcome> {
   try {
     const response = await request(RESEND_API, { method: 'POST', redirect: 'error', signal: AbortSignal.timeout(10_000),
       headers: { Authorization: 'Bearer ' + config.key, 'Content-Type': 'application/json', 'Idempotency-Key': rowId }, body: JSON.stringify(mail) })
@@ -74,32 +74,36 @@ export function orderEmailSender(db: PrismaClient, config: OrderEmailConfig, req
     return sendOrderEmail(config, orderEmail(config, { ...order, lines, offerLines }), row.id, request)
   }
 
-  async function run() {
-    const counts = { enqueued: await enqueue(), sent: 0, retried: 0, failed: 0 }
-    for (let n = 0; n < maxRowsPerRun; n++) {
-      const row = await claimNotification(db, 'email')
-      if (!row) break
-      const outcome = await attempt(row).catch((): Outcome => ({ kind: 'retry', code: 'PROVIDER_ERROR' }))
-      if (outcome.kind === 'auth') console.warn(JSON.stringify({ event: 'shop_mail_auth_failed' }))
-      const [saved] = await recordNotification(db, row, outcome)
-      if (saved?.state === 'SENT') counts.sent++
-      else if (saved?.state === 'FAILED') counts.failed++
-      else if (saved?.state === 'QUEUED') counts.retried++
-      // Resend is busy, down or refuses the key: the other emails wait too, so WhatsApp's next round is not held up.
-      if (outcome.kind === 'retry' || outcome.kind === 'auth') break
-    }
-    if (Object.values(counts).some(Boolean)) console.info(JSON.stringify({ event: 'shop_mail_tick', ...counts }))
-  }
-
-  return { run }
+  return { run: () => emailRound(db, 'shop', 'shop_mail', enqueue, attempt) }
 }
 
-// One round of the message loop. The shop's email comes last, runs while WhatsApp is off, and a fault on one side never stops the other.
-export async function messageRound(whatsapp?: { run: () => Promise<unknown>, runEnquiries: () => Promise<unknown> }, email?: { run: () => Promise<unknown> }) {
+// One run of one kind of email, the shop's or the customers': the two never share a queue, so neither waits for the other.
+export async function emailRound(db: PrismaClient, kind: 'shop' | 'customers', event: string, enqueue: () => Promise<number>,
+  attempt: (row: { id: string, orderId: string, channel: string }) => Promise<Outcome>) {
+  const counts = { enqueued: await enqueue(), sent: 0, retried: 0, failed: 0 }
+  for (let n = 0; n < maxRowsPerRun; n++) {
+    const row = await claimNotification(db, kind)
+    if (!row) break
+    const outcome = await attempt(row).catch((): Outcome => ({ kind: 'retry', code: 'PROVIDER_ERROR' }))
+    if (outcome.kind === 'auth') console.warn(JSON.stringify({ event: 'shop_mail_auth_failed' })) // One event for every mail: the server's alarm looks for it.
+    const [saved] = await recordNotification(db, row, outcome)
+    if (saved?.state === 'SENT') counts.sent++
+    else if (saved?.state === 'FAILED') counts.failed++
+    else if (saved?.state === 'QUEUED') counts.retried++
+    // Resend is busy, down or refuses the key: the rest of this kind waits too, so the next round is not held up.
+    if (outcome.kind === 'retry' || outcome.kind === 'auth') break
+  }
+  if (Object.values(counts).some(Boolean)) console.info(JSON.stringify({ event: event + '_tick', ...counts }))
+}
+
+type Runner = { run: () => Promise<unknown> }
+// One round of the message loop. The emails come last, the shop's own first; they run while WhatsApp is off, and a fault in one never stops the others.
+export async function messageRound(whatsapp?: Runner & { runEnquiries: () => Promise<unknown> }, email?: Runner, customers?: Runner) {
   try {
     await whatsapp?.run()
     await whatsapp?.runEnquiries()
   } finally {
     await email?.run().catch(() => { console.warn(JSON.stringify({ event: 'shop_mail_unavailable' })) })
+    await customers?.run().catch(() => { console.warn(JSON.stringify({ event: 'customer_mail_unavailable' })) })
   }
 }

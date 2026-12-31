@@ -10,6 +10,7 @@ import { catalogDatabase } from './dist/server/catalogDatabase.js'
 import { customerOrderRoutes } from './dist/server/infrastructure/customerOrders.js'
 import { commercePaymentRoutes } from './dist/server/infrastructure/commercePayments.js'
 import { postgresAdminRoutes } from './dist/server/infrastructure/postgresAdmin.js'
+import { mailLinkChannel } from './dist/server/infrastructure/customerEmail.js'
 import { istTime, readQuoteMessages, whatsAppSender } from './dist/server/infrastructure/whatsapp.js'
 
 // R16 delivery quotes (docs/delivery-quotes-spec.md) on a disposable database. Razorpay is a fake that keeps its links,
@@ -1581,7 +1582,7 @@ test('admin WhatsApp messages: the shop sends the confirmed, cancelled and deliv
     res.locals.adminUid = 'fixture-admin'
     res.locals.requestId = randomUUID()
     next()
-  }, undefined, undefined, undefined, undefined, () => now, true, async () => codes)).listen(0, '127.0.0.1')
+  }, undefined, undefined, undefined, undefined, () => now, true, async () => codes, true)).listen(0, '127.0.0.1')
   await once(on, 'listening')
   const base = 'http://127.0.0.1:' + on.address().port + '/api/v1/admin'
   // The order list shows today's checkout codes; without an answer, or with WhatsApp off, the field is left out.
@@ -1632,6 +1633,22 @@ test('admin WhatsApp messages: the shop sends the confirmed, cancelled and deliv
   }
   const mine = []
   try {
+    // The customer's emails: a state for each one with a row, the courier one only for the link that is open now.
+    const mailed = await paidOrder(null)
+    const emails = async (server = base) => (await (await fetch(server + '/orders/' + mailed.id, { headers: { 'X-Order-Test-Admin': 'fixture-admin' } })).json()).data.emails
+    await db.customer.update({ where: { id: mailed.customerId }, data: { email: null } })
+    assert.equal(await emails(), undefined, 'no stored address')
+    await db.customer.update({ where: { id: mailed.customerId }, data: { email: 'ravi@example.test' } })
+    assert.equal(await emails(off), undefined, 'email is off')
+    assert.deepEqual(await emails(), {})
+    await db.commerceOrder.update({ where: { id: mailed.id }, data: { deliveryLinkId: 'plink_mailed' } })
+    await db.commerceNotification.createMany({ data: [['MAIL_CONFIRMED', 'SENT'], ['MAIL_DISPATCH', 'FAILED'], [mailLinkChannel('plink_before'), 'SENT'], ['MAIL_SHOP_ORDER', 'SENT']]
+      .map(([channel, state]) => ({ orderId: mailed.id, channel, state, nextAttemptAt: new Date(), ...(state === 'FAILED' && { lastError: 'GAVE_UP' }) })) })
+    assert.deepEqual(await emails(), { order_confirmed: 'sent', order_on_its_way: 'failed' })
+    await db.commerceNotification.create({ data: { orderId: mailed.id, channel: mailLinkChannel('plink_mailed'), state: 'QUEUED', nextAttemptAt: new Date(Date.now() + 3_600_000) } })
+    assert.deepEqual(await emails(), { order_confirmed: 'sent', delivery_charge: 'queued', order_on_its_way: 'failed' })
+    await db.commerceOrder.update({ where: { id: mailed.id }, data: { deliveryAddress: { ...mailed.deliveryAddress, erased: true } } })
+    assert.equal(await emails(), undefined, 'erased')
     const order = await paidOrder()
     // Off, a bad body, an unknown order.
     assert.deepEqual(await say(order.id, { message: 'order_confirmed' }, 'http://127.0.0.1:' + adminServer.address().port + '/api/v1/admin'),

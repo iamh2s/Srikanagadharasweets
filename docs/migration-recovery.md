@@ -216,3 +216,22 @@ Dry-runs (11 Dec, throwaway Postgres 17 databases holding live R14's migrations;
     rolled back, and the next deploy applies the migration again. It changes nothing unless this migration is recorded as failed.
 - **Then:** deploy the same SHA again ("Release to VPS", the same environment). If it stops again, send its text
   to Backend and don't repeat the line.
+
+## The customer's order emails (migration `20261231000400_customer_email`)
+
+- **What it does:** additive. It adds four more allowed values (`MAIL_CONFIRMED`, `MAIL_CANCELLED`, `MAIL_DISPATCH` and
+  `ML_DC_…`) to the CHECK of `CommerceNotification.channel`. It is one BEGIN/COMMIT, so the CHECK knows them only if the migration committed.
+- **Where it runs:** on the VPS, not on Render, so steps 1–6 above do not apply. A failed migration stops the deploy before
+  the switch to the new version: the version before it keeps serving. Every later deploy stops at P3009 until this line has run.
+- **Repair line:** the owner runs it once on the server, as the admin user. Copy it from this file; don't retype it. For the
+  test shop, write `sksstaging` in place of `sksprod`.
+
+  ```
+  sudo -u postgres psql -X -v ON_ERROR_STOP=1 -d sksprod -c 'DO $$ BEGIN PERFORM pg_advisory_xact_lock(72707369); IF EXISTS (SELECT 1 FROM pg_constraint WHERE conrelid = to_regclass($t$public."CommerceNotification"$t$) AND conname = $c$CommerceNotification_channel$c$ AND pg_get_constraintdef(oid) LIKE $l$%MAIL_CONFIRMED%$l$) THEN UPDATE _prisma_migrations SET finished_at = now(), applied_steps_count = 1 WHERE migration_name = $m$20261231000400_customer_email$m$ AND finished_at IS NULL AND rolled_back_at IS NULL; ELSE UPDATE _prisma_migrations SET rolled_back_at = now() WHERE migration_name = $m$20261231000400_customer_email$m$ AND finished_at IS NULL AND rolled_back_at IS NULL; END IF; END $$;'
+  ```
+
+  - It takes Prisma's lock (72707369) first.
+  - If the CHECK knows the new values, the migration committed: it marks the attempt finished. If not, it marks the attempt
+    rolled back, and the next deploy applies the migration again. It changes nothing unless this migration is recorded as failed.
+- **Then:** deploy the same SHA again ("Release to VPS", the same environment). If it stops again, send its text
+  to Backend and don't repeat the line.

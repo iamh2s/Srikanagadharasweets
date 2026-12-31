@@ -297,12 +297,16 @@ export const refundedPaise = Prisma.sql`GREATEST(COALESCE(o."cancelRefundPaise",
   WHERE r."orderId" = o."id" AND r."providerPaymentId" IS NULL AND r."state" <> 'FAILED'))::int`
 
 // One row at a time, on the database clock: a due QUEUED row, or a SENDING row whose lease ran out (its holder died).
-// 'email' takes the shop's email rows only and the WhatsApp sender never does; 'confirmations' is R8's channel alone.
-export async function claimNotification(db: PrismaClient, kind: 'email' | 'whatsapp' | 'confirmations') {
+// Each sender takes its own rows only: the shop's email, the customers' emails, WhatsApp's (its channels never start with M), or R8's confirmations alone.
+const channelsOf = {
+  shop: Prisma.sql`"channel" = 'MAIL_SHOP_ORDER'`, customers: Prisma.sql`"channel" LIKE 'M%' AND "channel" <> 'MAIL_SHOP_ORDER'`,
+  whatsapp: Prisma.sql`"channel" NOT LIKE 'M%'`, confirmations: Prisma.sql`"channel" = 'WHATSAPP'`,
+}
+export async function claimNotification(db: PrismaClient, kind: keyof typeof channelsOf) {
   const [row] = await db.$queryRaw<Claimed[]>`
     WITH due AS (
       SELECT "id" FROM "CommerceNotification"
-      WHERE ("channel" = 'MAIL_SHOP_ORDER') = ${kind === 'email'} AND (${kind !== 'confirmations'} OR "channel" = 'WHATSAPP') AND (("state" = 'QUEUED' AND "nextAttemptAt" <= now()) OR ("state" = 'SENDING' AND "leaseUntil" < now()))
+      WHERE ${channelsOf[kind]} AND (("state" = 'QUEUED' AND "nextAttemptAt" <= now()) OR ("state" = 'SENDING' AND "leaseUntil" < now()))
       ORDER BY "nextAttemptAt", "id" LIMIT 1 FOR UPDATE SKIP LOCKED
     )
     UPDATE "CommerceNotification" AS n
@@ -324,11 +328,11 @@ export async function recordNotification(db: PrismaClient, row: Claimed, outcome
       "leaseUntil" = NULL WHERE "id" = ${row.id}::uuid AND "claimToken" = ${row.claimToken}::uuid RETURNING "state"`
   }
   // An auth error undoes the claim's attempt, so fixing the token sends the row. A confirmation and the
-  // shop's email give up 24 h after payment, the email only then (a used-up daily allowance lasts for hours); a quote-order
-  // row gives up at its own check (§7).
+  // shop's email give up 24 h after payment; a quote-order row (§7) and a customer's email give up at their own check. No email
+  // gives up after a number of tries: a used-up daily allowance lasts for hours.
   const counted = outcome.kind === 'retry'
   const minutes = counted ? backoffMinutes[Math.min(row.attempts, backoffMinutes.length) - 1] : authBackoffMinutes
-  const exhausted = counted && row.attempts >= maxAttempts && row.channel !== 'MAIL_SHOP_ORDER'
+  const exhausted = counted && row.attempts >= maxAttempts && !row.channel.startsWith('M')
   return db.$queryRaw<{ state: string }[]>`UPDATE "CommerceNotification" AS n SET
     "state" = CASE WHEN ${exhausted} OR (n."channel" IN ('WHATSAPP', 'MAIL_SHOP_ORDER') AND o."paidAt" <= now() - ${SEND_WINDOW_HOURS}::int * interval '1 hour')
       THEN 'FAILED' ELSE 'QUEUED' END,

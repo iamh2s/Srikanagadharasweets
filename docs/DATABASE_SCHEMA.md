@@ -8,7 +8,7 @@ The order pilot adds `InventoryDay`, `CommerceOrder`, and `CommerceOrderLine`. S
 
 `OrderAlert` holds the shop's number for new order messages: at most one row, `id` 1, enforced by a CHECK. `phone` is an Indian mobile number or null (no message), `version` is the edit check and `updatedBy` the admin.
 
-`CommerceNotification.channel` also allows `MAIL_SHOP_ORDER`, the shop's own email for each paid order (migration `20261231000300_order_email`, one BEGIN/COMMIT, additive).
+`CommerceNotification.channel` also allows `MAIL_SHOP_ORDER`, the shop's own email for each paid order (migration `20261231000300_order_email`), and the customer's own emails `MAIL_CONFIRMED`, `MAIL_CANCELLED`, `MAIL_DISPATCH` and, one per courier link, `ML_DC_` with 10 hex characters of the link id's SHA-256 (migration `20261231000400_customer_email`). Both are one BEGIN/COMMIT, additive.
 
 `DeliveryZone` holds the five delivery zones of docs/delivery-charges-spec.md: `local`, `tamil-nadu`, `south`, `india` and `far`, seeded closed by the migration. Each row has `chargePaise` (null means closed, else 0–500000), `minDays` and `maxDays` (both null or 0 ≤ min ≤ max ≤ 30, always null for `local`), `version`, `updatedAt` and `updatedBy` (the admin uid, never returned). CHECKs enforce the known ids and these rules. An admin save updates only the row with the version the admin loaded and writes an audit event in the same transaction. Order creation reads the zone row `FOR SHARE` inside its transaction, so a concurrent admin save waits for the order to commit. `CommerceOrder` keeps a snapshot of what the buyer was shown: `deliveryZone`, `deliveryMinDays` and `deliveryMaxDays`, all nullable, so earlier orders and earlier code are unaffected.
 

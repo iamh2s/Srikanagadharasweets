@@ -14,3 +14,5 @@ export const phoneHoursText = 'Call us: every day, 8 AM to 10 PM'
 export const legalLine = 'Sri Kanagadhara Sweets is a unit of SHAKSHA GROUP LLP.'
 export const storeEmail = 'srikanagadharasweets@gmail.com'
 export const internationalPhone = '+917603945699'
+// As written in an e-mail or on a page: +91 76039 45699.
+export const storePhoneText = `${internationalPhone.slice(0, 3)} ${internationalPhone.slice(3, 8)} ${internationalPhone.slice(8)}`

@@ -1,0 +1,131 @@
+import { DELIVERY_REFUSED, REFUND_BUSINESS_DAYS } from '../../shared/cancelRule.js'
+import { storeEmail } from '../../shared/storeLocation.js'
+import { button, card, esc, facts, note, page, plain, words } from '../../shared/mailDesign.js'
+import { paymentModeOf } from '../config/environment.js'
+import type { PrismaClient } from '../generated/prisma/client.js'
+import { emailRound, type OrderEmailConfig, sendOrderEmail } from './orderEmail.js'
+import { trustedShortUrl } from './paymentLinks.js'
+import { cancelledParameters, courierChannel, deliveryChargeParameters, dispatchParameters, orderParameters, type Outcome, PAY_BUTTON_BASE, payButtonSuffix,
+  refundedPaise, rupees, SEND_WINDOW_HOURS, sweetsText } from './whatsapp.js'
+
+// The customer's own order emails (owner, 31 Dec: no WhatsApp for now): the words and the look. Each is a colour version and
+// its plain twin. The only customer text in them is the first name the WhatsApp messages use too, and every value is escaped.
+export type CustomerMail = { subject: string, text: string, html: string }
+type Facts = [string, string][]
+
+const number = (id: string) => id.slice(0, 8).toUpperCase()
+const lines = (rows: Facts) => rows.map(([label, value]) => label + ': ' + value).join('\n')
+const mail = (subject: string, name: string, text: string[], title: string, body: string): CustomerMail => ({ subject, text: plain(name, text),
+  html: `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${esc(subject)}</title></head><body style="margin:0;padding:0">${page(title, name, body)}</body></html>` })
+
+export function confirmedMail(order: Parameters<typeof orderParameters>[0] & Parameters<typeof sweetsText>[0] & { deliveryPaise: number }, ordersPage: string) {
+  const [name, , paid, date, slot] = orderParameters(order)
+  const rows: Facts = [['You paid', '₹' + paid], ['Sweets', sweetsText(order).replaceAll(' × ', '\u00a0×\u00a0')], ['Delivery', date + ', ' + slot]]
+  // A delivery charge of 0 means "asked later, on a link of its own" (src/data/courier.ts).
+  const later = order.deliveryPaise ? [] : ['The delivery charge is not included. We will send it to you by email, with a payment link. ' + DELIVERY_REFUSED]
+  return mail(`Your order ${number(order.id)} is confirmed`, name, ['thank you! We have your payment and your order is confirmed.',
+    lines([['Order', number(order.id)], ...rows]), ...later, 'See your order: ' + ordersPage],
+  'Order<br>confirmed', words('thank you! We have your payment and your order is confirmed.') + card('YOUR ORDER', number(order.id), facts(...rows))
+    + later.map(note).join('') + button(esc(ordersPage), 'See my order'))
+}
+
+export function cancelledMail(order: Parameters<typeof cancelledParameters>[0] & { totalPaise: number }) {
+  const [name, , back] = cancelledParameters(order)
+  const kept = order.totalPaise - order.refundedPaise
+  const rows: Facts = [['Order', number(order.id)], ['You paid', '₹' + rupees(order.totalPaise)],
+    ...(kept > 0 ? [['Cancellation charge', '₹' + rupees(kept)] satisfies [string, string]] : []), ['Goes back to you', '₹' + back]]
+  const when = `The money goes back to your original payment method within ${REFUND_BUSINESS_DAYS} business days.`
+  return mail(`Your order ${number(order.id)} is cancelled`, name, ['your order is cancelled.', lines(rows), when],
+    'Order<br>cancelled', words('your order is cancelled.') + card('YOU GET BACK', '₹' + back, facts(...rows)) + note(when))
+}
+
+export function deliveryChargeMail(order: Parameters<typeof deliveryChargeParameters>[0], payLink: string) {
+  const [name, , courier, fee, total] = deliveryChargeParameters(order)
+  const rows: Facts = [['Order', number(order.id)], ['Courier', '₹' + courier], ['Online payment fee (3%)', '₹' + fee], ['Total', '₹' + total]]
+  const days = 'The link works for 7 days.'
+  return mail(`Delivery charge for your order ${number(order.id)}: ₹${total}`, name, ['this is the delivery charge for your order. Please pay it with the link below.',
+    lines(rows), 'Pay now: ' + payLink, days, DELIVERY_REFUSED],
+  'Delivery<br>charge', words('this is the delivery charge for your order. Please pay it with the button.') + card('PLEASE PAY', '₹' + total, facts(...rows))
+    + button(esc(payLink), 'Pay now', days + ' Or open this page:') + note(DELIVERY_REFUSED))
+}
+
+export function dispatchMail(order: Parameters<typeof dispatchParameters>[0]) {
+  const [name, , courier, tracking] = dispatchParameters(order)
+  const rows: Facts = [['Courier', courier], ['Tracking number', tracking]]
+  return mail(`Your order ${number(order.id)} is on the way`, name, ['good news: your sweets are on the way.', lines([['Order', number(order.id)], ...rows])],
+    'On<br>the way', words('good news: your sweets are on the way.') + card('YOUR ORDER', number(order.id), facts(...rows)))
+}
+
+// Where they go: the address of the customer's account (the verified sign-in address), never one typed at the checkout. The real
+// shop writes from its own host, the same sender as the shop's own email. The test shop writes only to the shop, marked TEST. With the checkout off the server can't
+// tell the two apart, so it writes to no customer.
+export type CustomerMailConfig = { key: string, from: string, ordersPage: string, test: boolean }
+export function readCustomerMail(shop: OrderEmailConfig | undefined, env: Record<string, string | undefined> = process.env): CustomerMailConfig | undefined {
+  const mode = paymentModeOf({ CHECKOUT_MODE: env.CHECKOUT_MODE ?? 'off', AUTH_ORIGIN: env.AUTH_ORIGIN })
+  if (!shop || !mode) return undefined
+  const origin = new URL(env.AUTH_ORIGIN!)
+  return { key: shop.key, from: shop.from, ordersPage: origin.origin + '/account/orders', test: mode === 'test' }
+}
+export const addressed = (config: CustomerMailConfig, mail: CustomerMail, email: string) => ({ ...mail, from: config.from, reply_to: storeEmail,
+  ...(config.test ? { to: storeEmail, subject: 'TEST: ' + mail.subject } : { to: email }) })
+
+/** One row per courier link, as on WhatsApp. */
+export const mailLinkChannel = (linkId: string) => courierChannel(linkId).replace('WA_', 'ML_')
+
+type Recheck = { id: string, erased: boolean, buyerName: string | null, email: string | null, paid: boolean, cancelledAt: Date | null, inWindow: boolean,
+  totalPaise: number, refundedPaise: number, deliveryPaise: number, dispatchDate: Date, deliverySlot: string, deliveryMinDays: number | null, deliveryMaxDays: number | null,
+  dispatchedAt: Date | null, courierName: string | null, trackingNumber: string | null,
+  deliveryChargeStatus: string, deliveryChargePaise: number | null, deliveryLinkId: string | null, deliveryLinkUrl: string | null }
+
+export function customerEmailSender(db: PrismaClient, config: CustomerMailConfig, request: typeof fetch = fetch) {
+  // Found from stored data, so no payment, cancel or courier route knows about them. When a courier link was made is only in the
+  // audit log, written with the link; without that check every open link would be mailed on the first run.
+  const enqueue = () => db.$executeRaw`WITH since AS (SELECT now() - ${SEND_WINDOW_HOURS}::int * interval '1 hour' AS "at")
+    INSERT INTO "CommerceNotification" ("id", "orderId", "channel", "state", "attempts", "nextAttemptAt", "createdAt")
+    SELECT gen_random_uuid(), o."id", m."channel", 'QUEUED', 0, now(), now()
+    FROM since, "CommerceOrder" o JOIN "Customer" c ON c."id" = o."customerId" CROSS JOIN LATERAL (SELECT ${refundedPaise} AS "back") r
+    CROSS JOIN LATERAL (VALUES
+      ('MAIL_CONFIRMED', o."cancelledAt" IS NULL AND r."back" < o."totalPaise" AND o."paidAt" > since."at"),
+      ('MAIL_CANCELLED', o."cancelledAt" > since."at" AND r."back" > 0),
+      ('MAIL_DISPATCH', o."cancelledAt" IS NULL AND r."back" < o."totalPaise" AND o."dispatchedAt" > since."at"),
+      ('ML_DC_' || left(encode(sha256(convert_to(o."deliveryLinkId", 'UTF8')), 'hex'), 10), o."cancelledAt" IS NULL AND r."back" < o."totalPaise"
+        AND o."deliveryChargeStatus" = 'SENT' AND o."deliveryLinkUrl" LIKE ${PAY_BUTTON_BASE + '%'} AND EXISTS (SELECT 1 FROM "AdminAuditEvent" a
+          WHERE a."action" = 'Delivery charge sent' AND a."reference" = o."id"::text AND a."occurredAt" > since."at"))) AS m("channel", "wanted")
+    WHERE o."paymentState" = 'PAID' AND GREATEST(o."paidAt", o."cancelledAt", o."dispatchedAt",
+        CASE WHEN o."deliveryChargeStatus" = 'SENT' THEN now() END) > since."at"
+      AND m."wanted" AND c."email" IS NOT NULL AND (o."deliveryAddress"->>'erased') IS DISTINCT FROM 'true'
+      AND NOT EXISTS (SELECT 1 FROM "CommerceNotification" n WHERE n."orderId" = o."id" AND n."channel" = m."channel")
+    ON CONFLICT ("orderId", "channel") DO NOTHING`
+
+  // Re-read the order, then send unless the email no longer fits.
+  async function attempt(row: { id: string, orderId: string, channel: string }): Promise<Outcome> {
+    const fail = (code: 'ERASED' | 'NOT_ELIGIBLE' | 'GAVE_UP'): Outcome => ({ kind: 'fail', code })
+    const [order] = await db.$queryRaw<Recheck[]>`
+      SELECT o."id", e."erased", CASE WHEN NOT e."erased" THEN c."name" END AS "buyerName", CASE WHEN NOT e."erased" THEN c."email" END AS "email", o."paymentState" = 'PAID' AS "paid", o."cancelledAt", o."totalPaise", ${refundedPaise} AS "refundedPaise",
+        COALESCE(CASE ${row.channel} WHEN 'MAIL_CONFIRMED' THEN o."paidAt" WHEN 'MAIL_CANCELLED' THEN o."cancelledAt" WHEN 'MAIL_DISPATCH' THEN o."dispatchedAt"
+          ELSE (SELECT max(a."occurredAt") FROM "AdminAuditEvent" a WHERE a."action" = 'Delivery charge sent' AND a."reference" = o."id"::text) END
+          > now() - ${SEND_WINDOW_HOURS}::int * interval '1 hour', false) AS "inWindow",
+        o."deliveryPaise", o."dispatchDate", o."deliverySlot", o."deliveryMinDays", o."deliveryMaxDays", o."dispatchedAt", o."courierName", o."trackingNumber",
+        o."deliveryChargeStatus"::text AS "deliveryChargeStatus", o."deliveryChargePaise", o."deliveryLinkId", o."deliveryLinkUrl"
+      FROM "CommerceOrder" o JOIN "Customer" c ON c."id" = o."customerId"
+        CROSS JOIN LATERAL (SELECT (o."deliveryAddress"->>'erased') IS NOT DISTINCT FROM 'true' AS "erased") e WHERE o."id" = ${row.orderId}::uuid`
+    if (order?.erased) return fail('ERASED')
+    if (!order?.paid || !order.email || !/^[^\s@<>",;]+@[^\s@<>",;]+$/.test(order.email)) return fail('NOT_ELIGIBLE')
+    const { email } = order
+    const send = async (mail: CustomerMail) => order.inWindow ? sendOrderEmail(config, addressed(config, mail, email), row.id, request) : fail('GAVE_UP')
+    if (row.channel === 'MAIL_CANCELLED') return order.cancelledAt && order.refundedPaise > 0 ? send(cancelledMail(order)) : fail('NOT_ELIGIBLE')
+    if (order.cancelledAt || order.refundedPaise >= order.totalPaise) return fail('NOT_ELIGIBLE')
+    if (row.channel === 'MAIL_DISPATCH') return order.dispatchedAt ? send(dispatchMail(order)) : fail('NOT_ELIGIBLE')
+    if (row.channel === 'MAIL_CONFIRMED') {
+      const [lines, offerLines] = await Promise.all([
+        db.commerceOrderLine.findMany({ where: { orderId: order.id }, orderBy: { variantId: 'asc' } }),
+        db.commerceOrderOfferLine.findMany({ where: { orderId: order.id }, orderBy: { offerId: 'asc' } })])
+      return send(confirmedMail({ ...order, lines, offerLines }, config.ordersPage))
+    }
+    if (order.deliveryChargeStatus !== 'SENT' || order.deliveryChargePaise === null || !order.deliveryLinkId || mailLinkChannel(order.deliveryLinkId) !== row.channel
+      || !order.deliveryLinkUrl || !trustedShortUrl(order.deliveryLinkUrl) || !payButtonSuffix(order.deliveryLinkUrl)) return fail('NOT_ELIGIBLE')
+    return send(deliveryChargeMail({ ...order, deliveryChargePaise: order.deliveryChargePaise }, order.deliveryLinkUrl))
+  }
+
+  return { run: () => emailRound(db, 'customers', 'customer_mail', enqueue, attempt) }
+}

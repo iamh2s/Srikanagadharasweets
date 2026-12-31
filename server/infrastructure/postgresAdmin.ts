@@ -15,6 +15,7 @@ import { couponAdminRoutes, orderCoupon, orderShares } from './couponStore.js'
 import { deliveryZoneAdminRoutes, deliveryZoneStore } from './deliveryZoneStore.js'
 import { deliveryZoneNames, type DeliveryZoneId } from '../deliveryZones.js'
 import { chargeSelect, endedCharge } from '../deliveryQuotes.js'
+import { mailLinkChannel } from './customerEmail.js'
 import { ADMIN_MESSAGES, courierChannel, payButtonSuffix, rupees, SEND_WINDOW_HOURS, UPDATE_OPT_IN_LABELS, unqueuedWhatsApp, type AdminMessage } from './whatsapp.js'
 import { adminStageFields, missingRefund, orderMoney, ownRefunds, stageWhere } from './orderStage.js'
 import { orderStages } from '../../shared/orderStages.js'
@@ -132,13 +133,23 @@ function whatsAppMessages(row: OrderRow, enabled: boolean) {
   return { public: { enabled, optedIn: Boolean(row.whatsappOptInAt), allowed, status }, consent, fits, done }
 }
 
+// The customer's own emails (docs/api-contracts.md): only those with a row; the courier one is for the link that is open now.
+// Left out when this order can't get any: email off, no stored address, or erased.
+function customerEmails(row: OrderRow, enabled: boolean) {
+  if (!enabled || !row.customer?.email || (row.deliveryAddress as { erased?: unknown } | null)?.erased === true) return undefined
+  const rows = new Map(row.notifications.map(notification => [notification.channel, notification.state]))
+  const channels = { order_confirmed: 'MAIL_CONFIRMED', order_cancelled: 'MAIL_CANCELLED',
+    delivery_charge: row.deliveryLinkId ? mailLinkChannel(row.deliveryLinkId) : '', order_on_its_way: 'MAIL_DISPATCH' }
+  return Object.fromEntries(Object.entries(channels).flatMap(([mail, channel]) => rows.has(channel) ? [[mail, messageStatus(rows.get(channel))]] : []))
+}
+
 // A paid courier charge on an order refunded in full, cancelled before it was sent, or cancelled before this charge was
 // paid: the shop refunds that charge too, in Razorpay, and then marks it here.
 const courierRefundDue = (row: OrderRow) => row.deliveryChargeStatus === 'PAID' && !row.deliveryRefundedAt &&
   ((orderMoney(row)?.refundPaise ?? 0) >= row.totalPaise ||
     Boolean(row.cancelledAt && (!row.dispatchedAt || (row.deliveryPaidAt && row.deliveryPaidAt >= row.cancelledAt))))
 
-function asOrder(row: OrderRow, at: number, whatsappEnabled: boolean, shares: Map<string, OrderShare>) {
+function asOrder(row: OrderRow, at: number, whatsappEnabled: boolean, shares: Map<string, OrderShare>, emailsEnabled: boolean) {
   const date = row.dispatchDate.toISOString().slice(0, 10)
   const [start, end] = row.deliverySlot === 'morning' ? ['09:00', '12:00']
     : row.deliverySlot === 'afternoon' ? ['14:00', '18:00'] : ['', '']
@@ -162,6 +173,7 @@ function asOrder(row: OrderRow, at: number, whatsappEnabled: boolean, shares: Ma
     whatsapp: !row.whatsappOptInAt ? null : automaticRow(row)
       ? { state: automaticRow(row)!.state, lastError: automaticRow(row)!.lastError } : unqueuedWhatsApp(row),
     whatsappMessages: whatsAppMessages(row, whatsappEnabled).public,
+    emails: customerEmails(row, emailsEnabled),
     orderStatus: row.paymentState === 'PAID' ? 'Paid' : row.paymentState === 'PAYMENT_REVIEW' ? 'Payment review'
       : row.expiresAt.getTime() <= at ? 'Expired' : 'Awaiting payment',
     quote: { pincode: address.pincode ?? '', slot: { startsAt: start ? date + 'T' + start : date, endsAt: end ? date + 'T' + end : date },
@@ -188,6 +200,7 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
   erasures?: Router, now = Date.now, whatsappEnabled = false,
   // Given only while WhatsApp is on.
   whatsappCodes?: () => Promise<{ today: number, limit: number } | undefined>,
+  emailsEnabled = false,
 ) {
   const router = Router()
   router.use(noStore, adminOnly)
@@ -321,7 +334,7 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
       include: orderData, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 21,
     })
     const shares = await orderShares(db, rows)
-    res.json({ data: rows.slice(0, 20).map(row => asOrder(row, at, whatsappEnabled, shares)), nextCursor: rows.length > 20 ? rows[19].id : null,
+    res.json({ data: rows.slice(0, 20).map(row => asOrder(row, at, whatsappEnabled, shares, emailsEnabled)), nextCursor: rows.length > 20 ? rows[19].id : null,
       whatsappCodes: await codes })
   })
   router.get('/orders/:id', async (req, res) => {
@@ -329,7 +342,7 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
     if (!id.success) return adminFailure(res, 400, 'INVALID_INPUT', 'Use a valid order ID.')
     const order = await db.commerceOrder.findUnique({ where: { id: id.data, adminArchivedAt: null }, include: orderData })
     if (!order) return adminFailure(res, 404, 'NOT_FOUND', 'Order unavailable.')
-    res.json({ data: asOrder(order, now(), whatsappEnabled, await orderShares(db, [order])) })
+    res.json({ data: asOrder(order, now(), whatsappEnabled, await orderShares(db, [order]), emailsEnabled) })
   })
 
   // An admin sends one of three WhatsApp templates (owner, 21 Dec). Only the message name comes from the client; the
