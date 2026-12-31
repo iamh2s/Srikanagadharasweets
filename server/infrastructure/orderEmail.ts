@@ -1,6 +1,7 @@
 import type { PrismaClient } from '../generated/prisma/client.js'
 import { adminPath } from '../../shared/adminRoute.js'
 import { storeEmail } from '../../shared/storeLocation.js'
+import { paymentModeOf } from '../config/environment.js'
 import { claimNotification, newOrderParameters, type Outcome, recordNotification, refundedPaise, SEND_WINDOW_HOURS } from './whatsapp.js'
 
 // One plain email to the shop for every paid order (owner, 31 Dec), sent through Resend over the order outbox. Off without
@@ -8,13 +9,14 @@ import { claimNotification, newOrderParameters, type Outcome, recordNotification
 // The sender is Resend's own test address, which reaches only the address of the Resend account: the shop's.
 const RESEND_API = 'https://api.resend.com/emails'
 const SENDER = 'onboarding@resend.dev'
-export type OrderEmailConfig = { key: string, ordersPage: string }
+export type OrderEmailConfig = { key: string, ordersPage: string, subject: string }
 
 export function readOrderEmail(env: Record<string, string | undefined> = process.env): OrderEmailConfig | undefined {
   const key = env.RESEND_API_KEY
   if (!key) return undefined
   if (/^re_[A-Za-z0-9_-]{10,200}$/.test(key) && URL.canParse(env.AUTH_ORIGIN ?? '')) {
-    return { key, ordersPage: new URL(adminPath + '/orders', env.AUTH_ORIGIN).href }
+    const test = paymentModeOf({ CHECKOUT_MODE: env.CHECKOUT_MODE ?? 'off', AUTH_ORIGIN: env.AUTH_ORIGIN }) === 'test'
+    return { key, ordersPage: new URL(adminPath + '/orders', env.AUTH_ORIGIN).href, subject: test ? 'TEST: New order ' : 'New order ' }
   }
   console.warn(JSON.stringify({ event: 'shop_mail_config_invalid' }))
   return undefined
@@ -22,7 +24,7 @@ export function readOrderEmail(env: Record<string, string | undefined> = process
 
 export function orderEmail(config: OrderEmailConfig, order: Parameters<typeof newOrderParameters>[0]) {
   const [number, sweets, total, place] = newOrderParameters(order)
-  return { from: SENDER, to: storeEmail, subject: 'New order ' + number,
+  return { from: SENDER, to: storeEmail, subject: config.subject + number,
     text: [`Order: ${number}`, `Total: ₹${total}`, `Sweets: ${sweets}`, `Town and PIN code: ${place}`, '', `Open the orders: ${config.ordersPage}`].join('\n') }
 }
 
