@@ -5,8 +5,8 @@ import { paymentModeOf } from '../config/environment.js'
 import type { PrismaClient } from '../generated/prisma/client.js'
 import { emailRound, type OrderEmailConfig, sendOrderEmail } from './orderEmail.js'
 import { trustedShortUrl } from './paymentLinks.js'
-import { cancelledParameters, courierChannel, deliveryChargeParameters, dispatchParameters, orderParameters, type Outcome, PAY_BUTTON_BASE, payButtonSuffix,
-  refundedPaise, rupees, SEND_WINDOW_HOURS, sweetsText } from './whatsapp.js'
+import { cancelledParameters, claimNotification, courierChannel, deliveryChargeParameters, dispatchParameters, orderParameters, type Outcome, PAY_BUTTON_BASE, payButtonSuffix,
+  recordNotification, refundedPaise, rupees, SEND_WINDOW_HOURS, sweetsText } from './whatsapp.js'
 
 // The customer's own order emails (owner, 31 Dec: no WhatsApp for now): the words and the look. Each is a colour version and
 // its plain twin. The only customer text in them is the first name the WhatsApp messages use too, and every value is escaped.
@@ -127,5 +127,5 @@ export function customerEmailSender(db: PrismaClient, config: CustomerMailConfig
     return send(deliveryChargeMail({ ...order, deliveryChargePaise: order.deliveryChargePaise }, order.deliveryLinkUrl))
   }
 
-  return { run: () => emailRound(db, 'customers', 'customer_mail', enqueue, attempt) }
+  return { run: () => emailRound('customer_mail', { enqueue, claim: () => claimNotification(db, 'customers'), attempt, record: (row, outcome) => recordNotification(db, row, outcome) }) }
 }

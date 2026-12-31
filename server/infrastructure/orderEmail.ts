@@ -10,7 +10,7 @@ import { claimNotification, newOrderParameters, type Outcome, recordNotification
 // sends from Resend's own test address, which reaches only the address of the Resend account: the shop's.
 const RESEND_API = 'https://api.resend.com/emails'
 const TEST_SENDER = 'onboarding@resend.dev'
-export type OrderEmailConfig = { key: string, from: string, ordersPage: string, subject: string }
+export type OrderEmailConfig = { key: string, from: string, ordersPage: string, test: boolean }
 
 export function readOrderEmail(env: Record<string, string | undefined> = process.env): OrderEmailConfig | undefined {
   const key = env.RESEND_API_KEY
@@ -18,7 +18,7 @@ export function readOrderEmail(env: Record<string, string | undefined> = process
   if (/^re_[A-Za-z0-9_-]{10,200}$/.test(key) && URL.canParse(env.AUTH_ORIGIN ?? '')) {
     const page = new URL(adminPath + '/orders', env.AUTH_ORIGIN)
     const test = paymentModeOf({ CHECKOUT_MODE: env.CHECKOUT_MODE ?? 'off', AUTH_ORIGIN: env.AUTH_ORIGIN }) === 'test'
-    return { key, from: test ? TEST_SENDER : `Sri Kanagadhara Sweets <orders@${page.hostname}>`, ordersPage: page.href, subject: test ? 'TEST: New order ' : 'New order ' }
+    return { key, from: test ? TEST_SENDER : `Sri Kanagadhara Sweets <orders@${page.hostname}>`, ordersPage: page.href, test }
   }
   console.warn(JSON.stringify({ event: 'shop_mail_config_invalid' }))
   return undefined
@@ -26,7 +26,7 @@ export function readOrderEmail(env: Record<string, string | undefined> = process
 
 export function orderEmail(config: OrderEmailConfig, order: Parameters<typeof newOrderParameters>[0]) {
   const [number, sweets, total, place] = newOrderParameters(order)
-  return { from: config.from, to: storeEmail, subject: config.subject + number,
+  return { from: config.from, to: storeEmail, subject: (config.test ? 'TEST: ' : '') + 'New order ' + number,
     text: [`Order: ${number}`, `Total: ₹${total}`, `Sweets: ${sweets}`, `Town and PIN code: ${place}`, '', `Open the orders: ${config.ordersPage}`].join('\n') }
 }
 
@@ -74,19 +74,19 @@ export function orderEmailSender(db: PrismaClient, config: OrderEmailConfig, req
     return sendOrderEmail(config, orderEmail(config, { ...order, lines, offerLines }), row.id, request)
   }
 
-  return { run: () => emailRound(db, 'shop', 'shop_mail', enqueue, attempt) }
+  return { run: () => emailRound('shop_mail', { enqueue, claim: () => claimNotification(db, 'shop'), attempt, record: (row, outcome) => recordNotification(db, row, outcome) }) }
 }
 
-// One run of one kind of email, the shop's or the customers': the two never share a queue, so neither waits for the other.
-export async function emailRound(db: PrismaClient, kind: 'shop' | 'customers', event: string, enqueue: () => Promise<number>,
-  attempt: (row: { id: string, orderId: string, channel: string }) => Promise<Outcome>) {
+// One run of one kind of email: the shop's, the customers' or the form messages'. They never share a queue, so none waits for another.
+export async function emailRound<Row>(event: string, { enqueue, claim, attempt, record }: { enqueue: () => Promise<number>, claim: () => Promise<Row | undefined>,
+  attempt: (row: Row) => Promise<Outcome>, record: (row: Row, outcome: Outcome) => Promise<{ state: string }[]> }) {
   const counts = { enqueued: await enqueue(), sent: 0, retried: 0, failed: 0 }
   for (let n = 0; n < maxRowsPerRun; n++) {
-    const row = await claimNotification(db, kind)
+    const row = await claim()
     if (!row) break
     const outcome = await attempt(row).catch((): Outcome => ({ kind: 'retry', code: 'PROVIDER_ERROR' }))
     if (outcome.kind === 'auth') console.warn(JSON.stringify({ event: 'shop_mail_auth_failed' })) // One event for every mail: the server's alarm looks for it.
-    const [saved] = await recordNotification(db, row, outcome)
+    const [saved] = await record(row, outcome)
     if (saved?.state === 'SENT') counts.sent++
     else if (saved?.state === 'FAILED') counts.failed++
     else if (saved?.state === 'QUEUED') counts.retried++
@@ -97,13 +97,14 @@ export async function emailRound(db: PrismaClient, kind: 'shop' | 'customers', e
 }
 
 type Runner = { run: () => Promise<unknown> }
-// One round of the message loop. The emails come last, the shop's own first; they run while WhatsApp is off, and a fault in one never stops the others.
-export async function messageRound(whatsapp?: Runner & { runEnquiries: () => Promise<unknown> }, email?: Runner, customers?: Runner) {
+// One round of the message loop. The emails come last: the shop's orders, the customers', then the form messages; they run while WhatsApp is off, and a fault in one never stops the others.
+export async function messageRound(whatsapp?: Runner & { runEnquiries: () => Promise<unknown> }, email?: Runner, customers?: Runner, enquiries?: Runner) {
   try {
     await whatsapp?.run()
     await whatsapp?.runEnquiries()
   } finally {
     await email?.run().catch(() => { console.warn(JSON.stringify({ event: 'shop_mail_unavailable' })) })
     await customers?.run().catch(() => { console.warn(JSON.stringify({ event: 'customer_mail_unavailable' })) })
+    await enquiries?.run().catch(() => { console.warn(JSON.stringify({ event: 'enquiry_mail_unavailable' })) })
   }
 }
