@@ -124,7 +124,7 @@ export function createApp(
   orderCheckoutEnabled = true,
   inquiryProtection?: { captcha?: Parameters<typeof inquiryRoutes>[2]; stores?: LimitStores },
   persistentManagement?: { admin: ReturnType<typeof postgresAdminRoutes>; enquiries: ReturnType<typeof postgresEnquiries>; origin: string,
-    whatsappCodes?: ReturnType<typeof formWhatsAppCodes>; gift?: express.Router; receipt?: express.Router },
+    whatsappCodes?: ReturnType<typeof formWhatsAppCodes>; gift?: express.Router; receipt?: express.Router; customerUid?: Parameters<typeof inquiryRoutes>[6] },
   announcements?: AnnouncementSource,
   // The real checkout's delivery zones (index.ts passes them whenever it has a database, as orders need one too).
   deliveryZones?: ZoneSource,
@@ -312,7 +312,7 @@ export function createApp(
     if (persistentManagement.receipt) app.use('/api/v1/receipt', persistentManagement.receipt)
     app.use('/api/v1/inquiries', inquiryRoutes(
       persistentManagement.enquiries, respondError, inquiryProtection?.captcha, inquiryProtection?.stores, persistentManagement.origin,
-      persistentManagement.whatsappCodes,
+      persistentManagement.whatsappCodes, persistentManagement.customerUid,
     ))
   }
   if (localAdmin) {

@@ -33,8 +33,9 @@ export const words = (line: string) => `<p style="max-width:350px;margin:0 auto 
 // The title stands beside the logo on a phone too: 36px is the largest size that fits there.
 export const page = (title: string, name: string, body: string) => table(`align="center" width="600" bgcolor="${CREAM}" style="width:100%;max-width:600px;margin:0 auto;background-color:${CREAM}"`, `<tr><td bgcolor="${DEEP}" style="background-color:${DEEP};border-bottom:3px solid ${GOLD};padding:24px 0">${table('width="100%"', `<tr><td width="48%" align="center" style="padding:0 2%"><img src="${LOGO}" width="236" alt="Sri Kanagadhara Sweets" style="display:block;width:100%;max-width:236px;height:auto;border:0;font-family:${SERIF};font-size:20px;color:${PALE}"></td>
 <td align="center" style="border-left:1px solid ${GOLD};padding:0 8px;font-family:${SERIF};font-size:36px;line-height:46px;font-style:italic;color:${PALE}">${title}</td></tr>`)}</td></tr>
-<tr><td style="padding:30px 12px 30px"><h1 style="margin:0 0 10px;text-align:center;font-family:${SERIF};font-size:27px;line-height:35px;font-weight:normal;word-break:break-word;color:${GREEN}">Hello ${esc(first(name))},</h1>${body}</td></tr>
+<tr><td style="padding:30px 12px 30px"><h1 style="margin:0 0 10px;text-align:center;font-family:${SERIF};font-size:27px;line-height:35px;font-weight:normal;word-break:break-word;color:${GREEN}">${esc(hello(name))}</h1>${body}</td></tr>
 <tr><td align="center" bgcolor="${DEEP}" style="background-color:${DEEP};padding:22px 16px;font-family:${SANS};font-size:13px;line-height:21px;color:#d9cfae"><span style="font-family:${SERIF};font-size:18px;color:${PALE}">Sri Kanagadhara Sweets</span><br>A unit of SHAKSHA GROUP LLP.<br>Questions? Reply to this message or call <span style="white-space:nowrap">${storePhoneText}</span>.<br>${SAFE}</td></tr>`)
 
 export const first = (name: string) => name.trim().split(/\s+/)[0]
-export const plain = (name: string, paragraphs: string[]) => [`Hello ${first(name)},`, ...paragraphs, SAFE, `Thank you!\nSri Kanagadhara Sweets\n${storePhoneText}`].join('\n\n')
+const hello = (name: string) => first(name) ? `Hello ${first(name)},` : 'Hello,'
+export const plain = (name: string, paragraphs: string[]) => [hello(name), ...paragraphs, SAFE, `Thank you!\nSri Kanagadhara Sweets\n${storePhoneText}`].join('\n\n')

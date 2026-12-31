@@ -8,7 +8,7 @@ The order pilot adds `InventoryDay`, `CommerceOrder`, and `CommerceOrderLine`. S
 
 `OrderAlert` holds the shop's number for new order messages: at most one row, `id` 1, enforced by a CHECK. `phone` is an Indian mobile number or null (no message), `version` is the edit check and `updatedBy` the admin.
 
-`EnquiryMail` is the outbox of the shop's email for each new form message: at most one row per `CustomerEnquiry`, deleted with it, with the same states, lease and claim token as `CommerceNotification` (migration `20261231000500_enquiry_mail`, one BEGIN/COMMIT, additive). No older version reads it.
+`EnquiryMail` is the outbox of the emails for each new form message: at most one row per `CustomerEnquiry` and `kind` (`shop`, or `customer` for the sender's receipt), deleted with the enquiry, with the same states, lease and claim token as `CommerceNotification` (migration `20261231000500_enquiry_mail`, one BEGIN/COMMIT, additive). No older version reads it. The same migration adds `CustomerEnquiry.customerId`, the signed-in sender: null for a guest, written by the server from the session, and used to find the form when that customer's data is erased.
 
 `CommerceNotification.channel` also allows `MAIL_SHOP_ORDER`, the shop's own email for each paid order (migration `20261231000300_order_email`), and the customer's own emails `MAIL_CONFIRMED`, `MAIL_CANCELLED`, `MAIL_DISPATCH` and, one per courier link, `ML_DC_` with 10 hex characters of the link id's SHA-256 (migration `20261231000400_customer_email`). Both are one BEGIN/COMMIT, additive.
 

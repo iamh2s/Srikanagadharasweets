@@ -98,7 +98,7 @@ export async function emailRound<Row>(event: string, { enqueue, claim, attempt, 
 
 type Runner = { run: () => Promise<unknown> }
 // One round of the message loop. The emails come last: the shop's orders, the customers', then the form messages; they run while WhatsApp is off, and a fault in one never stops the others.
-export async function messageRound(whatsapp?: Runner & { runEnquiries: () => Promise<unknown> }, email?: Runner, customers?: Runner, enquiries?: Runner) {
+export async function messageRound(whatsapp?: Runner & { runEnquiries: () => Promise<unknown> }, email?: Runner, customers?: Runner, enquiries?: Runner, receipts?: Runner) {
   try {
     await whatsapp?.run()
     await whatsapp?.runEnquiries()
@@ -106,5 +106,6 @@ export async function messageRound(whatsapp?: Runner & { runEnquiries: () => Pro
     await email?.run().catch(() => { console.warn(JSON.stringify({ event: 'shop_mail_unavailable' })) })
     await customers?.run().catch(() => { console.warn(JSON.stringify({ event: 'customer_mail_unavailable' })) })
     await enquiries?.run().catch(() => { console.warn(JSON.stringify({ event: 'enquiry_mail_unavailable' })) })
+    await receipts?.run().catch(() => { console.warn(JSON.stringify({ event: 'enquiry_receipt_unavailable' })) })
   }
 }

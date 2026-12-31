@@ -117,8 +117,8 @@ async function plan(db: Db, identity: Identifier) {
     select: { id: true, firebaseUid: true, name: true, email: true, phone: true, checkoutDetails: true, createdAt: true } }))
     .filter(row => same(row.email) || same(row.phone) || same(record(row.checkoutDetails).email) || same(record(row.checkoutDetails).contact))
   const matched = new Set(customers.map(row => row.id))
-  const enquiries = (await db.customerEnquiry.findMany({ select: { id: true, email: true, phone: true, source: true, createdAt: true } }))
-    .filter(row => same(row.email) || same(row.phone))
+  const enquiries = (await db.customerEnquiry.findMany({ select: { id: true, email: true, phone: true, source: true, createdAt: true, customerId: true } }))
+    .filter(row => same(row.email) || same(row.phone) || (row.customerId !== null && matched.has(row.customerId)))
   // Gift receivers: other customers' orders whose delivery contact or email matches; the buyer is never matched through them.
   const gifts = (await db.$queryRaw<{ id: string, customerId: string, createdAt: Date, contact: string | null, receiver: string | null, email: string | null, note: boolean }[]>`
     SELECT "id", "customerId", "createdAt", "deliveryAddress"->>'contact' AS "contact", "deliveryAddress"->>'receiverContact' AS "receiver", "deliveryAddress"->>'email' AS "email",

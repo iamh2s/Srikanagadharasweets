@@ -94,7 +94,7 @@ async function harness({ ledger = redis, firebase = fakeAuth(), starting, follow
   const erasures = customerErasureRoutes(watched, ledger, firebase, session.adminOnly, undefined, followUpMs)
   const server = createApp(240, catalog, false, undefined, async () => true, session.router, undefined, undefined, undefined,
     undefined, false, session.customerOnly, undefined, false, undefined,
-    { admin: postgresAdminRoutes(db, store, session.adminOnly, undefined, undefined, undefined, erasures), enquiries: postgresEnquiries(db), origin },
+    { admin: postgresAdminRoutes(db, store, session.adminOnly, undefined, undefined, undefined, erasures), enquiries: postgresEnquiries(db, false, true), origin, customerUid: session.customerUid },
     undefined, undefined, starting).listen(0, '127.0.0.1')
   await once(server, 'listening')
   cleanup.push(() => { catalog.close(); return new Promise(resolve => server.close(resolve)) })
@@ -695,6 +695,31 @@ test('16. a ticked gift order loses the receiver, while its buyer, the note and 
   assert.deepEqual(blocked.giftOrders[0].blocked, { code: 'OPEN_ORDER', orders: [open.slice(0, 8).toUpperCase()] })
   const refused = await h.erase(staff, '9000000003', blocked, { orderIds: [open] })
   assert.equal((await refused.json()).error.code, 'OPEN_ORDER')
+})
+
+test('16b. a form sent while signed in is found and erased with the account, whatever address and phone it holds; the admin is not shown the link', async () => {
+  const h = await harness()
+  const staff = await h.admin()
+  const uid = 'linked-' + randomUUID()
+  const { Cookie } = await h.signIn(uid, 'customer')
+  const send = async (key, headers) => {
+    const r = await fetch(h.base + '/api/v1/inquiries', { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: origin, 'X-Inquiry-Request': '1', 'Idempotency-Key': key, ...headers },
+      body: JSON.stringify({ type: 'contact', name: 'Someone Else', phone: '+919000071234', email: 'other@example.com', message: 'Please call' }) })
+    return [r.status, (await r.json()).data.emailQueued]
+  }
+  const linked = randomUUID(), guest = randomUUID()
+  assert.deepEqual([await send(linked, { Cookie }), await send(guest, {})], [[201, true], [201, false]])
+  const [row] = await h.rows('SELECT c."firebaseUid" FROM "CustomerEnquiry" e JOIN "Customer" c ON c."id" = e."customerId" WHERE e."id" = $1', linked)
+  assert.equal(row.firebaseUid, uid)
+  const list = await (await fetch(h.base + '/api/v1/admin/inquiries', { headers: staff })).json()
+  assert.equal(list.data.length, 2)
+  assert.doesNotMatch(JSON.stringify(list), /customerId|linked-/)
+
+  const preview = await h.preview(staff, uid + '@example.com')
+  assert.deepEqual(preview.enquiries.map(item => item.id), [linked])
+  assert.equal((await h.erase(staff, uid + '@example.com', preview)).status, 200)
+  assert.deepEqual(await h.rows('SELECT "id" FROM "CustomerEnquiry"'), [{ id: guest }])
+  assert.equal((await h.rows('SELECT 1 FROM "EnquiryMail"')).length, 0)
 })
 
 test('17. the ledger re-applies erasures after a restore, holds every route and loop until Redis answers, and refills itself', async () => {
