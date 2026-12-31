@@ -1,14 +1,17 @@
 /* A few short lines and one button at a time, for a phone first. */
-.ks-received { display: grid; grid-template-columns: minmax(0, 30rem); justify-content: center; gap: 16px; justify-items: start; padding-block: 40px 56px; }
+.site-shell .ks-received { box-sizing: border-box; width: min(100% - 32px, 34rem); margin: 40px auto 56px; padding: 32px clamp(20px, 5vw, 36px); display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; justify-items: start; border: 1px solid #d8b24a; border-top: 6px solid #174a39; border-radius: 20px; background: #fffdf6; box-shadow: 0 14px 34px rgb(84 36 38 / 12%); }
 .ks-received :is(h1, p) { margin: 0; }
 .ks-received a { display: inline-block; padding-block: 10px; }
 /* The script moves the focus to these lines; no frame, as on the information page. */
 .ks-received [tabindex="-1"]:focus { outline: none; }
 .ks-received .cc-account-card { justify-self: stretch; max-width: 30rem; }
 .ks-my-code, .ks-my-money { display: grid; gap: 12px; justify-items: start; }
-.ks-my-code { border: 1px solid rgb(0 0 0 / 15%); border-radius: 12px; padding: 16px; justify-self: stretch; max-width: 30rem; }
-.ks-received h1 { font-family: var(--serif); font-size: 2rem; line-height: 1.25; color: var(--text-accent); overflow-wrap: anywhere; }
-.ks-received h2 { margin: 0; font: inherit; font-size: 1.15rem; overflow-wrap: anywhere; }
-.ks-my-verified { justify-self: stretch; max-width: 30rem; box-sizing: border-box; padding: 14px 16px; border: 2px solid #2e8b57; border-radius: 12px; background: #e9f6ee; color: #126434; font-weight: 700; }
+.ks-my-code { justify-self: stretch; }
+/* The shop's own heading rule is huge and !important: a long name must stay on one line here. */
+.site-shell .ks-received h1 { font-family: var(--serif); font-size: clamp(1.55rem, 5vw, 2.3rem) !important; line-height: 1.25; color: var(--text-accent); overflow-wrap: break-word; text-wrap: balance; }
+.site-shell .ks-received h2 { margin: 0; justify-self: stretch; font-size: 1.05rem !important; line-height: 1.4; overflow-wrap: anywhere; }
+.ks-my-code h2 strong { display: block; margin-top: 8px; padding: 14px 16px; border: 2px dashed #c9992e; border-radius: 12px; background: #fff6d9; font-size: clamp(1.5rem, 6vw, 2rem); letter-spacing: .08em; text-align: center; }
+.ks-my-verified { justify-self: stretch; box-sizing: border-box; padding: 10px 16px; border: 1px solid #2e8b57; border-radius: 12px; background: #e9f6ee; color: #126434; font-weight: 700; }
 .ks-my-sum strong { font-size: 1.5rem; }
+.ks-my-money { justify-self: stretch; padding: 16px; border-radius: 14px; background: #f3f8f4; }
 .ks-my-money .button { min-height: 56px; justify-self: stretch; justify-content: center; border-radius: 28px; border-bottom: 4px solid var(--royal-gold); background: #7b1023; color: #fff; font-size: 1.05rem; }
