@@ -176,8 +176,8 @@ Dry-runs (11 Dec, throwaway Postgres 17 databases holding live R14's migrations;
   - `UPDATE 1` means the failed attempt is now marked rolled back. `UPDATE 0` means this migration was not recorded as
     failed, and nothing changed.
   - No data check is needed first: even if the texts were already replaced, applying the migration again changes nothing.
-- **Then:** deploy the same SHA again ("Release to VPS", the same environment). If it stops with the same P3018, send that
-  text to Backend and don't repeat the line.
+- **Then:** deploy the same SHA again ("Release to VPS", the same environment). If it stops again, send its text
+  to Backend and don't repeat the line.
 
 ## Number for new order messages (migration `20261231000200_order_alert`)
 
@@ -195,5 +195,5 @@ Dry-runs (11 Dec, throwaway Postgres 17 databases holding live R14's migrations;
   - It takes Prisma's lock (72707369) first.
   - If the table is there, the migration committed: it marks the attempt finished. If not, it marks the attempt rolled back,
     and the next deploy applies the migration again. It changes nothing unless this migration is recorded as failed.
-- **Then:** deploy the same SHA again ("Release to VPS", the same environment). If it stops with the same P3018, send that
-  text to Backend and don't repeat the line.
+- **Then:** deploy the same SHA again ("Release to VPS", the same environment). If it stops again, send its text
+  to Backend and don't repeat the line.

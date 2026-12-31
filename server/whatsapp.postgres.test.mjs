@@ -517,7 +517,7 @@ test('the shop gets one message per paid order, at the number saved when it is s
   // Saved: the paid order only, without the customer's consent, once however often the sender runs.
   await save(first)
   const others = [await pay({ paid: null }), await pay({ paid: Date.now() - 25 * hour }), await pay()]
-  await db.commerceOrder.update({ where: { id: others[2].id }, data: { cancelledAt: new Date() } })
+  await db.commerceOrder.update({ where: { id: others[2].id }, data: { cancelledAt: new Date(), cancelReason: 'customer' } })
   assert.deepEqual(await sender.run(), { enqueued: 1, claimed: 1, sent: 1, retried: 0, failed: 0 })
   assert.equal((await sender.run()).claimed, 0)
   assert.deepEqual(await alert(order.id), [['SENT', null]], 'two runs, one row')
@@ -542,7 +542,7 @@ test('the shop gets one message per paid order, at the number saved when it is s
 
   // Queued, then cancelled, too old or erased: nothing goes.
   await save(first)
-  for (const [data, code] of [[{ cancelledAt: new Date() }, 'NOT_ELIGIBLE'], [{ paidAt: new Date(Date.now() - 25 * hour) }, 'GAVE_UP'],
+  for (const [data, code] of [[{ cancelledAt: new Date(), cancelReason: 'customer' }, 'NOT_ELIGIBLE'], [{ paidAt: new Date(Date.now() - 25 * hour) }, 'GAVE_UP'],
     [{ deliveryAddress: { erased: true, state: 'Tamil Nadu', pincode: '600001' } }, 'ERASED']]) {
     const late = await pay()
     await sender.enqueue()
