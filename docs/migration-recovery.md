@@ -159,21 +159,40 @@ Dry-runs (11 Dec, throwaway Postgres 17 databases holding live R14's migrations;
     back, and the next deploy applies the migration again. Either way, it changes nothing unless this migration is
     recorded as failed.
 
+<<<<<<< HEAD
 ## Number for new order messages (migration `20261231000200_order_alert`)
 
 - **What it does:** additive. It adds the table `OrderAlert` and one more allowed value in the CHECK of
   `CommerceNotification.channel`. It is one BEGIN/COMMIT, so the table exists only if the migration committed.
 - **Where it runs:** on the VPS, not on Render, so steps 1–6 above do not apply. A failed migration stops the deploy before
   the switch to the new version: the version before it keeps serving. Every later deploy stops at P3009 until this line has run.
+=======
+## Descriptions of seven sweets (migration `20261231000100_sweet_descriptions`)
+
+- **What it does:** data only, no schema change. It replaces 7 sweet descriptions, each only while the exact old text is
+  there. It is one BEGIN/COMMIT, so a failure changes no text.
+- **Where it runs:** on the VPS, not on Render, so steps 1–6 above do not apply. A failed migration stops the deploy
+  before the switch to the new version: the version before it keeps serving. Every later deploy stops at P3009 until this line has run.
+>>>>>>> 003e11b
 - **Repair line:** the owner runs it once on the server, as the admin user. Copy it from this file; don't retype it. For the
   test shop, write `sksstaging` in place of `sksprod`.
 
   ```
+<<<<<<< HEAD
   sudo -u postgres psql -X -v ON_ERROR_STOP=1 -d sksprod -c 'DO $$ BEGIN PERFORM pg_advisory_xact_lock(72707369); IF to_regclass($t$public."OrderAlert"$t$) IS NOT NULL THEN UPDATE _prisma_migrations SET finished_at = now(), applied_steps_count = 1 WHERE migration_name = $m$20261231000200_order_alert$m$ AND finished_at IS NULL AND rolled_back_at IS NULL; ELSE UPDATE _prisma_migrations SET rolled_back_at = now() WHERE migration_name = $m$20261231000200_order_alert$m$ AND finished_at IS NULL AND rolled_back_at IS NULL; END IF; END $$;'
   ```
 
   - It takes Prisma's lock (72707369) first.
   - If the table is there, the migration committed: it marks the attempt finished. If not, it marks the attempt rolled back,
     and the next deploy applies the migration again. It changes nothing unless this migration is recorded as failed.
+=======
+  sudo -u postgres psql -X -v ON_ERROR_STOP=1 -d sksprod -c "SELECT pg_advisory_xact_lock(72707369); UPDATE _prisma_migrations SET rolled_back_at = now() WHERE migration_name = '20261231000100_sweet_descriptions' AND finished_at IS NULL AND rolled_back_at IS NULL;"
+  ```
+
+  - It takes Prisma's lock (72707369) first, in the same transaction as the update.
+  - `UPDATE 1` means the failed attempt is now marked rolled back. `UPDATE 0` means this migration was not recorded as
+    failed, and nothing changed.
+  - No data check is needed first: even if the texts were already replaced, applying the migration again changes nothing.
+>>>>>>> 003e11b
 - **Then:** deploy the same SHA again ("Release to VPS", the same environment). If it stops with the same P3018, send that
   text to Backend and don't repeat the line.
