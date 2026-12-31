@@ -330,6 +330,9 @@ test('titles name Tamil Nadu and stay short, the same when the page is live', as
     const title = unescapeHtml((await htmlFor(path)).match(/<title>([^<]+)<\/title>/)[1])
     assert.match(title, / Online in Tamil Nadu \| Sri Kanagadhara Sweets$/, path)
     assert.ok(title.length <= 65, title + ' is ' + title.length)
+    if (!path.startsWith('/products/')) continue
+    const description = unescapeHtml((await htmlFor(path)).match(/name="description" content="([^"]+)"/)[1])
+    assert.ok(description.length <= 160, path + ' has ' + description.length)
   }
   assert.match(await htmlFor('/'), /<title>Traditional Tamil Nadu Sweets Online \| Sri Kanagadhara Sweets<\/title>/)
   assert.match(await htmlFor('/contact'), /<title>Contact Us \| Sri Kanagadhara Sweets<\/title>/)

@@ -19,6 +19,8 @@ import { reconcileCatalog } from './dist/server/reconcileCatalog.js'
 import { identityRoutes } from './dist/server/security/identity.js'
 import { announcementStore } from './dist/server/infrastructure/announcements.js'
 import { defaultAnnouncements } from './dist/shared/announcements.js'
+import { catalogProducts } from './dist/shared/catalog.js'
+import { catalogSlug } from './dist/shared/catalogSlug.js'
 
 test('media policy rejects private and reserved destinations and reuses owned Cloudinary assets', async () => {
   for (const ip of ['127.0.0.1', '169.254.169.254', '10.0.0.1', '100.64.0.1', '192.168.0.1', '::1', '::ffff:127.0.0.1', '224.0.0.1']) {
@@ -880,6 +882,49 @@ test('the delivery zones migration seeds five closed zones and leaves earlier or
       await assert.rejects(client.query(statement), /check constraint/, statement)
     }
   }
+})
+
+// Owner, 30 Dec: new descriptions for 7 sweets. The old texts are the ones the live shop had.
+test('the sweet descriptions migration replaces only the exact old texts, the same as the bundled catalog, and a rerun changes nothing', async t => {
+  const { default: pg } = await import('pg')
+  const { readdir, readFile } = await import('node:fs/promises')
+  const url = new URL(process.env.SKS_ORDER_TEST_DATABASE_URL)
+  assert.equal(url.hostname, '127.0.0.1')
+  const folder = new URL('./prisma/migrations/', import.meta.url)
+  const change = '20261231000100_sweet_descriptions'
+  const revisions = (await readdir(folder, { withFileTypes: true }))
+    .filter(entry => entry.isDirectory() && entry.name <= change).map(entry => entry.name).sort()
+  assert.equal(revisions.at(-1), change)
+  const sql = revision => readFile(new URL(revision + '/migration.sql', folder), 'utf8')
+  const schema = 'sweet_descriptions_' + randomUUID().replaceAll('-', '')
+  const client = new pg.Client({ connectionString: url.href, options: '-c search_path=' + schema })
+  await client.connect()
+  t.after(async () => { try { await client.query('DROP SCHEMA IF EXISTS "' + schema + '" CASCADE') } finally { await client.end() } })
+  await client.query('CREATE SCHEMA "' + schema + '"')
+  for (const revision of revisions.slice(0, -1)) await client.query(await sql(revision))
+  const old = {
+    'chandrakala': 'A traditional festive sweet with a rich and delicious filling.',
+    'suryakala': 'A beautifully crafted traditional sweet for special occasions.',
+    'khoya-samosa': 'A traditional sweet pastry with a delicious khoya filling.',
+    'special-laddoo': 'A premium laddoo crafted for memorable celebrations.',
+    'halwa': 'A rich and comforting traditional Indian sweet.',
+    'dry-fruit-halwa': 'A premium halwa enriched with delicious dry fruits.',
+    'kaju-roll': 'An elegant cashew-based sweet with a deliciously smooth texture.',
+  }
+  const products = async () => (await client.query('SELECT "slug", "description", "updatedAt" FROM "Product" ORDER BY "slug"')).rows
+  const { rows: [category] } = await client.query(`INSERT INTO "Category" ("slug", "name") VALUES ('fixture', 'Fixture') RETURNING "id"`)
+  for (const { name, description } of catalogProducts) {
+    const slug = catalogSlug(name)
+    await client.query(`INSERT INTO "Product" ("slug", "categoryId", "name", "description", "updatedAt") VALUES ($1, $2, $3, $4, '2026-12-01')`,
+      [slug, category.id, name, slug === 'halwa' ? 'Changed in the admin.' : old[slug] ?? description])
+  }
+  await client.query(await sql(change))
+  const after = await products()
+  assert.deepEqual(Object.fromEntries(after.map(row => [row.slug, row.description])), Object.fromEntries(catalogProducts
+    .map(({ name, description }) => [catalogSlug(name), name === 'Halwa' ? 'Changed in the admin.' : description])))
+  assert.deepEqual(after.filter(row => row.updatedAt > new Date('2026-12-02')).map(row => row.slug), Object.keys(old).filter(slug => slug !== 'halwa').sort())
+  await client.query(await sql(change))
+  assert.deepEqual(await products(), after)
 })
 
 test('admins add, list, change, turn off and delete coupon codes with a version check and one audit row per change', async t => {
