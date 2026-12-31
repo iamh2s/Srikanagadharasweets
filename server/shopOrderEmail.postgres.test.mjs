@@ -216,7 +216,9 @@ test('the customers’ email sender leaves a waiting delivery-paid email alone',
   await due(order)
   const { calls, request } = resend()
   await customerEmailSender(db, readCustomerMail(config, { AUTH_ORIGIN: 'https://shop.example.test', CHECKOUT_MODE: 'live' }), request).run()
-  assert.deepEqual([calls.length, await row(order, 'MAIL_SHOP_DC')], [0, ['QUEUED', 'PROVIDER_ERROR', 1]])
+  // Only this row counts: on a shared database the customers also get the emails of other files’ orders.
+  const { id } = await db.commerceNotification.findFirstOrThrow({ where: { orderId: order.id, channel: 'MAIL_SHOP_DC' } })
+  assert.deepEqual([calls.filter(call => call.key === id), await row(order, 'MAIL_SHOP_DC')], [[], ['QUEUED', 'PROVIDER_ERROR', 1]])
   await orderEmailSender(db, config, resend().request).run()
   assert.deepEqual(await row(order, 'MAIL_SHOP_DC'), ['SENT', null, 2])
 })
