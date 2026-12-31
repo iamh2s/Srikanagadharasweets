@@ -47,7 +47,7 @@ export const catalogProducts = [
   {
     id: 5,
     name: 'Chandrakala',
-    description: 'A traditional festive sweet with a rich and delicious filling.',
+    description: 'A half-moon sweet pastry with a rich khoya and cashew filling.',
     category: 'Traditional Sweets',
     image: '/products/chandrakala.webp',
     prices: { '250g': 160, '500g': 300, '1kg': 600 },
@@ -56,7 +56,7 @@ export const catalogProducts = [
   {
     id: 6,
     name: 'Suryakala',
-    description: 'A beautifully crafted traditional sweet for special occasions.',
+    description: 'A round, sun-shaped sweet pastry with a rich khoya and cashew filling.',
     category: 'Traditional Sweets',
     image: '/products/suryakala.webp',
     prices: { '250g': 160, '500g': 300, '1kg': 600 },
@@ -65,7 +65,7 @@ export const catalogProducts = [
   {
     id: 7,
     name: 'Khoya Samosa',
-    description: 'A traditional sweet pastry with a delicious khoya filling.',
+    description: 'A sweet samosa with a rich khoya and cashew filling.',
     category: 'Milk Sweets',
     image: '/products/khoya-samosa.webp',
     prices: { '250g': 160, '500g': 300, '1kg': 600 },
@@ -92,7 +92,7 @@ export const catalogProducts = [
   {
     id: 10,
     name: 'Halwa',
-    description: 'A rich and comforting traditional Indian sweet.',
+    description: 'A soft, rich wheat halwa that melts in your mouth.',
     category: 'Traditional Sweets',
     image: '/products/halwa.webp',
     prices: { '250g': 160, '500g': 310, '1kg': 600 },
@@ -101,7 +101,7 @@ export const catalogProducts = [
   {
     id: 11,
     name: 'Kaju Roll',
-    description: 'An elegant cashew-based sweet with a deliciously smooth texture.',
+    description: 'A smooth cashew roll topped with silver leaf.',
     category: 'Dry Fruit Sweets',
     image: '/products/kaju-roll.webp',
     prices: { '250g': 310, '500g': 600, '1kg': 1200 },
@@ -128,7 +128,7 @@ export const catalogProducts = [
   {
     id: 14,
     name: 'Special Laddoo',
-    description: 'A premium laddoo crafted for memorable celebrations.',
+    description: 'A rich laddoo made only with ghee, with a little cashew.',
     category: 'Traditional Sweets',
     image: '/products/special-laddoo.webp',
     prices: { '250g': 220, '500g': 430, '1kg': 840 },
@@ -137,7 +137,7 @@ export const catalogProducts = [
   {
     id: 15,
     name: 'Dry Fruit Halwa',
-    description: 'A premium halwa enriched with delicious dry fruits.',
+    description: 'A soft, rich wheat halwa with cashew, almond and pista.',
     category: 'Dry Fruit Sweets',
     image: '/products/dry-fruit-halwa.webp',
     prices: { '250g': 160, '500g': 300, '1kg': 600 },
