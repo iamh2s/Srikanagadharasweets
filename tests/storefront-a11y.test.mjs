@@ -1199,7 +1199,7 @@ test('admin money and count boxes are text boxes with a decimal or numeric keypa
   const { decimalOnly } = await vite.ssrLoadModule('/src/data/numberInput.ts')
   assert.equal(decimalOnly('12a.5.0'), '12.50', 'the delivery charge example')
   assert.equal(decimalOnly('\u20b9 1,250.505'), '1250.50')
-  for (const file of ['AdminDeliveryZones', 'AdminDeliveryQuotes', 'AdminInventory', 'AdminCoupons', 'AdminPage']) {
+  for (const file of ['AdminDeliveryZones', 'AdminInventory', 'AdminCoupons', 'AdminPage']) {
     const source = readFileSync(new URL('../src/pages/' + file + '.tsx', import.meta.url), 'utf8')
     assert.doesNotMatch(source, /type="number"/, file + ' has no number box')
   }

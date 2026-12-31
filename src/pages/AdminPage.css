@@ -153,8 +153,6 @@
 .ks-admin-quote p { margin: 0; }
 .ks-admin-quote input[readonly] { width: 100%; min-width: 0; }
 .ks-admin-quote :is(button, input, select) { min-height: 44px; }
-.ks-admin-quote-sent { display: grid; gap: 8px; min-width: 0; }
-.ks-admin-quote-refund a { font-weight: 700; }
 /* The shop's own number for new order messages, on top of the Orders page. */
 .ks-order-alert { --fold-inset: clamp(14px, 3vw, 26px); margin-bottom: 18px; }
 .ks-order-alert > :not(details, .sr-only) { padding: 14px var(--fold-inset); }

@@ -87,12 +87,10 @@ export type QuoteFields = {
 /** A payment captured on an ended order (auditor U-2): null when nothing was charged; undefined from a server that doesn't say. */
 export type EndedCharge = { amountPaise: number; refunded: boolean } | null | undefined
 /** What happened to the money on an ended order. Makes no claim when the server didn't say. */
-export function chargeLine(charge: EndedCharge, who: 'buyer' | 'admin' = 'buyer') {
+export function chargeLine(charge: EndedCharge) {
   if (charge === undefined) return ''
   if (charge === null) return 'Nothing was charged.'
-  const payment = `${who === 'admin' ? 'The customer’s' : 'Your'} payment of ${rupees(charge.amountPaise)}`
-  return charge.refunded ? payment + ' has been refunded.'
-    : payment + (who === 'admin' ? ' will be refunded: it is listed under To refund in Payment review.' : ' will be refunded.')
+  return `Your payment of ${rupees(charge.amountPaise)} ${charge.refunded ? 'has been' : 'will be'} refunded.`
 }
 const endLines: Record<string, string> = {
   LINK_EXPIRED: 'The payment link expired.',
