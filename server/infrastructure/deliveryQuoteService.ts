@@ -666,7 +666,7 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
           if (old.status !== 'cancelled' && old.status !== 'expired') throw new Error('The open courier link was not cancelled.')
         }
         const link = await links.create({ amountPaise, referenceId: 'dc-' + randomUUID().replaceAll('-', ''), orderId, version: 0,
-          expireBy: new Date(now() + 7 * 86_400_000), description: 'Courier charge for your sweets order', customer: {} }, deadline)
+          expireBy: new Date(now() + 7 * 86_400_000), description: 'Courier charge for your sweets order', customer: {} }, deadline, 8_000)
         if (link.amount !== amountPaise || !trustedShortUrl(link.short_url)) throw new Error('The courier link does not match.')
         await tx.commerceOrder.update({ where: { id: orderId }, data: { deliveryChargePaise: amountPaise, deliveryLinkId: link.id,
           deliveryLinkUrl: link.short_url, deliveryChargeStatus: 'SENT' } })
@@ -674,7 +674,8 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
         return { status: 200 as const, data: { courierPaise, amountPaise, shortUrl: link.short_url, status: 'SENT' } }
       }, { maxWait: 5_000, timeout: 20_000 })
     } catch (error) {
-      console.warn(JSON.stringify({ event: 'delivery_charge_failed', orderId, status: providerStatus(error) ?? null }))
+      console.warn(JSON.stringify({ event: 'delivery_charge_failed', orderId, status: providerStatus(error) ?? null,
+        reason: error instanceof Error ? error.name : null }))
       return refusal('PAYMENT_LINK_UNAVAILABLE', 503)
     }
   }

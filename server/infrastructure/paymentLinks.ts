@@ -41,20 +41,21 @@ export type LinkRequest = { amountPaise: number, referenceId: string, expireBy: 
 
 // Each call has its own timeout (2 s by default, §4); `deadline` (Date.now() ms) caps it inside a webhook's budget.
 export function paymentLinkClient(request: typeof fetch, keyId: string, keySecret: string, timeoutMs = 2000) {
-  const call = (path: string, body?: object, deadline?: number) => {
-    const left = deadline === undefined ? timeoutMs : Math.min(timeoutMs, deadline - Date.now())
+  const call = (path: string, body?: object, deadline?: number, limitMs = timeoutMs) => {
+    const left = deadline === undefined ? limitMs : Math.min(limitMs, deadline - Date.now())
     if (left < 50) return Promise.reject(new Error('Provider budget spent'))
     return requestRazorpay(request, keyId, keySecret, path, body, undefined, left)
   }
   return {
     // notify false and no reminders: nothing reaches the buyer before transaction B commits (§3 steps 3, 5).
-    async create(link: LinkRequest, deadline?: number) {
+    // `limitMs` replaces the 2 s where a person waits for the new link.
+    async create(link: LinkRequest, deadline?: number, limitMs?: number) {
       return providerLink.parse(await call('payment_links', {
         amount: link.amountPaise, currency: 'INR', accept_partial: false, reference_id: link.referenceId,
         expire_by: Math.floor(link.expireBy.getTime() / 1000), description: link.description,
         customer: link.customer, notify: { sms: false, email: false }, reminder_enable: false,
         notes: { order_id: link.orderId, version: String(link.version) },
-      }, deadline))
+      }, deadline, limitMs))
     },
     async fetch(id: string, deadline?: number) {
       return providerLink.parse(await call('payment_links/' + linkId.parse(id), undefined, deadline))

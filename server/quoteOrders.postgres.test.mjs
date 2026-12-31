@@ -1297,7 +1297,10 @@ test('courier charge: the shop sends the courier fee plus 3 % on its own link, a
   // Sweets paid (set here; the paid flow is tested above). ₹100 → ₹103 on a fresh link.
   await db.commerceOrder.update({ where: { id: placed.id }, data: { paymentState: 'PAID', paidAt: new Date(now) } })
   const sweets = await row(placed.id)
+  // Razorpay may take longer than the 2 s of the other calls to make a link (31 Dec: the first live one failed).
+  razorpay.slow.set('payment_links', 2_500)
   const first = await send(placed.id, { courierRupees: 100 })
+  razorpay.slow.delete('payment_links')
   assert.equal(first.status, 200, JSON.stringify(first.body))
   const linkOf = answer => [...razorpay.links.values()].find(link => link.short_url === answer.body.data.shortUrl)
   const firstLink = linkOf(first)
