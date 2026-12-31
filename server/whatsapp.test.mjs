@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { stat } from 'node:fs/promises'
-import { buyerFirstName, classify, HEADER_IMAGES, orderParameters, readWhatsAppConfig, sanitize, sendTemplate, startWhatsAppLoop } from './dist/server/infrastructure/whatsapp.js'
+import { buyerFirstName, classify, HEADER_IMAGES, orderParameters, readWhatsAppConfig, sanitize, sendTemplate, startWhatsAppLoop, templatePoster } from './dist/server/infrastructure/whatsapp.js'
 import { once } from 'node:events'
 import { createHash, randomUUID } from 'node:crypto'
 import express from 'express'
@@ -97,7 +97,7 @@ test('Graph API answers map to sent, retry, auth or failed, with codes from the 
   const codes = new Set(['NOT_WHATSAPP_USER', 'INVALID_NUMBER', 'TEMPLATE_ERROR', 'RATE_LIMITED', 'PROVIDER_ERROR', 'AUTH_ERROR', 'TIMEOUT', 'NOT_ELIGIBLE', 'GAVE_UP'])
   const cases = [
     [200, { messages: [{ id: 'wamid.HBgMOTE5+/=' }] }, { kind: 'sent', id: 'wamid.HBgMOTE5+/=' }],
-    [200, {}, { kind: 'fail', code: 'PROVIDER_ERROR' }],
+    [200, {}, { kind: 'fail', code: 'PROVIDER_ERROR', accepted: true }],
     [429, {}, { kind: 'retry', code: 'RATE_LIMITED' }],
     [400, { error: { code: 131056, message: 'pair rate limit +919000000001' } }, { kind: 'retry', code: 'RATE_LIMITED' }],
     [400, { error: { code: 130429 } }, { kind: 'retry', code: 'RATE_LIMITED' }],
@@ -167,6 +167,121 @@ test('staging sends WhatsApp only to the allowlist, and an empty list sends noth
 })
 
 const redisUrl = process.env.SKS_RATE_LIMIT_TEST_REDIS_URL
+// A stand-in for the picture host and Meta: `answers` holds the next answers per step; without one the step succeeds.
+function pictureWorld(t, { answers = {}, settings = {}, clock } = {}) {
+  const warn = t.mock.method(console, 'warn', () => {})
+  const steps = []
+  const sends = []
+  let uploads = 0
+  const request = async (target, init = {}) => {
+    const step = target.endsWith('/media') ? 'upload' : target.endsWith('/messages') ? 'send' : 'read'
+    steps.push(step)
+    if (step === 'send') {
+      const [first] = JSON.parse(init.body).template.components
+      sends.push(first.type === 'header' ? first.parameters[0].image : first.type)
+    }
+    const answer = answers[step]?.shift()
+    if (answer instanceof Error) throw answer
+    if (typeof answer === 'function') return answer(target, init)
+    if (answer) return answer
+    if (step === 'read') return new Response('fixture picture', { headers: { 'Content-Type': 'image/jpeg' } })
+    return Response.json(step === 'upload' ? { id: '90' + ++uploads } : { messages: [{ id: 'wamid.picture' }] })
+  }
+  const config = { ...readWhatsAppConfig({ ...full, WHATSAPP_HEADER_IMAGE_BASE_URL: 'https://images.example.test/brand/' }), ...settings }
+  const post = templatePoster(config, request, clock)
+  const send = (header = HEADER_IMAGES.confirmed, to = '+919000000001') => post(to, 'sks_order_confirmed', ['there'], { header })
+  return { steps, sends, send, post, events: () => warn.mock.calls.map(call => call.arguments) }
+}
+const link = { link: 'https://images.example.test/brand/whatsapp-confirmed.jpg' }
+const unavailable = [['{"event":"whatsapp_picture_upload_failed"}']]
+const refused = code => Response.json({ error: { code, message: 'Fixture provider text' } }, { status: 400 })
+
+test('a header picture is uploaded once and goes by its id; each picture has its own, renewed after 25 days', async t => {
+  let read, upload, now = Date.now()
+  const world = pictureWorld(t, { clock: () => now, answers: {
+    read: [async (target, init) => { read = [target, init]; return new Response('fixture picture', { headers: { 'Content-Type': 'image/jpeg' } }) }],
+    upload: [async (target, init) => { upload = [target, init]; return Response.json({ id: '900' }) }] } })
+  assert.deepEqual(await world.send(), { kind: 'sent', id: 'wamid.picture' })
+  assert.deepEqual([world.steps, world.sends], [['read', 'upload', 'send'], [{ id: '900' }]])
+  assert.deepEqual([read[0], read[1].redirect], [link.link, 'error'])
+  assert.equal(read[1].headers, undefined, 'the picture host never sees the token')
+  const [target, { method, headers, body, redirect }] = upload
+  assert.deepEqual([target, method, headers, redirect],
+    ['https://graph.facebook.com/v23.0/1234567890/media', 'POST', { Authorization: 'Bearer ' + token }, 'error'])
+  assert.deepEqual([body.get('messaging_product'), body.get('type'), body.get('file').type, await body.get('file').text()],
+    ['whatsapp', 'image/jpeg', 'image/jpeg', 'fixture picture'])
+
+  now += 24 * 86_400_000
+  await world.send()
+  assert.deepEqual([world.steps.slice(3), world.sends[1]], [['send'], { id: '900' }], 'the kept id, no upload')
+  await world.send(HEADER_IMAGES.cancelled)
+  assert.deepEqual([world.steps.slice(4), world.sends[2]], [['read', 'upload', 'send'], { id: '901' }])
+  now += 2 * 86_400_000
+  await world.send()
+  assert.deepEqual([world.steps.slice(7), world.sends[3]], [['read', 'upload', 'send'], { id: '902' }], 'past 25 days')
+  assert.deepEqual(world.events(), [])
+})
+
+test('two sends at once upload the picture once', async t => {
+  const world = pictureWorld(t)
+  await Promise.all([world.send(), world.send()])
+  assert.deepEqual([world.steps.filter(step => step !== 'send'), world.sends], [['read', 'upload'], [{ id: '901' }, { id: '901' }]])
+})
+
+test('a fault with the picture sends the link, logs a fixed event only, and a later message tries again', async t => {
+  const picture = (body, type = 'image/jpeg', status = 200) => new Response(body, { status, headers: { 'Content-Type': type } })
+  for (const [name, answers] of Object.entries({
+    'host down': { read: [new Error('getaddrinfo images.example.test')] }, 'not found': { read: [picture('none', 'image/jpeg', 404)] },
+    'not a picture': { read: [picture('<html>', 'text/html')] }, 'empty': { read: [picture('')] },
+    'too large': { read: [picture(new Uint8Array(5 * 1024 * 1024 + 1))] },
+    'upload refused': { upload: [refused(100)] }, 'upload timed out': { upload: [Object.assign(new Error('slow'), { name: 'TimeoutError' })] },
+    'no id': { upload: [Response.json({})] }, 'odd id': { upload: [Response.json({ id: 'a b"' })] },
+  })) await t.test(name, async t => {
+    const world = pictureWorld(t, { answers })
+    assert.deepEqual(await world.send(), { kind: 'sent', id: 'wamid.picture' })
+    await world.send()
+    assert.deepEqual(world.sends[0], link)
+    assert.match(world.sends[1].id, /^90\d$/, 'the next message has its picture by id')
+    assert.deepEqual(world.events(), unavailable)
+  })
+})
+
+test('an id that Meta refuses is forgotten, and the message goes once more with the link', async t => {
+  const world = pictureWorld(t, { answers: { send: [undefined, refused(131009)] } })
+  await world.send()
+  assert.deepEqual(await world.send(), { kind: 'sent', id: 'wamid.picture' })
+  assert.deepEqual(world.sends, [{ id: '901' }, { id: '901' }, link])
+  await world.send()
+  assert.deepEqual(world.sends[3], { id: '902' }, 'uploaded again')
+  // The longest way: id refused, then a template with a text header.
+  const longest = pictureWorld(t, { answers: { send: [refused(131009), refused(132012)] } })
+  assert.deepEqual(await longest.send(), { kind: 'sent', id: 'wamid.picture' })
+  assert.deepEqual([longest.steps, longest.sends], [['read', 'upload', 'send', 'send', 'send'], [{ id: '901' }, link, 'body']])
+})
+
+test('with a picture id every other answer is handled as before: no second send with the link', async t => {
+  for (const [name, answer, sends, outcome] of [
+    ['template', refused(132012), [{ id: '901' }, 'body'], { kind: 'sent', id: 'wamid.picture' }],
+    ['not on WhatsApp', refused(131026), [{ id: '901' }], { kind: 'fail', code: 'NOT_WHATSAPP_USER' }],
+    ['token', refused(190), [{ id: '901' }], { kind: 'auth', code: 'AUTH_ERROR' }],
+    ['busy', new Response('', { status: 429 }), [{ id: '901' }], { kind: 'retry', code: 'RATE_LIMITED' }],
+    ['down', new Response('', { status: 503 }), [{ id: '901' }], { kind: 'retry', code: 'PROVIDER_ERROR' }],
+    // Meta took it but its answer was unreadable: a second send could reach the customer twice.
+    ['accepted, unclear', Response.json({}), [{ id: '901' }], { kind: 'fail', code: 'PROVIDER_ERROR', accepted: true }],
+  ]) await t.test(name, async t => {
+    const world = pictureWorld(t, { answers: { send: [answer] } })
+    assert.deepEqual(await world.send(), outcome)
+    assert.deepEqual(world.sends, sends)
+  })
+})
+
+test('nothing is uploaded for a message without a picture, a code, or a number off the list', async t => {
+  const world = pictureWorld(t, { settings: { allowedTo: ['919000000001'] } })
+  await world.post('+919000000001', 'sks_new_order', ['8F3C2A71'])
+  assert.deepEqual(await world.send(HEADER_IMAGES.confirmed, '+919000000002'), { kind: 'fail', code: 'NOT_ELIGIBLE' })
+  assert.deepEqual(world.steps, ['send'])
+})
+
 test('WhatsApp number check: codes, tries, sessions, phones and caps', { skip: !redisUrl && 'requires disposable Redis' }, async t => {
   const redis = createClient({ url: redisUrl })
   await redis.connect()

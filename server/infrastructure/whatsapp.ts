@@ -17,8 +17,8 @@ export type WhatsAppConfig = { phoneNumberId: string, templateName: string, lang
   // On staging, or whenever WHATSAPP_ALLOWED_TO is set: the numbers (digits with country code) any message may go to;
   // empty or invalid sends nothing.
   allowedTo?: string[] }
-// The owner's picture in the header of each order and request message (21 and 30 Dec). Meta fetches
-// them, so the folder must be public: the real shop sets its own by env.
+// The owner's picture in the header of each order and request message (21 and 30 Dec). The server uploads them to Meta;
+// Meta fetches the link itself when that fails, so the folder must be public: the real shop sets its own by env.
 export const DEFAULT_HEADER_IMAGE_BASE = 'https://raw.githubusercontent.com/iamh2s/Srikanagadharasweets/main/public/brand/'
 const headerImageBase = (value?: string) => value && value.length <= 2000 && value.endsWith('/') && URL.canParse(value)
   && new URL(value).protocol === 'https:' ? value : DEFAULT_HEADER_IMAGE_BASE
@@ -209,11 +209,13 @@ function allowList(value = '') {
   return numbers.length <= 20 && numbers.every(number => /^[1-9]\d{7,14}$/.test(number)) ? numbers : []
 }
 
+const offList = (config: WhatsAppConfig, contact: string) => config.allowedTo && !config.allowedTo.includes(contact.replace(/^\+/, ''))
+
 export async function sendTemplate(config: WhatsAppConfig, request: typeof fetch, contact: string, template: string,
   components: unknown[]): Promise<Outcome> {
-  if (config.allowedTo && !config.allowedTo.includes(contact.replace(/^\+/, ''))) {
+  if (offList(config, contact)) {
     console.warn(JSON.stringify({ event: 'whatsapp_not_allowlisted',
-      code: config.allowedTo.length ? 'WHATSAPP_NOT_ALLOWLISTED' : 'WHATSAPP_ALLOWLIST_EMPTY' }))
+      code: config.allowedTo?.length ? 'WHATSAPP_NOT_ALLOWLISTED' : 'WHATSAPP_ALLOWLIST_EMPTY' }))
     return { kind: 'fail', code: 'NOT_ELIGIBLE' }
   }
   try {
@@ -229,8 +231,69 @@ export async function sendTemplate(config: WhatsAppConfig, request: typeof fetch
   }
 }
 
+const pictureLimit = 5 * 1024 * 1024
+const pictureKeptMs = 25 * 86_400_000 // Meta keeps an upload for 30 days.
+
+// Sends one template message. A header picture goes by the id of an upload: a link is fetched by Meta only after it
+// accepted the message, so a failed fetch would lose the message unseen. The link stays the fallback.
+// Slowest way: read, upload and three sends of 10 s each, well inside the 2-minute lease.
+export function templatePoster(config: WhatsAppConfig, request: typeof fetch = fetch, now = Date.now) {
+  const pictures = new Map<string, { id: Promise<string | undefined>, until: number }>()
+
+  async function upload(file: string) {
+    try {
+      const picture = await request(config.headerImageBase + file, { redirect: 'error', signal: AbortSignal.timeout(10_000) })
+      if (!picture.ok || !/^image\/jpeg\b/i.test(picture.headers.get('content-type') ?? '')
+        || Number(picture.headers.get('content-length')) > pictureLimit) throw new Error('PICTURE')
+      const bytes = await picture.arrayBuffer()
+      if (!bytes.byteLength || bytes.byteLength > pictureLimit) throw new Error('PICTURE')
+      const body = new FormData()
+      body.set('messaging_product', 'whatsapp')
+      body.set('type', 'image/jpeg')
+      body.set('file', new Blob([bytes], { type: 'image/jpeg' }), file)
+      const response = await request(`${GRAPH_API}/${config.phoneNumberId}/media`, { method: 'POST',
+        headers: { Authorization: 'Bearer ' + config.token }, body, redirect: 'error', signal: AbortSignal.timeout(10_000) })
+      const id = response.ok ? (await response.json() as { id?: unknown } | null)?.id : undefined
+      if (typeof id !== 'string' || !/^[\w.:-]{1,128}$/.test(id)) throw new Error('UPLOAD')
+      return id
+    } catch {
+      pictures.delete(file)
+      console.warn(JSON.stringify({ event: 'whatsapp_picture_upload_failed' }))
+      return undefined
+    }
+  }
+
+  // The order and request messages carry their header picture; delivery charge also a Pay now button.
+  return async function post(contact: string, template: string, parameters: string[], extra: { header?: string, button?: string } = {}): Promise<Outcome> {
+    const rest = [
+      { type: 'body', parameters: parameters.map(text => ({ type: 'text', text })) },
+      ...extra.button ? [{ type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: extra.button }] }] : [],
+    ]
+    const { header } = extra
+    if (!header) return sendTemplate(config, request, contact, template, rest)
+    const send = (image: { id: string } | { link: string }) => sendTemplate(config, request, contact, template,
+      [{ type: 'header', parameters: [{ type: 'image', image }] }, ...rest])
+    let kept = pictures.get(header)
+    if (!offList(config, contact) && !(kept && kept.until > now())) {
+      kept = { id: upload(header), until: now() + pictureKeptMs }
+      pictures.set(header, kept)
+    }
+    const link = { link: config.headerImageBase + header }
+    const id = await kept?.id
+    let outcome = await send(id ? { id } : link)
+    // Meta sent nothing and names no other reason: the id may be gone.
+    if (id && outcome.kind === 'fail' && outcome.code === 'PROVIDER_ERROR' && !outcome.accepted) {
+      if (pictures.get(header) === kept) pictures.delete(header)
+      outcome = await send(link)
+    }
+    // Meta refuses the picture when the template has a plain text header, and sends nothing then: once more without it.
+    return outcome.kind === 'fail' && outcome.code === 'TEMPLATE_ERROR' ? sendTemplate(config, request, contact, template, rest) : outcome
+  }
+}
+
 export type FailureCode = WhatsAppError
-export type Outcome = { kind: 'sent', id: string } | { kind: 'retry' | 'auth' | 'fail', code: FailureCode }
+// `accepted`: Meta took the message but its answer was unreadable, so it is never sent a second time.
+export type Outcome = { kind: 'sent', id: string } | { kind: 'retry' | 'auth' | 'fail', code: FailureCode, accepted?: true }
 const throttling = new Set([4, 80007, 130429, 131048, 131056])
 
 export function classify(status: number, body: unknown): Outcome {
@@ -238,7 +301,7 @@ export function classify(status: number, body: unknown): Outcome {
   const meta = Number.isSafeInteger(answer.error?.code) ? answer.error!.code as number : undefined
   if (status >= 200 && status < 300) {
     const id = Array.isArray(answer.messages) ? answer.messages[0]?.id : undefined
-    return typeof id === 'string' && /^[\w.+/=:-]{1,128}$/.test(id) ? { kind: 'sent', id } : { kind: 'fail', code: 'PROVIDER_ERROR' }
+    return typeof id === 'string' && /^[\w.+/=:-]{1,128}$/.test(id) ? { kind: 'sent', id } : { kind: 'fail', code: 'PROVIDER_ERROR', accepted: true }
   }
   if (status === 401 || meta === 190 || meta === 10 || (meta !== undefined && meta >= 200 && meta < 300)) return { kind: 'auth', code: 'AUTH_ERROR' }
   if (meta === 131026) return { kind: 'fail', code: 'NOT_WHATSAPP_USER' }
@@ -290,6 +353,7 @@ type QuoteRecheck = { id: string, subtotalPaise: number, discountPaise: number, 
 // `messages` adds the quote-order rows (§7); without it the sender claims R8's confirmations only, as before.
 export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request: typeof fetch = fetch, messages?: QuoteMessageConfig,
   now = Date.now) {
+  const post = templatePoster(config, request, now)
 
   // Paid, opted-in orders paid within 24 h get one QUEUED row. Orders made while the feature was off have no opt-in.
   // While a shop number is saved, every order paid within 24 h also gets one for the shop: no consent, it holds no customer contact.
@@ -325,19 +389,6 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
       FROM due WHERE n."id" = due."id"
       RETURNING n."id", n."orderId", n."channel", n."attempts", n."claimToken"::text AS "claimToken"`
     return row
-  }
-
-  // The order and request messages carry their header picture; delivery charge also a Pay now button.
-  async function post(contact: string, template: string, parameters: string[], extra: { header?: string, button?: string } = {}): Promise<Outcome> {
-    const rest = [
-      { type: 'body', parameters: parameters.map(text => ({ type: 'text', text })) },
-      ...extra.button ? [{ type: 'button', sub_type: 'url', index: '0', parameters: [{ type: 'text', text: extra.button }] }] : [],
-    ]
-    if (!extra.header) return sendTemplate(config, request, contact, template, rest)
-    const outcome = await sendTemplate(config, request, contact, template,
-      [{ type: 'header', parameters: [{ type: 'image', image: { link: config.headerImageBase + extra.header } }] }, ...rest])
-    // Meta refuses the picture when the template has a plain text header, and sends nothing then: once more without it.
-    return outcome.kind === 'fail' && outcome.code === 'TEMPLATE_ERROR' ? sendTemplate(config, request, contact, template, rest) : outcome
   }
 
   // An erased order's contact is gone (docs/customer-data-deletion-spec.md §5 step 6): end the row and send nothing.
