@@ -30,6 +30,10 @@ function Panel({ title, children }: { title: string; children: ReactNode }) {
 }
 const ShopAgain = () => <Link className="button button-primary" to="/shop-all#catalog">Shop again</Link>
 
+/** Where the order confirmation goes: the email in the order. */
+export const ConfirmationMailLine = ({ email }: { email?: string }) => email
+  ? <p>We send your order confirmation to <strong>{email}</strong>. Please look in Spam too.</p> : null
+
 // One view per server stage. Nothing here reads the browser's own idea of the outcome.
 export function OrderLandingView({ order, now, stalled, busy, error, pay, cancel, refresh, details }: {
   order: LandingOrder; now: number; stalled: boolean; busy: boolean; error: string
@@ -41,6 +45,7 @@ export function OrderLandingView({ order, now, stalled, busy, error, pay, cancel
     case 'confirmed': return <Panel title="Order confirmed">
       {reference}
       <p>Amount {formatPrice(order.totalPaise / 100)}</p>
+      <ConfirmationMailLine email={order.deliveryAddress?.email} />
       {paidToCourier(order.deliveryPaise) && <p>{COURIER_NOTE}</p>}
       {details}
       <p><Link className="cc-link" to={'/account/orders/' + order.id}>View this order in your account</Link></p>

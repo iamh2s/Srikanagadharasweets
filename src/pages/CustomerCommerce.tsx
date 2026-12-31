@@ -21,7 +21,7 @@ import { AddressBlock, SaveAs, composeStreet, isAddressLabel, streetTooLong, typ
 import StoreLoading from '../components/StoreLoading'
 import { reportFieldError, validFormEmail } from '../data/formValidation'
 import { checkoutIsOpen, oldOrderPageTarget, orderLabel } from '../data/orderStage'
-import { OrderLanding, orderNumber } from './OrderLanding'
+import { ConfirmationMailLine, OrderLanding, orderNumber } from './OrderLanding'
 import { OrderCancelInfo } from './OrderCancelInfo'
 import type { OrderMoney } from '../../shared/orderStages'
 import { profileSaveMessage } from '../data/serverMessage'
@@ -368,6 +368,7 @@ export function CustomerCheckout({ cart, cartTotal, profile, placed }: Bag & { p
         whatsAppBox={<WhatsAppOptIn offered={offerWhatsApp} gift={gift} checked={whatsApp} change={setWhatsApp} label={QUOTE_WHATSAPP_LABEL} />}
         place={placeQuote} /> : <>
       <DeliveryChoice delivery={delivery} slotId={slotId} reserved={reserved} choose={setSlotId} />
+      <ConfirmationMailLine email={customer.email} />
       {postgresCheckoutEnabled ? <PostgresCheckoutPayment key={slotId} csrfToken={profile.csrfToken} reserve={setReserved} courier={paidToCourier(delivery.chargePaise)}
         whatsAppRefused={numberRefused}
         couponProblem={couponIssue} couponRefused={setCouponError} paying={forgetTyped}

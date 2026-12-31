@@ -292,7 +292,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   // The message takes focus a frame after it shows, so it is read.
   await wait("document.activeElement === document.querySelector('.customer-commerce [role=alert]')")
   assert.equal(await db.commerceOrder.count(), 0)
-  // A zone at ₹0 means the courier charge comes later on WhatsApp: Reserve waits for the buyer's tick, which is never pre-ticked.
+  // A zone at ₹0 means the courier charge comes later by email: Reserve waits for the buyer's tick, which is never pre-ticked.
   await db.deliveryZone.update({ where: { id: 'tamil-nadu' }, data: { mode: 'FIXED', chargePaise: 0, minDays: 2, maxDays: 4 } })
   await run("document.querySelector('.customer-commerce form').requestSubmit()")
   await wait("document.body?.innerText.includes('Reserve stock and calculate total')")
@@ -455,7 +455,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   await send('Page.navigate', { url: origin + '/account/orders/' + boxOrder.id })
   await wait("document.body?.innerText.includes('Offer box')")
   assert.equal(await run("[...document.querySelectorAll('.customer-commerce li')].find(li => li.textContent.includes('ASSORTED SWEETS') && !li.querySelector('li'))?.textContent"), 'ASSORTED SWEETS · Offer box × 1 · ₹750')
-  assert.equal(await run("[...document.querySelectorAll('.customer-commerce p')].some(p => p.textContent.startsWith('Call or WhatsApp us with your choice of sweets.'))"), true)
+  assert.equal(await run("[...document.querySelectorAll('.customer-commerce p')].some(p => p.textContent.startsWith('Call us or send us an email with your choice of sweets.'))"), true)
   assert.equal(await run("[...document.querySelectorAll('.customer-commerce p')].some(p => p.textContent === 'Items subtotal ₹930')"), true)
   assert.match(await run("document.querySelector('.customer-commerce a.cc-tap').getAttribute('href')"), /^tel:/)
   assert.ok(await run("document.querySelector('.customer-commerce a.cc-tap').getBoundingClientRect().height >= 44"), 'the call link is a 44 px target')

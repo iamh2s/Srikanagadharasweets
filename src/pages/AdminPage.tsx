@@ -75,6 +75,7 @@ type StoreOrder = Partial<AdminOrderStageFields> & {
   reference: string; amountPaise: number; createdAt: string; orderStatus?: string
   providerOrderId?: string | null; providerPaymentId?: string | null; adminNote?: string | null
   whatsapp?: OrderWhatsApp
+  emails?: OrderEmails
   whatsappMessages?: WhatsAppMessages
   dispatch?: SentAs | null
   // The courier charge sent to the buyer on WhatsApp with a payment link.
@@ -607,6 +608,21 @@ function SpecialOffersAdmin({ csrfToken }: { csrfToken: string }) {
 /** The name a chat greets: it goes to the order's contact, which on a gift with a receiver's number is the buyer, not the receiver. */
 export const chatName = (customer?: { recipient?: string; receiverContact?: string } | null) => customer?.receiverContact ? undefined : customer?.recipient
 
+const emailKinds = [['order_confirmed', 'Order confirmed'], ['order_cancelled', 'Order cancelled'],
+  ['delivery_charge', 'Delivery charge'], ['order_on_its_way', 'On the way']] as const
+const emailWords = { queued: 'Waiting', sent: 'Sent', failed: 'Failed' }
+type OrderEmails = Partial<Record<typeof emailKinds[number][0], keyof typeof emailWords>>
+
+/** What the shop's server has mailed the customer about this order. Nothing without a row. */
+export function CustomerEmails({ emails }: { emails?: OrderEmails }) {
+  const rows = emailKinds.filter(([key]) => emails?.[key])
+  if (!rows.length) return null
+  return <><dt>Emails to the customer</dt><dd>{rows.map(([key, label]) => {
+    const word = emailWords[emails![key]!]
+    return <div key={key}>{label}: {word === 'Failed' ? <strong>{word}</strong> : word}</div>
+  })}</dd></>
+}
+
 /** How many WhatsApp codes the last 24 hours used (the count starts with the first code, not at midnight). Amber from 100 on:
  * when all are used, new customers can't check a number. */
 export function codesTodayLine(codes?: { today: number; limit: number }) {
@@ -1104,6 +1120,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
           {order.quote.customer?.receiverContact && <><dt>Receiver’s phone number</dt><dd>{order.quote.customer.receiverContact}</dd></>}
           {order.whatsapp !== undefined && <><dt>WhatsApp</dt><dd>{whatsAppLabel(order.whatsapp)}</dd></>}
           <dt>Email</dt><dd>{order.quote.customer?.email ?? 'Unavailable'}</dd>
+          <CustomerEmails emails={order.emails} />
           <dt>Delivery address</dt><dd>{order.quote.customer
             ? [order.quote.customer.street, order.quote.customer.city, order.quote.customer.state, order.quote.pincode, order.quote.customer.country ?? 'India'].join(', ')
             : 'PIN ' + order.quote.pincode}</dd>
