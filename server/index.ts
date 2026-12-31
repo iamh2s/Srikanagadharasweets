@@ -25,6 +25,7 @@ import { commercePaymentRoutes } from './infrastructure/commercePayments.js'
 import { startReferenceNotifications } from './referenceNotifications.js'
 import { originLock } from './security/originLock.js'
 import { customerEmailSender, readCustomerMail } from './infrastructure/customerEmail.js'
+import { enquiryEmailSender } from './infrastructure/enquiryEmail.js'
 import { messageRound, orderEmailSender, readOrderEmail } from './infrastructure/orderEmail.js'
 import { readQuoteMessages, readWhatsAppConfig, startWhatsAppLoop, whatsAppSender } from './infrastructure/whatsapp.js'
 import { codesToday, formWhatsAppCodes, readVerifyLimits, verifiedWhatsApp, whatsappVerifyRoutes } from './infrastructure/whatsappVerify.js'
@@ -236,7 +237,8 @@ const startup = foundation
       const sender = whatsapp && whatsAppSender(foundation.prisma, whatsapp, fetch, quoteMessages)
       const email = orderMail && orderEmailSender(foundation.prisma, orderMail)
       const customers = customerMail && customerEmailSender(foundation.prisma, customerMail)
-      stopWhatsApp = startWhatsAppLoop(() => messageRound(sender, email, customers))
+      const enquiries = orderMail && enquiryEmailSender(foundation.prisma, orderMail)
+      stopWhatsApp = startWhatsAppLoop(() => messageRound(sender, email, customers, enquiries))
     }
     if (payments) {
       stopQuoteSweep = startWhatsAppLoop(async () => {

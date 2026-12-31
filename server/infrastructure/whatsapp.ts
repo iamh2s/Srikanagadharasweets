@@ -252,8 +252,8 @@ export function classify(status: number, body: unknown): Outcome {
   return { kind: status >= 500 ? 'retry' : 'fail', code: 'PROVIDER_ERROR' }
 }
 
-const backoffMinutes = [1, 2, 5, 15, 30, 60]
-const authBackoffMinutes = 30
+export const backoffMinutes = [1, 2, 5, 15, 30, 60]
+export const authBackoffMinutes = 30
 const maxAttempts = 8
 // A message can be sent only within 24 h of payment; the sender's SQL and the admin's "waiting" label share this rule.
 export const SEND_WINDOW_HOURS = 24

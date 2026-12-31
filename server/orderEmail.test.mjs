@@ -12,7 +12,7 @@ const order = { id: '8f3c2a71-0000-4000-8000-000000000001', totalPaise: 124950,
 
 test('the order email is off without a key, and a bad key turns it off without showing it', t => {
   const warn = t.mock.method(console, 'warn', () => {})
-  assert.deepEqual(config, { key, from: 'Sri Kanagadhara Sweets <orders@shop.example.test>', ordersPage: 'https://shop.example.test/adminofkanagadhara/orders', subject: 'New order ' })
+  assert.deepEqual(config, { key, from: 'Sri Kanagadhara Sweets <orders@shop.example.test>', ordersPage: 'https://shop.example.test/adminofkanagadhara/orders', test: false })
   assert.equal(readOrderEmail({ AUTH_ORIGIN: env.AUTH_ORIGIN }), undefined)
   assert.equal(readOrderEmail({ ...env, RESEND_API_KEY: '' }), undefined)
   assert.equal(warn.mock.callCount(), 0)
