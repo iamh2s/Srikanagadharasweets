@@ -201,6 +201,8 @@ async function scrubCustomer(tx: Prisma.TransactionClient, id: string) {
     changed++
   }
   const { count: addresses } = await tx.customerAddress.deleteMany({ where: { customerId: id } })
+  // A form the admin keeps no longer points at the emptied account.
+  await tx.customerEnquiry.updateMany({ where: { customerId: id }, data: { customerId: null } })
   const holds = customer.name !== null || customer.email !== null || customer.phone !== null || customer.checkoutDetails !== null ||
     customer.status !== 'DISABLED' || customer.firebaseUid !== 'erased:' + id || !customer.erasedAt
   if (holds) {

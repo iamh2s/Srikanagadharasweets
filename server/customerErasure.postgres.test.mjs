@@ -722,6 +722,30 @@ test('16b. a form sent while signed in is found and erased with the account, wha
   assert.equal((await h.rows('SELECT 1 FROM "EnquiryMail"')).length, 0)
 })
 
+test('16c. a form kept while its account is erased loses the link to it, also after a restore', async () => {
+  const h = await harness()
+  const staff = await h.admin()
+  const customer = await h.customer({ email: 'kept-form@example.com' })
+  const [kept, gone] = [await h.enquiry({ email: 'a@example.com' }), await h.enquiry({ email: 'b@example.com' })]
+  const link = () => h.client.query('UPDATE "CustomerEnquiry" SET "customerId" = $1', [customer.id])
+  const left = () => h.rows('SELECT "id", "customerId" FROM "CustomerEnquiry"')
+  await link()
+  await h.client.query(`INSERT INTO "EnquiryMail" ("id", "enquiryId", "kind", "nextAttemptAt") SELECT gen_random_uuid(), e."id", k, now() FROM "CustomerEnquiry" e, unnest(ARRAY['shop', 'customer']) k`)
+  const preview = await h.preview(staff, 'kept-form@example.com')
+  assert.equal(preview.enquiries.length, 2)
+  const erased = await h.erase(staff, 'kept-form@example.com', preview, { enquiryIds: [gone] })
+  assert.equal(erased.status, 200)
+  assert.deepEqual(await left(), [{ id: kept, customerId: null }])
+  assert.deepEqual(await h.rows('SELECT DISTINCT "enquiryId" FROM "EnquiryMail"'), [{ enquiryId: kept }])
+  // The answer and the audit log hold counts, never which account or form.
+  const said = JSON.stringify([await erased.json(), await h.rows(`SELECT * FROM "AdminAuditEvent" WHERE "action" = 'CUSTOMER_DATA_ERASED'`)])
+  assert.match(said, /enquiries=1/)
+  for (const id of [customer.id, kept, gone]) assert.ok(!said.includes(id))
+  await link()
+  await syncErasureLedger(h.db, redis, () => {})
+  assert.deepEqual(await left(), [{ id: kept, customerId: null }])
+})
+
 test('17. the ledger re-applies erasures after a restore, holds every route and loop until Redis answers, and refills itself', async () => {
   await redis.del(erasureLedgerKey)
   const h = await harness()
