@@ -1823,7 +1823,12 @@ test('a form tells a signed-in sender that the request number is emailed too, an
   assert.match(source('components/Navbar.tsx'), /setSignedIn\(/, 'the nav shares what it already asked')
   assert.doesNotMatch(page, /auth\/me/, 'no second request')
   const privacy = renderToString(createElement(MemoryRouter, null, createElement(InfoPage, { page: 'privacy' })))
-  assert.match(privacy, /When you are signed in and send a form, we also email you, through Resend in the same way\. That email has your first name, the request number, the topic and the time, never what you typed\./)
+  assert.match(privacy, /A form you send while signed in is linked to your account\. We then email you a receipt through Resend, which keeps a copy in the USA for 30 days\. The receipt has your first name, the request number, the topic and the time, never what you typed\./)
+  // The promise is written once: the page shows it and the server's receipt reads the same words.
+  const { GRIEVANCE_PROMISE, topics } = await vite.ssrLoadModule('/shared/supportTopics.ts')
+  assert.equal(GRIEVANCE_PROMISE, 'We acknowledge your concern within 48 hours and resolve it within one month.')
+  assert.ok(topics.grievance.entries.some(([, text]) => text === GRIEVANCE_PROMISE))
+  assert.equal(source('../shared/supportTopics.ts').match(/within 48 hours and resolve it within one month/g).length, 1)
 })
 
 test('the order page says how many WhatsApp codes the last 24 hours used, and warns in amber from 100', async () => {
