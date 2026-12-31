@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { sentChat, type SentAs } from './AdminCourierCharge'
+import { mailed, sentChat, type OrderEmails, type SentAs } from './AdminCourierCharge'
 
 const messages = [
   { key: 'order_confirmed', label: 'Send order confirmed' },
@@ -21,7 +21,7 @@ const REFUSALS: Record<string, string> = {
 }
 export const refusalText = (code: unknown) => typeof code === 'string' ? REFUSALS[code] : undefined
 const statusText = (status?: Status) => status === 'queued' ? 'Sending…' : status === 'sent' ? 'Sent ✓' : status === 'failed' ? 'Failed' : 'Not sent'
-const whyOff = (wa: WhatsAppMessages) => !wa.enabled ? REFUSALS.WHATSAPP_OFF : !wa.optedIn ? REFUSALS.NO_WHATSAPP_OPT_IN : ''
+const whyOff = (wa: WhatsAppMessages) => wa.optedIn ? '' : REFUSALS.NO_WHATSAPP_OPT_IN
 
 /** The server answers 202 once the message is queued; a refusal becomes the plain sentence above. */
 export async function sendWhatsApp(orderId: string, message: Key, csrfToken: string) {
@@ -37,19 +37,20 @@ const isPanel = (value: unknown): value is WhatsAppMessages => typeof value === 
 
 /** On an order: send the order confirmed, order cancelled or delivery charge message to the customer on WhatsApp. */
 export function AdminWhatsAppPanel({ order, csrfToken, refresh }: {
-  order: { reference: string; recipient?: string; contact?: string; dispatch?: SentAs | null; cancel?: object | null; whatsappMessages?: unknown }
+  order: { reference: string; recipient?: string; contact?: string; dispatch?: SentAs | null; cancel?: object | null; whatsappMessages?: unknown; emails?: OrderEmails }
   csrfToken: string; refresh: () => void
 }) {
   const [sending, setSending] = useState<Key | null>(null)
   const [done, setDone] = useState<Partial<Record<Key, Status>>>({})
   const [result, setResult] = useState('')
   const wa = order.whatsappMessages
-  if (!isPanel(wa)) return null
+  // While WhatsApp is off the customer gets email, so no send buttons.
+  if (!isPanel(wa) || !wa.enabled) return null
   const off = whyOff(wa)
   const statusOf = (key: Key) => done[key] ?? wa.status[key]
-  // The server's own message on "Mark as sent". With messages off it stays queued for ever, so no line then.
-  const way = wa.enabled ? wa.status.order_on_its_way : undefined
-  const chat = way === 'failed' && !order.cancel && sentChat(order, order.dispatch?.courier ?? null, order.dispatch?.tracking ?? null)
+  // The server's own message on "Mark as sent".
+  const way = wa.status.order_on_its_way
+  const chat = way === 'failed' && !order.cancel && !mailed(order.emails, 'order_on_its_way') && sentChat(order, order.dispatch?.courier ?? null, order.dispatch?.tracking ?? null)
 
   async function send(key: Key) {
     if (!window.confirm('Send this message to the customer on WhatsApp?')) return

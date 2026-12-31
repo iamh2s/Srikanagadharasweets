@@ -703,8 +703,8 @@ test('a 429 shows the server\'s own text: the customer profile save and sign-out
 })
 
 // ---- Delivery is paid to the courier, not on the site (owner, 21 Dec) ----
-const COURIER_NOTE = 'Delivery charge is not included. We will tell you the delivery charge later on WhatsApp and send you a payment link (it adds a 3% online payment fee). If you do not want to pay the delivery charge, tell us before you pay it. We cancel the order and give all your money back.'
-const COURIER_TICK = 'I understand the delivery charge is paid separately by a link on WhatsApp.'
+const COURIER_NOTE = 'Delivery charge is not included. After you order, we send it to you by email with a secure payment link (it adds a 3% online payment fee). If you do not want to pay the delivery charge, tell us before you pay it. We cancel the order and give all your money back.'
+const COURIER_TICK = 'I understand the delivery charge is paid separately, by a link sent to my email.'
 
 test('a ₹0 delivery charge shows the courier line, never ₹0 or Free; a real charge shows its price', () => {
   const slots = [{ id: 'dispatch', expectedFrom: '2026-12-14', expectedTo: '2026-12-14' }]
@@ -733,15 +733,15 @@ test('the courier tick: Reserve (and so Pay) stays disabled with a message until
   assert.doesNotMatch(none.match(/<button[^>]*>Reserve stock and calculate total<\/button>/)[0], /disabled/)
 })
 
-test('the reserved order and the confirmed page say the delivery is paid to the courier when its charge is 0, and that WhatsApp confirms it', async () => {
+test('the reserved order and the confirmed page say the delivery is paid to the courier when its charge is 0, and that it comes by email', async () => {
   const { paidToCourier } = await vite.ssrLoadModule('/src/data/courier.ts')
   assert.equal(paidToCourier(0), true)
   assert.deepEqual([6000, null, undefined].map(paidToCourier), [false, false, false])
   const confirmed = await landing({ stage: 'confirmed', status: 'PAID', deliveryPaise: 0 })
   assert.ok(confirmed.includes(COURIER_NOTE))
-  assert.equal(confirmed.split('on WhatsApp').length, 2, 'said once')
+  assert.equal(confirmed.split('we send it to you by email').length, 2, 'said once')
   const charged = await landing({ stage: 'confirmed', status: 'PAID', deliveryPaise: 6000 })
-  assert.ok(!charged.includes('tell you the delivery charge later'))
+  assert.ok(!charged.includes('we send it to you by email'))
 })
 
 test('the order page tells the delivery note until the order is sent; then it can’t be cancelled any more', async () => {
@@ -749,10 +749,10 @@ test('the order page tells the delivery note until the order is sent; then it ca
     id: '0b4c1f7e-0000-4000-8000-000000000001', status: 'PAID', stage, items: [], deliveryPaise: 0, totalPaise: 100000, createdAt: '2026-12-29T05:00:00.000Z',
   } }))))
   assert.ok(show('confirmed').includes(COURIER_NOTE))
-  assert.ok(!show('sent').includes('tell you the delivery charge later'))
+  assert.ok(!show('sent').includes('we send it to you by email'))
 })
 
-test('the policy pages say delivery is by courier only, not in the price, told later on WhatsApp with no amount named (owner, 30 December), paid by a link that adds a 3% online payment fee, and a cancelled order is refunded in full; privacy names the courier', async () => {
+test('the policy pages say delivery is by courier only, not in the price, sent later by email with no amount named (owner, 30 December), paid by a link that adds a 3% online payment fee, and a cancelled order is refunded in full; privacy names the courier', async () => {
   const { topics } = await vite.ssrLoadModule('/shared/supportTopics.ts')
   const copy = topic => JSON.stringify(topics[topic].entries)
   for (const topic of ['terms', 'shipping', 'returns']) {
@@ -767,7 +767,8 @@ test('the policy pages say delivery is by courier only, not in the price, told l
     assert.doesNotMatch(text, /₹ ?\d/, topic)
     assert.match(text, /adds a 3% online payment fee/, topic)
     assert.doesNotMatch(text, /about 3%|small payment fee/, topic)
-    assert.match(text, /on WhatsApp/, topic)
+    assert.match(text, /by email/, topic)
+    assert.doesNotMatch(text, /(on|we) WhatsApp/, topic + ': the shop sends nothing on WhatsApp')
     assert.match(text, /after you pay it/, topic)
   }
   assert.match(copy('returns'), /If we cancel your order, we refund everything you paid, including the delivery charge/)
@@ -886,14 +887,14 @@ test('the WhatsApp messages panel: three rows, each button on only when allowed 
   assert.match(html, /aria-live="polite"/)
 })
 
-test('switched off or not opted in: one line says why and all three buttons are disabled', async () => {
+test('switched off: no send buttons at all; not opted in: one line says why and all three are disabled', async () => {
   const { AdminWhatsAppPanel } = await vite.ssrLoadModule('/src/pages/AdminWhatsAppPanel.tsx')
   const view = whatsapp => plain(renderToString(createElement(AdminWhatsAppPanel, { order: waOrder(whatsapp), csrfToken: 't', refresh() {} })))
   const off = view(waOn({ enabled: false }))
-  assert.ok(off.includes('WhatsApp messages are switched off.'))
+  assert.equal(off, '')
   const noOptIn = view(waOn({ optedIn: false }))
   assert.ok(noOptIn.includes('The customer did not tick the WhatsApp box at checkout. Use the WhatsApp button above.'))
-  for (const html of [off, noOptIn]) assert.equal(html.match(/<button[^>]*disabled/g).length, 3)
+  assert.equal(noOptIn.match(/<button[^>]*disabled/g).length, 3)
 })
 
 test('sending asks once, posts the message name, and shows the server refusals in plain words; 202 refreshes the order', async () => {

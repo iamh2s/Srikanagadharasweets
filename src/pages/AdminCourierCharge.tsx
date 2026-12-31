@@ -6,10 +6,14 @@ import './AdminCourierCharge.css'
 import './AdminCancelRefund.css'
 
 export type ChargeStatus = 'NONE' | 'SENT' | 'PAID'
+/** The customer mails of an order. Missing: email is off or the customer has no address. */
+export type OrderEmails = Partial<Record<'order_confirmed' | 'order_cancelled' | 'delivery_charge' | 'order_on_its_way', 'queued' | 'sent' | 'failed'>>
+/** True when the server mails this one by itself, so nobody sends it by hand: email is on and that mail has not failed. */
+export const mailed = (emails: OrderEmails | undefined, kind: keyof OrderEmails) => Boolean(emails) && emails![kind] !== 'failed'
 export type CourierOrder = {
   reference: string; recipient?: string; contact?: string
   deliveryChargeStatus?: ChargeStatus; deliveryChargePaise?: number | null; deliveryLinkUrl?: string | null
-  quote?: { deliveryPaise?: number } | null
+  quote?: { deliveryPaise?: number } | null; emails?: OrderEmails
 }
 
 // The customer pays the courier's charge plus the 3% online payment fee, rounded up to the whole rupee (the server's rule; its answer is the one sent).
@@ -94,7 +98,7 @@ export function sentChat({ reference, recipient = '', contact = '' }: SentChatOr
 }
 
 export type SentAs = { at: string; courier: string | null; tracking: string | null }
-type MarkedOrder = SentChatOrder & { whatsappMessages?: WhatsAppMessages }
+type MarkedOrder = SentChatOrder & { whatsappMessages?: WhatsAppMessages; emails?: OrderEmails }
 
 /** True when the server queued its own "on its way" message and messages are on, so nobody has to send one by hand. */
 export const sendsItself = (messages?: WhatsAppMessages) => Boolean(messages?.enabled && ['queued', 'sent'].includes(messages.status.order_on_its_way ?? ''))
@@ -117,7 +121,7 @@ export async function markSent(order: MarkedOrder, courier: string, tracking: st
 
 /** "Mark as sent" on a paid order, asked twice because it can't be undone. The shop tells the customer itself, unless the server does. */
 export function MarkSent({ order, csrfToken, changed }: {
-  order: MarkedOrder & { sentAt?: string | null; cancel?: object | null }
+  order: MarkedOrder & { sentAt?: string | null; cancel?: object | null; dispatch?: SentAs | null }
   csrfToken: string; changed: (sent: { sentAt: string; dispatch: SentAs; whatsappMessages?: WhatsAppMessages }) => void
 }) {
   const id = useId()
@@ -133,7 +137,13 @@ export function MarkSent({ order, csrfToken, changed }: {
   useEffect(() => { if (asking) question.current?.focus() }, [asking])
   useEffect(() => { if (sent) result.current?.focus() }, [sent])
   // The box stays after its own send, when the order already says "sent".
-  if (!sent && (order.sentAt || order.cancel)) return null
+  if (!sent && (order.sentAt || order.cancel)) {
+    // The "on its way" mail failed: the hand message is the way left.
+    const failed = !order.cancel && order.emails?.order_on_its_way === 'failed' && sentChat(order, order.dispatch?.courier ?? null, order.dispatch?.tracking ?? null)
+    return failed ? <div className="ks-admin-courier ks-admin-refund">
+      <a href={failed} className="ks-admin-edit ks-courier-link" target="_blank" rel="noopener noreferrer">Tell the customer on WhatsApp</a>
+    </div> : null
+  }
   async function mark() {
     if (pending) return
     setPending(true); setError('')
@@ -144,10 +154,11 @@ export function MarkSent({ order, csrfToken, changed }: {
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'Not saved. Try again.') }
     setPending(false)
   }
-  const chat = sent && !sent.itself && sentChat(order, sent.courier, sent.tracking)
+  const byMail = mailed(order.emails, 'order_on_its_way')
+  const chat = sent && !sent.itself && !byMail && sentChat(order, sent.courier, sent.tracking)
   return <div className="ks-admin-courier ks-admin-refund">
     {sent ? <>
-      <p ref={result} tabIndex={-1} role="status">{sent.itself ? 'Marked as sent. The customer gets a WhatsApp message by itself.' : 'Marked as sent.'}</p>
+      <p ref={result} tabIndex={-1} role="status">{sent.itself ? 'Marked as sent. The customer gets a WhatsApp message by itself.' : byMail ? 'Marked as sent. The customer gets it by email in a minute.' : 'Marked as sent.'}</p>
       {chat && <a href={chat} className="ks-admin-edit ks-courier-link" target="_blank" rel="noopener noreferrer">Tell the customer on WhatsApp</a>}
     </> : !asking ? <button type="button" className="ks-admin-edit ks-courier-link" autoFocus={asking === false} onClick={() => setAsking(true)}>Mark as sent</button>
       : <div className="ks-refund-confirm" role="group" aria-labelledby={id + 'question'}>
@@ -177,7 +188,7 @@ export function whatsappLink({ recipient = '', contact = '', id, amountPaise, sh
   return `https://wa.me/${digits}?text=${encodeURIComponent(text)}`
 }
 
-/** On an order: the admin types the courier's charge, and the customer gets it with a Razorpay link on WhatsApp. */
+/** On an order: the admin types the courier's charge, and the customer gets it with a Razorpay link, by email or on WhatsApp. */
 export function AdminCourierCharge({ order, csrfToken, changed }: {
   order: CourierOrder; csrfToken: string
   changed: (update: { deliveryChargePaise: number; deliveryChargeStatus: ChargeStatus; deliveryLinkUrl: string }) => void
@@ -187,12 +198,17 @@ export function AdminCourierCharge({ order, csrfToken, changed }: {
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
   const [chat, setChat] = useState<string | null>(null)
+  const [mailing, setMailing] = useState(false)
   const status = order.deliveryChargeStatus ?? 'NONE'
   const preview = chargePreview(typed)
+  // After a failed mail the hand message is the way left, also when the page was opened again.
+  const failedChat = order.emails?.delivery_charge === 'failed' && status === 'SENT' && order.deliveryChargePaise && order.deliveryLinkUrl
+    ? whatsappLink({ recipient: order.recipient, contact: order.contact, id: order.reference, amountPaise: order.deliveryChargePaise, shortUrl: order.deliveryLinkUrl }) : null
+  const handChat = mailing ? null : chat ?? failedChat
 
   async function send() {
     if (!preview || pending) return
-    setPending(true); setError(''); setChat(null)
+    setPending(true); setError(''); setChat(null); setMailing(false)
     try {
       const response = await fetch(`/api/v1/admin/orders/${order.reference}/delivery-charge`, {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'X-SKS-Auth': '1', 'X-CSRF-Token': csrfToken },
@@ -202,6 +218,7 @@ export function AdminCourierCharge({ order, csrfToken, changed }: {
       const data = body?.data
       if (!response.ok || !data || typeof data.shortUrl !== 'string' || !Number.isSafeInteger(data.amountPaise)) throw new Error(body?.error?.message ?? 'The delivery charge could not be sent.')
       changed(chargeUpdate(data))
+      if (order.emails) return setMailing(true)
       const url = whatsappLink({ recipient: order.recipient, contact: order.contact, id: order.reference, amountPaise: data.amountPaise, shortUrl: data.shortUrl })
       if (!url) throw new Error('The link is ready, but this order has no phone number to WhatsApp.')
       setChat(url)
@@ -225,10 +242,11 @@ export function AdminCourierCharge({ order, csrfToken, changed }: {
       </div>
       <p className="ks-field-hint ks-courier-total" data-ready={preview ? 'yes' : 'no'} aria-live="polite">{previewText(preview)}</p>
       <div className="ks-courier-actions">
-        <button type="button" className="ks-admin-primary ks-courier-send" disabled={!preview || pending} onClick={() => void send()}>Delivery charge on WhatsApp</button>
+        <button type="button" className="ks-admin-primary ks-courier-send" disabled={!preview || pending} onClick={() => void send()}>{order.emails ? 'Send the delivery charge' : 'Delivery charge on WhatsApp'}</button>
         {status === 'SENT' && order.deliveryLinkUrl && <a href={order.deliveryLinkUrl} className="ks-admin-edit ks-courier-link" target="_blank" rel="noopener noreferrer">Payment link</a>}
       </div>
-      {chat && <p><a href={chat} className="ks-admin-edit ks-courier-link" target="_blank" rel="noopener noreferrer">Open WhatsApp</a></p>}
+      {mailing && <p role="status">The customer gets it by email in a minute.</p>}
+      {handChat && <p><a href={handChat} className="ks-admin-edit ks-courier-link" target="_blank" rel="noopener noreferrer">Open WhatsApp</a></p>}
       {error && <p role="alert" className="ks-courier-error">{error}</p>}
     </>}
   </section>

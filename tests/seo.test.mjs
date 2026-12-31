@@ -285,7 +285,7 @@ test('the FAQ answers the questions people ask, and its data matches the visible
   for (const [question, words] of [
     ['Do you have a shop I can visit?', ['No. We sell online only', 'by courier from Ambur', '7603-945699']],
     ['How do I order?', ['pay online', '7603-945699', 'Contact page', 'When online payment is closed, order by phone on 7603-945699.']],
-    ['Do you deliver all over Tamil Nadu and India?', ['every district', 'all over India', 'on WhatsApp', 'not in the price']],
+    ['Do you deliver all over Tamil Nadu and India?', ['every district', 'all over India', 'by email', 'not in the price']],
     ['Which sweets do you sell?', ['Mysore Pak', 'Kaju Katli', 'Kalakand', 'Sonpapdi', 'Dry Fruit Halwa']],
     ['Which sweets are made only with ghee?', ['Ghee Mysore Pak and Special Laddoo.', 'oil and a little ghee']],
     ['Do you take orders for weddings and offices?', ['Yes', 'Bulk enquiries']],
@@ -426,7 +426,7 @@ test('llms.txt says who and where the shop is, how to order, and lists its pages
   assert.match(text, /^# Sri Kanagadhara Sweets\n/)
   assert.match(text, /\nDo you have a shop I can visit\? No\. We sell online only/)
   for (const words of ['Kanagadhara Sweets', 'No. 3, Gandhi Road, Krishnapuram', '7603-945699', 'srikanagadharasweets@gmail.com',
-    'How to order', 'all over India', 'on WhatsApp', 'Prices can change', 'any sweet may have small traces of nuts, milk and wheat']) assert.ok(text.includes(words), words)
+    'How to order', 'all over India', 'by email', 'Prices can change', 'any sweet may have small traces of nuts, milk and wheat']) assert.ok(text.includes(words), words)
   // CI builds with its own address, so the links are checked against the one the build used.
   const origin = new URL((await artifact('sitemap.xml')).match(/<loc>([^<]+)<\/loc>/)[1]).origin
   for (const path of await sitemapPaths()) assert.ok(text.includes('](' + origin + path + ')'), path)

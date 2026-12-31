@@ -5,6 +5,7 @@ import type { AdminOrderStageFields, AdminRefund, RefundRequest } from '../../sh
 import { paidToCourier } from '../data/courier'
 import { decimalOnly } from '../data/numberInput'
 import { formatPrice } from '../data/storefront'
+import { mailed, type OrderEmails } from './AdminCourierCharge'
 import { authWrite } from './PostgresCheckoutPayment'
 import './AdminCourierCharge.css'
 import './AdminCancelRefund.css'
@@ -17,6 +18,7 @@ export type CancelRefundOrder = Pick<Partial<AdminOrderStageFields>, 'cancel' | 
   // The delivery part of totalPaise: it goes back in full, the fee is on the sweets only.
   quote?: { deliveryPaise?: number } | null
   whatsappMessages?: { allowed: { order_cancelled: boolean }; status: { order_cancelled?: string } }
+  emails?: OrderEmails
 }
 export type Choice = CancelledBy | 'money'
 
@@ -66,17 +68,18 @@ export type ConfirmedOrder = Pick<Partial<AdminOrderStageFields>, 'stage' | 'sen
   quote?: { deliveryPaise?: number; slot?: { startsAt?: string }; lines?: { name: string; weight: string; quantity: number }[] } | null
   deliveryChargeStatus?: 'NONE' | 'SENT' | 'PAID'
   whatsappMessages?: { enabled: boolean; allowed: { order_confirmed: boolean }; status: { order_confirmed?: string } }
+  emails?: OrderEmails
 }
 
 /**
  * The WhatsApp chat that tells the buyer their paid order is confirmed, sent from the shop's own phone. Null without a
- * number, once the order is sent or cancelled, and when the automatic message has gone or can still go.
+ * number, once the order is sent or cancelled, when the server mails it, and when the automatic message has gone or can still go.
  */
-export function confirmedChat({ reference, recipient = '', contact = '', totalPaise, quote, stage, sentAt, cancel, deliveryChargeStatus, whatsappMessages: auto }: ConfirmedOrder) {
+export function confirmedChat({ reference, recipient = '', contact = '', totalPaise, quote, stage, sentAt, cancel, deliveryChargeStatus, whatsappMessages: auto, emails }: ConfirmedOrder) {
   const digits = contact.replace(/\D/g, '')
   // With automatic messages off, the server's "queued" means nothing: nothing will send it.
   const automatic = auto && (auto.status.order_confirmed === 'sent' || (auto.enabled && (auto.allowed.order_confirmed || auto.status.order_confirmed === 'queued')))
-  if (!digits || automatic || cancel || stage === 'cancelled' || sentAt) return null
+  if (!digits || automatic || mailed(emails, 'order_confirmed') || cancel || stage === 'cancelled' || sentAt) return null
   const lines = quote?.lines ?? []
   const items = lines.slice(0, 5).map(line => `${line.quantity} × ${line.name} (${line.weight})`).join(', ') + (lines.length > 5 ? ` and ${lines.length - 5} more` : '')
   const sendOn = new Date(quote?.slot?.startsAt || NaN)
@@ -225,7 +228,7 @@ export function AdminCancelRefund({ order, csrfToken, changed, startOpen = false
     {status && <p role="status" ref={result} tabIndex={-1}><strong>{status}</strong></p>}
     <div className="ks-courier-actions">
       {waiting.length > 0 && <button type="button" className="ks-admin-edit ks-courier-link" disabled={pending} onClick={() => void check()}>Check again</button>}
-      {chat && !automatic && <a href={chat} className="ks-admin-edit ks-courier-link" target="_blank" rel="noopener noreferrer">Tell the customer on WhatsApp</a>}
+      {chat && !automatic && !mailed(order.emails, 'order_cancelled') && <a href={chat} className="ks-admin-edit ks-courier-link" target="_blank" rel="noopener noreferrer">Tell the customer on WhatsApp</a>}
     </div>
     {error && <p role="alert" className="ks-courier-error">{error}</p>}
   </section>

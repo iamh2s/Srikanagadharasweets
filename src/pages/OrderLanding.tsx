@@ -30,6 +30,9 @@ function Panel({ title, children }: { title: string; children: ReactNode }) {
 }
 const ShopAgain = () => <Link className="button button-primary" to="/shop-all#catalog">Shop again</Link>
 
+/** The shop mails the verified address of the sign-in, never the order's Email box, so no address is shown. */
+export const ConfirmationMailLine = () => <p>We send your order confirmation and updates by email to the Google address you signed in with. Please look in Spam too.</p>
+
 // One view per server stage. Nothing here reads the browser's own idea of the outcome.
 export function OrderLandingView({ order, now, stalled, busy, error, pay, cancel, refresh, details }: {
   order: LandingOrder; now: number; stalled: boolean; busy: boolean; error: string
@@ -41,6 +44,7 @@ export function OrderLandingView({ order, now, stalled, busy, error, pay, cancel
     case 'confirmed': return <Panel title="Order confirmed">
       {reference}
       <p>Amount {formatPrice(order.totalPaise / 100)}</p>
+      <ConfirmationMailLine />
       {paidToCourier(order.deliveryPaise) && <p>{COURIER_NOTE}</p>}
       {details}
       <p><Link className="cc-link" to={'/account/orders/' + order.id}>View this order in your account</Link></p>
