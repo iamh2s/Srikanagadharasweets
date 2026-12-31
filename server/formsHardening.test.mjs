@@ -226,6 +226,7 @@ export const inventory = {
   'PUT /api/v1/admin/announcements': admin(4),
   'PUT /api/v1/admin/categories/:slug/image': admin(3 * 1024),
   'PUT /api/v1/admin/inventory/:id': admin(1),
+  'PUT /api/v1/admin/order-alert': admin(1),
 }
 const concrete = path => path.replace(':slug', 'fixture-slug').replace(':code', 'FIXTURE10').replace(/:(id|orderId)/, randomUUID())
 const enquiry = { name: 'Fixture Person', email: 'fixture.person@example.test', subject: 'Order', message: 'Hello from a test.' }
