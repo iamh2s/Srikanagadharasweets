@@ -21,8 +21,9 @@ export async function saveOrderAlert(digits: string, version: number, csrfToken:
   return response.status === 409 ? 'changed' : readAnswer(response, 'The number could not be saved. Please try again.')
 }
 
+const spaced = (phone: string) => phone.replace(/^(\+91)(\d{5})/, '$1 $2 ')
 export const savedLine = (phone: string | null) => phone
-  ? `Saved. New orders go to ${phone.replace(/^(\+91)(\d{5})/, '$1 $2 ')}.` : 'Saved. No message is sent for new orders.'
+  ? `Saved. New orders go to ${spaced(phone)}.` : 'Saved. No message is sent for new orders.'
 
 /** The box on top of the Orders page: the shop's own number, which gets a WhatsApp message for each paid order. */
 export function AdminOrderAlert({ csrfToken }: { csrfToken: string }) {
@@ -40,18 +41,19 @@ export function AdminOrderAlert({ csrfToken }: { csrfToken: string }) {
   }, [reload])
   const again = () => setReload(value => value + 1)
 
-  return <section className="ks-admin-panel ks-order-alert" aria-labelledby="order-alert-title">
-    <h2 id="order-alert-title">New order message</h2>
-    <p>When a customer pays, we send a WhatsApp message to this number. Leave it empty for no message.</p>
+  return <section className="ks-admin-panel ks-filters ks-order-alert" aria-labelledby="order-alert-title">
+    {!loaded && <h2 id="order-alert-title">New order message</h2>}
     {error && <p role="alert">{error}{' '}<button type="button" className="ks-admin-edit" onClick={again}>Try again</button></p>}
-    {!loaded && !error && <p role="status">Loading the number…</p>}
+    {!loaded && !error && <p role="status" className="sr-only">Loading the number…</p>}
     {loaded && <OrderAlertForm initial={loaded} csrfToken={csrfToken} reload={again} />}
   </section>
 }
 
+/** Folded while a number is saved, open while there is none; after that the person opens and closes it, a save never does. */
 export function OrderAlertForm({ initial, csrfToken, reload }: { initial: OrderAlert; csrfToken: string; reload: () => void }) {
   const [digits, setDigits] = useState(initial.phone?.slice(3) ?? '')
   const [version, setVersion] = useState(initial.version)
+  const [phone, setPhone] = useState(initial.phone)
   const [saving, setSaving] = useState(false)
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
@@ -67,22 +69,27 @@ export function OrderAlertForm({ initial, csrfToken, reload }: { initial: OrderA
       const saved = await saveOrderAlert(digits, version, csrfToken)
       if (saved === 'changed') return setChanged(true)
       setVersion(saved.version)
+      setPhone(saved.phone)
       setNotice(savedLine(saved.phone))
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : 'The number could not be saved. Please try again.')
     } finally { setSaving(false) }
   }
 
-  return <form className="ks-form" onSubmit={event => void submit(event)}>
-    {!initial.whatsappOn && <p className="ks-admin-note">This starts when WhatsApp is on.</p>}
-    <div className="ks-order-alert-row">
-      <PhoneField label="WhatsApp number" name="order-alert-phone" pickCountry={false} value={digits}
-        onChange={value => { setDigits(value); setNotice('') }} />
-      <button type="submit" className="ks-admin-primary" disabled={saving || changed} aria-busy={saving}>{saving ? 'Saving…' : 'Save'}</button>
-    </div>
-    <p className="ks-admin-status" role="status">{notice}</p>
-    {changed && <p role="alert">Someone else changed the number after you opened this page, so nothing was saved.{' '}
-      <button type="button" className="ks-admin-edit" onClick={reload}>Reload</button></p>}
-    {error && <p role="alert">{error}</p>}
-  </form>
+  return <details open={!initial.phone}>
+    <summary><h2 id="order-alert-title">{`New order message: ${phone ? spaced(phone) : 'no number yet'}`}</h2></summary>
+    <p>When a customer pays, we send a WhatsApp message to this number. Leave it empty for no message.</p>
+    <form className="ks-form" onSubmit={event => void submit(event)}>
+      {!initial.whatsappOn && <p className="ks-admin-note">This starts when WhatsApp is on.</p>}
+      <div className="ks-order-alert-row">
+        <PhoneField label="WhatsApp number" name="order-alert-phone" pickCountry={false} value={digits}
+          onChange={value => { setDigits(value); setNotice('') }} />
+        <button type="submit" className="ks-admin-primary" disabled={saving || changed} aria-busy={saving}>{saving ? 'Saving…' : 'Save'}</button>
+      </div>
+      <p className="ks-admin-status" role="status">{notice}</p>
+      {changed && <p role="alert">Someone else changed the number after you opened this page, so nothing was saved.{' '}
+        <button type="button" className="ks-admin-edit" onClick={reload}>Reload</button></p>}
+      {error && <p role="alert">{error}</p>}
+    </form>
+  </details>
 }

@@ -156,10 +156,17 @@
 .ks-admin-quote-sent { display: grid; gap: 8px; min-width: 0; }
 .ks-admin-quote-refund a { font-weight: 700; }
 /* The shop's own number for new order messages, on top of the Orders page. */
-.ks-order-alert { display: grid; gap: 10px; padding: 20px clamp(14px, 3vw, 26px); margin-bottom: 18px; }
+.ks-order-alert { --fold-inset: clamp(14px, 3vw, 26px); margin-bottom: 18px; }
+.ks-order-alert > :not(details, .sr-only) { padding: 14px var(--fold-inset); }
+.ks-order-alert > details > :not(summary) { margin-inline: var(--fold-inset); }
+.ks-order-alert > details > form { margin-block: 12px 20px; }
+.gd-app .ks-order-alert.ks-filters > details { gap: 0; }
+/* The card is the frame here, so the summary (AdminFilters.css) drops its own. */
+.gd-app .ks-order-alert summary { min-height: 52px; padding-inline: var(--fold-inset); border-radius: 24px; box-shadow: none; }
+.gd-app .ks-order-alert summary:focus-visible { outline: 3px solid var(--field-focus); outline-offset: -4px; }
 .ks-order-alert-row { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; }
 .ks-order-alert-row .ks-field { flex: 1 1 240px; max-width: 420px; }
-.gd-app .ks-order-alert h2 { color: var(--gd-ink); font: 800 clamp(17px, 2.4vw, 22px)/1.25 'Manrope Variable', sans-serif; letter-spacing: -.02em; }
+.gd-app .ks-order-alert h2 { color: var(--gd-ink); font: 750 15px/1.4 'Manrope Variable', sans-serif; }
 .gd-app .ks-order-alert .ks-admin-status { margin: 0; }
 .gd-app .ks-order-alert .ks-admin-note { padding: 0; }
 .gd-app .ks-order-alert .ks-admin-status:not(:empty) { background: var(--gd-up-bg); color: var(--gd-up); font-weight: 650; }

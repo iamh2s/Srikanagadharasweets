@@ -439,6 +439,9 @@ test('the new order message box: the saved number, what it says when WhatsApp is
   const on = box({ phone: '+919876543210', version: 3, whatsappOn: true })
   assert.match(on, /<label for="([^"]+)">WhatsApp number<\/label>.*<span class="ks-field-prefix">\+91<\/span><input [^>]*id="\1"[^>]* value="9876543210"/)
   assert.doesNotMatch(on, /This starts when|required/)
+  // Folded while a number is saved (it is set once, the page is opened daily), open while there is none. The heading is the summary.
+  assert.match(on, /^<details><summary><h2 id="order-alert-title">New order message: \+91 98765 43210<\/h2><\/summary>/)
+  assert.match(box({ phone: null, version: 0, whatsappOn: true }), /^<details open=""><summary><h2 id="order-alert-title">New order message: no number yet<\/h2><\/summary>/)
   assert.match(box({ phone: null, version: 0, whatsappOn: false }), /This starts when WhatsApp is on\./)
   assert.equal(savedLine('+919876543210'), 'Saved. New orders go to +91 98765 43210.')
   assert.equal(savedLine(null), 'Saved. No message is sent for new orders.')
