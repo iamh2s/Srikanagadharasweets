@@ -1263,8 +1263,9 @@ test('the colour message is the design: the same page and amount, no emojis, and
   const { codeMail, moneyMail } = await messages()
   const code = codeMail({ name: '<b"&Ravi', email: 'ravi@gmail.com', code: 'ABCDEFGHIJ0123456789', percentOff: 10, percent: 5, origin })
   assert.ok(code.html.includes('Hello &#60;b&#34;&#38;Ravi,') && !code.html.includes('<b"'), 'the name is text')
-  // Twenty letters stay inside the card: the smallest size.
-  assert.match(code.html, /font-size:20px;[^"]*letter-spacing:0px">ABCDEFGHIJ0123456789</)
+  // Twenty letters stay inside the card on the smallest phone: the smallest size. A very long name breaks instead of pushing out.
+  assert.match(code.html, /font-size:16px;[^"]*letter-spacing:0px">ABCDEFGHIJ0123456789</)
+  assert.match(code.html, /<h1 style="[^"]*word-break:break-word/)
   for (const words of ['Your code<br>is ready', 'href="' + link + '"', '10% off', '>5%<', 'A unit of SHAKSHA GROUP LLP.', '+91 76039 45699', 'for example #ad', 'We never ask for an OTP, a PIN or a bank password.']) assert.ok(code.html.includes(words), words)
   const money = moneyMail({ ...hari, code: 'HARI10', amountPaise: 54000, paidAt: pending.paidAt, origin })
   for (const words of ['Payment<br>sent', 'href="' + link + '"', '>₹540<', 'on 29 December 2026', 'Yes, I got the money', 'We never ask for an OTP, a PIN or a bank password.']) assert.ok(money.html.includes(words), words)
