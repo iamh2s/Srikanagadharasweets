@@ -169,6 +169,9 @@ test('About opens its own page, and the contact and help page no longer carries 
   assert.match(about, /<h1 id="kitchen-title">How Kaju Katli <em>comes together.<\/em><\/h1>/)
   assert.match(about, /<h2>Some recipes carry <em>memories.<\/em><\/h2>/)
   assert.deepEqual(about.match(/<h[1-6]/g).map(tag => Number(tag[2])), [1, 2, 2, 2, 2, 2, 2, 2, 2, 2, 3, 3, 3, 3, 2, 2, 2], 'one h1, no skipped levels')
+  // Nobody can visit the shop, so the page does not say "visit" even about gifts.
+  assert.doesNotMatch(about, /\bvisit/i)
+  assert.match(about, /the treat you take along to friends[^]*When you go to someone’s home, start with the sweet/)
   // The owner's words on what the shop sells come straight after the film, before the family note.
   assert.match(about, /<\/ol>.*<h2 id="about-sweets-title">The sweets of Ambur, sent to your home<\/h2><p>Every celebration in Tamil Nadu[^<]+SHAKSHA GROUP LLP\.<\/p>.*A note from our family/s)
   assert.match(about, /<h2 id="about-india-title">We send our sweets <em>all over India\.<\/em><\/h2>/)

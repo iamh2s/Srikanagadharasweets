@@ -70,7 +70,7 @@ export function AboutPage() {
             <p className="ks-about-kicker">A note from our family</p>
             <h2>Some recipes carry <em>memories.</em></h2>
             <p>At Kanagadhara, sweetness has never been just about taste. It is the first box opened at a family gathering,
-              the treat tucked into a visit, and the last piece someone saves for you.</p>
+              the treat you take along to friends, and the last piece someone saves for you.</p>
             <p className="ks-about-signature">Made with warmth, <b>Kanagadhara</b></p>
           </div>
           <div className="ks-about-plates ks-about-plates--end" aria-hidden="true">
@@ -102,7 +102,7 @@ export function AboutPage() {
           <div>
             <p className="ks-about-kicker">The joy of giving</p>
             <h2 id="about-giving-title">A box to <em>take along.</em></h2>
-            <p>For a visit to someone’s home, start with the sweet they always reach for. For a festival table, choose a mix
+            <p>When you go to someone’s home, start with the sweet they always reach for. For a festival table, choose a mix
               of flavours so everyone can find a favourite.</p>
             <p>Planning gifts for a wedding or an office gathering? Share your guest count, occasion and date with the shop
               so you can discuss a selection that suits the day.</p>
