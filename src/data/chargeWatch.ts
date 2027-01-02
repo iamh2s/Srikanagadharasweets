@@ -22,7 +22,7 @@ export function mergeCharges<T extends Charged>(items: T[], fresh: Charged[], wa
   })
 }
 
-/** Calls read every 20 seconds while the page is visible, and at once when it comes back. Returns the stop.
+/** Calls read at once and then every 20 seconds while the page is visible, and again when it comes back. Returns the stop.
  *  read answers with the HTTP status: a refused sign-in ends it. The server does not renew the sign-in for these reads. */
 export function watchCharges(read: () => Promise<number>, page: Pick<Document, 'visibilityState' | 'addEventListener' | 'removeEventListener'> = document) {
   const tick = () => {
@@ -35,5 +35,6 @@ export function watchCharges(read: () => Promise<number>, page: Pick<Document, '
     clearInterval(timer)
     page.removeEventListener('visibilitychange', tick)
   }
+  tick()
   return stop
 }

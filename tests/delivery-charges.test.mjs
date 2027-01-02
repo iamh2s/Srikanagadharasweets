@@ -986,7 +986,7 @@ test('the quiet refresh merges only the charge and the emails, only into cards t
   assert.equal(mergeCharges(before, [{ ...old[0], deliveryLinkUrl: 'https://rzp.io/other' }], started)[0].deliveryLinkUrl, 'https://rzp.io/other')
 })
 
-test('the quiet refresh runs every 20 seconds on a visible page, at once when the tab is back, and ends at a refusal', async t => {
+test('the quiet refresh reads at once, then every 20 seconds on a visible page, again when the tab is back, and ends at a refusal', async t => {
   const { watchCharges } = await vite.ssrLoadModule('/src/data/chargeWatch.ts')
   t.mock.timers.enable({ apis: ['setInterval'] })
   const listeners = new Map()
@@ -996,26 +996,34 @@ test('the quiet refresh runs every 20 seconds on a visible page, at once when th
   let reads = 0, answer = async () => 200
   const read = () => { reads++; return answer() }
   const stop = watchCharges(read, page)
-  assert.equal(reads, 0, 'the list was just read')
+  assert.equal(reads, 1, 'at once: after a reload the payment shows without the wait')
   t.mock.timers.tick(20_000); t.mock.timers.tick(20_000)
-  assert.equal(reads, 2)
+  assert.equal(reads, 3)
   page.visibilityState = 'hidden'; listeners.get('visibilitychange')(); t.mock.timers.tick(20_000)
-  assert.equal(reads, 2, 'no request while hidden')
+  assert.equal(reads, 3, 'no request while hidden')
   page.visibilityState = 'visible'; listeners.get('visibilitychange')()
-  assert.equal(reads, 3, 'at once when the tab comes back')
+  assert.equal(reads, 4, 'at once when the tab comes back')
   for (const trouble of [async () => 503, async () => { throw new Error('offline') }]) {
     answer = trouble; t.mock.timers.tick(20_000); await settled()
   }
   t.mock.timers.tick(20_000)
-  assert.equal(reads, 6, 'a failed read is silent and the next one tries again')
+  assert.equal(reads, 7, 'a failed read is silent and the next one tries again')
   stop(); t.mock.timers.tick(60_000)
-  assert.equal(reads, 6)
+  assert.equal(reads, 7)
   assert.equal(listeners.size, 0)
+  // Started in a hidden tab: nothing is read until it is looked at.
+  page.visibilityState = 'hidden'; reads = 0; answer = async () => 200
+  const hidden = watchCharges(read, page)
+  t.mock.timers.tick(20_000)
+  assert.equal(reads, 0)
+  page.visibilityState = 'visible'; listeners.get('visibilitychange')()
+  assert.equal(reads, 1)
+  hidden()
   // Signed out (401) or no longer allowed (403): the first such answer ends it.
   for (const status of [401, 403]) {
     reads = 0; answer = async () => status
     watchCharges(read, page)
-    t.mock.timers.tick(20_000); await settled()
+    await settled()
     t.mock.timers.tick(60_000)
     assert.equal(reads, 1, String(status))
     assert.equal(listeners.size, 0)
