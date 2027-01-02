@@ -1221,7 +1221,8 @@ test('cancelling says whether the paid delivery charge goes back, before the cli
   assert.equal(say('customer', sent, 100000), goes, 'the full amount')
   assert.equal(say('customer', { ...sent, refunds: [refund(40000, 'PROCESSED')] }, 60000), goes, 'the rest of it')
   assert.equal(say('shop', sent, 100000), goes)
-  assert.equal(say('shop', sent, 50000), goes, 'our shop cancels')
+  assert.equal(say('shop', sent, 50000), stays, 'less than the full amount for a sent parcel: the server keeps the charge, whoever cancels')
+  assert.equal(say('shop', {}, 50000), goes, 'not sent yet')
   // Only money back, the order goes on: the charge goes with the full amount only.
   assert.equal(say('money', {}, 80000), null)
   assert.equal(say('money', {}, null), null)

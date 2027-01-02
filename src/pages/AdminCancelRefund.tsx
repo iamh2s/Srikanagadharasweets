@@ -49,7 +49,7 @@ export function chargeBack(choice: Choice, order: CancelRefundOrder, amountPaise
   const full = amountPaise !== null && amountPaise >= order.totalPaise - sentBack(order.refunds ?? [])
   // Only money back, and the order goes on: the charge goes with the whole amount only.
   if (choice === 'money' && !(full && amountPaise)) return null
-  return { paise: order.deliveryChargePaise, goes: full || choice === 'shop' || !order.sentAt }
+  return { paise: order.deliveryChargePaise, goes: full || !order.sentAt }
 }
 export const chargeLine = ({ paise, goes }: { paise: number; goes: boolean }) => goes
   ? `The delivery charge of ${rupees(paise)} goes back too, all of it.`
