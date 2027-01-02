@@ -111,7 +111,7 @@ type Recheck = { id: string, erased: boolean, buyerName: string | null, email: s
   deliveryChargeStatus: string, deliveryChargePaise: number | null, deliveryPaidAt: Date | null, deliveryLinkId: string | null, deliveryLinkUrl: string | null }
 
 // How long the email about a failed payment waits. It must stay longer than the time in which Razorpay still takes an approved payment
-// (12 minutes, set in its dashboard), or someone reads "not paid" and the money still arrives.
+// (12 minutes, captureWindow in commercePayments.ts), or someone reads "not paid" and the money still arrives.
 export const PAY_FAILED_WAIT_MINUTES = 15
 const waited = Prisma.sql`p."failedAt" <= now() - ${PAY_FAILED_WAIT_MINUTES}::int * interval '1 minute'`
 

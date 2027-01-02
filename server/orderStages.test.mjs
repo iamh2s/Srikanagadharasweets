@@ -333,6 +333,43 @@ test('R1: a repeat of the customer’s own cancel is one read: no lock, no write
   }
 })
 
+test('every order tells Razorpay to take a payment only within 12 minutes and to give later money back; a refusal is never retried without it', async () => {
+  const { default: express } = await import('express')
+  const { commercePaymentRoutes } = await import('./dist/server/infrastructure/commercePayments.js')
+  const { PAY_FAILED_WAIT_MINUTES } = await import('./dist/server/infrastructure/customerEmail.js')
+  const id = '0b5c3a1e-7d44-4b6f-9b8a-1c2d3e4f5a6b'
+  const row = { id, totalPaise: 24_000, heldUntil: new Date(start + 15 * minute), expiresAt: new Date(start + 30 * minute), paymentState: 'UNPAID',
+    quoteState: null, cancelledAt: null, payment: null }
+  const sent = []
+  let refuse = false
+  let bound = null
+  const db = { $queryRaw: async () => [{ until: new Date(start) }], commerceOrder: { findFirst: async () => ({ ...row, payment: bound }) },
+    commercePayment: { createMany: async () => ({ count: 1 }), updateMany: async ({ data }) => { if (data.providerOrderId) bound = { ...data }; return { count: 1 } } } }
+  const app = express().use(commercePaymentRoutes(db, (_req, res, next) => { res.locals.customerUid = 'fixture-customer'; next() },
+    { keyId: 'rzp_test_fixture', keySecret: 'fixture-key-secret' }, async (url, init) => {
+      sent.push([new URL(url).pathname, JSON.parse(init.body)])
+      return refuse ? Response.json({ error: { code: 'BAD_REQUEST_ERROR', description: 'payment.capture_options is not allowed' } }, { status: 400 })
+        : Response.json({ id: 'order_fixture1', entity: 'order', amount: 24_000, currency: 'INR', receipt: id, status: 'created' })
+    }, () => start))
+  const server = app.listen(0, '127.0.0.1')
+  try {
+    await new Promise(resolve => server.once('listening', resolve))
+    const pay = async () => { const response = await fetch(`http://127.0.0.1:${server.address().port}/payments/attempts`, { method: 'POST',
+      headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ orderId: id }) }); return [response.status, await response.json()] }
+    refuse = true
+    const [status, body] = await pay()
+    assert.deepEqual([status, body.error.code, sent.length], [503, 'PAYMENT_UNCONFIRMED', 1])
+    refuse = false
+    assert.equal((await pay())[0], 201)
+    const payment = { capture: 'automatic', capture_options: { automatic_expiry_period: 12, manual_expiry_period: 12, refund_speed: 'normal' } }
+    assert.deepEqual(sent, Array(2).fill(['/v1/orders', { amount: 24_000, currency: 'INR', receipt: id, payment }]))
+    // The email about a failed payment comes only when Razorpay can no longer take that payment.
+    assert.ok(payment.capture_options.automatic_expiry_period < PAY_FAILED_WAIT_MINUTES)
+  } finally {
+    server.close()
+  }
+})
+
 test('I1: a resolved review never says "the shop will refund it": paid or sent orders with a leftover review reason have afterClose false', () => {
   for (const reviewReason of ['HOLD_EXPIRED', 'CANCELLED']) {
     for (const extra of [{}, { dispatchedAt: new Date(start + 2 * minute) }]) {

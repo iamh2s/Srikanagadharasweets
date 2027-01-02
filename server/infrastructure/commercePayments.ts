@@ -16,6 +16,9 @@ const input = z.strictObject({ orderId: z.uuid() })
 const callback = input.extend({ razorpay_order_id: orderId, razorpay_payment_id: paymentId,
   razorpay_signature: z.string().regex(/^[a-f0-9]{64}$/i) })
 const providerOrder = z.object({ id: orderId, amount: z.number().int(), currency: z.literal('INR'), receipt: z.string() })
+// Razorpay takes a payment only when the bank approves it within 12 minutes (its smallest value); later money goes back by itself.
+// Sent with every order because it wins over the dashboard's setting. Keep it shorter than PAY_FAILED_WAIT_MINUTES.
+const captureWindow = { capture: 'automatic', capture_options: { automatic_expiry_period: 12, manual_expiry_period: 12, refund_speed: 'normal' } }
 // Razorpay's payment entity. Its `created_at` (Unix seconds) judges the hold (docs/delivery-quotes-spec.md §4 rule 5).
 const providerPayment = linkedPayment
 // A failed payment keeps only its order and two reason fields, read through failureCode's fixed list (M1).
@@ -303,7 +306,7 @@ export function commercePaymentRoutes(
       if (!gateway && !claim) return fail(res, 409, 'PAYMENT_UNCONFIRMED', 'The provider order is not confirmed yet.')
       if (!gateway) {
         sent = true
-        gateway = providerOrder.parse(await provider('orders', { amount: order.totalPaise, currency: 'INR', receipt: order.id }))
+        gateway = providerOrder.parse(await provider('orders', { amount: order.totalPaise, currency: 'INR', receipt: order.id, payment: captureWindow }))
       }
       if (gateway.amount !== order.totalPaise || gateway.receipt !== order.id) throw new Error('Provider order mismatch.')
       await db.commercePayment.updateMany({ where: { orderId: order.id, state: 'CREATING', providerOrderId: null }, data: {
