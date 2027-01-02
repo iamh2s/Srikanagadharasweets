@@ -227,6 +227,7 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
   emailsEnabled = false,
   // Given only while payments are on: asks Razorpay about these courier links; true when one became paid.
   askCharges?: (linkIds: string[]) => Promise<boolean>,
+  stillFailed?: (orderId: string) => Promise<'failed' | 'later' | 'no'>,
 ) {
   const router = Router()
   // The page's own timed read (X-SKS-Quiet) asks about the open courier links it is about to show, so a payment shows at once.
@@ -424,6 +425,16 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
     if (!id.success || !input.success) return adminFailure(res, 400, 'INVALID_INPUT', 'Choose one of the emails of this order.')
     if (!await recheckAdmin(adminOnly, req, res)) return
     const { mail } = input.data
+    if (mail === 'payment_failed' && emailsEnabled) {
+      // The sender asks Razorpay too. Asked here first, before anything is locked or counted, so no click queues an email that can't go.
+      const order = await db.commerceOrder.findFirst({ where: { id: id.data, adminArchivedAt: null }, include: orderData })
+      if (order && orderMails(order, (await mailFacts(db, [order])).get(order.id)).some(item => item.mail === mail && item.canSend)) {
+        const answer = await stillFailed?.(order.id).catch(() => undefined)
+        if (!answer) return adminFailure(res, 503, 'PAYMENT_UNCONFIRMED', 'Razorpay did not answer. Try again in a minute.')
+        if (answer === 'later') return adminFailure(res, 409, 'NOT_ALLOWED_NOW', 'The customer just tried again. This email waits 15 minutes.')
+        if (answer === 'no') return adminFailure(res, 409, 'NOT_ALLOWED_NOW', 'Razorpay still shows a payment for this order. Check it there first.')
+      }
+    }
     const outcome = await db.$transaction(async tx => {
       // NO KEY, as in "dispatch": the sender may be adding a row of this order right now. Then the rows, so their states hold still.
       await tx.$queryRaw`SELECT "id" FROM "CommerceOrder" WHERE "id" = ${id.data}::uuid FOR NO KEY UPDATE`
