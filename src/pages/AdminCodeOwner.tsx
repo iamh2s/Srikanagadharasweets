@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { type CodeBank, type CodeOwner, type CodePayout, type CodeStatement, type OrderShare, type SavedBank, type ShareFlag } from '../../shared/codeGift'
 import { Field } from '../components/Field'
 import { reportFieldError, validFormEmail } from '../data/formValidation'
@@ -6,8 +6,7 @@ import { digitsOnly } from '../data/numberInput'
 import { formatOfferPrice as rupees } from '../data/specialOfferClient'
 import { CODE_PROBLEM, couponCode } from './CouponCheckout'
 import { authWrite } from './PostgresCheckoutPayment'
-import { codeMail, composeLink, copyAndOpen, moneyMail, myCodeLink, type Mail } from '../data/codeMessages'
-import { storeEmail } from '../data/storeContact'
+import { codeMail, moneyMail, myCodeLink, type Mail } from '../../shared/codeMail'
 import './AdminCodeOwner.css'
 
 // Codes for people (docs/cancel-and-code-owners-spec.md, part 2). Money is paid by hand; these screens only note it.
@@ -303,52 +302,78 @@ export function Ask({ question, yes, no = 'Go back', busy, confirm, cancel }: { 
 const longDay = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' })
 
 const here = () => typeof location === 'undefined' ? '' : location.origin
-const onPhone = () => typeof window !== 'undefined' && Boolean(window.matchMedia?.('(pointer: coarse)')?.matches)
 
 type Person = { name: string; email: string | null }
-type Paid = { id: string; amountPaise: number; paidAt: string; verifiedAt: string | null }
+type Paid = { id: string; amountPaise: number; paidAt: string; verifiedAt: string | null; messageSentAt?: string | null }
+// When the shop last sent a message (null: never). The server gives it to the store owner only.
+type Messaged = CodeOwner & { codeMessageSentAt?: string | null }
 
 const noAddress = (name: string) => `There is no Gmail for ${name}. Click Change the person to add one.`
 /** Why no message can be sent to this person, or ''. */
 const addressProblem = (email: string | null, name: string) =>
   !email ? noAddress(name) : isGmail(email) ? '' : `${name} needs a Gmail address. Click Change the person to add it.`
 
-/** The plain message: Gmail in a new tab, or the phone's mail app. */
-function WriteLink({ mail, about, children }: { mail: Mail; about: string; children: string }) {
-  const phone = onPhone()
-  return <a className="ks-admin-edit ks-code-link" href={composeLink(mail, phone)} {...(phone ? {} : { target: '_blank', rel: 'noreferrer' })}>
-    {children}<span className="sr-only"> {about}{phone ? '' : ' (opens in a new tab)'}</span></a>
+/** On the test shop the server writes to the shop's own Gmail only. */
+export const TestShop = createContext(false)
+
+const sentDay = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'long', timeZone: 'Asia/Kolkata' })
+const sentClock = new Intl.DateTimeFormat('en-IN', { hour: 'numeric', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' })
+
+type SendProps = { code: string; body: { message: 'code' } | { message: 'money'; payoutId: string }; name: string; sentAt?: string | null; csrfToken: string }
+
+/** "Send to <name>'s Gmail": the shop sends the message itself. The browser says which one, never to whom or what.
+ *  `email` is only shown: the saved address, so that a typing mistake is seen before anything goes out. */
+function SendToGmail({ code, body, name, email, sentAt, csrfToken, about = '', small = false, children }: SendProps & { email: string; about?: string; small?: boolean; children?: ReactNode }) {
+  const to = useId()
+  const testShop = useContext(TestShop)
+  const [sending, setSending] = useState(false)
+  const [justSent, setJustSent] = useState('')
+  const [error, setError] = useState('')
+  const result = useRef<HTMLParagraphElement>(null)
+  useEffect(() => { if (justSent) result.current?.focus() }, [justSent])
+  const last = justSent || sentAt
+  async function send() {
+    if (sending) return
+    setSending(true)
+    setError('')
+    try { setJustSent((await couponRequest<{ sentAt: string }>('POST', `/${code}/messages`, body, csrfToken)).sentAt) } catch (err) { setError((err as Error).message) }
+    setSending(false)
+  }
+  const hidden = [last && 'to ' + name, about].filter(Boolean).join(' ')
+  return <>
+    {/* Focus comes here when it went: the button's words have changed. */}
+    <p ref={result} tabIndex={-1} role="status" className="ks-code-sent">{last ? `✓ Sent, ${sentDay.format(new Date(last))}, ${sentClock.format(new Date(last))}` : ''}</p>
+    <div className="ks-admin-record-actions">
+      {/* Not "disabled": the button keeps the focus while it sends and after a failure. */}
+      <button type="button" className={last || small ? 'ks-admin-edit' : 'ks-admin-primary ks-code-send'} aria-disabled={sending} aria-busy={sending} aria-describedby={to} onClick={() => void send()}>
+        {sending ? 'Sending…' : last ? 'Send again' : `Send to ${name}’s Gmail`}{hidden && <span className="sr-only"> {hidden}</span>}
+      </button>
+      {children}
+    </div>
+    <p id={to} className="ks-code-to">Saved Gmail: <strong>{email}</strong></p>
+    {error && <p role="alert" className="ks-code-error">{error}</p>}
+    {testShop && <p className="ks-field-hint">Test shop: the message goes to the shop Gmail.</p>}
+  </>
 }
 
-/** The message in small, "Send with Gmail" and the page's link. For the store owner only. */
-function SendMessage({ mail, name }: { mail: Mail; name: string }) {
-  // '' before the click; 'paste': the colour message is copied; 'plain': Gmail opens with the plain words in it.
-  const [sent, setSent] = useState<'' | 'paste' | 'plain'>('')
+/** The message in small, its Send button and the page's link. For the store owner only. */
+function SendMessage({ mail, ...send }: SendProps & { mail: Mail }) {
   const [copied, setCopied] = useState('')
-  const phone = onPhone()
-  const send = async () => setSent(await copyAndOpen(mail, url => window.open(url, '_blank', 'noopener,noreferrer')) ? 'paste' : 'plain')
   async function copy() {
     const link = myCodeLink(here())
     try { await navigator.clipboard.writeText(link); setCopied('Link copied.') } catch { setCopied('Copy the link: ' + link) }
   }
-  const sendWords = <>Send with Gmail<span className="sr-only"> to {name}</span></>
   return <>
     <p>Subject: <strong>{mail.subject}</strong></p>
-    <div className="ks-code-preview" role="region" aria-label={`The message to ${name}`} tabIndex={0}>
+    <div className="ks-code-preview" role="region" aria-label={`The message to ${send.name}`} tabIndex={0}>
       {/* A picture of the message: no scripts, no clicks. */}
-      <iframe title={`Preview of the message to ${name}`} sandbox="" tabIndex={-1} loading="lazy" srcDoc={'<body style="margin:0;zoom:.5;overflow-x:hidden">' + mail.html} />
+      <iframe title={`Preview of the message to ${send.name}`} sandbox="" tabIndex={-1} loading="lazy" srcDoc={'<body style="margin:0;zoom:.5;overflow-x:hidden">' + mail.html} />
     </div>
-    <div className="ks-admin-record-actions">
-      {phone ? <a className="ks-admin-primary ks-code-link ks-code-send" href={composeLink(mail, true)} onClick={() => setSent('plain')}>{sendWords}</a>
-        : <button type="button" className="ks-admin-primary ks-code-send" onClick={() => void send()}>{sendWords}</button>}
-      <button type="button" className="ks-admin-edit" onClick={() => void copy()}>Copy link<span className="sr-only"> to the page, for {name}</span></button>
-    </div>
+    {/* A new address starts again: what went to the old one says nothing about it. */}
+    <SendToGmail key={mail.to} email={mail.to} {...send}>
+      <button type="button" className="ks-admin-edit" onClick={() => void copy()}>Copy link<span className="sr-only"> to the page, for {send.name}</span></button>
+    </SendToGmail>
     <p className="ks-code-copied" role="status">{copied}</p>
-    <div role="status">
-      {sent === 'paste' && <div className="ks-code-paste"><p>Gmail opens.</p><p>Press <kbd>Ctrl</kbd> + <kbd>V</kbd></p><p>Then press <strong>Send</strong>.</p></div>}
-      {sent === 'plain' && <p>{phone ? 'Your mail app' : 'Gmail'} opens with a plain message. Press <strong>Send</strong>.</p>}
-    </div>
-    {sent && <p>From must be {storeEmail}. {!phone && <a className="ks-code-again" href={composeLink(sent === 'paste' ? { ...mail, text: '' } : mail, false)} target="_blank" rel="noreferrer">Gmail did not open? Open it<span className="sr-only"> (opens in a new tab)</span></a>}</p>}
   </>
 }
 
@@ -367,34 +392,35 @@ function MessageBox({ title, waiting, done, focus, children }: { title: string; 
 const paidLine = (payout: Pick<Paid, 'amountPaise' | 'verifiedAt'>, name: string) => <><strong>✓ Paid {rupees(payout.amountPaise)}</strong> Confirmed by {name}, {longDay.format(new Date(payout.verifiedAt!))}</>
 const verifiedLine = (at: string) => <><strong>✓ Gmail verified</strong> {longDay.format(new Date(at))}</>
 
-type AddressProps = { code: string; percentOff: number; owner: CodeOwner; storeOwner: boolean; check?: boolean }
+type AddressProps = { code: string; percentOff: number; owner: Messaged; storeOwner: boolean; check?: boolean; csrfToken: string }
 
 /** The Gmail on a code's card, until the person has signed in with it once. `check`: the code or its address is new. */
-export function AddressCheck({ code, percentOff, owner, storeOwner, check = false }: AddressProps) {
+export function AddressCheck({ code, percentOff, owner, storeOwner, check = false, csrfToken }: AddressProps) {
   const { name, email, percent, emailVerifiedAt: verified } = owner
   if (!email || !isGmail(email) || (verified && !check)) return null
   if (!storeOwner) return verified ? <p className="ks-code-done">{verifiedLine(verified)}</p> : <p>{name}’s Gmail is not verified yet.</p>
   return <MessageBox title={`Check ${name}’s Gmail`} waiting={`Waiting until ${name} opens the page and signs in.`} done={verified ? verifiedLine(verified) : ''} focus={check}>
-    <SendMessage name={name} mail={codeMail({ name, email, code, percentOff, percent, origin: here() })} />
+    <SendMessage code={code} body={{ message: 'code' }} name={name} sentAt={owner.codeMessageSentAt} csrfToken={csrfToken} mail={codeMail({ name, email, code, percentOff, percent, origin: here() })} />
   </MessageBox>
 }
 
 /** The newest payment, on the card itself: confirmed, or waiting with its message to send. */
-export function LastPayout({ payout, code, owner, storeOwner, focus = false }: { payout: Paid; code: string; owner: Person; storeOwner: boolean; focus?: boolean }) {
+export function LastPayout({ payout, code, owner, storeOwner, focus = false, csrfToken }: { payout: Paid; code: string; owner: Person; storeOwner: boolean; focus?: boolean; csrfToken: string }) {
   const { name, email } = owner
   const problem = addressProblem(email, name)
   const title = `${rupees(payout.amountPaise)} sent on ${longDay.format(new Date(payout.paidAt))}`
   const done = payout.verifiedAt ? paidLine(payout, name) : ''
   if (!storeOwner) return done ? <p className="ks-code-done">{done}</p> : <p>{title}. {name} has not confirmed it yet.</p>
   return <MessageBox title={title} waiting={problem || `Waiting until ${name} opens the page and says yes.`} done={done} focus={focus}>
-    {!problem && <SendMessage name={name} mail={moneyMail({ name, email: email!, code, amountPaise: payout.amountPaise, paidAt: payout.paidAt, origin: here() })} />}
+    {!problem && <SendMessage code={code} body={{ message: 'money', payoutId: payout.id }} name={name} sentAt={payout.messageSentAt} csrfToken={csrfToken}
+      mail={moneyMail({ name, email: email!, code, amountPaise: payout.amountPaise, paidAt: payout.paidAt, origin: here() })} />}
   </MessageBox>
 }
 
 // lastPayout: null for every admin but the store owner, and only the owner's list has the real payment ids for a link.
-type PayoutsProps = { payouts: CodePayout[]; code: string; owner: Person & { lastPayout: CodePayout | null }; busy: boolean; takeBack: (id: string) => void }
+type PayoutsProps = { payouts: (CodePayout & Paid)[]; code: string; owner: Person & { lastPayout: CodePayout | null }; busy: boolean; takeBack: (id: string) => void; csrfToken: string }
 
-export function Payouts({ payouts, code, owner, busy, takeBack }: PayoutsProps) {
+export function Payouts({ payouts, code, owner, busy, takeBack, csrfToken }: PayoutsProps) {
   const [asking, setAsking] = useState('')
   if (!payouts.length) return <p>No payments noted yet.</p>
   return <ul className="ks-code-list">{payouts.map(payout => {
@@ -404,9 +430,10 @@ export function Payouts({ payouts, code, owner, busy, takeBack }: PayoutsProps) 
       {/* Then it can't be taken back. */}
       {payout.verifiedAt && !payout.voidedAt && <span className="ks-code-check">{paidLine(payout, owner.name)}</span>}
       {open && <span className="ks-code-check">Not confirmed yet</span>}
+      {open && owner.lastPayout && (addressProblem(owner.email, owner.name) ? <span>{addressProblem(owner.email, owner.name)}</span>
+        : <div className="ks-code-send-list"><SendToGmail key={owner.email} code={code} body={{ message: 'money', payoutId: payout.id }} name={owner.name} email={owner.email!} sentAt={payout.messageSentAt}
+          csrfToken={csrfToken} about={`for the payment of ${rupees(payout.amountPaise)}`} small /></div>)}
       {open && <span className="ks-admin-record-actions">
-        {owner.lastPayout && (addressProblem(owner.email, owner.name) ? <span>{addressProblem(owner.email, owner.name)}</span>
-          : <WriteLink mail={moneyMail({ name: owner.name, email: owner.email!, code, amountPaise: payout.amountPaise, paidAt: payout.paidAt, origin: here() })} about={`for the payment of ${rupees(payout.amountPaise)}`}>Write in Gmail</WriteLink>)}
         {owner.lastPayout && asking !== payout.id && <button type="button" className="ks-admin-edit" disabled={busy} onClick={() => setAsking(payout.id)}>Take back<span className="sr-only"> the payment of {rupees(payout.amountPaise)}</span></button>}
       </span>}
       {asking === payout.id && <Ask question={`Take back the note of ${rupees(payout.amountPaise)}? No money moves.`} yes="Yes, take it back" busy={busy}
@@ -428,7 +455,7 @@ export function MonthStatement({ statement, name, toPayPaise }: { statement: Cod
 }
 
 // quiet: read the list again without moving the focus to its status line. check: the code whose address is new now.
-type PanelProps = { code: string; version: number; percentOff: number; owner: CodeOwner; storeOwner: boolean; check?: boolean; csrfToken: string; changed: (text: string, quiet?: boolean, check?: string) => void }
+type PanelProps = { code: string; version: number; percentOff: number; owner: Messaged; storeOwner: boolean; check?: boolean; csrfToken: string; changed: (text: string, quiet?: boolean, check?: string) => void }
 
 // The server's answers that mean what is on screen is old.
 const STALE = ['EMAIL_NOT_VERIFIED', 'PAYOUT_CHANGED', 'PAYOUT_VERIFIED', 'PAYOUT_TAKEN_BACK', 'VERSION_CONFLICT', 'NOT_FOUND']
@@ -506,10 +533,10 @@ export function OwnerPanel({ code, version, percentOff, owner, storeOwner, check
     </dl>
     {owner.toPayPaise < 0 && <p>{rupees(-owner.toPayPaise)} comes off the next payment.</p>}
     {owner.paidThisTaxYearPaise > TDS_LIMIT_PAISE && <p className="ks-code-check">Paid {rupees(owner.paidThisTaxYearPaise)} this tax year. Ask your accountant about 2% TDS.</p>}
-    <AddressCheck code={code} percentOff={percentOff} owner={owner} storeOwner={storeOwner} check={check} />
+    <AddressCheck code={code} percentOff={percentOff} owner={owner} storeOwner={storeOwner} check={check} csrfToken={csrfToken} />
     {/* An unconfirmed payment's line says it too. */}
     {addressProblem(owner.email, owner.name) && !(storeOwner && latest && !latest.verifiedAt) && <p>{addressProblem(owner.email, owner.name)}</p>}
-    {latest && <LastPayout key={latest.id} payout={latest} code={code} owner={owner} storeOwner={storeOwner} focus={latest.id === sent?.id} />}
+    {latest && <LastPayout key={latest.id} payout={latest} code={code} owner={owner} storeOwner={storeOwner} focus={latest.id === sent?.id} csrfToken={csrfToken} />}
     {/* No money before the person has said the address is theirs. */}
     {owner.toPayPaise > 0 && owner.email && !owner.emailVerifiedAt && <p>{rupees(owner.toPayPaise)} to pay. First {owner.name} must sign in on the page.</p>}
     <div className="ks-admin-record-actions">
@@ -528,7 +555,7 @@ export function OwnerPanel({ code, version, percentOff, owner, storeOwner, check
       {statement ? <>
         <MonthStatement statement={statement} name={owner.name} toPayPaise={owner.toPayPaise} />
         <h4>Payments</h4>
-        <Payouts payouts={statement.payouts} code={code} owner={owner} busy={busy} takeBack={id => void takeBack(id)} />
+        <Payouts payouts={statement.payouts} code={code} owner={owner} busy={busy} takeBack={id => void takeBack(id)} csrfToken={csrfToken} />
       </> : !error && <p role="status">Loading…</p>}
     </div>}
     {error && <p role="alert">{error}</p>}

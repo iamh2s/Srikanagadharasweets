@@ -132,6 +132,9 @@
   overflow-wrap: anywhere;
 }
 
+/* "Pay now" and "Remove this unpaid order" apart, on every width. */
+.customer-commerce .ks-pay-actions { display: grid; gap: 16px; justify-items: start; }
+
 .customer-commerce .cc-panel .cc-link {
   max-width: 100%;
 
