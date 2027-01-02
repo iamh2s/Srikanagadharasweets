@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { addressed, cancelledMail, confirmedMail, deliveryChargeMail, dispatchMail, readCustomerMail } from './dist/server/infrastructure/customerEmail.js'
+import { addressed, cancelledMail, confirmedMail, deliveryChargeMail, dispatchMail, paymentFailedMail, readCustomerMail } from './dist/server/infrastructure/customerEmail.js'
 import { messageRound, readOrderEmail } from './dist/server/infrastructure/orderEmail.js'
 import { mailChannels, orderMails } from './dist/server/infrastructure/orderMails.js'
 
@@ -78,7 +78,7 @@ test('each sender runs last and alone: a fault in one never stops the other', as
 
 // The admin's checks of an order: [email, state, reason, may be sent now].
 const at = Date.parse('2027-01-02T06:00:00Z'), ago = hours => new Date(at - hours * 3_600_000)
-const open = { paymentState: 'PAID', paidAt: ago(30), cancelledAt: null, dispatchedAt: null, totalPaise: 16000, cancelRefundPaise: null, refunds: [], deliveryPaise: 0,
+const open = { paymentState: 'PAID', quoteState: null, captures: [], payment: null, paidAt: ago(30), cancelledAt: null, dispatchedAt: null, totalPaise: 16000, cancelRefundPaise: null, refunds: [], deliveryPaise: 0,
   deliveryChargeStatus: 'NONE', deliveryChargePaise: null, deliveryPaidAt: null, deliveryRefundedAt: null, deliveryLinkId: null, deliveryLinkUrl: null,
   deliveryAddress: {}, adminArchivedAt: null, customer: { email: 'ravi@example.test' }, notifications: [] }
 const sentLink = { deliveryChargeStatus: 'SENT', deliveryChargePaise: 20600, deliveryLinkId: 'plink_checks', deliveryLinkUrl: 'https://rzp.io/rzp/checks' }
@@ -99,6 +99,16 @@ test('the checks list the emails that belong to the order now, in one order, to 
   assert.deepEqual(checks({ ...gone, cancelRefundPaise: 0 }).map(([mail]) => mail), ['order_confirmed'])
   assert.deepEqual(orderMails({ ...open, ...gone }, undefined, at)[0], { mail: 'order_confirmed', to: 'customer', state: 'sent', at: ago(29).toISOString(), reason: null, canSend: false })
   assert.deepEqual(orderMails(open, undefined, at).map(({ to }) => to), ['customer', 'customer', 'customer', 'shop', 'shop'])
+})
+
+test('a failed payment has its own check, only while the order waits for money', () => {
+  const unpaid = { paymentState: 'UNPAID', paidAt: null, payment: { failedAt: ago(30), reportedAt: null } }
+  assert.deepEqual(checks(unpaid), [['payment_failed', 'not_yet', null, true]])
+  assert.deepEqual(checks({ ...unpaid, payment: { failedAt: ago(1), reportedAt: null } }), [['payment_failed', 'waiting', null, false]])
+  for (const other of [{ payment: { failedAt: null, reportedAt: null } }, { payment: { failedAt: ago(1), reportedAt: ago(1) } }, { quoteState: 'QUOTED' }, { cancelledAt: ago(1) }, { captures: [{}] }, { paymentState: 'PAYMENT_REVIEW' }]) {
+    assert.deepEqual(checks({ ...unpaid, ...other }), [])
+    assert.deepEqual(checks({ ...unpaid, ...other, ...row('MAIL_PAY_FAILED', 'SENT') }), [['payment_failed', 'sent', null, false]])
+  }
 })
 
 test('each check: sent, waiting, failed with its reason, and when it may be sent by hand', () => {
@@ -128,4 +138,11 @@ test('each check: sent, waiting, failed with its reason, and when it may be sent
   assert.deepEqual(check('delivery_charge', { ...charge, deliveryLinkUrl: 'https://rzp.io.example.test/x' }, ago(1)), ['sent', null, false])
   const paid = { ...sentLink, deliveryChargeStatus: 'PAID', deliveryPaidAt: ago(30) }
   assert.deepEqual([check('shop_charge_paid', paid), check('shop_charge_paid', { ...paid, deliveryRefundedAt: ago(1) })], [['not_yet', null, true], ['not_yet', null, false]])
+})
+
+test('the failed payment email says that the order is not confirmed, and how to try again', () => {
+  const mail = paymentFailedMail({ ...order, buyerName: '<b>Ravi</b>', lines: [{ productName: 'Ghee <Mysore> Pak', weightGrams: 250, quantity: 1 }] }, 'https://shop.example.test/account/orders')
+  has(mail, 'your payment did not go through, so your order is not confirmed.', '₹1,249.50', '3F2A9C1E', '250g', 'https://shop.example.test/account/orders', 'Try again', 'within 5 to 7 working days.')
+  assert.equal(mail.subject, 'Payment failed for your order 3F2A9C1E')
+  assert.doesNotMatch(mail.html, /<b>Ravi|<Mysore>|Chennai|9000000001|Gift Receiver/)
 })

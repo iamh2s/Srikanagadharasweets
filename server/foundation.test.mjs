@@ -1025,7 +1025,7 @@ test('checkout modes: each service holds only the key of its mode; closing refus
   const fresh = randomUUID(), opened = randomUUID()
   const order = id => ({ id, totalPaise: 50000, heldUntil: new Date(Date.now() + 600_000), expiresAt: new Date(Date.now() + 3_600_000),
     paymentState: 'UNPAID', quoteState: null, payment: id === opened ? { providerOrderId: 'order_F1xture00', state: 'PENDING' } : null })
-  const db = { commerceOrder: { findFirst: async ({ where }) => order(where.id) } }
+  const db = { commerceOrder: { findFirst: async ({ where }) => order(where.id) }, commercePayment: { updateMany: async () => ({ count: 1 }) } }
   const payments = commercePaymentRoutes(db, customer, { keyId: liveKey, keySecret: secret, webhookSecret: 'W'.repeat(32), mode: 'live' },
     async () => { throw new Error('Razorpay called') }, Date.now, undefined, true)
   const orders = customerOrderRoutes(refused, customer, Date.now, true, undefined, false, false, undefined, true)

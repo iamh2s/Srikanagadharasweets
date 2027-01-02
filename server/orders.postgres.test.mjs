@@ -2099,6 +2099,31 @@ test('order stages: payment failures, the processing marker, DB-only reads and t
   assert.deepEqual([retriedView.stage, retriedView.lastPayment], ['pending', null])
   assert.equal((await hook(failure(failingProvider, 5, 'card_declined'), 'stage_fail_retry')).status, 204)
   assert.deepEqual([(await read(failing)).lastPayment, (await paymentRow(failing)).failureCode], ['failed', 'declined'])
+  // The payment check records a failure that no message told us, but never one from before "Pay" was pressed again.
+  const checker = createCommercePaymentService(db, { keyId: 'rzp_test_checker', keySecret }, provider, () => now)
+  const seen = async () => { const { failedAt, failureCode } = await paymentRow(failing); return [failedAt?.getTime() ?? null, failureCode] }
+  const tried = (n, status, createdAt, reason = 'card_declined') => gatewayPayments.set('pay_stagetry' + n, { id: 'pay_stagetry' + n, order_id: failingProvider,
+    amount: 15000, currency: 'INR', status, created_at: Math.floor(createdAt / 1000), ...(status === 'failed' && { error_code: 'BAD_REQUEST_ERROR', error_reason: reason }) })
+  tried(1, 'failed', now)
+  now += 60_000
+  await fetch(api + '/payments/attempts', { method: 'POST', headers: as('fixture-stage-a'), body: JSON.stringify({ orderId: failing.id }) })
+  assert.equal(await checker.reconcile(failingProvider), 'pending')
+  const lateMessage = JSON.parse(failure(failingProvider, 6, 'card_declined'))
+  lateMessage.payload.payment.entity.created_at -= 60
+  assert.equal((await hook(JSON.stringify(lateMessage), 'stage_fail_late')).status, 204)
+  assert.deepEqual(await seen(), [null, null])
+  // The newest try counts: one that is still open or has the money is no failure.
+  for (const status of ['created', 'authorized']) {
+    tried(2, status, now + 1000)
+    await checker.reconcile(failingProvider)
+    assert.deepEqual(await seen(), [null, null], status)
+  }
+  tried(2, 'failed', now + 1000, 'insufficient_funds')
+  await checker.reconcile(failingProvider)
+  const found = now
+  now += 60_000
+  await checker.reconcile(failingProvider)
+  assert.deepEqual(await seen(), [found, 'insufficient_funds'])
 
   // M4: "processing" only from a verified signature on this order's own Razorpay order.
   const verifying = await place()
