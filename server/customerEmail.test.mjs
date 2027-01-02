@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { addressed, cancelledMail, confirmedMail, deliveryChargeMail, dispatchMail, readCustomerMail } from './dist/server/infrastructure/customerEmail.js'
 import { messageRound, readOrderEmail } from './dist/server/infrastructure/orderEmail.js'
+import { mailChannels, orderMails } from './dist/server/infrastructure/orderMails.js'
 
 // A fake key shape only; never a real one.
 const key = 're_fixture_' + 'x'.repeat(24)
@@ -73,4 +74,58 @@ test('each sender runs last and alone: a fault in one never stops the other', as
   await messageRound(undefined, step('shop'), step('customers'))
   assert.deepEqual(asked, ['shop', 'customers'])
   assert.deepEqual(warn.mock.calls.map(call => call.arguments[0]), ['{"event":"shop_mail_unavailable"}', '{"event":"customer_mail_unavailable"}'])
+})
+
+// The admin's checks of an order: [email, state, reason, may be sent now].
+const at = Date.parse('2027-01-02T06:00:00Z'), ago = hours => new Date(at - hours * 3_600_000)
+const open = { paymentState: 'PAID', paidAt: ago(30), cancelledAt: null, dispatchedAt: null, totalPaise: 16000, cancelRefundPaise: null, refunds: [], deliveryPaise: 0,
+  deliveryChargeStatus: 'NONE', deliveryChargePaise: null, deliveryPaidAt: null, deliveryRefundedAt: null, deliveryLinkId: null, deliveryLinkUrl: null,
+  deliveryAddress: {}, adminArchivedAt: null, customer: { email: 'ravi@example.test' }, notifications: [] }
+const sentLink = { deliveryChargeStatus: 'SENT', deliveryChargePaise: 20600, deliveryLinkId: 'plink_checks', deliveryLinkUrl: 'https://rzp.io/rzp/checks' }
+const checks = (change = {}, linkMade) => orderMails({ ...open, ...change }, linkMade, at).map(({ mail, state, reason, canSend }) => [mail, state, reason, canSend])
+const check = (mail, change, linkMade) => checks(change, linkMade).find(([name]) => name === mail)?.slice(1)
+const row = (channel, state, lastError = null, sentAt = null) => ({ notifications: [{ channel, state, lastError, sentAt }] })
+
+test('the checks list the emails that belong to the order now, in one order, to the customer and to the shop', () => {
+  assert.deepEqual(checks(), [['order_confirmed', 'not_yet', null, true], ['delivery_charge', 'not_yet', null, false], ['order_on_its_way', 'not_yet', null, false],
+    ['shop_new_order', 'not_yet', null, true], ['shop_charge_paid', 'not_yet', null, false]])
+  // Delivery was part of the price; nothing paid; paid back in full without a cancel.
+  assert.deepEqual(checks({ deliveryPaise: 5000 }).map(([mail]) => mail), ['order_confirmed', 'order_on_its_way', 'shop_new_order'])
+  assert.deepEqual(checks({ paymentState: 'UNPAID', paidAt: null }), [])
+  assert.deepEqual(checks({ refunds: [{ amountPaise: 16000, state: 'PROCESSED' }] }), [])
+  // Cancelled: what has a row, plus the cancel email when money goes back.
+  const gone = { cancelledAt: ago(1), cancelRefundPaise: 12800, ...row('MAIL_CONFIRMED', 'SENT', null, ago(29)) }
+  assert.deepEqual(checks(gone), [['order_confirmed', 'sent', null, false], ['order_cancelled', 'waiting', null, false]])
+  assert.deepEqual(checks({ ...gone, cancelRefundPaise: 0 }).map(([mail]) => mail), ['order_confirmed'])
+  assert.deepEqual(orderMails({ ...open, ...gone }, undefined, at)[0], { mail: 'order_confirmed', to: 'customer', state: 'sent', at: ago(29).toISOString(), reason: null, canSend: false })
+  assert.deepEqual(orderMails(open, undefined, at).map(({ to }) => to), ['customer', 'customer', 'customer', 'shop', 'shop'])
+})
+
+test('each check: sent, waiting, failed with its reason, and when it may be sent by hand', () => {
+  const confirmed = (...args) => check('order_confirmed', row('MAIL_CONFIRMED', ...args))
+  assert.deepEqual(confirmed('SENT'), ['sent', null, true])
+  for (const state of ['QUEUED', 'SENDING']) assert.deepEqual(confirmed(state), ['waiting', null, false])
+  assert.deepEqual([confirmed('QUEUED', 'TIMEOUT'), confirmed('SENDING', 'TIMEOUT')], [['waiting', 'NO_ANSWER', true], ['waiting', 'NO_ANSWER', false]])
+  for (const [code, reason] of [['PROVIDER_ERROR', 'NO_ANSWER'], ['RATE_LIMITED', 'DAY_LIMIT'], ['AUTH_ERROR', 'KEY_REFUSED'], ['GAVE_UP', 'GAVE_UP'], ['NOT_ELIGIBLE', 'NOT_FITTING'], ['anything new', 'NOT_FITTING']]) {
+    assert.deepEqual(confirmed('FAILED', code), ['failed', reason, true])
+  }
+  // Within 24 hours the sender does it by itself.
+  assert.deepEqual(check('order_confirmed', { paidAt: ago(23) }), ['waiting', null, false])
+  // No address: the customer's email can't go, the shop's can.
+  const nobody = { customer: { email: null } }
+  assert.deepEqual([check('order_confirmed', nobody), check('shop_new_order', nobody)], [['failed', 'NO_EMAIL', false], ['not_yet', null, true]])
+  assert.deepEqual(check('order_confirmed', { ...nobody, ...row('MAIL_CONFIRMED', 'FAILED', 'NOT_ELIGIBLE') }), ['failed', 'NO_EMAIL', false])
+  // Erased or archived: shown, never sent.
+  for (const closed of [{ deliveryAddress: { erased: true }, ...nobody }, { adminArchivedAt: ago(1) }]) {
+    assert.ok(checks({ ...closed, ...row('MAIL_CONFIRMED', 'SENT') }).every(([, , , canSend]) => !canSend))
+    assert.deepEqual(check('order_confirmed', closed), ['not_yet', null, false])
+  }
+  assert.deepEqual(check('order_on_its_way', { dispatchedAt: ago(40) }), ['not_yet', null, true])
+  // The courier link: its own row, 7 days, and a trusted address.
+  const charge = { ...sentLink, ...row(mailChannels(sentLink).delivery_charge, 'SENT') }
+  assert.deepEqual([check('delivery_charge', charge, ago(6 * 24)), check('delivery_charge', charge, ago(7 * 24)), check('delivery_charge', charge)],
+    [['sent', null, true], ['sent', null, false], ['sent', null, false]])
+  assert.deepEqual(check('delivery_charge', { ...charge, deliveryLinkUrl: 'https://rzp.io.example.test/x' }, ago(1)), ['sent', null, false])
+  const paid = { ...sentLink, deliveryChargeStatus: 'PAID', deliveryPaidAt: ago(30) }
+  assert.deepEqual([check('shop_charge_paid', paid), check('shop_charge_paid', { ...paid, deliveryRefundedAt: ago(1) })], [['not_yet', null, true], ['not_yet', null, false]])
 })

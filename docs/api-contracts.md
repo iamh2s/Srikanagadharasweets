@@ -336,7 +336,9 @@ With the same `RESEND_API_KEY`, and while `CHECKOUT_MODE` is not `off`, the cust
 
 They use the message outbox (channels `MAIL_CONFIRMED`, `MAIL_CANCELLED`, `MAIL_DISPATCH`, `ML_DC_…`), are checked against the order again before sending, and are tried until 24 hours after the event. The shop's own email and these never wait for each other.
 
-The admin order JSON adds `emails: {order_confirmed?, order_cancelled?, delivery_charge?, order_on_its_way?}`, each `queued`, `sent` (Resend took it; not proof that it arrived) or `failed`. A key is left out when there is no such email; `delivery_charge` is about the link that is open now. The field `emails` itself is left out when email is off, the customer has no stored address or is erased; `{}` means that none was queued yet. There is no route to send one again.
+The admin order JSON adds `emails: {order_confirmed?, order_cancelled?, delivery_charge?, order_on_its_way?}`, each `queued`, `sent` (Resend took it; not proof that it arrived) or `failed`. A key is left out when there is no such email; `delivery_charge` is about the link that is open now. The field `emails` itself is left out when email is off, the customer has no stored address or is erased; `{}` means that none was queued yet.
+
+It also adds `mails` (shared/orderMails.ts), every email that belongs to the order now, those to the shop too, and `[]` while email is off: `{mail, to, state, at, reason, canSend}`. `state` is `sent` (with `at`), `waiting`, `failed` or `not_yet`; `reason` (`NO_EMAIL`, `NO_ANSWER`, `DAY_LIMIT`, `KEY_REFUSED`, `GAVE_UP`, `NOT_FITTING`) is set on a failed one and on a waiting one that waits for its next try. `canSend` says whether the sender's own rules allow it now; `not_yet` with `canSend` never went, and its 24 hours are over. `paymentFailed` is `{at, reason}` while an unpaid order's last try to pay has failed, else `null`; `reason` is a code from our own list.
 
 ### New form message email for the shop
 

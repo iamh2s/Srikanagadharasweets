@@ -16,6 +16,7 @@ import { deliveryZoneAdminRoutes, deliveryZoneStore } from './deliveryZoneStore.
 import { deliveryZoneNames, type DeliveryZoneId } from '../deliveryZones.js'
 import { chargeSelect, endedCharge } from '../deliveryQuotes.js'
 import { mailLinkChannel } from './customerEmail.js'
+import { orderMails } from './orderMails.js'
 import { ADMIN_MESSAGES, courierChannel, payButtonSuffix, rupees, SEND_WINDOW_HOURS, UPDATE_OPT_IN_LABELS, unqueuedWhatsApp, type AdminMessage } from './whatsapp.js'
 import { adminStageFields, courierBackPaise, courierRefundDue, missingRefund, orderMoney, ownRefunds, stageWhere } from './orderStage.js'
 import { orderStages } from '../../shared/orderStages.js'
@@ -28,10 +29,10 @@ const paymentState = z.enum(['UNPAID', 'PAID', 'PAYMENT_REVIEW'])
 const orderData = {
   lines: { orderBy: { variantId: 'asc' } },
   offerLines: { orderBy: { offerId: 'asc' } },
-  payment: { select: { providerOrderId: true, providerPaymentId: true, state: true, reportedAt: true, failedAt: true, reviewReason: true } },
+  payment: { select: { providerOrderId: true, providerPaymentId: true, state: true, reportedAt: true, failedAt: true, failureCode: true, reviewReason: true } },
   customer: { select: { firebaseUid: true, name: true, email: true, phone: true } },
   quotes: { where: { state: 'ACTIVE' }, take: 1 },
-  notifications: { select: { channel: true, state: true, lastError: true } },
+  notifications: { select: { channel: true, state: true, lastError: true, sentAt: true } },
   captures: chargeSelect,
   refunds: ownRefunds,
 } satisfies Prisma.CommerceOrderInclude
@@ -153,8 +154,16 @@ async function courierRefunds(db: PrismaClient, rows: OrderRow[]) {
     id: detail?.match(/rfnd_\w+$/)?.[0] ?? null }]))
 }
 
+// When the open courier link of each order was made: it is only in the audit log.
+async function courierLinksMade(db: Prisma.TransactionClient, rows: OrderRow[]) {
+  const reference = { in: rows.filter(row => row.deliveryChargeStatus === 'SENT').map(row => row.id) }
+  const events = reference.in.length ? await db.adminAuditEvent.findMany({ where: { action: 'Delivery charge sent', reference },
+    orderBy: { occurredAt: 'asc' }, select: { reference: true, occurredAt: true } }) : []
+  return new Map(events.map(event => [event.reference, event.occurredAt]))
+}
+
 function asOrder(row: OrderRow, at: number, whatsappEnabled: boolean, shares: Map<string, OrderShare>, emailsEnabled: boolean,
-  courier: Awaited<ReturnType<typeof courierRefunds>>) {
+  courier: Awaited<ReturnType<typeof courierRefunds>>, linksMade: Awaited<ReturnType<typeof courierLinksMade>>) {
   const date = row.dispatchDate.toISOString().slice(0, 10)
   const [start, end] = row.deliverySlot === 'morning' ? ['09:00', '12:00']
     : row.deliverySlot === 'afternoon' ? ['14:00', '18:00'] : ['', '']
@@ -180,6 +189,8 @@ function asOrder(row: OrderRow, at: number, whatsappEnabled: boolean, shares: Ma
       ? { state: automaticRow(row)!.state, lastError: automaticRow(row)!.lastError } : unqueuedWhatsApp(row),
     whatsappMessages: whatsAppMessages(row, whatsappEnabled).public,
     emails: customerEmails(row, emailsEnabled),
+    mails: emailsEnabled ? orderMails(row, linksMade.get(row.id)) : [],
+    paymentFailed: row.paymentState === 'UNPAID' && row.payment?.failedAt ? { at: row.payment.failedAt, reason: row.payment.failureCode ?? 'other' } : null,
     orderStatus: row.paymentState === 'PAID' ? 'Paid' : row.paymentState === 'PAYMENT_REVIEW' ? 'Payment review'
       : row.expiresAt.getTime() <= at ? 'Expired' : 'Awaiting payment',
     quote: { pincode: address.pincode ?? '', slot: { startsAt: start ? date + 'T' + start : date, endsAt: end ? date + 'T' + end : date },
@@ -348,8 +359,8 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
       where: { AND: [where, ...(stage ? [stageWhere(stage, at)] : []), ...(anchor ? [{ OR: [{ createdAt: { lt: anchor.createdAt } }, { createdAt: anchor.createdAt, id: { lt: anchor.id } }] }] : [])] },
       include: orderData, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 21,
     }))
-    const [shares, courier] = await Promise.all([orderShares(db, rows), courierRefunds(db, rows)])
-    res.json({ data: rows.slice(0, 20).map(row => asOrder(row, at, whatsappEnabled, shares, emailsEnabled, courier)), nextCursor: rows.length > 20 ? rows[19].id : null,
+    const [shares, courier, linksMade] = await Promise.all([orderShares(db, rows), courierRefunds(db, rows), courierLinksMade(db, rows)])
+    res.json({ data: rows.slice(0, 20).map(row => asOrder(row, at, whatsappEnabled, shares, emailsEnabled, courier, linksMade)), nextCursor: rows.length > 20 ? rows[19].id : null,
       whatsappCodes: await codes })
   })
   router.get('/orders/:id', async (req, res) => {
@@ -357,7 +368,8 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
     if (!id.success) return adminFailure(res, 400, 'INVALID_INPUT', 'Use a valid order ID.')
     const [order] = await freshOrders(req, () => db.commerceOrder.findMany({ where: { id: id.data, adminArchivedAt: null }, include: orderData }))
     if (!order) return adminFailure(res, 404, 'NOT_FOUND', 'Order unavailable.')
-    res.json({ data: asOrder(order, now(), whatsappEnabled, await orderShares(db, [order]), emailsEnabled, await courierRefunds(db, [order])) })
+    res.json({ data: asOrder(order, now(), whatsappEnabled, await orderShares(db, [order]), emailsEnabled, await courierRefunds(db, [order]),
+      await courierLinksMade(db, [order])) })
   })
 
   // An admin sends one of three WhatsApp templates (owner, 21 Dec). Only the message name comes from the client; the
