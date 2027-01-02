@@ -33,7 +33,10 @@ export type CancelReason = 'customer' | 'not_deliverable' | 'customer_asked'
 
 // The money of a paid order that is cancelled or got money back. A refund that failed still counts as on its way to the
 // customer: the shop owes it until "Try again" works. keptPaise is null while the order goes on.
-export type OrderMoney = { paidPaise: number; refundPaise: number; keptPaise: number | null; refundState: 'on_its_way' | 'done' }
+// The delivery fields: a delivery charge paid on its own link that goes back as well, and when Razorpay took the refund (null: not
+// yet). Only in the customer's order, and only when one goes back.
+export type OrderMoney = { paidPaise: number; refundPaise: number; keptPaise: number | null; refundState: 'on_its_way' | 'done'
+  deliveryBackPaise?: number; deliveryBackAt?: string | null }
 export type AdminRefund = { id: string; amountPaise: number; state: 'UNCONFIRMED' | 'PENDING' | 'PROCESSED' | 'FAILED'; createdAt: string }
 
 // POST /api/v1/admin/refunds. `cancel` also cancels the paid order; only then may amountPaise be 0.

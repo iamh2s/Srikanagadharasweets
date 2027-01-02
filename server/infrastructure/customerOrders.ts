@@ -9,7 +9,7 @@ import { zoneFor, type DeliveryZoneRow } from '../deliveryZones.js'
 import { chargeSelect, endedCharge, ORDER_TAIL, orderAmounts, QUOTE_HOLD, QUOTE_LIMIT, storedSend } from '../deliveryQuotes.js'
 import type { testPaymentStore } from '../razorpayTest.js'
 import { orderCoupon } from './couponStore.js'
-import { customerStageFields, orderMoney, ownRefunds, quoteView } from './orderStage.js'
+import { customerMoney, customerStageFields, ownRefunds, quoteView } from './orderStage.js'
 import { offerPrice } from './foundationSpecialOffers.js'
 import { enqueueMessage, QUOTE_OPT_IN_LABEL, WHATSAPP_OPT_IN_LABEL } from './whatsapp.js'
 
@@ -48,7 +48,7 @@ function publicOrder(order: Order, now: number) {
   // The status, the live link and the quote deadline (docs/delivery-quotes-spec.md §9, §11).
   const { active, linkExpired, waiting, status } = quoteView(order, now)
   return {
-    id: order.id, status, ...customerStageFields(order, now), money: orderMoney(order), currency: 'INR', createdAt: order.createdAt, paidAt: order.paidAt,
+    id: order.id, status, ...customerStageFields(order, now), money: customerMoney(order), currency: 'INR', createdAt: order.createdAt, paidAt: order.paidAt,
     heldUntil: order.heldUntil, expiresAt: order.expiresAt, dispatchDate: order.dispatchDate.toISOString().slice(0, 10),
     deliverySlot: order.deliverySlot, deliveryAddress: order.deliveryAddress, deliveryZone: order.deliveryZone,
     // The expected arrival window for a dispatched order; null for local delivery and orders placed before zones existed.

@@ -110,6 +110,26 @@ test('no address, no money, an old event or an erased person gives no row', asyn
   for (const [n, order] of none.entries()) assert.deepEqual(await states(order), {}, 'order ' + n)
 })
 
+test('the cancel email names a paid delivery charge only when it goes back', async t => {
+  logsOf(t)
+  const paid = { deliveryChargePaise: 20600, deliveryChargeStatus: 'PAID', deliveryPaidAt: ago(2) }
+  const before = { ...old, ...cancelled, cancelledAt: ago(1) }
+  for (const [data, sum] of [[{ ...before, ...paid }, '1,206'], [{ ...before, ...paid, deliveryRefundedAt: new Date() }, '1,206'],
+    [{ ...before, ...paid, dispatchedAt: ago(3), deliveryPaidAt: ago(0.5) }, '1,206'], [{ ...before, ...paid, dispatchedAt: ago(1.5) }, '1,000'], [before, '1,000'],
+    // Nothing of the sweets goes back: the email still goes for the charge alone, and not at all when that stays too.
+    [{ ...before, ...paid, cancelRefundPaise: 0 }, '206'], [{ ...before, ...paid, cancelRefundPaise: 0, dispatchedAt: ago(1.5) }, null], [{ ...before, cancelRefundPaise: 0 }, null]]) {
+    await settle()
+    const order = await pay(data)
+    const { calls, request } = resend()
+    await customerEmailSender(db, config, request).run()
+    assert.deepEqual(await states(order), sum ? { MAIL_CANCELLED: 'SENT' } : {})
+    if (!sum) continue
+    const mail = calls.find(call => call.subject.includes(order.id.slice(0, 8).toUpperCase()))
+    assert.match(mail.text, new RegExp('Goes back to you: ₹' + sum + '\n'))
+    assert.equal(mail.text.includes('You paid for delivery: ₹206'), sum !== '1,000')
+  }
+})
+
 test('what changed while an email waits is seen before it is sent', async t => {
   logsOf(t)
   for (const [data, change, channel, code] of [

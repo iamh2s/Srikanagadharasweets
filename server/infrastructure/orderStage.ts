@@ -82,6 +82,22 @@ export function orderMoney(order: MoneyRow): OrderMoney | null {
   return { paidPaise: order.totalPaise, refundPaise, keptPaise: order.cancelledAt ? order.totalPaise - refundPaise : null,
     refundState: refundSum(order.refunds, 'PROCESSED') >= refundPaise ? 'done' : 'on_its_way' }
 }
+// A paid courier charge goes back whole when the order was refunded in full, cancelled before it was sent, or cancelled before this
+// charge was paid. `backPaise` is what goes back of the order's own payment. orderEmail.ts has the same rule in SQL.
+type CourierRow = { deliveryChargeStatus: string, deliveryChargePaise: number | null, deliveryPaidAt: Date | null,
+  cancelledAt: Date | null, dispatchedAt: Date | null, totalPaise: number }
+export const courierBackPaise = (order: CourierRow, backPaise: number) => order.deliveryChargeStatus === 'PAID' &&
+  (backPaise >= order.totalPaise || (order.cancelledAt && (!order.dispatchedAt || (order.deliveryPaidAt && order.deliveryPaidAt >= order.cancelledAt))))
+  ? order.deliveryChargePaise ?? 0 : 0
+type CourierMoneyRow = MoneyRow & CourierRow & { deliveryRefundedAt: Date | null }
+export const courierRefundDue = (order: CourierMoneyRow) =>
+  !order.deliveryRefundedAt && courierBackPaise(order, orderMoney(order)?.refundPaise ?? 0) > 0
+// The customer also sees the courier charge that goes back; the fields are there only when one does.
+export function customerMoney(order: CourierMoneyRow): OrderMoney | null {
+  const money = orderMoney(order)
+  const deliveryBackPaise = money && courierBackPaise(order, money.refundPaise)
+  return money && deliveryBackPaise ? { ...money, deliveryBackPaise, deliveryBackAt: order.deliveryRefundedAt?.toISOString() ?? null } : money
+}
 export const ownRefunds = { where: { providerPaymentId: null }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
   select: { id: true, amountPaise: true, state: true, createdAt: true } } satisfies Prisma.CommerceOrder$refundsArgs
 

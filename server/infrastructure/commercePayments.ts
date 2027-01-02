@@ -196,7 +196,7 @@ export function createCommercePaymentService(db: PrismaClient, { keyId, keySecre
 
 export function commercePaymentRoutes(
   db: PrismaClient, customerOnly: RequestHandler, credentials: Credentials,
-  request = fetch, now = Date.now, adminOnly?: RequestHandler, closing = false,
+  request = fetch, now = Date.now, adminOnly?: RequestHandler, closing = false, emailsOn = false,
 ) {
   const routes = Router()
   const parser = json({ limit: '4kb', inflate: false })
@@ -446,7 +446,11 @@ export function commercePaymentRoutes(
   })
   if (adminOnly) {
     routes.use('/admin/refunds', commerceRefundRoutes(db, adminOnly, keyId, keySecret, request, now, credentials.mode,
-      (orderId, res) => quotes.closeCourierLink(orderId, { uid: String(res.locals.adminUid), requestId: String(res.locals.requestId) })))
+      async (orderId, res) => {
+        const actor = { uid: String(res.locals.adminUid), requestId: String(res.locals.requestId) }
+        await quotes.closeCourierLink(orderId, actor)
+        await quotes.refundCourier(orderId, actor)
+      }))
     routes.get('/admin/payment-review', adminOnly, async (_req, res) => {
       const queue = await db.commercePayment.findMany({
         where: { OR: [{ state: { in: ['CREATING', 'PENDING', 'REVIEW'] } }, { reviewReason: { not: null } }] },
@@ -471,7 +475,7 @@ export function commercePaymentRoutes(
         fail(res, 503, 'PAYMENT_UNCONFIRMED', 'The provider status could not be confirmed.')
       }
     })
-    routes.use('/admin', deliveryQuoteAdminRoutes(db, quotes, adminOnly, now))
+    routes.use('/admin', deliveryQuoteAdminRoutes(db, quotes, adminOnly, now, emailsOn))
   }
   const parseError: ErrorRequestHandler = (error, _req, res, next) => {
     if ([400, 413, 415].includes(error.status)) fail(res, error.status, 'INVALID_INPUT', 'Invalid payment request body.')

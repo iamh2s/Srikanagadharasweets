@@ -35,7 +35,7 @@ const refundData = ({ id, orderId, amountPaise, reason, state, providerRefundId,
 
 export function commerceRefundRoutes(db: PrismaClient, adminOnly: RequestHandler,
   keyId: string, keySecret: string, request = fetch, now = Date.now, mode: 'test' | 'live' = 'test',
-  // Runs after a refund of the order's own payment is saved; it never throws (the courier link clean-up).
+  // Runs once Razorpay was asked about a new refund of the order's own payment; it never throws (the courier link and charge).
   afterRefund: (orderId: string, res: Response) => Promise<void> = async () => {},
 ) {
   const routes = Router()
@@ -203,19 +203,27 @@ export function commerceRefundRoutes(db: PrismaClient, adminOnly: RequestHandler
         ALREADY_CANCELLED: 'This order is already cancelled.' }
       return fail(res, 409, result.error, messages[result.error])
     }
-    if (result.created && !capturePaymentId) await afterRefund(orderId, res)
-    if (!result.refund) return res.status(result.created ? 201 : 200).json({ data: null })
+    const settle = async () => { if (result.created && !capturePaymentId) await afterRefund(orderId, res) }
+    if (!result.refund) {
+      await settle()
+      return res.status(result.created ? 201 : 200).json({ data: null })
+    }
     // A repeated cancel only reads; "Check again" is what asks Razorpay.
     if (!result.created && cancel) return res.status(result.refund.state === 'UNCONFIRMED' ? 202 : 200).json({ data: refundData(result.refund) })
     // A same-key retry of a request Razorpay never confirmed sends it again (lookup first, so never twice).
     if (!result.created && result.refund.providerRefundId) return res.json({ data: refundData(result.refund) })
+    let refund = result.refund
+    let status = result.created ? 201 : 200
     try {
-      res.status(result.created ? 201 : 200).json({ data: refundData(await refresh(result.refund, result.providerId)) })
+      refund = await refresh(refund, result.providerId)
     } catch (error) {
       // A busy database answers 503, and a same-key retry is safe; anything else leaves the saved request accepted.
       if (isDependencyUnavailable(error)) throw error
-      res.status(202).json({ data: refundData(result.refund) })
+      status = 202
     }
+    // After the order's own refund: one that Razorpay refused doesn't send the courier charge back while the order goes on.
+    await settle()
+    res.status(status).json({ data: refundData(refund) })
   })
 
   routes.post('/:id/check', async (req, res) => {

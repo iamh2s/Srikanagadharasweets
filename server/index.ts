@@ -220,6 +220,7 @@ const payments =
         Date.now,
         identity.adminOnly,
         closing,
+        Boolean(customerMail),
       )
     : undefined
 

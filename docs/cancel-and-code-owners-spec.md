@@ -51,9 +51,9 @@ With `cancel`, in the same transaction as the refund row:
 
 A failed refund is still owed. The admin order shows it as `cancel.missingPaise`, and it blocks the customer's data deletion. "Try again" is a normal refund of exactly that amount, without `cancel`.
 
-The courier charge is a payment of its own, never part of these amounts. `courierRefundDue` asks the shop to refund it in Razorpay when the parcel was not sent, or when it was paid after the cancel. After the refund the admin presses **Refunded in Razorpay**, which stores the time (`deliveryRefundedAt`) and takes the reminder off.
+The courier charge is a payment of its own, never part of these amounts. It goes back whole when the parcel was not sent, or when it was paid after the cancel (`courierRefundDue`). The server sends it back with the cancel; for one that is still due the admin's button sends it. `deliveryRefundedAt` stores the time (docs/api-contracts.md).
 
-The WhatsApp message "order cancelled" goes only when more than ₹0 goes back, because its text names the amount.
+The WhatsApp message "order cancelled" goes only when more than ₹0 goes back (the sweets' money, a paid delivery charge, or both), because its text names the amount.
 
 **A cancelled paid order is no sale any more.** Every place that reads `PAID` must decide:
 

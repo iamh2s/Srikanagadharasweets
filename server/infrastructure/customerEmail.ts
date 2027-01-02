@@ -5,8 +5,9 @@ import { button, card, esc, facts, note, page, plain, words } from '../../shared
 import { paymentModeOf } from '../config/environment.js'
 import type { PrismaClient } from '../generated/prisma/client.js'
 import { emailRound, type OrderEmailConfig, sendOrderEmail } from './orderEmail.js'
+import { courierBackPaise } from './orderStage.js'
 import { trustedShortUrl } from './paymentLinks.js'
-import { buyerFirstName, cancelledParameters, claimNotification, courierChannel, deliveryChargeParameters, dispatchParameters, istTime, orderParameters, type Outcome, PAY_BUTTON_BASE, payButtonSuffix,
+import { buyerFirstName, cancelledParameters, cancelReturnsCourier, claimNotification, courierChannel, deliveryChargeParameters, dispatchParameters, istTime, orderParameters, type Outcome, PAY_BUTTON_BASE, payButtonSuffix,
   recordNotification, refundedPaise, REQUEST_TOPICS, rupees, SEND_WINDOW_HOURS, sweetsText } from './whatsapp.js'
 
 // The customer's own order emails (owner, 31 Dec: no WhatsApp for now): the words and the look. Each is a colour version and
@@ -30,10 +31,13 @@ export function confirmedMail(order: Parameters<typeof orderParameters>[0] & Par
     + later.map(note).join('') + button(esc(ordersPage), 'See my order'))
 }
 
-export function cancelledMail(order: Parameters<typeof cancelledParameters>[0] & { totalPaise: number }) {
-  const [name, , back] = cancelledParameters(order)
+// deliveryBackPaise: a delivery charge paid on its own link that goes back too; 0 when there is none or it stays.
+export function cancelledMail(order: Parameters<typeof cancelledParameters>[0] & { totalPaise: number, deliveryBackPaise?: number }) {
+  const { deliveryBackPaise = 0 } = order
+  const [name, , back] = cancelledParameters({ ...order, refundedPaise: order.refundedPaise + deliveryBackPaise })
   const kept = order.totalPaise - order.refundedPaise
   const rows: Facts = [['Order', number(order.id)], ['You paid', '₹' + rupees(order.totalPaise)],
+    ...(deliveryBackPaise ? [['You paid for delivery', '₹' + rupees(deliveryBackPaise)] satisfies [string, string]] : []),
     ...(kept > 0 ? [['Cancellation charge', '₹' + rupees(kept)] satisfies [string, string]] : []), ['Goes back to you', '₹' + back]]
   const when = `The money goes back to your original payment method within ${REFUND_BUSINESS_DAYS} business days.`
   return mail(`Your order ${number(order.id)} is cancelled`, name, ['your order is cancelled.', lines(rows), when],
@@ -90,7 +94,7 @@ export const mailLinkChannel = (linkId: string) => courierChannel(linkId).replac
 type Recheck = { id: string, erased: boolean, buyerName: string | null, email: string | null, paid: boolean, cancelledAt: Date | null, inWindow: boolean,
   totalPaise: number, refundedPaise: number, deliveryPaise: number, dispatchDate: Date, deliverySlot: string, deliveryMinDays: number | null, deliveryMaxDays: number | null,
   dispatchedAt: Date | null, courierName: string | null, trackingNumber: string | null,
-  deliveryChargeStatus: string, deliveryChargePaise: number | null, deliveryLinkId: string | null, deliveryLinkUrl: string | null }
+  deliveryChargeStatus: string, deliveryChargePaise: number | null, deliveryPaidAt: Date | null, deliveryLinkId: string | null, deliveryLinkUrl: string | null }
 
 export function customerEmailSender(db: PrismaClient, config: CustomerMailConfig, request: typeof fetch = fetch) {
   // Found from stored data, so no payment, cancel or courier route knows about them. When a courier link was made is only in the
@@ -101,7 +105,7 @@ export function customerEmailSender(db: PrismaClient, config: CustomerMailConfig
     FROM since, "CommerceOrder" o JOIN "Customer" c ON c."id" = o."customerId" CROSS JOIN LATERAL (SELECT ${refundedPaise} AS "back") r
     CROSS JOIN LATERAL (VALUES
       ('MAIL_CONFIRMED', o."cancelledAt" IS NULL AND r."back" < o."totalPaise" AND o."paidAt" > since."at"),
-      ('MAIL_CANCELLED', o."cancelledAt" > since."at" AND r."back" > 0),
+      ('MAIL_CANCELLED', o."cancelledAt" > since."at" AND (r."back" > 0 OR (o."deliveryChargeStatus" = 'PAID' AND ${cancelReturnsCourier}))),
       ('MAIL_DISPATCH', o."cancelledAt" IS NULL AND r."back" < o."totalPaise" AND o."dispatchedAt" > since."at"),
       ('ML_DC_' || left(encode(sha256(convert_to(o."deliveryLinkId", 'UTF8')), 'hex'), 10), o."cancelledAt" IS NULL AND r."back" < o."totalPaise"
         AND o."deliveryChargeStatus" = 'SENT' AND o."deliveryLinkUrl" LIKE ${PAY_BUTTON_BASE + '%'} AND EXISTS (SELECT 1 FROM "AdminAuditEvent" a
@@ -117,18 +121,22 @@ export function customerEmailSender(db: PrismaClient, config: CustomerMailConfig
     const fail = (code: 'ERASED' | 'NOT_ELIGIBLE' | 'GAVE_UP'): Outcome => ({ kind: 'fail', code })
     const [order] = await db.$queryRaw<Recheck[]>`
       SELECT o."id", e."erased", CASE WHEN NOT e."erased" THEN c."name" END AS "buyerName", CASE WHEN NOT e."erased" THEN c."email" END AS "email", o."paymentState" = 'PAID' AS "paid", o."cancelledAt", o."totalPaise", ${refundedPaise} AS "refundedPaise",
-        COALESCE(CASE ${row.channel} WHEN 'MAIL_CONFIRMED' THEN o."paidAt" WHEN 'MAIL_CANCELLED' THEN o."cancelledAt" WHEN 'MAIL_DISPATCH' THEN o."dispatchedAt"
+        COALESCE(CASE ${row.channel} WHEN 'MAIL_CONFIRMED' THEN o."paidAt" WHEN 'MAIL_CANCELLED' THEN o."cancelledAt" WHEN 'MAIL_DISPATCH' THEN GREATEST(o."dispatchedAt",
+            (SELECT max(a."occurredAt") FROM "AdminAuditEvent" a WHERE a."action" = 'Order on the way sent again' AND a."reference" = o."id"::text))
           ELSE (SELECT max(a."occurredAt") FROM "AdminAuditEvent" a WHERE a."action" = 'Delivery charge sent' AND a."reference" = o."id"::text) END
           > now() - ${SEND_WINDOW_HOURS}::int * interval '1 hour', false) AS "inWindow",
         o."deliveryPaise", o."dispatchDate", o."deliverySlot", o."deliveryMinDays", o."deliveryMaxDays", o."dispatchedAt", o."courierName", o."trackingNumber",
-        o."deliveryChargeStatus"::text AS "deliveryChargeStatus", o."deliveryChargePaise", o."deliveryLinkId", o."deliveryLinkUrl"
+        o."deliveryChargeStatus"::text AS "deliveryChargeStatus", o."deliveryChargePaise", o."deliveryPaidAt", o."deliveryLinkId", o."deliveryLinkUrl"
       FROM "CommerceOrder" o JOIN "Customer" c ON c."id" = o."customerId"
         CROSS JOIN LATERAL (SELECT (o."deliveryAddress"->>'erased') IS NOT DISTINCT FROM 'true' AS "erased") e WHERE o."id" = ${row.orderId}::uuid`
     if (order?.erased) return fail('ERASED')
     if (!order?.paid || !order.email || !mailable.test(order.email)) return fail('NOT_ELIGIBLE')
     const { email } = order
     const send = async (mail: CustomerMail) => order.inWindow ? sendOrderEmail(config, addressed(config, mail, email), row.id, request) : fail('GAVE_UP')
-    if (row.channel === 'MAIL_CANCELLED') return order.cancelledAt && order.refundedPaise > 0 ? send(cancelledMail(order)) : fail('NOT_ELIGIBLE')
+    if (row.channel === 'MAIL_CANCELLED') {
+      const deliveryBackPaise = courierBackPaise(order, order.refundedPaise)
+      return order.cancelledAt && order.refundedPaise + deliveryBackPaise > 0 ? send(cancelledMail({ ...order, deliveryBackPaise })) : fail('NOT_ELIGIBLE')
+    }
     if (order.cancelledAt || order.refundedPaise >= order.totalPaise) return fail('NOT_ELIGIBLE')
     if (row.channel === 'MAIL_DISPATCH') return order.dispatchedAt ? send(dispatchMail(order)) : fail('NOT_ELIGIBLE')
     if (row.channel === 'MAIL_CONFIRMED') {

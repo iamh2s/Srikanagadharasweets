@@ -2,7 +2,7 @@ import type { PrismaClient } from '../generated/prisma/client.js'
 import { adminPath } from '../../shared/adminRoute.js'
 import { storeEmail } from '../../shared/storeLocation.js'
 import { paymentModeOf } from '../config/environment.js'
-import { claimNotification, newOrderParameters, type Outcome, placeText, recordNotification, refundedPaise, rupees, SEND_WINDOW_HOURS } from './whatsapp.js'
+import { cancelReturnsCourier, claimNotification, newOrderParameters, type Outcome, placeText, recordNotification, refundedPaise, rupees, SEND_WINDOW_HOURS } from './whatsapp.js'
 
 // One plain email to the shop for every paid order, and one for every paid delivery charge (owner, 31 Dec), sent through Resend over the order outbox. Off without
 // RESEND_API_KEY; it does not need WhatsApp. Never the customer's name, phone, street or email. Logs carry fixed events only.
@@ -30,7 +30,7 @@ export function orderEmail(config: OrderEmailConfig, order: Parameters<typeof ne
     text: [`Order: ${number}`, `Total: ₹${total}`, `Sweets: ${sweets}`, `Town and PIN code: ${place}`, '', `Open the orders: ${config.ordersPage}`].join('\n') }
 }
 
-// `open`: the parcel still has to go. `refundDue`: the same rule as the admin's order (postgresAdmin.ts courierRefundDue).
+// `open`: the parcel still has to go. `refundDue`: the same rule as the admin's order (orderStage.ts courierRefundDue).
 export function deliveryPaidEmail(config: OrderEmailConfig, order: { id: string, deliveryChargePaise: number, deliveryAddress: unknown, open: boolean, refundDue: boolean }) {
   const number = order.id.slice(0, 8).toUpperCase()
   const next = order.refundDue ? ['This order is cancelled. Please send the delivery charge back: open the order.']
@@ -96,7 +96,7 @@ export function orderEmailSender(db: PrismaClient, config: OrderEmailConfig, req
   async function attemptDelivery(row: { id: string, orderId: string }): Promise<Outcome> {
     const [order] = await db.$queryRaw<PaidDelivery[]>`
       SELECT o."id", o."deliveryChargePaise", o."deliveryAddress", (o."dispatchedAt" IS NULL AND o."cancelledAt" IS NULL) AS "open",
-        (${refundedPaise} >= o."totalPaise" OR COALESCE(o."cancelledAt" IS NOT NULL AND (o."dispatchedAt" IS NULL OR o."deliveryPaidAt" >= o."cancelledAt"), false)) AS "refundDue",
+        (${refundedPaise} >= o."totalPaise" OR ${cancelReturnsCourier}) AS "refundDue",
         (o."deliveryChargeStatus" = 'PAID' AND o."deliveryRefundedAt" IS NULL AND o."deliveryChargePaise" IS NOT NULL) AS "eligible",
         COALESCE(o."deliveryPaidAt" > now() - ${SEND_WINDOW_HOURS}::int * interval '1 hour', false) AS "inWindow"
       FROM "CommerceOrder" o WHERE o."id" = ${row.orderId}::uuid`

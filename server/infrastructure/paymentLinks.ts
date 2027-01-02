@@ -19,6 +19,11 @@ export const linkedPayment = z.object({
   currency: z.string().length(3), status: z.string().max(24), created_at: z.number().int().positive(),
 })
 export type LinkedPayment = z.infer<typeof linkedPayment>
+// receipt is null on a refund made by hand in Razorpay (https://razorpay.com/docs/api/refunds/fetch-multiple-refund-payment.md).
+const linkRefund = z.object({
+  id: z.string().regex(/^rfnd_[A-Za-z0-9]{1,64}$/), payment_id: paymentId, amount: z.number().int().positive(), currency: z.string().length(3),
+  receipt: z.string().nullish(), status: z.enum(['pending', 'processed', 'failed']),
+})
 const linkList = z.object({ payment_links: z.array(providerLink).max(20) })
 
 // Only Razorpay's own short-link hosts are ever shown to a buyer or an admin (§3 step 3).
@@ -43,10 +48,10 @@ export type LinkRequest = { amountPaise: number, referenceId: string, expireBy: 
 
 // Each call has its own timeout (2 s by default, §4); `deadline` (Date.now() ms) caps it inside a webhook's budget.
 export function paymentLinkClient(request: typeof fetch, keyId: string, keySecret: string, timeoutMs = 2000) {
-  const call = (path: string, body?: object, deadline?: number, limitMs = timeoutMs) => {
+  const call = (path: string, body?: object, deadline?: number, limitMs = timeoutMs, headers?: Record<string, string>) => {
     const left = deadline === undefined ? limitMs : Math.min(limitMs, deadline - Date.now())
     if (left < 50) return Promise.reject(new Error('Provider budget spent'))
-    return requestRazorpay(request, keyId, keySecret, path, body, undefined, left)
+    return requestRazorpay(request, keyId, keySecret, path, body, headers, left)
   }
   return {
     // notify false and no reminders: nothing reaches the buyer before transaction B commits (§3 steps 3, 5).
@@ -79,6 +84,15 @@ export function paymentLinkClient(request: typeof fetch, keyId: string, keySecre
     },
     async notify(id: string, medium: 'sms' | 'email') {
       await call('payment_links/' + linkId.parse(id) + '/notify_by/' + medium, {})
+    },
+    // shortcut: the payment's latest 100 refunds; a payment with more needs skip paging.
+    async refunds(id: string, deadline?: number) {
+      return z.object({ items: z.array(linkRefund) }).parse(await call('payments/' + paymentId.parse(id) + '/refunds?count=100', undefined, deadline)).items
+    },
+    // Razorpay takes the receipt as an idempotency key of the payment too, so neither key can send the money twice.
+    async refund(id: string, amountPaise: number, receipt: string, deadline?: number) {
+      return linkRefund.parse(await call('payments/' + paymentId.parse(id) + '/refund', { amount: amountPaise, receipt }, deadline, 8_000,
+        { 'X-Refund-Idempotency': receipt }))
     },
     async payment(id: string, deadline?: number) {
       return linkedPayment.parse(await call('payments/' + paymentId.parse(id), undefined, deadline))

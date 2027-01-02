@@ -7,7 +7,7 @@ import { Prisma, type PrismaClient } from '../generated/prisma/client.js'
 import { recentAdminAuth } from '../security/identity.js'
 import { adminFailure, recheckAdmin, recordAction } from './adminCatalog.js'
 import type { createFoundation } from './foundation.js'
-import { missingRefund } from './orderStage.js'
+import { courierRefundDue, missingRefund } from './orderStage.js'
 import { canonicalGmail } from './superAdminManagement.js'
 import { customerOwner, knownEnquiryKey, knownKey } from './whatsappVerify.js'
 
@@ -83,17 +83,18 @@ async function orderFlags(db: Db, customerIds: string[], orderIds: string[], now
   const rows = await db.commerceOrder.findMany({
     where: { OR: [{ customerId: { in: customerIds } }, { id: { in: orderIds } }] }, orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     select: { id: true, customerId: true, totalPaise: true, paymentState: true, quoteState: true, heldUntil: true, dispatchedAt: true,
-      cancelledAt: true, cancelRefundPaise: true,
+      cancelledAt: true, cancelRefundPaise: true, deliveryChargeStatus: true, deliveryChargePaise: true, deliveryPaidAt: true, deliveryRefundedAt: true,
       refunds: { select: { state: true, providerPaymentId: true, amountPaise: true } },
       captures: { select: { providerPaymentId: true, reason: true, amountPaise: true } } },
   })
+  const own = (order: typeof rows[number]) => ({ ...order, refunds: order.refunds.filter(refund => refund.providerPaymentId === null) })
   return rows.map((order): OrderFlags => ({
     id: order.id, customerId: order.customerId, large: order.totalPaise >= largePaise,
     open: order.quoteState === 'AWAITING_QUOTE' || (order.paymentState === 'PAID' && !order.dispatchedAt && !order.cancelledAt) ||
       (order.paymentState === 'UNPAID' && (order.quoteState === null || order.quoteState === 'QUOTED') && order.heldUntil.getTime() > now),
-    // The last part: a cancel whose approved money has not all gone back (its refund failed).
+    // Also a cancel whose approved money has not all gone back (its refund failed), or a paid courier charge that is due back.
     review: order.paymentState === 'PAYMENT_REVIEW' ||
-      missingRefund({ ...order, refunds: order.refunds.filter(refund => refund.providerPaymentId === null) }) > 0 ||
+      missingRefund(own(order)) > 0 || courierRefundDue(own(order)) ||
       order.refunds.some(refund => refund.state === 'UNCONFIRMED' || refund.state === 'PENDING') ||
       order.captures.some(capture => capture.reason === 'UNVERIFIED' || (extraCaptures.has(capture.reason) && capture.amountPaise - order.refunds
         .filter(refund => refund.providerPaymentId === capture.providerPaymentId && refund.state !== 'FAILED')

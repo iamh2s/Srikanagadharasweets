@@ -8,7 +8,8 @@ import { checkoutDetails } from '../security/identity.js'
 import { isDependencyUnavailable } from './dependencyUnavailable.js'
 import type { ApplyCapture, CaptureEvent, CaptureTarget } from './commercePayments.js'
 import { providerStatus, providerWords, trustedShortUrl, type LinkCustomer, type PaymentLinkClient, type ProviderLink } from './paymentLinks.js'
-import { enqueueMessage } from './whatsapp.js'
+import { courierRefundDue, ownRefunds } from './orderStage.js'
+import { enqueueMessage, rupees } from './whatsapp.js'
 
 // The shop's delivery quote (docs/delivery-quotes-spec.md §3–§5): claim, Razorpay Payment Link, commit, then notify.
 // Lock order everywhere: the order row, then its DeliveryQuote rows, then Product rows.
@@ -557,7 +558,7 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
   // order at a time, so one bad order can't jam the batch (M6).
   async function sweep(batch = 10) {
     const instant = new Date(now())
-    const counts = { orders: 0, ended: 0, verified: 0, closed: 0, courierPaid: 0, failed: 0 }
+    const counts = { orders: 0, ended: 0, verified: 0, closed: 0, courierPaid: 0, courierDueAgain: 0, failed: 0 }
     const due = await db.$queryRaw<{ orderId: string }[]>`
       WITH due AS (
         -- SKIP LOCKED is on the order row, which is always locked before its quote rows (auditor checklist).
@@ -608,6 +609,23 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
     for (const { linkId } of couriers) {
       try {
         if (await deliveryLinkEvent(linkId, Date.now() + 10_000) === 'paid') counts.courierPaid++
+      } catch {
+        counts.failed++
+      }
+    }
+    // Courier charges sent back in the last 14 days; not in the first hour, when Razorpay's list may not show the refund yet.
+    // Only refunds this server made (the audit row ends with their ID): one made by hand may have gone back outside Razorpay.
+    // shortcut: 10 at random each round; add a last-checked time when hundreds go back in two weeks.
+    const sentBack = await db.$queryRaw<{ id: string, linkId: string, charge: number, refundedAt: Date }[]>`
+      SELECT "id", "deliveryLinkId" AS "linkId", "deliveryChargePaise" AS "charge", "deliveryRefundedAt" AS "refundedAt" FROM "CommerceOrder"
+      WHERE "deliveryRefundedAt" BETWEEN ${new Date(instant.getTime() - 14 * 86_400_000)} AND ${new Date(instant.getTime() - 3_600_000)}
+        AND "deliveryLinkId" IS NOT NULL AND "deliveryChargePaise" IS NOT NULL
+        AND (SELECT a."detail" FROM "AdminAuditEvent" a WHERE a."action" = 'Courier charge refunded' AND a."reference" = "CommerceOrder"."id"::text
+          ORDER BY a."occurredAt" DESC, a."id" DESC LIMIT 1) ~ 'rfnd_[A-Za-z0-9]+$'
+      ORDER BY random() LIMIT ${batch}`
+    for (const order of sentBack) {
+      try {
+        if (await recheckCourierRefund(order)) counts.courierDueAgain++
       } catch {
         counts.failed++
       }
@@ -739,8 +757,85 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
     }
   }
 
+  // The one payment of a courier link and how much of it is not back yet, read from Razorpay. null: the link doesn't show exactly one
+  // payment of this amount, so nothing may be sent.
+  async function courierPayment(linkId: string, charge: number, deadline: number) {
+    const link = await links.fetch(linkId, deadline)
+    const taken = (status: string) => status === 'captured' || status === 'refunded'
+    const paid = (link.payments ?? []).filter(item => item.plink_id === link.id && taken(item.status))
+    if (link.id !== linkId || link.status !== 'paid' || link.currency !== 'INR' || link.amount_paid !== charge || paid.length !== 1) return null
+    const payment = await links.payment(paid[0].payment_id, deadline)
+    if (payment.id !== paid[0].payment_id || payment.amount !== charge || payment.currency !== 'INR' || !taken(payment.status)) return null
+    const refunds = await links.refunds(payment.id, deadline)
+    return { id: payment.id, refunds, left: charge - refunds.reduce((sum, refund) => sum + (refund.status === 'failed' ? 0 : refund.amount), 0) }
+  }
+
+  // Razorpay can still fail a refund it took. Then less than the charge is back, and it shows as due again; no money is sent here.
+  async function recheckCourierRefund(order: { id: string, linkId: string, charge: number, refundedAt: Date }) {
+    const payment = await courierPayment(order.linkId, order.charge, Date.now() + 10_000)
+    if (!payment) throw new Error('The courier link does not show this one payment.')
+    if (payment.left <= 0) return false
+    return db.$transaction(async tx => {
+      const { count } = await tx.commerceOrder.updateMany({ where: { id: order.id, deliveryRefundedAt: order.refundedAt }, data: { deliveryRefundedAt: null } })
+      if (count) await audit(tx, sweepActor(), 'Courier refund came back', order.id, `₹${rupees(payment.left)} of ₹${rupees(order.charge)} is not back`)
+      return count > 0
+    })
+  }
+
+  // Sends a paid courier charge back to the customer, whole, when it is due (courierRefundDue). Razorpay's own list decides what is
+  // still missing, so a lost answer or a refund made by hand there is never paid again. Nothing is saved until Razorpay has taken the
+  // refund. Never throws: a cancel must not fail because of it, and the charge then stays due for the admin's button.
+  async function refundCourier(orderId: string, actor: Actor): Promise<Refusal | { status: 200, data: { courierRefundedAt: Date, courierRefundId: string | null } }> {
+    let code = 'COURIER_REFUND_UNCONFIRMED'
+    try {
+      return await db.$transaction(async tx => {
+        await tx.$queryRaw`SELECT "id" FROM "CommerceOrder" WHERE "id" = ${orderId}::uuid FOR UPDATE`
+        const order = await tx.commerceOrder.findUnique({ where: { id: orderId }, select: { paymentState: true, totalPaise: true, cancelledAt: true,
+          cancelRefundPaise: true, dispatchedAt: true, deliveryChargeStatus: true, deliveryChargePaise: true, deliveryPaidAt: true,
+          deliveryRefundedAt: true, deliveryLinkId: true, refunds: ownRefunds } })
+        if (!order) return refusal('NOT_FOUND', 404)
+        if (order.deliveryRefundedAt) return { status: 200 as const, data: { courierRefundedAt: order.deliveryRefundedAt, courierRefundId: null } }
+        if (!courierRefundDue(order)) return refusal('NOT_DUE')
+        const charge = order.deliveryChargePaise!
+        // Shorter than the transaction's own 20 s.
+        const deadline = Date.now() + 14_000
+        const payment = await courierPayment(order.deliveryLinkId!, charge, deadline)
+        if (!payment) {
+          code = 'COURIER_REFUND_FAILED'
+          throw new Error('The courier link does not show this one payment.')
+        }
+        const { id: paymentId, refunds, left } = payment
+        let refundId: string | null = null
+        let detail = `₹${rupees(charge)}, already back in Razorpay`
+        if (left > 0) {
+          // The same receipt until Razorpay itself reports that refund as failed.
+          const ours = 'dc-' + orderId.replaceAll('-', '') + '-'
+          const receipt = ours + refunds.filter(refund => refund.status === 'failed' && refund.receipt?.startsWith(ours)).length
+          const refund = await links.refund(paymentId, left, receipt, deadline).catch(error => {
+            if (providerStatus(error) === 400) code = 'COURIER_REFUND_FAILED'
+            throw error
+          })
+          if (refund.payment_id !== paymentId || refund.amount !== left || refund.currency !== 'INR' || refund.receipt !== receipt) throw new Error('The refund does not match.')
+          if (refund.status === 'failed') {
+            code = 'COURIER_REFUND_FAILED'
+            throw new Error('Razorpay could not make the refund.')
+          }
+          refundId = refund.id
+          detail = `₹${rupees(left)}${left === charge ? '' : ` of ₹${rupees(charge)}`}, ${refund.id}`
+        }
+        const at = new Date(now())
+        await tx.commerceOrder.update({ where: { id: orderId }, data: { deliveryRefundedAt: at } })
+        await audit(tx, actor, 'Courier charge refunded', orderId, detail)
+        return { status: 200 as const, data: { courierRefundedAt: at, courierRefundId: refundId } }
+      }, { maxWait: 5_000, timeout: 20_000 })
+    } catch (error) {
+      console.warn(JSON.stringify({ event: 'courier_refund_failed', orderId, code, status: providerStatus(error) ?? null }))
+      return code === 'COURIER_REFUND_FAILED' ? { ...refusal(code), words: providerWords(error)?.replace(/\d/g, '#') } : refusal(code, 503)
+    }
+  }
+
   return { requestQuote, resend, resolveUnfinished, applyLinkPayment, linkEvent, verifyCapture, cancelOrder, check, sweep, deliveryCharge,
-    deliveryLinkEvent, closeCourierLink }
+    deliveryLinkEvent, closeCourierLink, refundCourier }
 }
 export type DeliveryQuoteService = ReturnType<typeof deliveryQuoteService>
 
