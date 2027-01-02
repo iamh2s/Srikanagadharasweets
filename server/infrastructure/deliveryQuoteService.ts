@@ -7,7 +7,7 @@ import {
 import { checkoutDetails } from '../security/identity.js'
 import { isDependencyUnavailable } from './dependencyUnavailable.js'
 import type { ApplyCapture, CaptureEvent, CaptureTarget } from './commercePayments.js'
-import { providerStatus, providerWords, trustedShortUrl, type LinkCustomer, type PaymentLinkClient, type ProviderLink } from './paymentLinks.js'
+import { ownPayments, providerStatus, providerWords, trustedShortUrl, type LinkCustomer, type PaymentLinkClient, type ProviderLink } from './paymentLinks.js'
 import { courierRefundDue, ownRefunds } from './orderStage.js'
 import { enqueueMessage, rupees } from './whatsapp.js'
 
@@ -34,7 +34,7 @@ const unverifiedFor = 7 * 24 * 60 * 60_000
 const istDay = (instant: Date) => new Date(new Date(instant.getTime() + 330 * 60_000).toISOString().slice(0, 10) + 'T00:00:00Z')
 // The link's own captured payments. One counts whatever the link's status says (expired, cancelled): the core decides
 // whether it pays the order or waits for a refund (auditor N1, §4).
-const capturedOn = (link: ProviderLink) => (link.payments ?? []).filter(item => item.status === 'captured' && item.plink_id === link.id)
+const capturedOn = (link: ProviderLink) => ownPayments(link).filter(item => item.status === 'captured')
 const open = (order: LockedOrder) => (order.quoteState === 'AWAITING_QUOTE' || order.quoteState === 'QUOTED')
   && order.paymentState === 'UNPAID'
 
@@ -687,7 +687,7 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
         const deadline = Date.now() + 10_000
         if (order.deliveryLinkId) {
           // A link that can't be cancelled is read back: paid means done, expired or cancelled means a new one may go out.
-          const old = await links.cancel(order.deliveryLinkId, deadline).catch(() => links.fetch(order.deliveryLinkId!, deadline))
+          const old = await links.cancel(order.deliveryLinkId, deadline).catch(() => links.state(order.deliveryLinkId!, deadline))
           if (old.status === 'paid') {
             await tx.commerceOrder.update({ where: { id: orderId }, data: { deliveryChargeStatus: 'PAID', deliveryPaidAt: new Date(now()) } })
             return refusal('DELIVERY_ALREADY_PAID')
@@ -717,7 +717,7 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
       select: { id: true, deliveryChargeStatus: true, deliveryChargePaise: true } })
     if (!order) return null
     if (order.deliveryChargeStatus === 'PAID') return 'done' as const
-    const link = await links.fetch(id, deadline)
+    const link = await links.state(id, deadline)
     if (link.status === 'created' || link.status === 'partially_paid') return 'waiting' as const
     if (link.status !== 'paid') return 'done' as const
     if (link.currency !== 'INR' || link.amount_paid !== order.deliveryChargePaise) {
@@ -754,7 +754,7 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
         if (order?.deliveryChargeStatus !== 'SENT' || !order.deliveryLinkId || !(order.cancelledAt || await refundedInFull(tx, orderId))) return
         const linkId = order.deliveryLinkId
         const deadline = Date.now() + 10_000
-        const link = await links.cancel(linkId, deadline).catch(() => links.fetch(linkId, deadline))
+        const link = await links.cancel(linkId, deadline).catch(() => links.state(linkId, deadline))
         if (link.status === 'paid') {
           // Paid just before the refund: recorded as paid, so the admin is told to refund it too.
           await tx.commerceOrder.update({ where: { id: orderId }, data: { deliveryChargeStatus: 'PAID', deliveryPaidAt: new Date(now()) } })
@@ -774,7 +774,7 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
   async function courierPayment(linkId: string, charge: number, deadline: number) {
     const link = await links.fetch(linkId, deadline)
     const taken = (status: string) => status === 'captured' || status === 'refunded'
-    const paid = (link.payments ?? []).filter(item => item.plink_id === link.id && taken(item.status))
+    const paid = ownPayments(link).filter(item => taken(item.status))
     if (link.id !== linkId || link.status !== 'paid' || link.currency !== 'INR' || link.amount_paid !== charge || paid.length !== 1) return null
     const payment = await links.payment(paid[0].payment_id, deadline)
     if (payment.id !== paid[0].payment_id || payment.amount !== charge || payment.currency !== 'INR' || !taken(payment.status)) return null

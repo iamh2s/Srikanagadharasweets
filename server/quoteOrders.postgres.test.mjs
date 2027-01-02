@@ -133,13 +133,13 @@ function fakeRazorpay() {
     if ((match = path.match(/^payments\/(pay_\w+)$/))) return payments.has(match[1]) ? reply(payments.get(match[1])) : reply({}, 404)
     return reply({ error: { description: 'unexpected ' + method + ' ' + path } }, 500)
   }
-  // A captured payment on a link, as a buyer paying it leaves both.
+  // A captured payment on a link, as a buyer paying it leaves both; the link's own list names no plink_id, as Razorpay really answers.
   function pay(linkId, id, { createdAt = now } = {}) {
     const link = links.get(linkId)
     const payment = { id, order_id: 'order_' + id.slice(4), amount: link.amount, currency: 'INR', status: 'captured',
       created_at: Math.floor(createdAt / 1000) }
     payments.set(id, payment)
-    link.payments = [...(link.payments ?? []), { payment_id: id, plink_id: linkId, status: 'captured' }]
+    link.payments = [...(link.payments ?? []), { payment_id: id, status: 'captured' }]
     link.amount_paid += payment.amount
     link.status = link.amount_paid >= link.amount ? 'paid' : 'partially_paid'
     return payment

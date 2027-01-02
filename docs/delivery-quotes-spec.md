@@ -169,7 +169,7 @@ The server runs these steps. The lock order is always the order row, then its `D
 - **Bounded 503:** a webhook answers 503 only while `now < created_at + RETRY_WINDOW` (30 min). It uses the payment's `created_at` when the signed payload has a payment, else the event's. After that it records what it can and answers 204: a captured payment known from the signed payload gets a `CommerceCapture` row with reason `UNVERIFIED` (§12). The sweep and `/check` carry on from there.
 - A payment we can't attribute to ourselves is never a 503 (below). A lookup that fails is not that: it is "try again later" (R16-2).
 
-**Parsing Razorpay bodies (decided, master 11 Dec; L7).** Every Razorpay body (webhook, link fetch, payment fetch, cancel, create and notify answers) is strict on the fields we rely on: ids, `amount`, `amount_paid`, `currency`, `status`, `reference_id`, `created_at`, and `payments[].payment_id` / `plink_id` / `status`. Unknown or extra fields are ignored. A malformed or partial answer means "try again later": a 503 inside the window, the sweep, or 503 PAYMENT_UNCONFIRMED from `/check`. It is never PAYMENT_REVIEW. REVIEW is only for well-formed answers that fail a check.
+**Parsing Razorpay bodies (decided, master 11 Dec; L7).** Every Razorpay body (webhook, link fetch, payment fetch, cancel, create and notify answers) is strict on the fields we rely on: ids, `amount`, `amount_paid`, `currency`, `status`, `reference_id`, `created_at`, and `payments[].payment_id` / `status`. `payments[].plink_id` is checked only when it is there: Razorpay lists the field, but its own example of a paid link comes without it, and until 2 January 2027 no paid courier link was ever read because of that. An answer that cannot be read logs `razorpay_answer_unreadable` with field names only. Unknown or extra fields are ignored. A malformed or partial answer means "try again later": a 503 inside the window, the sweep, or 503 PAYMENT_UNCONFIRMED from `/check`. It is never PAYMENT_REVIEW. REVIEW is only for well-formed answers that fail a check.
 
 **`payment_link.paid`:**
 1. Find the row by the signed payload's `reference_id`. No row means not ours: 204 and a log line.
@@ -181,7 +181,7 @@ The server runs these steps. The lock order is always the order row, then its `D
 5. **Checks** on these well-formed answers:
    - the link id is the row's link id, and `reference_id` matches
    - `amount` = `amount_paid` = the row's `totalPaise`. The link's `status` needn't be `paid`: a captured payment counts on a link that reads `expired` or `cancelled` too, and the core decides whether it pays the order or waits for a refund (auditor N1)
-   - the payment's `plink_id` is the link id, its `status` is `captured`, its `amount` equals the total, and its currency is INR
+   - the payment's `plink_id`, when given, is the link id, its `status` is `captured`, its `amount` equals the total, and its currency is INR
 
    The link's own `order_id` is not used: it appears in Razorpay's samples but not in the documented fields.
 6. **Apply** in one transaction, through the shared core (below).

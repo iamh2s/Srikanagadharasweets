@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { endedCharge, MAX_QUOTES_PER_ORDER, orderAmounts, quoteInput, quoteIntentHash, sendPlan } from './dist/server/deliveryQuotes.js'
-import { trustedShortUrl } from './dist/server/infrastructure/paymentLinks.js'
+import { ownPayments, paymentLinkClient, trustedShortUrl } from './dist/server/infrastructure/paymentLinks.js'
 import { deliveryQuoteService } from './dist/server/infrastructure/deliveryQuoteService.js'
 import { closedParameters, dispatchParameters, istTime, newOrderParameters, quoteParameters, readQuoteMessages, shopAlertParameters, whatsAppSender }
   from './dist/server/infrastructure/whatsapp.js'
@@ -63,6 +63,26 @@ test('a link\'s short_url is trusted only on https at rzp.io or razorpay.com exa
   }
   for (const url of ['http://rzp.io/i/x', 'https://rzp.io.example.test/i/x', 'https://example.test/rzp.io', 'https://pay.rzp.io/i/x',
     'https://rzp.io:8443/i/x', 'https://buyer@rzp.io/i/x', 'rzp.io/i/x', '']) assert.equal(trustedShortUrl(url), false, url)
+})
+
+test('a paid link is read as Razorpay really answers it: its payment names no link; one that names another link never counts', async t => {
+  // The paid example of https://razorpay.com/docs/api/payments/payment-links/fetch-id-standard.md, with an expiry as ours have.
+  const answer = { id: 'plink_KBnb7I424Rc1R9', amount: 10000, amount_paid: 10000, currency: 'INR', customer: [], expire_by: 1662457339,
+    order_id: 'order_KBneAVhT2zbzsU', reference_id: '111', short_url: 'https://rzp.io/i/alaBxs0i', status: 'paid',
+    payments: [{ amount: 10000, created_at: 1661852741, method: 'card', payment_id: 'pay_KBnebtRrhTEatJ', status: 'captured' }] }
+  const client = body => paymentLinkClient(async () => Response.json(body), 'rzp_test_fixture', 'fixture')
+  const link = await client(answer).fetch(answer.id)
+  assert.deepEqual([link.status, ownPayments(link).map(item => item.payment_id)], ['paid', ['pay_KBnebtRrhTEatJ']])
+  const named = plink_id => client({ ...answer, payments: [{ ...answer.payments[0], plink_id }] }).fetch(answer.id)
+  assert.equal(ownPayments(await named(answer.id)).length, 1)
+  assert.equal(ownPayments(await named('plink_another')).length, 0)
+  // "Is it paid?" never hangs on that list, and an answer we can't read shows in the log: field names, never content.
+  const warn = t.mock.method(console, 'warn', () => {})
+  const odd = { ...answer, payments: [{ note: 'private detail' }] }
+  assert.equal((await client(odd).state(answer.id)).status, 'paid')
+  await assert.rejects(client(odd).fetch(answer.id))
+  assert.deepEqual(warn.mock.calls.map(call => JSON.parse(call.arguments[0])),
+    [{ event: 'razorpay_answer_unreadable', fields: ['payments.0.payment_id', 'payments.0.status'] }])
 })
 
 test('order amounts: a coupon comes off the sweets only, rounded as special offers are, then delivery is added', () => {
