@@ -1734,6 +1734,10 @@ test('checks for this order: a sign and a word in every row, and a send button o
   // A reason this page does not know: a plain sentence, never the code.
   assert.match(text(draw({ mails: [mail('order_confirmed', 'failed', { reason: 'NEW_CODE' })] })), /✗ Order confirmed Failed\. It did not go out\./)
   assert.match(text(draw({ mails: [mail('order_confirmed', 'waiting', { reason: 'NEW_CODE' })] })), /… Order confirmed Waiting\. It did not go out\./)
+  // Right after a failed payment the customer still has time to pay: the server waits, and there is no button.
+  const early = draw({ orderStatus: 'Awaiting payment', paidAt: null, mails: [mail('payment_failed', 'waiting', { reason: 'ANOTHER_TRY' })] })
+  assert.match(text(early), /… Payment failed Waiting: the customer has 10 minutes to try again/)
+  assert.doesNotMatch(early, /<button/)
   // E-mails off: the payment alone.
   assert.doesNotMatch(draw({ mails: [] }), /Emails to|<button/)
   assert.equal(draw({ orderStatus: undefined }), '')

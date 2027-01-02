@@ -17,6 +17,7 @@ export type OrderMail = { mail: MailKind; to: 'customer' | 'shop'; state: 'sent'
 const mailReasons: Record<string, string> = {
   NO_EMAIL: 'no email address for this customer', NO_ANSWER: 'the email service did not answer', DAY_LIMIT: 'today’s email limit is used up',
   KEY_REFUSED: 'the email service refused the shop’s key', GAVE_UP: 'not sent within 24 hours', NOT_FITTING: 'it no longer fits this order',
+  ANOTHER_TRY: 'the customer has 10 minutes to try again',
 }
 const paymentReasons: Record<string, string> = {
   cancelled: 'the customer closed the payment', timed_out: 'the payment took too long', authentication: 'the OTP or PIN check did not pass',
