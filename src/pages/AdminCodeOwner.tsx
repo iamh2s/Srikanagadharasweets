@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { type CodeBank, type CodeOwner, type CodePayout, type CodeStatement, type OrderShare, type SavedBank, type ShareFlag } from '../../shared/codeGift'
 import { Field } from '../components/Field'
 import { reportFieldError, validFormEmail } from '../data/formValidation'
@@ -321,8 +321,10 @@ const sentClock = new Intl.DateTimeFormat('en-IN', { hour: 'numeric', minute: '2
 
 type SendProps = { code: string; body: { message: 'code' } | { message: 'money'; payoutId: string }; name: string; sentAt?: string | null; csrfToken: string }
 
-/** "Send to <name>'s Gmail": the shop sends the message itself. The browser says which one, never to whom or what. */
-function SendToGmail({ code, body, name, sentAt, csrfToken, about = '', small = false, children }: SendProps & { about?: string; small?: boolean; children?: ReactNode }) {
+/** "Send to <name>'s Gmail": the shop sends the message itself. The browser says which one, never to whom or what.
+ *  `email` is only shown: the saved address, so that a typing mistake is seen before anything goes out. */
+function SendToGmail({ code, body, name, email, sentAt, csrfToken, about = '', small = false, children }: SendProps & { email: string; about?: string; small?: boolean; children?: ReactNode }) {
+  const to = useId()
   const testShop = useContext(TestShop)
   const [sending, setSending] = useState(false)
   const [justSent, setJustSent] = useState('')
@@ -343,11 +345,12 @@ function SendToGmail({ code, body, name, sentAt, csrfToken, about = '', small = 
     <p ref={result} tabIndex={-1} role="status" className="ks-code-sent">{last ? `✓ Sent, ${sentDay.format(new Date(last))}, ${sentClock.format(new Date(last))}` : ''}</p>
     <div className="ks-admin-record-actions">
       {/* Not "disabled": the button keeps the focus while it sends and after a failure. */}
-      <button type="button" className={last || small ? 'ks-admin-edit' : 'ks-admin-primary ks-code-send'} aria-disabled={sending} aria-busy={sending} onClick={() => void send()}>
+      <button type="button" className={last || small ? 'ks-admin-edit' : 'ks-admin-primary ks-code-send'} aria-disabled={sending} aria-busy={sending} aria-describedby={to} onClick={() => void send()}>
         {sending ? 'Sending…' : last ? 'Send again' : `Send to ${name}’s Gmail`}{hidden && <span className="sr-only"> {hidden}</span>}
       </button>
       {children}
     </div>
+    <p id={to} className="ks-code-to">Saved Gmail: <strong>{email}</strong></p>
     {error && <p role="alert" className="ks-code-error">{error}</p>}
     {testShop && <p className="ks-field-hint">Test shop: the message goes to the shop Gmail.</p>}
   </>
@@ -367,7 +370,7 @@ function SendMessage({ mail, ...send }: SendProps & { mail: Mail }) {
       <iframe title={`Preview of the message to ${send.name}`} sandbox="" tabIndex={-1} loading="lazy" srcDoc={'<body style="margin:0;zoom:.5;overflow-x:hidden">' + mail.html} />
     </div>
     {/* A new address starts again: what went to the old one says nothing about it. */}
-    <SendToGmail key={mail.to} {...send}>
+    <SendToGmail key={mail.to} email={mail.to} {...send}>
       <button type="button" className="ks-admin-edit" onClick={() => void copy()}>Copy link<span className="sr-only"> to the page, for {send.name}</span></button>
     </SendToGmail>
     <p className="ks-code-copied" role="status">{copied}</p>
@@ -428,7 +431,7 @@ export function Payouts({ payouts, code, owner, busy, takeBack, csrfToken }: Pay
       {payout.verifiedAt && !payout.voidedAt && <span className="ks-code-check">{paidLine(payout, owner.name)}</span>}
       {open && <span className="ks-code-check">Not confirmed yet</span>}
       {open && owner.lastPayout && (addressProblem(owner.email, owner.name) ? <span>{addressProblem(owner.email, owner.name)}</span>
-        : <div className="ks-code-send-list"><SendToGmail key={owner.email} code={code} body={{ message: 'money', payoutId: payout.id }} name={owner.name} sentAt={payout.messageSentAt}
+        : <div className="ks-code-send-list"><SendToGmail key={owner.email} code={code} body={{ message: 'money', payoutId: payout.id }} name={owner.name} email={owner.email!} sentAt={payout.messageSentAt}
           csrfToken={csrfToken} about={`for the payment of ${rupees(payout.amountPaise)}`} small /></div>)}
       {open && <span className="ks-admin-record-actions">
         {owner.lastPayout && asking !== payout.id && <button type="button" className="ks-admin-edit" disabled={busy} onClick={() => setAsking(payout.id)}>Take back<span className="sr-only"> the payment of {rupees(payout.amountPaise)}</span></button>}

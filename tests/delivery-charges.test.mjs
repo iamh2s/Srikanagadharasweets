@@ -1414,6 +1414,12 @@ test('one button sends the message; it says when it went, and the test shop says
   assert.match(sent, /class="ks-code-sent">✓ Sent, 2 January, 4:10 pm<\/p>/)
   assert.ok(sent.includes('Send again<span class="sr-only"> to Hari Prasad</span>') && !sent.includes('Send to Hari'), sent)
   assert.ok(box({}, true).includes('Test shop: the message goes to the shop Gmail.'))
+  // The whole saved address stands under the button before any click, and the button reads it out: a typing mistake shows.
+  for (const shown of [before, sent, box({}, true)]) {
+    const line = shown.match(/<p id="([^"]+)" class="ks-code-to">Saved Gmail: <strong>([^<]+)<\/strong><\/p>/)
+    assert.ok(line && line[2] === hari.email && shown.includes(`aria-describedby="${line[1]}"`), shown)
+    assert.ok(shown.indexOf(line[0]) > shown.indexOf('</button>'), 'under the button')
+  }
   // The code's own message has the time the list of codes gives.
   const code = html(AddressCheck, { code: 'RAVI10', percentOff: 10, storeOwner: true, csrfToken: 't',
     owner: { ...codeHolder, codeMessageSentAt: '2027-01-02T10:40:00.000Z' } })
@@ -1445,7 +1451,7 @@ test('later, the payments list says which payment the person has not confirmed',
   const { Payouts } = await codeOwnerModule()
   const list = (extra, owner = { ...hari, lastPayout: pending }) => html(Payouts, { payouts: [{ ...pending, ...extra }], code: 'HARI10', owner, busy: false, takeBack: () => {} })
   const open = list({})
-  for (const words of ['Not confirmed yet', 'Send to Hari Prasad’s Gmail', 'for the payment of ₹7.20', 'Take back']) assert.ok(open.includes(words), words + ' in ' + open)
+  for (const words of ['Not confirmed yet', 'Saved Gmail: <strong>' + hari.email + '</strong>', 'Send to Hari Prasad’s Gmail', 'for the payment of ₹7.20', 'Take back']) assert.ok(open.includes(words), words + ' in ' + open)
   const done = list({ verifiedAt: confirmedAt })
   assert.ok(done.includes('<strong>✓ Paid ₹7.20</strong> Confirmed by Hari Prasad, 29 December 2026') && !/<a |<button/.test(done), done)
   assert.ok(!/<a |<button/.test(list({ voidedAt: confirmedAt })))
