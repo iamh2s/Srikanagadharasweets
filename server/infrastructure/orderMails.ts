@@ -1,13 +1,11 @@
 import type { OrderMail, OrderMailName } from '../../shared/orderMails.js'
-import { mailable, mailLinkChannel } from './customerEmail.js'
+import { LINK_DAYS, mailable, mailLinkChannel } from './customerEmail.js'
 import { courierBackPaise, orderMoney } from './orderStage.js'
 import { trustedShortUrl } from './paymentLinks.js'
 import { payButtonSuffix, SEND_WINDOW_HOURS } from './whatsapp.js'
 
 const reasons: Record<string, OrderMail['reason']> = { TIMEOUT: 'NO_ANSWER', PROVIDER_ERROR: 'NO_ANSWER', RATE_LIMITED: 'DAY_LIMIT', AUTH_ERROR: 'KEY_REFUSED', GAVE_UP: 'GAVE_UP' }
 const day = 86_400_000
-// The courier link itself ends 7 days after it was made (deliveryQuoteService.ts).
-const LINK_DAYS = 7
 
 type MailOrder = Parameters<typeof orderMoney>[0] & Parameters<typeof courierBackPaise>[0] & {
   paidAt: Date | null, adminArchivedAt: Date | null, deliveryAddress: unknown, deliveryPaise: number, deliveryRefundedAt: Date | null

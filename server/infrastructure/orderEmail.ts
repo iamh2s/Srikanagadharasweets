@@ -2,7 +2,7 @@ import type { PrismaClient } from '../generated/prisma/client.js'
 import { adminPath } from '../../shared/adminRoute.js'
 import { storeEmail } from '../../shared/storeLocation.js'
 import { paymentModeOf } from '../config/environment.js'
-import { cancelReturnsCourier, claimNotification, newOrderParameters, type Outcome, placeText, recordNotification, refundedPaise, rupees, SEND_WINDOW_HOURS } from './whatsapp.js'
+import { cancelReturnsCourier, claimNotification, handSentAt, newOrderParameters, type Outcome, placeText, recordNotification, refundedPaise, rupees, SEND_WINDOW_HOURS } from './whatsapp.js'
 
 // One plain email to the shop for every paid order, and one for every paid delivery charge (owner, 31 Dec), sent through Resend over the order outbox. Off without
 // RESEND_API_KEY; it does not need WhatsApp. Never the customer's name, phone, street or email. Logs carry fixed events only.
@@ -82,7 +82,7 @@ export function orderEmailSender(db: PrismaClient, config: OrderEmailConfig, req
     if (row.channel === 'MAIL_SHOP_DC') return attemptDelivery(row)
     const [order] = await db.$queryRaw<Recheck[]>`
       SELECT o."id", o."totalPaise", o."deliveryAddress", ${refundedPaise} AS "refundedPaise",
-        (o."paymentState" = 'PAID' AND o."cancelledAt" IS NULL) AS "eligible", (o."paidAt" > now() - ${SEND_WINDOW_HOURS}::int * interval '1 hour') AS "inWindow"
+        (o."paymentState" = 'PAID' AND o."cancelledAt" IS NULL) AS "eligible", (GREATEST(o."paidAt", ${handSentAt('shop_new_order')}) > now() - ${SEND_WINDOW_HOURS}::int * interval '1 hour') AS "inWindow"
       FROM "CommerceOrder" o WHERE o."id" = ${row.orderId}::uuid`
     if ((order?.deliveryAddress as { erased?: unknown } | null)?.erased === true) return { kind: 'fail', code: 'ERASED' }
     if (!order?.eligible || order.refundedPaise >= order.totalPaise) return { kind: 'fail', code: 'NOT_ELIGIBLE' }
@@ -98,7 +98,7 @@ export function orderEmailSender(db: PrismaClient, config: OrderEmailConfig, req
       SELECT o."id", o."deliveryChargePaise", o."deliveryAddress", (o."dispatchedAt" IS NULL AND o."cancelledAt" IS NULL) AS "open",
         (${refundedPaise} >= o."totalPaise" OR ${cancelReturnsCourier}) AS "refundDue",
         (o."deliveryChargeStatus" = 'PAID' AND o."deliveryRefundedAt" IS NULL AND o."deliveryChargePaise" IS NOT NULL) AS "eligible",
-        COALESCE(o."deliveryPaidAt" > now() - ${SEND_WINDOW_HOURS}::int * interval '1 hour', false) AS "inWindow"
+        COALESCE(GREATEST(o."deliveryPaidAt", ${handSentAt('shop_charge_paid')}) > now() - ${SEND_WINDOW_HOURS}::int * interval '1 hour', false) AS "inWindow"
       FROM "CommerceOrder" o WHERE o."id" = ${row.orderId}::uuid`
     if ((order?.deliveryAddress as { erased?: unknown } | null)?.erased === true) return { kind: 'fail', code: 'ERASED' }
     if (!order?.eligible) return { kind: 'fail', code: 'NOT_ELIGIBLE' }

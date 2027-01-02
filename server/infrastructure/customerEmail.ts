@@ -4,10 +4,11 @@ import { GRIEVANCE_PROMISE } from '../../shared/supportTopics.js'
 import { button, card, esc, facts, note, page, plain, words } from '../../shared/mailDesign.js'
 import { paymentModeOf } from '../config/environment.js'
 import type { PrismaClient } from '../generated/prisma/client.js'
+import type { OrderMailName } from '../../shared/orderMails.js'
 import { emailRound, type OrderEmailConfig, sendOrderEmail } from './orderEmail.js'
 import { courierBackPaise } from './orderStage.js'
 import { trustedShortUrl } from './paymentLinks.js'
-import { buyerFirstName, cancelledParameters, cancelReturnsCourier, claimNotification, courierChannel, deliveryChargeParameters, dispatchParameters, istTime, orderParameters, type Outcome, PAY_BUTTON_BASE, payButtonSuffix,
+import { buyerFirstName, cancelledParameters, cancelReturnsCourier, claimNotification, courierChannel, deliveryChargeParameters, dispatchParameters, handSentAt, istTime, orderParameters, type Outcome, PAY_BUTTON_BASE, payButtonSuffix,
   recordNotification, refundedPaise, REQUEST_TOPICS, rupees, SEND_WINDOW_HOURS, sweetsText } from './whatsapp.js'
 
 // The customer's own order emails (owner, 31 Dec: no WhatsApp for now): the words and the look. Each is a colour version and
@@ -91,7 +92,11 @@ export const mailable = /^[^\s@<>",;]+@[^\s@<>",;]+$/
 /** One row per courier link, as on WhatsApp. */
 export const mailLinkChannel = (linkId: string) => courierChannel(linkId).replace('WA_', 'ML_')
 
-type Recheck = { id: string, erased: boolean, buyerName: string | null, email: string | null, paid: boolean, cancelledAt: Date | null, inWindow: boolean,
+/** The courier link itself ends 7 days after it was made (deliveryQuoteService.ts). */
+export const LINK_DAYS = 7
+const handNames: Record<string, OrderMailName> = { MAIL_CONFIRMED: 'order_confirmed', MAIL_CANCELLED: 'order_cancelled', MAIL_DISPATCH: 'order_on_its_way' }
+
+type Recheck = { id: string, erased: boolean, buyerName: string | null, email: string | null, paid: boolean, cancelledAt: Date | null, inWindow: boolean, linkWorks: boolean,
   totalPaise: number, refundedPaise: number, deliveryPaise: number, dispatchDate: Date, deliverySlot: string, deliveryMinDays: number | null, deliveryMaxDays: number | null,
   dispatchedAt: Date | null, courierName: string | null, trackingNumber: string | null,
   deliveryChargeStatus: string, deliveryChargePaise: number | null, deliveryPaidAt: Date | null, deliveryLinkId: string | null, deliveryLinkUrl: string | null }
@@ -121,14 +126,15 @@ export function customerEmailSender(db: PrismaClient, config: CustomerMailConfig
     const fail = (code: 'ERASED' | 'NOT_ELIGIBLE' | 'GAVE_UP'): Outcome => ({ kind: 'fail', code })
     const [order] = await db.$queryRaw<Recheck[]>`
       SELECT o."id", e."erased", CASE WHEN NOT e."erased" THEN c."name" END AS "buyerName", CASE WHEN NOT e."erased" THEN c."email" END AS "email", o."paymentState" = 'PAID' AS "paid", o."cancelledAt", o."totalPaise", ${refundedPaise} AS "refundedPaise",
-        COALESCE(CASE ${row.channel} WHEN 'MAIL_CONFIRMED' THEN o."paidAt" WHEN 'MAIL_CANCELLED' THEN o."cancelledAt" WHEN 'MAIL_DISPATCH' THEN GREATEST(o."dispatchedAt",
+        COALESCE(GREATEST(${handSentAt(handNames[row.channel] ?? 'delivery_charge')}, CASE ${row.channel} WHEN 'MAIL_CONFIRMED' THEN o."paidAt" WHEN 'MAIL_CANCELLED' THEN o."cancelledAt" WHEN 'MAIL_DISPATCH' THEN GREATEST(o."dispatchedAt",
             (SELECT max(a."occurredAt") FROM "AdminAuditEvent" a WHERE a."action" = 'Order on the way sent again' AND a."reference" = o."id"::text))
-          ELSE (SELECT max(a."occurredAt") FROM "AdminAuditEvent" a WHERE a."action" = 'Delivery charge sent' AND a."reference" = o."id"::text) END
-          > now() - ${SEND_WINDOW_HOURS}::int * interval '1 hour', false) AS "inWindow",
+          ELSE l."madeAt" END) > now() - ${SEND_WINDOW_HOURS}::int * interval '1 hour', false) AS "inWindow",
+        COALESCE(l."madeAt" > now() - ${LINK_DAYS}::int * interval '1 day', false) AS "linkWorks",
         o."deliveryPaise", o."dispatchDate", o."deliverySlot", o."deliveryMinDays", o."deliveryMaxDays", o."dispatchedAt", o."courierName", o."trackingNumber",
         o."deliveryChargeStatus"::text AS "deliveryChargeStatus", o."deliveryChargePaise", o."deliveryPaidAt", o."deliveryLinkId", o."deliveryLinkUrl"
       FROM "CommerceOrder" o JOIN "Customer" c ON c."id" = o."customerId"
-        CROSS JOIN LATERAL (SELECT (o."deliveryAddress"->>'erased') IS NOT DISTINCT FROM 'true' AS "erased") e WHERE o."id" = ${row.orderId}::uuid`
+        CROSS JOIN LATERAL (SELECT (o."deliveryAddress"->>'erased') IS NOT DISTINCT FROM 'true' AS "erased") e
+        CROSS JOIN LATERAL (SELECT max(a."occurredAt") AS "madeAt" FROM "AdminAuditEvent" a WHERE a."action" = 'Delivery charge sent' AND a."reference" = o."id"::text) l WHERE o."id" = ${row.orderId}::uuid`
     if (order?.erased) return fail('ERASED')
     if (!order?.paid || !order.email || !mailable.test(order.email)) return fail('NOT_ELIGIBLE')
     const { email } = order
@@ -145,7 +151,7 @@ export function customerEmailSender(db: PrismaClient, config: CustomerMailConfig
         db.commerceOrderOfferLine.findMany({ where: { orderId: order.id }, orderBy: { offerId: 'asc' } })])
       return send(confirmedMail({ ...order, lines, offerLines }, config.ordersPage))
     }
-    if (order.deliveryChargeStatus !== 'SENT' || order.deliveryChargePaise === null || !order.deliveryLinkId || mailLinkChannel(order.deliveryLinkId) !== row.channel
+    if (order.deliveryChargeStatus !== 'SENT' || !order.linkWorks || order.deliveryChargePaise === null || !order.deliveryLinkId || mailLinkChannel(order.deliveryLinkId) !== row.channel
       || !order.deliveryLinkUrl || !trustedShortUrl(order.deliveryLinkUrl) || !payButtonSuffix(order.deliveryLinkUrl)) return fail('NOT_ELIGIBLE')
     return send(deliveryChargeMail({ ...order, deliveryChargePaise: order.deliveryChargePaise }, order.deliveryLinkUrl))
   }

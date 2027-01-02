@@ -3,6 +3,7 @@ import { Prisma, type PrismaClient } from '../generated/prisma/client.js'
 import { deliverySlotLabel } from '../delivery.js'
 import { storedSend } from '../deliveryQuotes.js'
 import { courierBackPaise } from './orderStage.js'
+import type { OrderMailName } from '../../shared/orderMails.js'
 import type { WhatsAppError } from '../../shared/whatsapp.js'
 import { topics } from '../../shared/supportTopics.js'
 
@@ -301,6 +302,11 @@ export const cancelReturnsCourier = Prisma.sql`COALESCE(o."cancelledAt" IS NOT N
 export const refundedPaise = Prisma.sql`GREATEST(COALESCE(o."cancelRefundPaise", 0), (SELECT COALESCE(SUM(r."amountPaise"), 0) FROM "CommerceRefund" r
   WHERE r."orderId" = o."id" AND r."providerPaymentId" IS NULL AND r."state" <> 'FAILED'))::int`
 
+// When an admin last pressed "send" for this email of an order "o": its 24 hours count from then. The audit row's detail is the email's name.
+export const HAND_SEND = 'Email sent by hand'
+export const handSentAt = (mail: OrderMailName) => Prisma.sql`(SELECT max(a."occurredAt") FROM "AdminAuditEvent" a WHERE a."action" = ${HAND_SEND}
+  AND a."reference" = o."id"::text AND a."detail" = ${mail})`
+
 // One row at a time, on the database clock: a due QUEUED row, or a SENDING row whose lease ran out (its holder died).
 // Each sender takes its own rows only: the shop's emails (a new order before a paid delivery charge), the customers' emails, WhatsApp's (its channels never start with M), or R8's confirmations alone.
 const channelsOf = {
@@ -333,12 +339,13 @@ export async function recordNotification(db: PrismaClient, row: Claimed, outcome
       "leaseUntil" = NULL WHERE "id" = ${row.id}::uuid AND "claimToken" = ${row.claimToken}::uuid RETURNING "state"`
   }
   // An auth error undoes the claim's attempt, so fixing the token sends the row. A confirmation and the
-  // shop's emails give up 24 h after their payment; a quote-order row (§7) and a customer's email give up at their own check. No email
+  // shop's emails give up 24 h after their payment or the admin's click; a quote-order row (§7) and a customer's email give up at their own check. No email
   // gives up after a number of tries: a used-up daily allowance lasts for hours.
   const counted = outcome.kind === 'retry'
   const minutes = counted ? backoffMinutes[Math.min(row.attempts, backoffMinutes.length) - 1] : authBackoffMinutes
   const exhausted = counted && row.attempts >= maxAttempts && !row.channel.startsWith('M')
-  const over = Prisma.sql`${exhausted} OR CASE WHEN n."channel" = 'MAIL_SHOP_DC' THEN o."deliveryPaidAt" WHEN n."channel" IN ('WHATSAPP', 'MAIL_SHOP_ORDER') THEN o."paidAt" END
+  const over = Prisma.sql`${exhausted} OR CASE n."channel" WHEN 'MAIL_SHOP_DC' THEN GREATEST(o."deliveryPaidAt", ${handSentAt('shop_charge_paid')})
+    WHEN 'MAIL_SHOP_ORDER' THEN GREATEST(o."paidAt", ${handSentAt('shop_new_order')}) WHEN 'WHATSAPP' THEN o."paidAt" END
     <= now() - ${SEND_WINDOW_HOURS}::int * interval '1 hour'`
   return db.$queryRaw<{ state: string }[]>`UPDATE "CommerceNotification" AS n SET
     "state" = CASE WHEN ${over} THEN 'FAILED' ELSE 'QUEUED' END,

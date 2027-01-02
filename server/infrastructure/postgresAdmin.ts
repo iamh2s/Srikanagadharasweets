@@ -16,9 +16,10 @@ import { deliveryZoneAdminRoutes, deliveryZoneStore } from './deliveryZoneStore.
 import { deliveryZoneNames, type DeliveryZoneId } from '../deliveryZones.js'
 import { chargeSelect, endedCharge } from '../deliveryQuotes.js'
 import { mailLinkChannel } from './customerEmail.js'
-import { orderMails } from './orderMails.js'
-import { ADMIN_MESSAGES, courierChannel, payButtonSuffix, rupees, SEND_WINDOW_HOURS, UPDATE_OPT_IN_LABELS, unqueuedWhatsApp, type AdminMessage } from './whatsapp.js'
+import { mailChannels, orderMails } from './orderMails.js'
+import { ADMIN_MESSAGES, courierChannel, HAND_SEND, payButtonSuffix, rupees, SEND_WINDOW_HOURS, UPDATE_OPT_IN_LABELS, unqueuedWhatsApp, type AdminMessage } from './whatsapp.js'
 import { adminStageFields, courierBackPaise, courierRefundDue, missingRefund, orderMoney, ownRefunds, stageWhere } from './orderStage.js'
+import { ORDER_MAILS } from '../../shared/orderMails.js'
 import { orderStages } from '../../shared/orderStages.js'
 import type { OrderShare } from '../../shared/codeGift.js'
 
@@ -404,6 +405,46 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
       NO_WHATSAPP_OPT_IN: [409, 'The customer did not agree to this WhatsApp message.'],
       ALREADY_SENT: [409, 'This message is already queued or sent for this order.'],
       NOT_ALLOWED_NOW: [409, 'This message does not fit the order right now.'] } as const
+    if (outcome !== 'QUEUED') return adminFailure(res, errors[outcome][0], outcome, errors[outcome][1])
+    res.status(202).json({ status: 'queued' })
+  })
+
+  // Sends one email of the order once more, or for the first time (owner, 2 Jan 2027). Only its name comes from the browser; the sender
+  // writes it from the stored order, and its 24 hours count from this click.
+  router.post('/orders/:orderId/emails', json({ limit: '1kb', inflate: false }), async (req, res) => {
+    const id = identifier.safeParse(req.params.orderId)
+    const input = z.strictObject({ mail: z.enum(ORDER_MAILS) }).safeParse(req.body)
+    if (!id.success || !input.success) return adminFailure(res, 400, 'INVALID_INPUT', 'Choose one of the emails of this order.')
+    if (!await recheckAdmin(adminOnly, req, res)) return
+    const { mail } = input.data
+    const outcome = await db.$transaction(async tx => {
+      // NO KEY, as in "dispatch": the sender may be adding a row of this order right now. Then the rows, so their states hold still.
+      await tx.$queryRaw`SELECT "id" FROM "CommerceOrder" WHERE "id" = ${id.data}::uuid FOR NO KEY UPDATE`
+      await tx.$queryRaw`SELECT "id" FROM "CommerceNotification" WHERE "orderId" = ${id.data}::uuid AND "channel" LIKE 'M%' ORDER BY "id" FOR UPDATE`
+      const order = await tx.commerceOrder.findFirst({ where: { id: id.data, adminArchivedAt: null }, include: orderData })
+      if (!order) return 'NOT_FOUND'
+      if (!emailsEnabled) return 'NO_EMAIL'
+      const check = orderMails(order, (await courierLinksMade(tx, [order])).get(order.id)).find(item => item.mail === mail)
+      if (!check?.canSend) return check?.reason === 'NO_EMAIL' ? 'NO_EMAIL' : check?.state === 'waiting' ? 'MESSAGE_WAITING' : 'NOT_ALLOWED_NOW'
+      const row = { orderId: order.id, channel: mailChannels(order)[mail] }
+      if (check.state === 'waiting') {
+        // The same row and id, so Resend never sends it twice when an answer got lost.
+        await tx.commerceNotification.update({ where: { orderId_channel: row }, data: { nextAttemptAt: new Date(), lastError: null } })
+      } else {
+        if (await tx.adminAuditEvent.count({ where: { reference: order.id, occurredAt: { gt: new Date(Date.now() - 86_400_000) },
+          OR: [{ action: HAND_SEND, detail: mail }, ...(mail === 'order_on_its_way' ? [{ action: 'Order on the way sent again' }] : [])] } }) >= 3) return 'MAIL_LIMIT'
+        // A new row, because its id is the Idempotency-Key: Resend would not send the old one twice.
+        await tx.commerceNotification.deleteMany({ where: row })
+        // None added: the sender queued its own this moment.
+        if (!(await tx.commerceNotification.createMany({ data: [{ ...row, nextAttemptAt: new Date() }], skipDuplicates: true })).count) return 'MESSAGE_WAITING'
+      }
+      await recordAction(tx, res, HAND_SEND, order.id, mail)
+      return 'QUEUED'
+    }, { isolationLevel: 'ReadCommitted' })
+    const errors = { NOT_FOUND: [404, 'Order unavailable.'], NOT_ALLOWED_NOW: [409, 'This email does not fit the order right now.'],
+      MESSAGE_WAITING: [409, 'The email is just going out. Try again in a minute.'],
+      NO_EMAIL: [409, 'No email can go to this customer: there is no email address, or emails are off.'],
+      MAIL_LIMIT: [409, 'This email was sent 3 times today. Please call the customer.'] } as const
     if (outcome !== 'QUEUED') return adminFailure(res, errors[outcome][0], outcome, errors[outcome][1])
     res.status(202).json({ status: 'queued' })
   })

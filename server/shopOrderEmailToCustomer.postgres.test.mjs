@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { once } from 'node:events'
 import { test } from 'node:test'
 import { PrismaPg } from '@prisma/adapter-pg'
+import express from 'express'
 import { PrismaClient } from './dist/server/generated/prisma/client.js'
 import { customerEmailSender, readCustomerMail } from './dist/server/infrastructure/customerEmail.js'
 import { orderEmailSender, readOrderEmail } from './dist/server/infrastructure/orderEmail.js'
+import { postgresAdminRoutes } from './dist/server/infrastructure/postgresAdmin.js'
 import { courierChannel, readQuoteMessages, whatsAppSender } from './dist/server/infrastructure/whatsapp.js'
 
 // The customer's own order emails. Tests never call Resend: the sender's fetch is injected; the key is a fake shape.
@@ -241,4 +244,111 @@ test('a used-up daily allowance is tried again for hours, not eight times; the t
     assert.doesNotMatch(JSON.stringify(call), /ravi@|typed@/)
   }
   await settle()
+})
+
+// The admin's order answer and the button of each email, with the senders behind it.
+async function desk(t, emailsOn = true) {
+  const server = express().use('/admin', postgresAdminRoutes(db, {}, (req, res, next) => {
+    // 'revoked' passes the first guard and fails the write's second check.
+    res.locals.checks = (res.locals.checks ?? 0) + 1
+    if (req.get('X-Fixture-Admin') === 'revoked' && res.locals.checks > 1) return res.sendStatus(403)
+    res.locals.adminUid = 'fixture-admin'
+    res.locals.requestId ??= randomUUID()
+    next()
+  }, undefined, undefined, undefined, undefined, Date.now, false, undefined, emailsOn)).listen(0, '127.0.0.1')
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  await once(server, 'listening')
+  const base = 'http://127.0.0.1:' + server.address().port + '/admin/orders/'
+  const post = (id, body, admin = 'fixture') => fetch(base + id + '/emails', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Fixture-Admin': admin }, body: JSON.stringify(body) })
+  const read = async order => (await (await fetch(base + order.id)).json()).data
+  return { post, read,
+    press: async (order, mail) => { const answer = await post(order.id, { mail }); return answer.status === 202 ? (await answer.json()).status : (await answer.json()).error.code },
+    check: async (order, mail) => { const { state, reason, canSend } = (await read(order)).mails.find(item => item.mail === mail) ?? {}; return [state, reason, canSend] } }
+}
+const rowId = async (order, channel) => (await db.commerceNotification.findUnique({ where: { orderId_channel: { orderId: order.id, channel } } }))?.id
+const pressed = order => db.adminAuditEvent.findMany({ where: { action: 'Email sent by hand', reference: order.id }, orderBy: [{ occurredAt: 'asc' }, { id: 'asc' }], select: { actor: true, detail: true } })
+
+test('the admin sends an email by hand: a failed one, one that never went, and a sent one again, each once per click', async t => {
+  logsOf(t)
+  await settle()
+  const { press, check, read } = await desk(t)
+  const { calls, request } = resend()
+  const customers = customerEmailSender(db, config, request), shop = orderEmailSender(db, shopConfig, request)
+  const mine = order => calls.filter(call => call.subject.toUpperCase().includes(order.id.slice(0, 8).toUpperCase()))
+
+  // 30 hours after the payment nothing goes by itself. By hand it does, to the account's address, and its 24 hours count from the click.
+  const order = await pay(old)
+  await customers.run()
+  await shop.run()
+  assert.deepEqual([await check(order, 'order_confirmed'), await states(order)], [['not_yet', null, true], {}])
+  assert.equal(await press(order, 'order_confirmed'), 'queued')
+  assert.deepEqual([await check(order, 'order_confirmed'), await press(order, 'order_confirmed')], [['waiting', null, false], 'MESSAGE_WAITING'])
+  await customers.run()
+  assert.deepEqual([mine(order).map(call => call.to), await check(order, 'order_confirmed')], [['ravi@example.test'], ['sent', null, true]])
+  assert.ok((await read(order)).mails[0].at)
+  // Once more, with a new id, because Resend would drop the old one.
+  const first = await rowId(order, 'MAIL_CONFIRMED')
+  assert.equal(await press(order, 'order_confirmed'), 'queued')
+  const second = await rowId(order, 'MAIL_CONFIRMED')
+  await customers.run()
+  assert.deepEqual([mine(order).map(call => call.key), first === second], [[first, second], false])
+  // The third is the last one of the day; other emails and other orders have their own count.
+  assert.equal(await press(order, 'order_confirmed'), 'queued')
+  await customers.run()
+  assert.equal(await press(order, 'order_confirmed'), 'MAIL_LIMIT')
+  assert.deepEqual([await states(order), mine(order).length], [{ MAIL_CONFIRMED: 'SENT' }, 3])
+  await db.adminAuditEvent.updateMany({ where: { reference: order.id }, data: { occurredAt: ago(25) } })
+  assert.equal(await press(order, 'order_confirmed'), 'queued')
+  assert.deepEqual(await pressed(order), Array(4).fill({ actor: 'fixture-admin', detail: 'order_confirmed' }))
+
+  // The shop's own email too, and a busy service doesn't end it, although the payment is 30 hours old.
+  assert.equal(await press(order, 'shop_new_order'), 'queued')
+  const busy = resend(503)
+  await orderEmailSender(db, shopConfig, busy.request).run()
+  assert.deepEqual([busy.calls.map(call => call.to), await check(order, 'shop_new_order')], [['srikanagadharasweets@gmail.com'], ['waiting', 'NO_ANSWER', true]])
+  // It waits for its next try: now, as the same email.
+  const waiting = await rowId(order, 'MAIL_SHOP_ORDER')
+  assert.equal(await press(order, 'shop_new_order'), 'queued')
+  assert.deepEqual([await rowId(order, 'MAIL_SHOP_ORDER'), await check(order, 'shop_new_order')], [waiting, ['waiting', null, false]])
+  await shop.run()
+  assert.deepEqual([mine(order).at(-1).key, await check(order, 'shop_new_order')], [waiting, ['sent', null, true]])
+
+  // Two clicks at once: one email.
+  const twice = await pay(old)
+  assert.deepEqual((await Promise.all([press(twice, 'order_confirmed'), press(twice, 'order_confirmed')])).sort(), ['MESSAGE_WAITING', 'queued'])
+  // A failed one, sent again with the stored courier details.
+  const sent = await pay({ ...old, dispatchedAt: ago(40), courierName: 'DTDC', trackingNumber: 'X1' })
+  await db.commerceNotification.create({ data: { orderId: sent.id, channel: 'MAIL_DISPATCH', state: 'FAILED', lastError: 'GAVE_UP', nextAttemptAt: new Date() } })
+  assert.deepEqual([await check(sent, 'order_on_its_way'), await press(sent, 'order_on_its_way')], [['failed', 'GAVE_UP', true], 'queued'])
+  await customers.run()
+  assert.match(mine(sent)[0].text, /DTDC[\s\S]*X1/)
+  await db.adminAuditEvent.createMany({ data: [1, 2].map(() => ({ actor: 'fixture', action: 'Order on the way sent again', reference: sent.id, requestId: randomUUID() })) })
+  assert.equal(await press(sent, 'order_on_its_way'), 'MAIL_LIMIT')
+})
+
+test('an email by hand is refused when it does not fit, has no address, or the browser asks for more than its name', async t => {
+  logsOf(t)
+  await settle()
+  const { post, press, check, read } = await desk(t)
+  const order = await pay(old)
+  for (const body of [{}, { mail: 'anything' }, { mail: 'order_confirmed', to: 'x@example.test' }, { mail: 'order_confirmed', text: 'x' }]) assert.equal((await post(order.id, body)).status, 400)
+  assert.deepEqual([(await post('x', { mail: 'order_confirmed' })).status, (await post(randomUUID(), { mail: 'order_confirmed' })).status, (await post(order.id, { mail: 'order_confirmed' }, 'revoked')).status], [400, 404, 403])
+  for (const mail of ['order_cancelled', 'delivery_charge', 'order_on_its_way', 'shop_charge_paid']) assert.equal(await press(order, mail), 'NOT_ALLOWED_NOW', mail)
+  // An old link doesn't work any more: refused, and the sender refuses it too.
+  const late = await pay({ ...old, ...link('late', 7 * 24 + 1) }), works = await pay({ ...old, ...link('works', 3 * 24) })
+  assert.deepEqual([await press(late, 'delivery_charge'), await press(works, 'delivery_charge')], ['NOT_ALLOWED_NOW', 'queued'])
+  await db.adminAuditEvent.create({ data: { actor: 'fixture', action: 'Email sent by hand', reference: late.id, detail: 'delivery_charge', requestId: randomUUID() } })
+  await db.commerceNotification.create({ data: { orderId: late.id, channel: linkChannel('late'), nextAttemptAt: new Date() } })
+  const { calls, request } = resend()
+  await customerEmailSender(db, config, request).run()
+  assert.deepEqual([await states(late), await states(works), calls.length], [{ [linkChannel('late')]: 'NOT_ELIGIBLE' }, { [linkChannel('works')]: 'SENT' }, 1])
+  // No address, erased, archived, cancelled; and with emails off there are no checks at all.
+  const nobody = await pay({ ...old, customer: await buyer(null) })
+  assert.deepEqual([await press(nobody, 'order_confirmed'), await check(nobody, 'order_confirmed')], ['NO_EMAIL', ['failed', 'NO_EMAIL', false]])
+  assert.equal(await press(await pay({ ...old, deliveryAddress: erased }), 'order_confirmed'), 'NOT_ALLOWED_NOW')
+  assert.equal(await press(await pay({ ...old, adminArchivedAt: new Date() }), 'order_confirmed'), 'NOT_FOUND')
+  assert.equal(await press(await pay({ ...old, ...cancelled }), 'order_confirmed'), 'NOT_ALLOWED_NOW')
+  const off = await desk(t, false)
+  assert.deepEqual([await off.press(order, 'order_confirmed'), (await off.read(order)).mails, (await read(order)).paymentFailed], ['NO_EMAIL', [], null])
+  assert.deepEqual([await states(order), await pressed(order)], [{}, []])
 })
