@@ -318,7 +318,7 @@ export async function claimNotification(db: PrismaClient, kind: keyof typeof cha
     WITH due AS (
       SELECT "id" FROM "CommerceNotification"
       WHERE ${channelsOf[kind]} AND (("state" = 'QUEUED' AND "nextAttemptAt" <= now()) OR ("state" = 'SENDING' AND "leaseUntil" < now()))
-      ORDER BY "channel" = 'MAIL_SHOP_DC', "nextAttemptAt", "id" LIMIT 1 FOR UPDATE SKIP LOCKED
+      ORDER BY "channel" IN ('MAIL_SHOP_DC', 'MAIL_PAY_FAILED'), "nextAttemptAt", "id" LIMIT 1 FOR UPDATE SKIP LOCKED
     )
     UPDATE "CommerceNotification" AS n
     SET "state" = 'SENDING', "leaseUntil" = now() + interval '2 minutes', "claimToken" = gen_random_uuid(), "attempts" = n."attempts" + 1

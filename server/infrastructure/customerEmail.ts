@@ -32,12 +32,13 @@ export function confirmedMail(order: Parameters<typeof orderParameters>[0] & Par
     + later.map(note).join('') + button(esc(ordersPage), 'See my order'))
 }
 
-export function paymentFailedMail(order: { id: string, buyerName: string | null, totalPaise: number } & Parameters<typeof sweetsText>[0], ordersPage: string) {
+export function paymentFailedMail(order: { id: string, buyerName: string | null, totalPaise: number } & Parameters<typeof sweetsText>[0], shop: string) {
   const rows: Facts = [['Order', number(order.id)], ['Sweets', sweetsText(order).replaceAll(' × ', '\u00a0×\u00a0')]]
   const what = 'your payment did not go through, so your order is not confirmed.', back = 'If your bank took the money, it usually comes back by itself within 5 to 7 working days.'
-  const amount = '₹' + rupees(order.totalPaise)
-  return mail(`Payment failed for your order ${number(order.id)}`, buyerFirstName(order.buyerName), [what, lines([...rows, ['Not paid', amount]]), 'Try again: ' + ordersPage, back],
-    'Payment<br>failed', words(what) + card('NOT PAID', amount, facts(...rows)) + button(esc(ordersPage), 'Try again') + note(back))
+  const amount = '₹' + rupees(order.totalPaise), notBack = 'Not back after 7 working days?', checkout = shop + '/checkout', contact = shop + '/contact'
+  return mail(`Payment failed for your order ${number(order.id)}`, buyerFirstName(order.buyerName), [what, lines([...rows, ['Not paid', amount]]), 'Try again: ' + checkout, back, notBack + ' Write to us on our contact page: ' + contact],
+    'Payment<br>failed', words(what) + card('NOT PAID', amount, facts(...rows)) + button(esc(checkout), 'Try again') + note(back)
+      + note(`${notBack} <a href="${esc(contact)}" style="color:inherit">Write to us on our contact page</a>.`))
 }
 
 // deliveryBackPaise: a delivery charge paid on its own link that goes back too; 0 when there is none or it stays.
@@ -113,7 +114,9 @@ type Recheck = { id: string, erased: boolean, buyerName: string | null, email: s
 const payFailed = Prisma.sql`(p."failedAt" IS NOT NULL AND p."reportedAt" IS NULL AND o."paymentState" = 'UNPAID' AND o."quoteState" IS NULL AND o."cancelledAt" IS NULL
   AND NOT EXISTS (SELECT 1 FROM "CommerceCapture" k WHERE k."orderId" = o."id"))`
 
-export function customerEmailSender(db: PrismaClient, config: CustomerMailConfig, request: typeof fetch = fetch) {
+export function customerEmailSender(db: PrismaClient, config: CustomerMailConfig, request: typeof fetch = fetch,
+  // commercePayments.ts: asks Razorpay. Without it no "payment failed" email goes out.
+  stillFailed: (orderId: string) => Promise<boolean> = async () => false) {
   // Found from stored data, so no payment, cancel or courier route knows about them. When a courier link was made is only in the
   // audit log, written with the link; without that check every open link would be mailed on the first run.
   const enqueueEvents = () => db.$executeRaw`WITH since AS (SELECT now() - ${SEND_WINDOW_HOURS}::int * interval '1 hour' AS "at")
@@ -161,6 +164,7 @@ export function customerEmailSender(db: PrismaClient, config: CustomerMailConfig
     const failedMail = row.channel === 'MAIL_PAY_FAILED'
     if (!(failedMail ? order?.payFailed : order?.paid) || !order.email || !mailable.test(order.email)) return fail('NOT_ELIGIBLE')
     const { email } = order
+    if (failedMail && order.inWindow && !await stillFailed(order.id)) return fail('NOT_ELIGIBLE')
     const send = async (mail: CustomerMail) => order.inWindow ? sendOrderEmail(config, addressed(config, mail, email), row.id, request) : fail('GAVE_UP')
     if (row.channel === 'MAIL_CANCELLED') {
       const deliveryBackPaise = courierBackPaise(order, order.refundedPaise)
@@ -172,7 +176,8 @@ export function customerEmailSender(db: PrismaClient, config: CustomerMailConfig
       const [lines, offerLines] = await Promise.all([
         db.commerceOrderLine.findMany({ where: { orderId: order.id }, orderBy: { variantId: 'asc' } }),
         db.commerceOrderOfferLine.findMany({ where: { orderId: order.id }, orderBy: { offerId: 'asc' } })])
-      return send((failedMail ? paymentFailedMail : confirmedMail)({ ...order, lines, offerLines }, config.ordersPage))
+      const items = { ...order, lines, offerLines }
+      return send(failedMail ? paymentFailedMail(items, new URL(config.ordersPage).origin) : confirmedMail(items, config.ordersPage))
     }
     if (order.deliveryChargeStatus !== 'SENT' || !order.linkWorks || order.deliveryChargePaise === null || !order.deliveryLinkId || mailLinkChannel(order.deliveryLinkId) !== row.channel
       || !order.deliveryLinkUrl || !trustedShortUrl(order.deliveryLinkUrl) || !payButtonSuffix(order.deliveryLinkUrl)) return fail('NOT_ELIGIBLE')

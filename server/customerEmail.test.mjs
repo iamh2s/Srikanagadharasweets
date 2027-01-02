@@ -141,8 +141,8 @@ test('each check: sent, waiting, failed with its reason, and when it may be sent
 })
 
 test('the failed payment email says that the order is not confirmed, and how to try again', () => {
-  const mail = paymentFailedMail({ ...order, buyerName: '<b>Ravi</b>', lines: [{ productName: 'Ghee <Mysore> Pak', weightGrams: 250, quantity: 1 }] }, 'https://shop.example.test/account/orders')
-  has(mail, 'your payment did not go through, so your order is not confirmed.', '₹1,249.50', '3F2A9C1E', '250g', 'https://shop.example.test/account/orders', 'Try again', 'within 5 to 7 working days.')
+  const mail = paymentFailedMail({ ...order, buyerName: '<b>Ravi</b>', lines: [{ productName: 'Ghee <Mysore> Pak', weightGrams: 250, quantity: 1 }] }, 'https://shop.example.test')
+  has(mail, 'your payment did not go through, so your order is not confirmed.', '₹1,249.50', '3F2A9C1E', '250g', 'https://shop.example.test/checkout', 'Try again', 'within 5 to 7 working days.', 'Not back after 7 working days?', 'https://shop.example.test/contact')
   assert.equal(mail.subject, 'Payment failed for your order 3F2A9C1E')
   assert.doesNotMatch(mail.html, /<b>Ravi|<Mysore>|Chennai|9000000001|Gift Receiver/)
 })

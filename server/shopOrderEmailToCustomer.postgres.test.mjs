@@ -68,7 +68,8 @@ function resend(...answers) {
 function logsOf(t) {
   const lines = []
   for (const method of ['log', 'info', 'warn', 'error']) t.mock.method(console, method, (...args) => { lines.push(args.map(String).join(' ')) })
-  t.after(() => { for (const line of lines) assert.doesNotMatch(line, /re_fixture|@|9000071234|Ravi|rzp|Chennai/) })
+  // Node's own notice about the database driver ("pg@9.0") is not ours.
+  t.after(() => { for (const line of lines.filter(line => !line.includes('DeprecationWarning'))) assert.doesNotMatch(line, /re_fixture|@|9000071234|Ravi|rzp|Chennai/) })
   return lines
 }
 
@@ -269,7 +270,7 @@ async function desk(t, emailsOn = true) {
 const rowId = async (order, channel) => (await db.commerceNotification.findUnique({ where: { orderId_channel: { orderId: order.id, channel } } }))?.id
 // An unpaid order whose last try to pay failed this many minutes ago.
 const failedPay = (minutes, { customer, payment, ...data } = {}) => pay({ customer, paymentState: 'UNPAID', paidAt: null,
-  payment: { create: { state: 'PENDING', failedAt: new Date(Date.now() - minutes * 60_000), failureCode: 'declined', ...payment } }, ...data })
+  payment: { create: { state: 'PENDING', providerOrderId: 'order_' + randomUUID().replaceAll('-', ''), failedAt: new Date(Date.now() - minutes * 60_000), failureCode: 'declined', ...payment } }, ...data })
 const pressed = order => db.adminAuditEvent.findMany({ where: { action: 'Email sent by hand', reference: order.id }, orderBy: [{ occurredAt: 'asc' }, { id: 'asc' }], select: { actor: true, detail: true } })
 
 test('the admin sends an email by hand: a failed one, one that never went, and a sent one again, each once per click', async t => {
@@ -296,8 +297,8 @@ test('the admin sends an email by hand: a failed one, one that never went, and a
   const second = await rowId(order, 'MAIL_CONFIRMED')
   await customers.run()
   assert.deepEqual([mine(order).map(call => call.key), first === second], [[first, second], false])
-  // The third is the last one of the day; other emails and other orders have their own count.
-  assert.equal(await press(order, 'order_confirmed'), 'queued')
+  // The third is the last one of the day, however many clicks come at once; other emails and other orders have their own count.
+  assert.deepEqual((await Promise.all([1, 2, 3].map(() => press(order, 'order_confirmed')))).sort(), ['MESSAGE_WAITING', 'MESSAGE_WAITING', 'queued'])
   await customers.run()
   assert.equal(await press(order, 'order_confirmed'), 'MAIL_LIMIT')
   assert.deepEqual([await states(order), mine(order).length], [{ MAIL_CONFIRMED: 'SENT' }, 3])
@@ -312,9 +313,14 @@ test('the admin sends an email by hand: a failed one, one that never went, and a
   assert.deepEqual([busy.calls.map(call => call.to), await check(order, 'shop_new_order')], [['srikanagadharasweets@gmail.com'], ['waiting', 'NO_ANSWER', true]])
   // It waits for its next try: now, as the same email.
   const waiting = await rowId(order, 'MAIL_SHOP_ORDER')
+  // Not while the sender has it in hand.
+  await db.commerceNotification.update({ where: { id: waiting }, data: { state: 'SENDING', leaseUntil: new Date(Date.now() + 60_000) } })
+  assert.equal(await press(order, 'shop_new_order'), 'MESSAGE_WAITING')
+  await db.commerceNotification.update({ where: { id: waiting }, data: { state: 'QUEUED', leaseUntil: null } })
   assert.equal(await press(order, 'shop_new_order'), 'queued')
   assert.deepEqual([await rowId(order, 'MAIL_SHOP_ORDER'), await check(order, 'shop_new_order')], [waiting, ['waiting', null, false]])
   await shop.run()
+  assert.equal((await db.commerceNotification.findUnique({ where: { id: waiting } })).attempts, 2)
   assert.deepEqual([mine(order).at(-1).key, await check(order, 'shop_new_order')], [waiting, ['sent', null, true]])
 
   // Two clicks at once: one email.
@@ -366,9 +372,12 @@ test('a failed payment: one email per order, 10 minutes after the last try, only
     paid: await failedPay(11, { paymentState: 'PAID', paidAt: ago(30) }), review: await failedPay(11, { paymentState: 'PAYMENT_REVIEW' }), gone: await failedPay(11, { cancelledAt: new Date(), cancelReason: 'customer' }),
     quote: await failedPay(11, { quoteState: 'QUOTED' }), late: await failedPay(11, { captures: capture }), nobody: await failedPay(11, { customer: await buyer(null) }), erased: await failedPay(11, { deliveryAddress: erased }) }
   const { calls, request } = resend()
-  const sender = customerEmailSender(db, config, request)
+  const asked = []
+  let answer = async () => true
+  const sender = customerEmailSender(db, config, request, id => { asked.push(id); return answer() })
   await Promise.all([sender.run(), sender.run()])
   await sender.run()
+  assert.deepEqual(asked, [failed.id])
   assert.deepEqual([calls.map(call => call.to), await states(failed)], [['ravi@example.test'], { MAIL_PAY_FAILED: 'SENT' }])
   assert.match(calls[0].text, /your payment did not go through, so your order is not confirmed[\s\S]*₹1,249\.50/)
   for (const [name, order] of Object.entries(quiet)) assert.deepEqual(await states(order), {}, name)
@@ -383,5 +392,17 @@ test('a failed payment: one email per order, 10 minutes after the last try, only
   // Paid before the email went out: it no longer fits.
   await db.commerceOrder.update({ where: { id: quiet.old.id }, data: { paymentState: 'PAID', paidAt: ago(30) } })
   await sender.run()
-  assert.deepEqual([calls.length, await states(quiet.old), await check(quiet.old, 'payment_failed')], [2, { MAIL_PAY_FAILED: 'NOT_ELIGIBLE' }, [undefined, undefined, undefined]])
+  // Razorpay doesn't answer: later. It shows money: never. And a sender that can't ask sends none.
+  const open = await failedPay(11), money = await failedPay(11), unasked = await failedPay(11)
+  await customerEmailSender(db, config, request).run()
+  for (const order of [open, money, unasked]) assert.deepEqual(await states(order), { MAIL_PAY_FAILED: 'NOT_ELIGIBLE' })
+  await db.commerceNotification.deleteMany({ where: { orderId: { in: [open.id, money.id] } } })
+  answer = async () => { throw new Error('Razorpay is down') }
+  await sender.run()
+  assert.equal((await states(open)).MAIL_PAY_FAILED, 'QUEUED')
+  answer = async () => asked.at(-1) === open.id
+  await due()
+  await sender.run()
+  assert.deepEqual([await states(open), await states(money)], [{ MAIL_PAY_FAILED: 'SENT' }, { MAIL_PAY_FAILED: 'NOT_ELIGIBLE' }])
+  assert.deepEqual([calls.length - 1, await states(quiet.old), await check(quiet.old, 'payment_failed')], [2, { MAIL_PAY_FAILED: 'NOT_ELIGIBLE' }, [undefined, undefined, undefined]])
 })

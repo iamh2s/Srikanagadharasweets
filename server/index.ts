@@ -237,7 +237,7 @@ const startup = foundation
     if (whatsapp || orderMail) {
       const sender = whatsapp && whatsAppSender(foundation.prisma, whatsapp, fetch, quoteMessages)
       const email = orderMail && orderEmailSender(foundation.prisma, orderMail)
-      const customers = customerMail && customerEmailSender(foundation.prisma, customerMail)
+      const customers = customerMail && customerEmailSender(foundation.prisma, customerMail, fetch, payments?.stillFailed)
       const enquiries = orderMail && enquiryEmailSender(foundation.prisma, orderMail)
       const receipts = customerMail && receiptSender(foundation.prisma, customerMail)
       stopWhatsApp = startWhatsAppLoop(() => messageRound(sender, email, customers, enquiries, receipts))

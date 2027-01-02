@@ -2114,16 +2114,29 @@ test('order stages: payment failures, the processing marker, DB-only reads and t
   assert.deepEqual(await seen(), [null, null])
   // The newest try counts: one that is still open or has the money is no failure.
   for (const status of ['created', 'authorized']) {
-    tried(2, status, now + 1000)
+    tried(2, status, now)
     await checker.reconcile(failingProvider)
     assert.deepEqual(await seen(), [null, null], status)
   }
-  tried(2, 'failed', now + 1000, 'insufficient_funds')
+  tried(2, 'failed', now, 'insufficient_funds')
   await checker.reconcile(failingProvider)
   const found = now
   now += 60_000
   await checker.reconcile(failingProvider)
   assert.deepEqual(await seen(), [found, 'insufficient_funds'])
+  // Right before the "payment failed" email: money on its way, a later try, or "Pay" pressed again stops it.
+  assert.equal(await checker.stillFailed(failing.id), true)
+  for (const status of ['captured', 'authorized', 'created', 'failed']) {
+    tried(3, status, now)
+    assert.equal(await checker.stillFailed(failing.id), false, status)
+  }
+  gatewayPayments.delete('pay_stagetry3')
+  const pressedMeanwhile = createCommercePaymentService(db, { keyId: 'rzp_test_checker', keySecret }, async (...args) => {
+    await db.commercePayment.update({ where: { orderId: failing.id }, data: { failedAt: null } })
+    return provider(...args)
+  }, () => now)
+  assert.equal(await pressedMeanwhile.stillFailed(failing.id), false)
+  await assert.rejects(createCommercePaymentService(db, { keyId: 'rzp_test_checker', keySecret }, async () => new Response(null, { status: 503 }), () => now).reconcile(failingProvider))
 
   // M4: "processing" only from a verified signature on this order's own Razorpay order.
   const verifying = await place()

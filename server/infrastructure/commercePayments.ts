@@ -152,10 +152,27 @@ export function createCommercePaymentService(db: PrismaClient, { keyId, keySecre
     })
   }
 
+  async function triesOf(id: string) {
+    const list = z.object({ items: z.array(providerPayment.extend({ error_code: z.unknown().optional(), error_reason: z.unknown().optional() })).max(100) }).parse(await provider('orders/' + id + '/payments'))
+    return list.items.filter(item => item.order_id === id).sort((a, b) => b.created_at - a.created_at)
+  }
+
+  // Asked right before the "payment failed" email: Razorpay shows no money taken or on its way and no try after the failure, and
+  // nothing changed here meanwhile. Throws when Razorpay doesn't answer.
+  async function stillFailed(id: string) {
+    const failure = () => db.commercePayment.findFirst({ where: { orderId: id, failedAt: { not: null }, reportedAt: null, order: { paymentState: 'UNPAID', cancelledAt: null } },
+      select: { providerOrderId: true, failedAt: true } })
+    const known = await failure()
+    if (!known?.failedAt || !known.providerOrderId) return false
+    const at = known.failedAt.getTime()
+    if (!(await triesOf(orderId.parse(known.providerOrderId))).every(item => item.status === 'failed' && item.created_at * 1000 <= at)) return false
+    return (await failure())?.failedAt?.getTime() === at
+  }
+
   async function reconcile(providerId: string) {
     const id = orderId.parse(providerId)
-    const list = z.object({ items: z.array(providerPayment.extend({ error_code: z.unknown(), error_reason: z.unknown() })).max(100) }).parse(await provider('orders/' + id + '/payments'))
-    const captures = list.items.filter(item => item.order_id === id && item.status === 'captured')
+    const tries = await triesOf(id)
+    const captures = tries.filter(item => item.status === 'captured')
       .sort((a, b) => a.created_at - b.created_at || a.id.localeCompare(b.id))
     if (captures.length > 1) {
       // Every capture is recorded: the earliest binds the order's review row, the rest wait for refund (auditor I-a).
@@ -164,7 +181,6 @@ export function createCommercePaymentService(db: PrismaClient, { keyId, keySecre
     }
     if (captures.length === 1) return applyCapture(captures[0])
     // No money taken and the newest try failed: recorded as Razorpay's message would, when that one never came.
-    const tries = list.items.filter(item => item.order_id === id).sort((a, b) => b.created_at - a.created_at)
     if (tries[0]?.status === 'failed' && tries.every(item => item.status === 'failed' || item.status === 'created')) {
       await db.commercePayment.updateMany({ where: { providerOrderId: id, state: 'PENDING', failedAt: null, ...stillLastTry(tries[0].created_at) },
         data: { failedAt: new Date(now()), failureCode: failureCode(tries[0].error_reason, tries[0].error_code) } })
@@ -201,7 +217,7 @@ export function createCommercePaymentService(db: PrismaClient, { keyId, keySecre
     }
     return counts
   }
-  return { provider, applyCapture, recordUnverified, reconcile, reconcileDue }
+  return { provider, applyCapture, recordUnverified, reconcile, reconcileDue, stillFailed }
 }
 
 export function commercePaymentRoutes(
@@ -211,7 +227,7 @@ export function commercePaymentRoutes(
   const routes = Router()
   const parser = json({ limit: '4kb', inflate: false })
   const { keyId, keySecret, webhookSecret } = credentials
-  const { provider, applyCapture, recordUnverified, reconcile } = createCommercePaymentService(db, credentials, request, now)
+  const { provider, applyCapture, recordUnverified, reconcile, stillFailed } = createCommercePaymentService(db, credentials, request, now)
   const links = paymentLinkClient(request, keyId, keySecret)
   const quotes = deliveryQuoteService(db, links, applyCapture, now, closing)
   const fail = (res: Response, status: number, code: string, message: string) =>
@@ -492,5 +508,5 @@ export function commercePaymentRoutes(
   routes.use(parseError)
   // The quote sweep shares this service; index.ts runs it where these routes mount (docs/delivery-quotes-spec.md §13).
   // askCharges is for the admin's order list.
-  return Object.assign(routes, { sweep: quotes.sweep, askCharges: quotes.askCharges })
+  return Object.assign(routes, { sweep: quotes.sweep, askCharges: quotes.askCharges, stillFailed })
 }
