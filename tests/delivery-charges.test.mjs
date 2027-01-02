@@ -1811,7 +1811,7 @@ test('"Order delivered": one button on a sent order, then the box for the code, 
   assert.match(typed, /<button type="submit"[^>]*disabled=""[^>]*>Confirm delivery<\/button>/, 'nothing typed yet')
   assert.ok(typed.includes('>Send a new code</button>') && typed.includes('The code works until 5 Jan, 5:05 pm.') && !typed.includes('>Order delivered</button>'), typed)
   const done = view({ stage: 'delivered', deliveredAt: '2027-01-02T11:40:00.000Z', deliveryCode: null })
-  assert.ok(done.includes('<strong>✓ Delivered</strong><span>2 Jan, 5:10 pm IST. Ravi’s commission of ₹45 can be paid now.</span>') && !/<button|<input/.test(done), done)
+  assert.ok(done.includes('<strong>✓ Delivered</strong><span>2 Jan, 5:10 pm IST. Ravi’s commission of ₹45 is now in “To pay”.</span>') && !/<button|<input/.test(done), done)
   // No person, or the person's own order: no word about a commission.
   for (const couponShare of [null, { ...sent.couponShare, sharePaise: 0 }]) assert.doesNotMatch(view({ couponShare }), /commission/)
   // Not sent yet, cancelled, or all the money back: nothing.

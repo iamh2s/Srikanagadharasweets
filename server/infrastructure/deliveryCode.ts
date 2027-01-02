@@ -24,7 +24,7 @@ const errors = {
   MAIL_LIMIT: [409, '3 codes were sent today. Please call the customer, or try again tomorrow.'],
   MAIL_OFF: [503, 'Emails are switched off on this server.'],
   MAIL_NOT_SENT: [503, 'The code was not sent. Try again in a minute.'],
-  WRONG_CODE: [422, 'This code is not right. Ask the customer for the newest code.'],
+  WRONG_CODE: [422, 'This code is not right. Ask the customer for the newest code, or send a new one.'],
   CODE_EXPIRED: [410, 'The code is too old. Send a new one.'],
   TOO_MANY_TRIES: [429, 'Too many wrong codes. Send a new one.'],
 } as const
@@ -45,6 +45,7 @@ export function deliveryCodeRoutes(db: PrismaClient, adminOnly: RequestHandler, 
   const body = json({ limit: '1kb', inflate: false })
   const orderId = z.uuid()
   // Keyed with the server's own mail key, so a copy of the database alone can't be searched for the code.
+  // A new mail key ends the open codes: the admin sends a new one.
   const macOf = (key: string, id: string, code: string) => createHmac('sha256', key).update('sks:delivery-code\n' + id + '\n' + code).digest('hex')
 
   router.post('/orders/:orderId/delivery-code', body, async (req, res) => {

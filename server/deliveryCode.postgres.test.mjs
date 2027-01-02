@@ -149,6 +149,14 @@ test('5 wrong tries end a code, also when they come at once; so does the 3rd day
   await press(order)
   await db.deliveryCode.update({ where: { orderId: order.id }, data: { expiresAt: new Date() } })
   assert.deepEqual([await type(order, codeIn()), (await read('/orders/' + order.id)).deliveryCode], [[410, 'CODE_EXPIRED'], null])
+  // The server got a new mail key: an open code no longer fits, a new one does.
+  const rekeyed = await desk(t, { mail: mailOf({ RESEND_API_KEY: 're_fixture_' + 'y'.repeat(24) }) })
+  const open = await place()
+  await press(open)
+  assert.deepEqual(await rekeyed.type(open, codeIn()), [422, 'WRONG_CODE'])
+  await later(open)
+  await rekeyed.press(open)
+  assert.equal((await rekeyed.type(open, rekeyed.codeIn()))[0], 200)
   // Two right ones at once: one delivery.
   const twice = await place()
   await press(twice)

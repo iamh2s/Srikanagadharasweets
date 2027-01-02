@@ -21,6 +21,7 @@
 .ks-courier-total { margin: 0; font-size: 13px; color: var(--gd-muted); }
 .ks-courier-total[data-ready='yes'] { font-size: 17px; font-weight: 800; line-height: 1.35; color: var(--gd-ink); }
 .ks-courier-send { justify-self: start; min-height: 48px; padding-inline: 22px; cursor: pointer; }
+.ks-admin-courier button[aria-disabled="true"] { opacity: .65; cursor: progress; }
 .ks-courier-send:disabled { background: var(--gd-track); color: var(--gd-muted); cursor: not-allowed; }
 .ks-courier-error { padding: 8px 12px; border-radius: 14px; background: var(--gd-down-bg); color: var(--gd-down); font-weight: 650; }
 .ks-admin-courier .ks-admin-courier { margin: 0; padding: 0; border-radius: 0; background: none; box-shadow: none; }
