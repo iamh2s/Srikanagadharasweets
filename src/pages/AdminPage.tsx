@@ -28,6 +28,7 @@ import { AdminWhatsAppPanel, type WhatsAppMessages } from './AdminWhatsAppPanel'
 import { mergeCharges, waitingForCharge, watchCharges } from '../data/chargeWatch'
 import { AdminOrderAlert } from './AdminOrderAlert'
 import { AdminCancelRefund, ConfirmedLink } from './AdminCancelRefund'
+import { AdminOrderChecks, AdminOrderSteps, mailSent, type OrderMail } from './AdminOrderChecks'
 import { orderNumberIn } from '../data/orderNumber'
 import { CouponsAdmin } from './AdminCoupons'
 import { orderCoupon } from './CouponCheckout'
@@ -77,6 +78,7 @@ type StoreOrder = Partial<AdminOrderStageFields> & {
   providerOrderId?: string | null; providerPaymentId?: string | null; adminNote?: string | null
   whatsapp?: OrderWhatsApp
   emails?: OrderEmails
+  mails?: OrderMail[]; paymentFailed?: { at: string | null; reason: string | null } | null
   whatsappMessages?: WhatsAppMessages
   dispatch?: SentAs | null
   // The courier charge sent to the buyer on WhatsApp with a payment link.
@@ -609,20 +611,6 @@ function SpecialOffersAdmin({ csrfToken }: { csrfToken: string }) {
 /** The name a chat greets: it goes to the order's contact, which on a gift with a receiver's number is the buyer, not the receiver. */
 export const chatName = (customer?: { recipient?: string; receiverContact?: string } | null) => customer?.receiverContact ? undefined : customer?.recipient
 
-const emailKinds: [keyof OrderEmails, string][] = [['order_confirmed', 'Order confirmed'], ['order_cancelled', 'Order cancelled'],
-  ['delivery_charge', 'Delivery charge'], ['order_on_its_way', 'On the way']]
-const emailWords = { queued: 'Waiting', sent: 'Sent', failed: 'Failed' }
-
-/** What the shop's server has mailed the customer about this order. Nothing without a row. */
-export function CustomerEmails({ emails }: { emails?: OrderEmails }) {
-  const rows = emailKinds.filter(([key]) => emails?.[key])
-  if (!rows.length) return null
-  return <><dt>Emails to the customer</dt><dd>{rows.map(([key, label]) => {
-    const word = emailWords[emails![key]!]
-    return <div key={key}>{label}: {word === 'Failed' ? <strong>{word}</strong> : word}</div>
-  })}</dd></>
-}
-
 /** How many WhatsApp codes the last 24 hours used (the count starts with the first code, not at midnight). Amber from 100 on:
  * when all are used, new customers can't check a number. */
 export function codesTodayLine(codes?: { today: number; limit: number }) {
@@ -964,7 +952,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
     }), persistent ? 200 : 0)
     return () => { window.clearTimeout(timer); controller.abort() }
   }, [section, orderRefresh, persistent, orderCursor, orderQuery, orderFrom, orderTo, orderPayment, orderStage, orderArchived])
-  // A delivery charge waiting to be paid: the list is read again, quietly, so the payment shows by itself. No "Loading", nothing moves.
+  // A payment or a delivery charge waited for, or an e-mail waiting to go: the list is read again, quietly, so it shows by itself. No "Loading", nothing moves.
   const charging = persistent && section === ordersSection && !orderArchived && orderStatus === 'ready' && waitingForCharge(orders).size > 0
   const shownOrders = useRef(orders)
   shownOrders.current = orders
@@ -1134,11 +1122,12 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
     const markSent = order.orderStatus === 'Paid' && <MarkSent csrfToken={csrfToken}
       order={{ ...order, recipient: chatName(order.quote?.customer), contact: order.quote?.customer?.contact }}
       // Changed in place: reading the list again would drop the card under a "Confirmed" filter, and the message with it.
-      changed={sent => setOrders(items => items.map(item => item.reference === order.reference ? { ...item, ...sent, stage: item.sentAt ? item.stage : 'sent' } : item))} />
+      changed={sent => setOrders(items => items.map(item => item.reference === order.reference
+        ? { ...item, ...(item.emails && mailSent(item, 'order_on_its_way')), ...sent, stage: item.sentAt ? item.stage : 'sent' } : item))} />
     return <>
       {courierPanelShows(order) && <AdminCourierCharge csrfToken={csrfToken}
         order={{ reference: order.reference, recipient: chatName(order.quote?.customer), contact: order.quote?.customer?.contact, deliveryChargeStatus: order.deliveryChargeStatus, deliveryChargePaise: order.deliveryChargePaise, deliveryLinkUrl: order.deliveryLinkUrl, deliveryPaidAt: order.deliveryPaidAt, emails: order.emails }}
-        changed={update => setOrders(items => items.map(item => item.reference === order.reference ? { ...item, ...update } : item))}>
+        changed={update => setOrders(items => items.map(item => item.reference === order.reference ? { ...item, ...(item.emails && mailSent(item, 'delivery_charge')), ...update } : item))}>
         {markSent}
       </AdminCourierCharge>}
       {!courierPanelShows(order) && markSent}
@@ -1158,7 +1147,6 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
           {order.quote.customer?.receiverContact && <><dt>Receiver’s phone number</dt><dd>{order.quote.customer.receiverContact}</dd></>}
           {order.whatsapp !== undefined && <><dt>WhatsApp</dt><dd>{whatsAppLabel(order.whatsapp)}</dd></>}
           <dt>Email</dt><dd>{order.quote.customer?.email ?? 'Unavailable'}</dd>
-          <CustomerEmails emails={order.emails} />
           <dt>Delivery address</dt><dd>{order.quote.customer
             ? [order.quote.customer.street, order.quote.customer.city, order.quote.customer.state, order.quote.pincode, order.quote.customer.country ?? 'India'].join(', ')
             : 'PIN ' + order.quote.pincode}</dd>
@@ -1176,7 +1164,10 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
         <AdminOrderMeta order={order} part="reference" />
       </div><div className="ks-order-side">
         <AdminOrderMeta order={order} part="status" />
+        {orderRoutes && persistent && section === ordersSection && !orderArchived && <AdminOrderSteps order={order} />}
         {orderRoutes && persistent && section === ordersSection && !orderArchived && orderCharge(order)}
+        <AdminOrderChecks order={order} csrfToken={csrfToken} canAct={Boolean(orderRoutes && persistent && section === ordersSection && !orderArchived)}
+          queued={mail => setOrders(items => items.map(item => item.reference === order.reference ? { ...item, ...mailSent(item, mail) } : item))} />
         {orderRoutes && persistent && section === ordersSection && !orderArchived && <AdminWhatsAppPanel order={{ ...order, recipient: chatName(order.quote?.customer), contact: order.quote?.customer?.contact }} csrfToken={csrfToken} refresh={() => setOrderRefresh(value => value + 1)} />}
         {orderRoutes && persistent && section === ordersSection && !orderArchived && order.orderStatus === 'Paid' && <ConfirmedLink
           order={{ ...order, totalPaise: order.amountPaise, recipient: chatName(order.quote?.customer), contact: order.quote?.customer?.contact }} />}

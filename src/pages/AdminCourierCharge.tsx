@@ -127,6 +127,10 @@ export async function markSent(order: MarkedOrder, courier: string, tracking: st
 export const sentUpdate = (emails: OrderEmails | undefined, done: { dispatch: SentAs; whatsappMessages?: WhatsAppMessages }) =>
   ({ ...done, sentAt: done.dispatch.at, ...(emails && { emails: { ...emails, order_on_its_way: 'queued' as const } }) })
 
+/** Every paisa of the order's own payment is back, or on its way. */
+export const allMoneyBack = (order: { amountPaise?: number; refunds?: AdminRefund[] }) =>
+  (order.refunds ?? []).reduce((sum, refund) => sum + (refund.state === 'FAILED' ? 0 : refund.amountPaise), 0) >= (order.amountPaise ?? Infinity)
+
 /** "Send: order is on the way" on a paid order, asked twice because it can't be undone. Once sent it stays, to send the
  *  e-mail again. The shop tells the customer on WhatsApp itself when there is no e-mail, unless the server does. */
 export function MarkSent({ order, csrfToken, changed, startOpen }: {
@@ -145,9 +149,8 @@ export function MarkSent({ order, csrfToken, changed, startOpen }: {
   const result = useRef<HTMLParagraphElement>(null)
   useEffect(() => { if (asking) question.current?.focus() }, [asking])
   useEffect(() => { if (sent) result.current?.focus() }, [sent])
-  const refundedInFull = (order.refunds ?? []).reduce((sum, refund) => sum + (refund.state === 'FAILED' ? 0 : refund.amountPaise), 0) >= (order.amountPaise ?? Infinity)
   // Once sent, only an e-mail can go again. Nothing for an order that is cancelled or paid back in full.
-  const canSend = !order.cancel && !refundedInFull && (!order.sentAt || Boolean(order.emails))
+  const canSend = !order.cancel && !allMoneyBack(order) && (!order.sentAt || Boolean(order.emails))
   // The box stays after its own send, to say what happened.
   if (!sent && !canSend) return null
   const again = Boolean(order.sentAt) && mailed(order.emails, 'order_on_its_way')

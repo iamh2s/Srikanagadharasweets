@@ -1,0 +1,36 @@
+/* "Checks for this order": one row per check, its button at the end. The box itself is the delivery charge box's. */
+.ks-admin-checks { gap: 8px; }
+.ks-admin-checks h4, .ks-admin-checks h5 { margin: 0; }
+.ks-admin-checks h4 { font-size: 15px; font-weight: 800; }
+.ks-admin-checks h5 { margin-top: 6px; color: var(--gd-muted); font-size: 13px; font-weight: 750; }
+.ks-admin-checks ul { margin: 0; padding: 0; list-style: none; }
+/* In a narrow card the button drops under its words instead of squeezing them. */
+.ks-check { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 8px 0; border-top: 1px solid var(--gd-line); }
+.ks-check > button { margin-inline-start: auto; }
+.ks-check > .ks-refund-confirm, .ks-check > .ks-courier-error { flex-basis: 100%; margin: 0; }
+.ks-check-sign { flex: none; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--gd-track); color: var(--gd-ink); font-weight: 800; }
+.ks-check[data-tone='ok'] .ks-check-sign { background: var(--gd-up-bg); color: var(--gd-up); }
+.ks-check[data-tone='bad'] .ks-check-sign { background: var(--gd-down-bg); color: var(--gd-down); }
+.ks-check[data-tone='wait'] .ks-check-sign { background: var(--gd-amber-bg); color: var(--gd-amber-ink); }
+.ks-check-text { flex: 1 1 8.5rem; display: grid; gap: 2px; min-width: 0; overflow-wrap: break-word; }
+.ks-check-text strong { font-size: 14px; font-weight: 800; }
+.ks-check-text span { color: var(--gd-muted); font-size: 13px; }
+.ks-check[data-tone='bad'] .ks-check-text span { color: var(--gd-down); }
+.ks-check-button, .ks-check-now { justify-content: center; min-height: 44px; padding-inline: 16px; white-space: nowrap; cursor: pointer; }
+.gd-app .ks-admin-primary.ks-check-now:not(:disabled) { background: var(--gd-up); color: var(--gd-on-black); }
+.gd-app .ks-admin-primary.ks-check-now:hover:not(:disabled) { filter: brightness(1.12); }
+.ks-check-said { margin: 0; font-size: 13px; font-weight: 750; }
+.ks-check-said:empty { position: absolute; }
+
+/* "Steps of this order": one flat line, each step a sign, its name and a word. */
+.ks-admin-steps ol { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); margin: 0; padding: 0; list-style: none; text-align: center; }
+.ks-step { position: relative; display: grid; justify-items: center; align-content: start; gap: 2px; min-width: 0; padding-inline: 4px; }
+.ks-step + .ks-step::before { content: ''; position: absolute; top: 14px; inset-inline-end: calc(50% + 21px); width: calc(100% - 42px); height: 2px; background: var(--gd-line); }
+.ks-step-sign { display: grid; place-items: center; width: 30px; height: 30px; margin-bottom: 4px; border-radius: 50%; background: var(--gd-track); color: var(--gd-muted); font-weight: 800; }
+.ks-step[data-state='done'] .ks-step-sign { background: var(--gd-up-bg); color: var(--gd-up); }
+.ks-step[data-state='failed'] .ks-step-sign { background: var(--gd-down-bg); color: var(--gd-down); }
+.ks-step[data-state='now'] .ks-step-sign { background: var(--gd-card); color: var(--gd-ink); box-shadow: inset 0 0 0 2px var(--gd-ink); }
+.ks-step strong { font-size: 13px; font-weight: 800; line-height: 1.3; }
+.ks-step small { color: var(--gd-muted); font-size: 12px; }
+.ks-step[data-state='failed'] small { color: var(--gd-down); }
+.gd-app .ks-admin-steps > p { margin: 0; color: var(--gd-ink); font-size: 14px; line-height: 1.45; }
