@@ -2212,3 +2212,63 @@ test('a sent message or concern leaves the customer a copy, gone when the form c
   assert.match(source('pages/AdminPage.tsx'), /hint="Use your lowest price of the last 30 days\. Customers see it crossed out\."/)
   assert.match(source('components/ProductStock.tsx'), /Customers see this\. Choose it only when it is true\./)
 })
+
+test('the payment window: a failed or closed payment asks the server to check, one request at a time, then opens the order page', async t => {
+  const { openPayment } = await vite.ssrLoadModule('/src/pages/openPayment.ts')
+  const realFetch = globalThis.fetch, realWindow = globalThis.window
+  const posted = [], checks = [], waiting = []
+  let options, failed
+  globalThis.window = { dispatchEvent() {}, Razorpay: class {
+    constructor(given) { options = given }
+    on(event, handler) { if (event === 'payment.failed') failed = handler }
+    open() {}
+  } }
+  const ok = data => new Response(JSON.stringify({ data }), { status: 200, headers: { 'content-type': 'application/json' } })
+  globalThis.fetch = async (url, init) => {
+    posted.push(url.replace('/api/v1/payments/', ''))
+    if (url.endsWith('/attempts')) return ok({ orderId: 'o1', providerOrderId: 'order_x', keyId: 'k', currency: 'INR', amountPaise: 100, status: 'PENDING' })
+    if (!url.endsWith('/check')) return ok({})
+    checks.push(init)
+    return new Promise((resolve, reject) => waiting.push({ answer: () => resolve(ok({ status: 'failed' })), drop: () => reject(new TypeError('offline')) }))
+  }
+  const settle = async () => { for (let turn = 0; turn < 5; turn++) await new Promise(resolve => setImmediate(resolve)) }
+  let opened = 0
+  try {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    await openPayment({ orderId: 'o1', totalPaise: 100, csrfToken: 'token', prefill: { contact: '9' }, done: () => { opened++ } })
+    // Failed twice, then closed, before the server answered: one request, and nothing opens yet.
+    failed(); failed(); options.modal.ondismiss()
+    await settle()
+    assert.deepEqual([checks.length, opened], [1, 0])
+    assert.equal(checks[0].method, 'POST')
+    assert.equal(checks[0].body, JSON.stringify({ orderId: 'o1' }))
+    assert.deepEqual(checks[0].headers, { 'Content-Type': 'application/json', 'X-SKS-Auth': '1', 'X-CSRF-Token': 'token' })
+    waiting[0].answer()
+    await settle()
+    assert.ok(opened > 0, 'the order page opens on the answer')
+    // A later failure asks again. No answer: the order page opens after 3 seconds, not before.
+    opened = 0
+    failed()
+    t.mock.timers.tick(2999)
+    await settle()
+    assert.deepEqual([checks.length, opened], [2, 0])
+    t.mock.timers.tick(1)
+    await settle()
+    assert.equal(opened, 1)
+    // "Retry" inside the window: the normal handler verifies and opens the order page, without a check of its own.
+    opened = 0
+    await options.handler({ razorpay_payment_id: 'pay_x', razorpay_order_id: 'order_x', razorpay_signature: 's' })
+    assert.deepEqual([posted.at(-1), checks.length, opened], ['verify', 2, 1])
+    // A check that cannot be sent changes nothing for the customer.
+    waiting[1].answer()
+    await settle()
+    opened = 0
+    options.modal.ondismiss()
+    waiting[2].drop()
+    await settle()
+    assert.deepEqual([checks.length, opened], [3, 1])
+  } finally {
+    globalThis.fetch = realFetch
+    globalThis.window = realWindow
+  }
+})
