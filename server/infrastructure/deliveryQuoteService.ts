@@ -614,11 +614,15 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
       }
     }
     // Courier charges sent back in the last 14 days; not in the first hour, when Razorpay's list may not show the refund yet.
+    // Only refunds this server made (the audit row ends with their ID): one made by hand may have gone back outside Razorpay.
     // shortcut: 10 at random each round; add a last-checked time when hundreds go back in two weeks.
     const sentBack = await db.$queryRaw<{ id: string, linkId: string, charge: number, refundedAt: Date }[]>`
       SELECT "id", "deliveryLinkId" AS "linkId", "deliveryChargePaise" AS "charge", "deliveryRefundedAt" AS "refundedAt" FROM "CommerceOrder"
       WHERE "deliveryRefundedAt" BETWEEN ${new Date(instant.getTime() - 14 * 86_400_000)} AND ${new Date(instant.getTime() - 3_600_000)}
-        AND "deliveryLinkId" IS NOT NULL AND "deliveryChargePaise" IS NOT NULL ORDER BY random() LIMIT ${batch}`
+        AND "deliveryLinkId" IS NOT NULL AND "deliveryChargePaise" IS NOT NULL
+        AND (SELECT a."detail" FROM "AdminAuditEvent" a WHERE a."action" = 'Courier charge refunded' AND a."reference" = "CommerceOrder"."id"::text
+          ORDER BY a."occurredAt" DESC, a."id" DESC LIMIT 1) ~ 'rfnd_[A-Za-z0-9]+$'
+      ORDER BY random() LIMIT ${batch}`
     for (const order of sentBack) {
       try {
         if (await recheckCourierRefund(order)) counts.courierDueAgain++

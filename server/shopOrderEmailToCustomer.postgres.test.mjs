@@ -126,7 +126,7 @@ test('the cancel email names a paid delivery charge only when it goes back', asy
     if (!sum) continue
     const mail = calls.find(call => call.subject.includes(order.id.slice(0, 8).toUpperCase()))
     assert.match(mail.text, new RegExp('Goes back to you: ₹' + sum + '\n'))
-    assert.equal(mail.text.includes('Delivery charge: ₹206'), sum !== '1,000')
+    assert.equal(mail.text.includes('You paid for delivery: ₹206'), sum !== '1,000')
   }
 })
 

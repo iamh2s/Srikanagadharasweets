@@ -37,7 +37,7 @@ export function cancelledMail(order: Parameters<typeof cancelledParameters>[0] &
   const [name, , back] = cancelledParameters({ ...order, refundedPaise: order.refundedPaise + deliveryBackPaise })
   const kept = order.totalPaise - order.refundedPaise
   const rows: Facts = [['Order', number(order.id)], ['You paid', '₹' + rupees(order.totalPaise)],
-    ...(deliveryBackPaise ? [['Delivery charge', '₹' + rupees(deliveryBackPaise)] satisfies [string, string]] : []),
+    ...(deliveryBackPaise ? [['You paid for delivery', '₹' + rupees(deliveryBackPaise)] satisfies [string, string]] : []),
     ...(kept > 0 ? [['Cancellation charge', '₹' + rupees(kept)] satisfies [string, string]] : []), ['Goes back to you', '₹' + back]]
   const when = `The money goes back to your original payment method within ${REFUND_BUSINESS_DAYS} business days.`
   return mail(`Your order ${number(order.id)} is cancelled`, name, ['your order is cancelled.', lines(rows), when],

@@ -1899,6 +1899,15 @@ test('a paid courier charge that is due back goes back by itself, whole and only
   assert.equal((await payments.sweep()).courierDueAgain, 0)
   assert.deepEqual([await shown(bounced), posts(bounced).length], [[true, null, null, true], 1])
   assert.deepEqual((await db.adminAuditEvent.findMany({ where: { reference: bounced.id, action: 'Courier refund came back' } })).map(event => [event.actor, event.detail]), [['payment-sweep', '₹103 of ₹103 is not back']])
+  // Marked by hand before, perhaps paid back in cash, or found already back in Razorpay: never due again by itself.
+  const cash = await stillDue()
+  await db.adminAuditEvent.create({ data: { actor: 'fixture-admin', requestId: randomUUID(), action: 'Courier charge refunded', reference: cash.id, detail: '₹103, in Razorpay' } })
+  for (const item of razorpay.refunds.values()) if (item.payment_id === byHand.paymentId) item.status = 'failed'
+  for (const order of [cash, byHand]) {
+    await db.commerceOrder.update({ where: { id: order.id }, data: { deliveryRefundedAt: new Date(at) } })
+    assert.equal((await payments.sweep()).courierDueAgain, 0)
+    assert.equal((await row(order.id)).deliveryRefundedAt?.toISOString(), at)
+  }
   assert.deepEqual(await press(bounced), [200, new Date(now).toISOString()])
   assert.deepEqual([posts(bounced).map(call => call.body.receipt.slice(-2)), back(bounced), (await shown(bounced))[3]], [['-0', '-1'], [10300], false])
   now -= 2 * hour
