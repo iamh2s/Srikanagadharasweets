@@ -41,8 +41,9 @@ const refundDay = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'lon
 /** A paid delivery charge goes back by itself when the order is cancelled. When it is due and not back, this button sends it
  *  (a second press is harmless); once back, it says when. */
 export function CourierRefund({ order, csrfToken, done }: {
-  order: { reference: string; courierRefundDue?: boolean; courierRefundedAt?: string | null; deliveryChargePaise?: number | null }
-  csrfToken: string; done: (courierRefundedAt: string) => void
+  order: { reference: string; courierRefundDue?: boolean; courierRefundedAt?: string | null; deliveryChargePaise?: number | null
+    courierRefundId?: string | null; courierRefundFailed?: boolean }
+  csrfToken: string; done: (courierRefundedAt: string, courierRefundId: string | null) => void
 }) {
   const [pending, setPending] = useState(false)
   const [pressed, setPressed] = useState(false)
@@ -64,13 +65,14 @@ export function CourierRefund({ order, csrfToken, done }: {
     }).catch(() => null)
     const answer = await response?.json().catch(() => null)
     const at = answer?.data?.courierRefundedAt
-    if (response?.ok && typeof at === 'string') { setPressed(true); done(at) }
+    if (response?.ok && typeof at === 'string') { setPressed(true); done(at, answer.data.courierRefundId ?? null) }
     else setError(answer?.error?.message ?? 'No answer from the shop server. Try again.')
     setPending(false)
   }
   if (!due) return order.courierRefundedAt && amount
-    ? <p ref={result} tabIndex={-1} role="status">The delivery charge of {amount} was sent back on {refundDay.format(new Date(order.courierRefundedAt))}.</p> : null
+    ? <p ref={result} tabIndex={-1} role="status">The delivery charge of {amount} was sent back on {refundDay.format(new Date(order.courierRefundedAt))}{order.courierRefundId ? ` (refund id ending ${order.courierRefundId.slice(-6)})` : ''}.</p> : null
   return <div className="ks-admin-courier">
+    {order.courierRefundFailed && <p role="alert" className="ks-courier-error"><strong>The money did not go back.</strong></p>}
     {!asking ? <button type="button" className="ks-admin-primary ks-courier-send" onClick={() => setAsking(true)}>Send the delivery charge back: {amount}</button>
       : <div className="ks-refund-confirm" role="group" aria-labelledby={'courier-' + order.reference}>
         <p id={'courier-' + order.reference} ref={question} tabIndex={-1}><strong>Send {amount} back to the customer?</strong></p>

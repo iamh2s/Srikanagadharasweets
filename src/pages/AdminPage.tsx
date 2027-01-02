@@ -80,7 +80,7 @@ type StoreOrder = Partial<AdminOrderStageFields> & {
   whatsappMessages?: WhatsAppMessages
   dispatch?: SentAs | null
   // The courier charge sent to the buyer on WhatsApp with a payment link.
-  courierRefundDue?: boolean; courierRefundedAt?: string | null; deliveryChargePaise?: number | null; deliveryChargeStatus?: 'NONE' | 'SENT' | 'PAID'; deliveryLinkUrl?: string | null; deliveryPaidAt?: string | null
+  courierRefundDue?: boolean; courierRefundedAt?: string | null; courierRefundId?: string | null; courierRefundFailed?: boolean; deliveryChargePaise?: number | null; deliveryChargeStatus?: 'NONE' | 'SENT' | 'PAID'; deliveryLinkUrl?: string | null; deliveryPaidAt?: string | null
   // R17: the coupon snapshot (docs/coupon-codes-spec.md, asOrder).
   discountPaise?: number; coupon?: { code: string; percentOff: number } | null
   couponShare?: OrderShare | null
@@ -1184,7 +1184,8 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
           order={{ ...order, totalPaise: order.amountPaise, recipient: chatName(order.quote?.customer), contact: order.quote?.customer?.contact }}
           changed={() => setOrderRefresh(value => value + 1)} />}
         <CourierRefund order={order} csrfToken={csrfToken}
-          done={courierRefundedAt => setOrders(items => items.map(item => item.reference === order.reference ? { ...item, courierRefundDue: false, courierRefundedAt } : item))} />
+          done={(courierRefundedAt, courierRefundId) => setOrders(items => items.map(item => item.reference === order.reference
+            ? { ...item, courierRefundDue: false, courierRefundFailed: false, courierRefundedAt, courierRefundId: courierRefundId ?? item.courierRefundId } : item))} />
         {order.adminNote && <p><strong>Internal note</strong> {order.adminNote}</p>}
         <div className="ks-admin-record-actions">
         {persistent && section === ordersSection && !orderArchived && <button className="ks-admin-edit" type="button"

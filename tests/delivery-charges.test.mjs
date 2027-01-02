@@ -1175,9 +1175,9 @@ test('the buyer reads how to cancel a paid order, and what happened to the money
   assert.doesNotMatch(cancelled, /delivery charge/)
   for (const kept of [{}, { keptPaise: null }]) {
     const back = extra => show({ stage: 'cancelled', money: { ...money, ...kept, deliveryBackPaise: 20600, ...extra } })
-    assert.ok(back({ deliveryBackSent: false }).includes('The delivery charge of ₹206 goes back to you too, all of it.'))
-    assert.ok(back({ deliveryBackSent: true }).includes('We have sent the delivery charge of ₹206 back to you.'))
-    assert.doesNotMatch(back({ deliveryBackSent: true }), /goes back to you too/)
+    assert.ok(back({ deliveryBackAt: null }).includes('The delivery charge of ₹206 goes back to you too, all of it.'))
+    assert.ok(back({ deliveryBackAt: '2027-01-02T10:00:00.000Z' }).includes('We have sent the delivery charge of ₹206 back to you.'))
+    assert.doesNotMatch(back({ deliveryBackAt: '2027-01-02T10:00:00.000Z' }), /goes back to you too/)
   }
   for (const stage of ['pending', 'timed_out', undefined]) assert.doesNotMatch(show({ stage }), /cancel/i, String(stage))
   const view = await landing({ stage: 'cancelled', money })
@@ -1210,7 +1210,14 @@ test('a delivery charge still to go back has its own button, and says when it wa
   assert.equal(draw({ courierRefundDue: true, deliveryChargePaise: null }), '')
   const done = draw({ courierRefundDue: false, courierRefundedAt: '2027-01-02T10:00:00.000Z' })
   assert.match(done, /The delivery charge of ₹206 was sent back on 2 January 2027\./)
-  assert.doesNotMatch(done, /<button/)
+  assert.doesNotMatch(done, /<button|refund id/)
+  // The end of Razorpay's refund id, when the shop's server sent the money itself.
+  assert.match(draw({ courierRefundedAt: '2027-01-02T10:00:00.000Z', courierRefundId: 'rfnd_Q1w2E3r4T5y6U7' }), /was sent back on 2 January 2027 \(refund id ending T5y6U7\)\./)
+  // Razorpay took the refund and it failed later: said above the button.
+  const failed = draw({ courierRefundDue: true, courierRefundFailed: true, courierRefundId: 'rfnd_Q1w2E3r4T5y6U7' })
+  assert.match(failed, /role="alert"[^>]*><strong>The money did not go back\.<\/strong><\/p><button[^>]*>Send the delivery charge back: ₹206</)
+  const admin = readFileSync(new URL('../src/pages/AdminPage.tsx', import.meta.url), 'utf8')
+  assert.match(admin, /courierRefundDue: false, courierRefundFailed: false, courierRefundedAt, courierRefundId: courierRefundId \?\? item\.courierRefundId/)
   const source = readFileSync(new URL('../src/pages/AdminCourierCharge.tsx', import.meta.url), 'utf8')
   assert.match(source, /Send \{amount\} back to the customer\?/)
   assert.match(source, /'Yes, send it back'/)

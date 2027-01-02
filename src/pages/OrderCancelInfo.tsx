@@ -11,7 +11,7 @@ export const CancelFeeLine = () => <p>If you cancel after paying, we keep {CANCE
   <Link className="cc-link cc-tap" to="/returns" target="_blank">Cancellation rules<span className="sr-only"> (opens in a new tab)</span></Link></p>
 
 // deliveryBack…: only when the delivery charge, paid apart from the order, goes back too.
-export type CancelInfoOrder = { id: string; stage?: string; money?: (OrderMoney & { deliveryBackPaise?: number; deliveryBackSent?: boolean }) | null; cancelledAt?: string | null }
+export type CancelInfoOrder = { id: string; stage?: string; money?: (OrderMoney & { deliveryBackPaise?: number; deliveryBackAt?: string | null }) | null; cancelledAt?: string | null }
 
 const rupees = (paise: number) => formatPrice(paise / 100)
 const day = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' })
@@ -19,7 +19,7 @@ const day = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'long', ye
 export function OrderCancelInfo({ order }: { order: CancelInfoOrder }) {
   const { money, stage, cancelledAt } = order
   const sent = money?.refundState === 'done'
-  const charge = money?.deliveryBackPaise ? <p><strong>{money.deliveryBackSent
+  const charge = money?.deliveryBackPaise ? <p><strong>{money.deliveryBackAt
     ? `We have sent the delivery charge of ${rupees(money.deliveryBackPaise)} back to you.`
     : `The delivery charge of ${rupees(money.deliveryBackPaise)} goes back to you too, all of it.`}</strong></p> : null
   if (money && money.keptPaise !== null) return <div className="cc-stack">
