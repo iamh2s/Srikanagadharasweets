@@ -298,7 +298,7 @@ const persistentManagement = foundation && identity && env.POSTGRES_ADMIN_ENABLE
         catalogSource: env.CATALOG_SOURCE, checkoutMode: enableTestPayments || env.CHECKOUT_MODE === 'staging' ? 'razorpay_test'
           : env.CHECKOUT_MODE === 'live' ? 'razorpay_live' : closing ? 'closing' : 'disabled',
       }, firebaseAccounts && customerErasureRoutes(foundation.prisma, foundation.redis, firebaseAccounts, identity.adminOnly, rateLimitStore), Date.now,
-        Boolean(whatsapp && quoteMessages), whatsapp && codesToday(foundation.redis, readVerifyLimits().perDay), Boolean(customerMail), payments?.askCharges, payments?.stillFailed),
+        Boolean(whatsapp && quoteMessages), whatsapp && codesToday(foundation.redis, readVerifyLimits().perDay), Boolean(customerMail), payments?.askCharges, payments?.stillFailed, customerMail),
       enquiries: postgresEnquiries(foundation.prisma, Boolean(whatsapp && quoteMessages), Boolean(customerMail)), origin: env.AUTH_ORIGIN, customerUid: identity.customerUid,
       gift: giftRoutes(foundation.prisma, rateLimitStore), receipt: googleDirectory && receiptRoutes(foundation.prisma, identity.customerOnly, googleDirectory, rateLimitStore),
       ...(whatsapp && quoteMessages && { whatsappCodes: formWhatsAppCodes(foundation.redis, whatsapp, otpTemplate, readVerifyLimits(), fetch, identity.customerUid) }) }

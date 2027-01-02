@@ -2472,6 +2472,9 @@ test('codes for people: the discount, the share, the bank details, the statement
     next()
   }
   // What Google says about each account: its verified address, 'ineligible', or nothing. `during` runs while it is asked.
+  const mailConfig = { key: 're_fixture', from: 'Fixture <orders@store.example.invalid>', ordersPage: 'https://store.example.invalid/account/orders', test: false }
+  const mails = []
+  let resend = () => Response.json({ id: 'fixture-mail' })
   const google = { accounts: { 'fixture-person': 'fixture.ravi@gmail.com', 'fixture-other': 'fixture.other@gmail.com', 'fixture-unverified': 'ineligible' }, down: false, during: undefined }
   const directory = { byUid: async uid => {
     if (google.down) throw Object.assign(new Error('unavailable'), { code: 'auth/internal-error' })
@@ -2482,7 +2485,8 @@ test('codes for people: the discount, the share, the bank details, the statement
   const catalog = catalogDatabase(':memory:')
   const server = createApp(1000, catalog, false, undefined, async () => true, undefined, undefined, customerOrderRoutes(db, fixtureCustomer, () => now),
     undefined, undefined, false, undefined, undefined, true, undefined,
-    { admin: postgresAdminRoutes(db, catalog.specialOffers(), fixtureAdmin, undefined, undefined, undefined, undefined, () => now),
+    { admin: postgresAdminRoutes(db, catalog.specialOffers(), fixtureAdmin, undefined, undefined, undefined, undefined, () => now, false, undefined, true, undefined, undefined, mailConfig,
+        async (_url, init) => { mails.push({ key: init.headers['Idempotency-Key'], ...JSON.parse(init.body) }); return resend() }),
       enquiries: postgresEnquiries(db), origin: 'https://store.example.invalid', gift: giftRoutes(db),
       receipt: receiptRoutes(db, fixtureCustomer, directory, () => ({ increment: async () => ({ totalHits: 1, resetTime: undefined }), decrement() {}, resetKey() {} }), () => now) }).listen(0, '127.0.0.1')
   t.after(() => { catalog.close(); return new Promise(resolve => server.close(resolve)) })
@@ -2525,7 +2529,7 @@ test('codes for people: the discount, the share, the bank details, the statement
   const account = { ...none, holder: 'Fixture Ravi K', account: '001234567890', ifsc: 'TEST0ABC123' }
   const [addedStatus, added] = await admin('POST', '/coupons', { code: 'ravi5', percentOff: 10, owner: { ...person, email: '  Fixture.Ravi@Gmail.com ', bank: { ...account, ifsc: 'test0abc123' } } })
   const zero = { orders: 0, sweetsPaise: 0, earnedPaise: 0, waitingPaise: 0, paidPaise: 0, toPayPaise: 0, paidThisTaxYearPaise: 0, lastPayout: null,
-    emailVerifiedAt: null }
+    emailVerifiedAt: null, codeMessageSentAt: null }
   assert.deepEqual([addedStatus, added.code, added.percentOff, added.owner],
     [201, 'RAVI5', 10, { ...person, hasBank: true, accountEnd: '7890', ...zero }])
   for (const owner of [{ ...person, percent: 0 }, { ...person, percent: 31 }, { ...person, name: ' ' }, { ...person, phone: '9000000200' },
@@ -2540,7 +2544,8 @@ test('codes for people: the discount, the share, the bank details, the statement
   // The person, the bank details and the payments are the store owner's; every admin keeps normal coupons, the list and on/off.
   assert.deepEqual((await staff('POST', '/coupons', { code: 'PLAIN10', percentOff: 10 }))[1].owner, null)
   for (const [method, path, body] of [['POST', '/coupons', { code: 'STAFF5', percentOff: 5, owner: person }], ['PATCH', '/coupons/RAVI5', { owner: person, version: 1 }],
-    ['GET', '/coupons/RAVI5/bank'], ['POST', '/coupons/RAVI5/payouts', { amountPaise: 1 }], ['DELETE', '/coupons/RAVI5/payouts/' + randomUUID()]]) {
+    ['GET', '/coupons/RAVI5/bank'], ['POST', '/coupons/RAVI5/payouts', { amountPaise: 1 }], ['DELETE', '/coupons/RAVI5/payouts/' + randomUUID()],
+    ['POST', '/coupons/RAVI5/messages', { message: 'code' }], ['POST', '/coupons/RAVI5/messages', { message: 'money', payoutId: randomUUID() }]]) {
     assert.deepEqual(await staff(method, path, body), [403, 'OWNER_REQUIRED'], method + path)
   }
   const changedAt = new Date(now).toISOString()
@@ -2709,7 +2714,7 @@ test('codes for people: the discount, the share, the bank details, the statement
   const race = await Promise.all([1, 2].map(() => admin('POST', '/coupons/RAVI5/payouts', { amountPaise: 4000 })))
   assert.deepEqual(race.map(([status]) => status).sort(), [201, 409])
   const paid = race.find(([status]) => status === 201)[1]
-  assert.deepEqual(paid, { id: paid.id, amountPaise: 4000, paidAt: new Date(now).toISOString(), voidedAt: null, verifiedAt: null })
+  assert.deepEqual(paid, { id: paid.id, amountPaise: 4000, paidAt: new Date(now).toISOString(), voidedAt: null, verifiedAt: null, messageSentAt: null })
   assert.deepEqual((await ravi()).lastPayout, paid)
   assert.deepEqual([await numbers(), (await ravi()).paidThisTaxYearPaise], [[2, 125000, 4000, 0, 4000, 0], 4000])
   for (let press = 0; press < 2; press++) {
@@ -2719,6 +2724,99 @@ test('codes for people: the discount, the share, the bank details, the statement
   assert.deepEqual([(await ravi()).toPayPaise, (await ravi()).lastPayout], [4000, null])
   const [again, kept] = await admin('POST', '/coupons/RAVI5/payouts', { amountPaise: 4000 })
   assert.equal(again, 201)
+
+  // The two messages to the person: the browser says only which one; the address, the words and the amount are the saved ones.
+  const before = await db.coupon.findUniqueOrThrow({ where: { code: 'RAVI5' } })
+  const notes = { action: "Message sent to the code's person" }
+  // Everything noted about the code is made this much older, so the next sending is no double press.
+  const older = (ms = 15_000) => db.$executeRaw`UPDATE "AdminAuditEvent" SET "occurredAt" = "occurredAt" - ${ms}::int * interval '1 millisecond' WHERE "reference" = 'RAVI5'`
+  const say = (body, code = 'RAVI5') => admin('POST', '/coupons/' + code + '/messages', body)
+  const aboutCode = { message: 'code' }, aboutMoney = { message: 'money', payoutId: kept.id }
+  for (const body of [{}, [], { message: 'other' }, { message: 'money' }, { ...aboutCode, payoutId: kept.id }, { ...aboutCode, to: 'x@gmail.com' }, { ...aboutMoney, amountPaise: 1 }, { ...aboutMoney, payoutId: 'x' }, { ...aboutMoney, text: 'x' }]) {
+    assert.deepEqual(await say(body), [400, 'INVALID_INPUT'], JSON.stringify(body))
+  }
+  for (const [body, code] of [[aboutCode, 'PLAIN10'], [aboutCode, 'NOPE5'], [aboutMoney, 'PLAIN10'], [{ ...aboutMoney, payoutId: randomUUID() }]]) assert.deepEqual(await say(body, code), [404, 'NOT_FOUND'])
+  // A payment of another code is not found, also with a code that has a person.
+  const foreign = await db.couponPayout.create({ data: { code: 'PLAIN10', amountPaise: 100, paidAt: new Date(now), paidBy: 'fixture-foreign' } })
+  assert.deepEqual(await say({ ...aboutMoney, payoutId: foreign.id }), [404, 'NOT_FOUND'])
+  await db.couponPayout.delete({ where: { id: foreign.id } })
+  assert.deepEqual([await say({ ...aboutMoney, payoutId: paid.id }), mails.length, await db.adminAuditEvent.count({ where: notes })], [[409, 'NOT_ALLOWED_NOW'], 0, 0])
+  // Refused or no answer: nothing is noted, and the same key goes again, so a mail whose answer got lost goes out once.
+  const warnings = [], warn = console.warn
+  console.warn = text => warnings.push(text)
+  for (const answer of [() => new Response(null, { status: 500 }), () => new Response(null, { status: 403 }), () => { throw new Error('no answer') }]) {
+    resend = answer
+    assert.deepEqual(await say(aboutCode), [503, 'MAIL_NOT_SENT'])
+  }
+  console.warn = warn
+  const failures = await db.adminAuditEvent.findMany({ where: { action: "Message to the code's person failed" } })
+  assert.deepEqual([warnings, (await ravi()).codeMessageSentAt, failures.map(row => [row.reference, row.detail])], [['{"event":"shop_mail_auth_failed"}'], null, Array(3).fill(['RAVI5', 'code'])])
+  resend = () => Response.json({ id: 'fixture-mail' })
+  const [status, { sentAt }] = await say(aboutCode)
+  assert.deepEqual([status, (await ravi()).codeMessageSentAt, new Set(mails.map(mail => mail.key)).size, mails.length], [200, sentAt, 1, 4])
+  assert.ok(Math.abs(Date.parse(sentAt) - Date.now()) < 60_000)
+  const { key: firstSend, html, ...ready } = mails.at(-1)
+  assert.deepEqual([ready.from, ready.to, ready.reply_to, ready.subject], [mailConfig.from, 'fixture.ravi@gmail.com', 'srikanagadharasweets@gmail.com', 'Fixture, your own code RAVI5 is ready'])
+  assert.ok(ready.text.includes('https://store.example.invalid/my-code') && html.includes('RAVI5') && html.includes('10% off') && !/Ravi K|7890|9000000200/.test(ready.text + html))
+  const [, money] = await say(aboutMoney)
+  assert.deepEqual([mails.at(-1).subject, (await ravi()).lastPayout.messageSentAt, (await ravi()).codeMessageSentAt], ['Fixture, we sent you ₹40', money.sentAt, sentAt])
+  const messaged = async who => { const [, { payouts }] = await who('GET', '/coupons/RAVI5/statement?month=2026-11'); return payouts.map(row => row.messageSentAt).sort() }
+  assert.deepEqual([await messaged(admin), await messaged(staff), (await staff('GET', '/coupons'))[1].find(coupon => coupon.code === 'RAVI5').owner.codeMessageSentAt], [[money.sentAt, null], [null, null], null])
+  // Four presses at once: one goes out, and while it is on its way nothing waits for it.
+  assert.deepEqual(await say(aboutCode), [409, 'NOT_ALLOWED_NOW'])
+  await older()
+  let answerNow
+  resend = () => new Promise(done => { answerNow = () => done(Response.json({ id: 'fixture-mail' })) })
+  const sentBefore = mails.length
+  const presses = [1, 2, 3, 4].map(() => say(aboutCode))
+  while (mails.length === sentBefore) await new Promise(done => setTimeout(done, 10))
+  await db.$transaction([db.$executeRaw`SET LOCAL lock_timeout = 500`, db.$queryRaw`SELECT 1 FROM "Coupon" WHERE "code" = 'RAVI5' FOR UPDATE`])
+  assert.deepEqual(await db.$queryRaw`SELECT 1 FROM pg_stat_activity WHERE "datname" = current_database() AND "state" LIKE 'idle in transaction%'`, [])
+  const refused = await Promise.all(presses.map(press => Promise.race([press, new Promise(done => setTimeout(done, 1500, 'open'))])))
+  answerNow()
+  assert.deepEqual([refused.filter(answer => answer !== 'open'), (await Promise.all(presses)).filter(([code]) => code === 200).length, mails.length], [Array(3).fill([409, 'NOT_ALLOWED_NOW']), 1, sentBefore + 1])
+  assert.notEqual(mails.at(-1).key, firstSend)
+  // Three in 24 hours, each message for itself: at two, two presses at once make one more.
+  resend = () => Response.json({ id: 'fixture-mail' })
+  await older()
+  assert.deepEqual((await Promise.all([1, 2].map(() => say(aboutCode)))).map(([code]) => code).sort(), [200, 409])
+  await older()
+  assert.deepEqual([await say(aboutCode), (await say(aboutMoney))[0]], [[409, 'MAIL_LIMIT'], 200])
+  const oldest = await db.adminAuditEvent.findFirstOrThrow({ where: { ...notes, detail: 'code', requestId: { notIn: failures.map(row => row.requestId) } }, orderBy: { occurredAt: 'asc' } })
+  await db.adminAuditEvent.update({ where: { id: oldest.id }, data: { occurredAt: new Date(Date.now() - 86_401_000) } })
+  assert.equal((await say(aboutCode))[0], 200)
+  // Nobody reads the address in the log: 4 code and 2 money messages that went out, 3 that failed.
+  const noted = await db.adminAuditEvent.findMany({ where: notes })
+  assert.deepEqual([noted.length, [...new Set(noted.map(row => row.reference + ' ' + row.detail))].sort()], [9, ['RAVI5 code', 'RAVI5 money ' + kept.id.slice(0, 8)]])
+  assert.ok(!/@|fixture\.ravi/.test(JSON.stringify([...noted, ...failures])))
+  const newest = await db.adminAuditEvent.findFirstOrThrow({ where: { ...notes, detail: 'code' }, orderBy: { occurredAt: 'desc' } })
+  await db.adminAuditEvent.deleteMany({ where: { ...notes, detail: 'code', id: { not: newest.id } } })
+  await older()
+  // The test shop writes only to the shop. A code that is off is not announced; money that was paid still is.
+  mailConfig.test = true
+  await db.coupon.update({ where: { code: 'RAVI5' }, data: { active: false } })
+  assert.deepEqual([await say(aboutCode), (await say(aboutMoney))[0]], [[409, 'NOT_ALLOWED_NOW'], 200])
+  assert.deepEqual([mails.at(-1).to, mails.at(-1).subject], ['srikanagadharasweets@gmail.com', 'TEST: Fixture, we sent you ₹40'])
+  mailConfig.test = false
+  for (const ownerEmail of [null, 'fixture@example.test']) {
+    await db.coupon.update({ where: { code: 'RAVI5' }, data: { active: true, ownerEmail, ownerEmailKey: ownerEmail && randomUUID(), ownerEmailVerifiedAt: null } })
+    assert.deepEqual(await say(aboutCode), [409, 'NO_EMAIL'])
+  }
+  await older()
+  // A new address has had no message yet.
+  await db.coupon.update({ where: { code: 'RAVI5' }, data: { ownerEmail: before.ownerEmail, ownerEmailKey: before.ownerEmailKey } })
+  assert.notEqual((await ravi()).codeMessageSentAt, null)
+  const [, readdressed] = await save({ email: 'fixture.new@gmail.com' })
+  assert.deepEqual([readdressed.owner.codeMessageSentAt, (await say(aboutCode))[0], mails.at(-1).to, (await ravi()).codeMessageSentAt !== null], [null, 200, 'fixture.new@gmail.com', true])
+  // Without a key for emails.
+  const { default: express } = await import('express')
+  const off = express().use(postgresAdminRoutes(db, catalog.specialOffers(), fixtureAdmin)).listen(0, '127.0.0.1')
+  await once(off, 'listening')
+  const silent = await fetch('http://127.0.0.1:' + off.address().port + '/coupons/RAVI5/messages', { method: 'POST', headers: { 'X-Order-Test-Admin': storeOwner.firebaseUid, 'Content-Type': 'application/json' }, body: JSON.stringify(aboutCode) })
+  assert.deepEqual([silent.status, (await silent.json()).error.code], [503, 'MAIL_OFF'])
+  await new Promise(resolve => off.close(resolve))
+  await db.adminAuditEvent.deleteMany({ where: { OR: [notes, { action: failures[0].action }, { reference: 'RAVI5', requestId: (await db.adminAuditEvent.findFirstOrThrow({ where: { reference: 'RAVI5', action: 'E-mail address changed' }, orderBy: { occurredAt: 'desc' } })).requestId }] } })
+  await db.coupon.update({ where: { code: 'RAVI5' }, data: before })
 
   // On the page: every payment that isn't taken back. Looking changes nothing; "Yes, I got the money" counts once.
   const payout = id => '/coupons/RAVI5/payouts/' + id
@@ -2742,6 +2840,7 @@ test('codes for people: the discount, the share, the bank details, the statement
   await db.couponPayout.deleteMany({ where: { paidBy: 'fixture-many' } })
   // Confirmed, it can't be taken back. The store owner sees it on the code; other admins never get an id that confirms.
   assert.deepEqual(await admin('DELETE', payout(kept.id)), [409, 'PAYOUT_VERIFIED'])
+  assert.deepEqual(await say(aboutMoney), [409, 'NOT_ALLOWED_NOW'])
   assert.deepEqual((await ravi()).lastPayout, { ...kept, verifiedAt: new Date(now).toISOString() })
   assert.equal((await staff('GET', '/coupons'))[1].find(coupon => coupon.code === 'RAVI5').owner.lastPayout, null)
   const months = await staff('GET', '/coupons/RAVI5/statement?month=2026-11')
