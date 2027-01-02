@@ -66,8 +66,8 @@ test('a link\'s short_url is trusted only on https at rzp.io or razorpay.com exa
 })
 
 test('a paid link is read as Razorpay really answers it: its payment names no link; one that names another link never counts', async t => {
-  // The paid example of https://razorpay.com/docs/api/payments/payment-links/fetch-id-standard.md, with an expiry as ours have.
-  const answer = { id: 'plink_KBnb7I424Rc1R9', amount: 10000, amount_paid: 10000, currency: 'INR', customer: [], expire_by: 1662457339,
+  // The paid example of https://razorpay.com/docs/api/payments/payment-links/fetch-id-standard.md (expire_by 0: no expiry).
+  const answer = { id: 'plink_KBnb7I424Rc1R9', amount: 10000, amount_paid: 10000, currency: 'INR', customer: [], expire_by: 0,
     order_id: 'order_KBneAVhT2zbzsU', reference_id: '111', short_url: 'https://rzp.io/i/alaBxs0i', status: 'paid',
     payments: [{ amount: 10000, created_at: 1661852741, method: 'card', payment_id: 'pay_KBnebtRrhTEatJ', status: 'captured' }] }
   const client = body => paymentLinkClient(async () => Response.json(body), 'rzp_test_fixture', 'fixture')

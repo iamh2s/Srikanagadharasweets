@@ -10,7 +10,8 @@ const linkPayment = z.object({ payment_id: paymentId, plink_id: linkId.nullish()
 export const providerLink = z.object({
   id: linkId, amount: z.number().int().positive(), amount_paid: z.number().int().min(0), currency: z.string().length(3),
   status: z.enum(['created', 'partially_paid', 'expired', 'cancelled', 'paid']), reference_id: z.string().min(1).max(40),
-  short_url: z.string().max(255), expire_by: z.number().int().positive(),
+  // 0 = no expiry: never on our links, but on one the shop makes by hand at Razorpay.
+  short_url: z.string().max(255), expire_by: z.number().int().min(0),
   // Razorpay sends null until a payment reaches the link.
   payments: z.array(linkPayment).max(100).nullable(),
 })
