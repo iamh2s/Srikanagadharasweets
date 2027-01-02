@@ -359,10 +359,12 @@ test('5. money, lines, payments, refunds, opt-ins and dispatch fields stay byte 
   const kept = () => h.rows(`SELECT to_jsonb(o) - 'deliveryAddress' - 'adminNote' - 'trackingNumber' AS row FROM "CommerceOrder" o ORDER BY "id"`)
   const money = () => Promise.all(['CommerceOrderLine', 'CommerceOrderOfferLine', 'CommercePayment', 'CommercePaymentEvent', 'CommerceRefund', 'CommerceCapture']
     .map(table => h.rows(`SELECT to_jsonb(t) AS row FROM "${table}" t ORDER BY 1`)))
+  // An open delivery code goes with the address it was sent to.
+  await h.rows(`INSERT INTO "DeliveryCode" ("orderId", "mac", "sentAt", "expiresAt") VALUES ($1, repeat('0', 64), now(), now() + interval '3 days')`, person.orders[0])
   const before = [await kept(), await money()]
   const r = await h.erase(staff, 'priya.r@gmail.com', await h.preview(staff, 'priya.r@gmail.com'))
   assert.equal(r.status, 200)
-  assert.deepEqual([await kept(), await money()], before)
+  assert.deepEqual([await kept(), await money(), (await h.rows('SELECT 1 FROM "DeliveryCode"')).length], [...before, 0])
   const [sent] = await h.rows('SELECT "courierName", "dispatchedAt" IS NOT NULL AS "dispatched", "whatsappOptInAt" IS NOT NULL AS "optIn" FROM "CommerceOrder" WHERE "id" = $1', person.orders[0])
   assert.deepEqual(sent, { courierName: 'DTDC', dispatched: true, optIn: true })
   assert.deepEqual(await h.rows('SELECT DISTINCT "trackingNumber" FROM "CommerceOrder"'), [{ trackingNumber: null }])

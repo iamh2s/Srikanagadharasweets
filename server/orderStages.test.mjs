@@ -11,7 +11,7 @@ const payGrace = 10 * minute // PAY_GRACE in server/deliveryQuotes.ts
 // One order row as the reads load it: active quotes only, the payment row and the account.
 function order(fields = {}) {
   return {
-    paymentState: 'UNPAID', paidAt: null, dispatchedAt: null, quoteState: null, quoteEndReason: null, cancelledAt: null, cancelReason: null,
+    paymentState: 'UNPAID', paidAt: null, dispatchedAt: null, deliveredAt: null, quoteState: null, quoteEndReason: null, cancelledAt: null, cancelReason: null,
     heldUntil: new Date(start + 15 * minute), expiresAt: new Date(start + 30 * minute),
     quotes: [], captures: [], payment: null, customer: { firebaseUid: 'fixture-customer', name: 'Fixture Person', email: 'fixture.person@example.test' },
     ...fields,
@@ -22,7 +22,7 @@ const quote = expireBy => ({ state: 'ACTIVE', expireBy: new Date(expireBy) })
 const late = { providerPaymentId: 'pay_FixtureLate1', amountPaise: 37000, refunds: [] }
 
 test('the stage list, in precedence order, has a customer and an admin label for every stage', () => {
-  assert.deepEqual([...orderStages], ['sent', 'confirmed', 'review', 'processing', 'cancelled', 'timed_out', 'awaiting_quote', 'pending'])
+  assert.deepEqual([...orderStages], ['delivered', 'sent', 'confirmed', 'review', 'processing', 'cancelled', 'timed_out', 'awaiting_quote', 'pending'])
   for (const stage of orderStages) assert.ok(customerStageLabels[stage] && adminStageLabels[stage], stage)
   assert.equal(customerStageLabels.confirmed, 'Order confirmed')
 })
@@ -34,16 +34,18 @@ test('a direct order is pending for its 15-minute hold, then timed out', () => {
   assert.equal(orderStage(order(), start + 30 * minute), 'timed_out')
 })
 
-test('paid orders are confirmed, then sent; payment review is review', () => {
+test('paid orders are confirmed, then sent, then delivered; payment review is review', () => {
   assert.equal(orderStage(order({ paymentState: 'PAID', paidAt: new Date(start + minute) }), start + 2 * minute), 'confirmed')
   assert.equal(orderStage(order({ paymentState: 'PAID', dispatchedAt: new Date(start + 60 * minute) }), start + 2 * 60 * minute), 'sent')
+  const gone = new Date(start + 60 * minute)
+  assert.equal(orderStage(order({ paymentState: 'PAID', dispatchedAt: gone, deliveredAt: gone }), start + 2 * 60 * minute), 'delivered')
   assert.equal(orderStage(order({ paymentState: 'PAYMENT_REVIEW' }), start), 'review')
 })
 
-test('a paid order an admin cancelled is cancelled, sent or not, and the customer sees when', () => {
-  const cancelledAt = new Date(start + 5 * minute)
-  for (const dispatchedAt of [null, new Date(start + 2 * minute)]) {
-    const row = order({ paymentState: 'PAID', dispatchedAt, cancelledAt, cancelReason: 'customer_asked' })
+test('a paid order an admin cancelled is cancelled, sent, delivered or not, and the customer sees when', () => {
+  const cancelledAt = new Date(start + 5 * minute), gone = new Date(start + 2 * minute)
+  for (const [dispatchedAt, deliveredAt] of [[null, null], [gone, null], [gone, gone]]) {
+    const row = order({ paymentState: 'PAID', dispatchedAt, deliveredAt, cancelledAt, cancelReason: 'customer_asked' })
     assert.deepEqual(customerStageFields(row, start + 6 * minute), { stage: 'cancelled', lastPayment: null, afterClose: false, cancelledAt })
   }
 })
@@ -107,7 +109,7 @@ test('admin fields: the account, paid and sent times, and why a quote order was 
   const paid = order({ paymentState: 'PAID', paidAt: new Date(start + minute), dispatchedAt: new Date(start + 90 * minute) })
   assert.deepEqual(adminStageFields(paid, start + 2 * 60 * minute), {
     stage: 'sent', lastPayment: null, account: { uid: 'fixture-customer', name: 'Fixture Person', email: 'fixture.person@example.test' },
-    paidAt: paid.paidAt, sentAt: paid.dispatchedAt, cancel: null,
+    paidAt: paid.paidAt, sentAt: paid.dispatchedAt, deliveredAt: null, cancel: null,
   })
   const byCustomer = order({ quoteState: 'CANCELLED', quoteEndReason: 'CUSTOMER_CANCELLED' })
   assert.deepEqual(adminStageFields(byCustomer, start).cancel, { at: null, reason: 'customer' })
@@ -167,6 +169,8 @@ test('the admin stage filter picks exactly the orders orderStage names, at every
   const rows = [
     order(), order({ payment: payment({ failedAt: new Date(start + minute) }) }), order({ payment: payment({ reportedAt: new Date(start + minute) }) }),
     order({ paymentState: 'PAID', paidAt: new Date(start) }), order({ paymentState: 'PAID', dispatchedAt: new Date(start) }),
+    order({ paymentState: 'PAID', dispatchedAt: new Date(start), deliveredAt: new Date(start) }),
+    order({ paymentState: 'PAID', dispatchedAt: new Date(start), deliveredAt: new Date(start), cancelledAt: new Date(start), cancelReason: 'customer_asked' }),
     order({ paymentState: 'PAID', cancelledAt: new Date(start), cancelReason: 'customer_asked' }),
     order({ paymentState: 'PAID', dispatchedAt: new Date(start), cancelledAt: new Date(start), cancelReason: 'not_deliverable' }),
     order({ paymentState: 'PAYMENT_REVIEW', payment: payment({ reviewReason: 'HOLD_EXPIRED' }) }),

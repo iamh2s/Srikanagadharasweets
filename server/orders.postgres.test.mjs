@@ -2575,7 +2575,7 @@ test('codes for people: the discount, the share, the bank details, the statement
   }
   assert.equal(await share((await placed(often, [0, 1], 'PLAIN10')).id), null)
 
-  // ₹1000 of sweets: the buyer pays ₹900, the share is ₹45: waiting once paid, earned once sent.
+  // ₹1000 of sweets: the buyer pays ₹900, the share is ₹45: waiting once paid and while the parcel is on its way, earned once the delivery is confirmed.
   const first = await buyer()
   const main = await placed(first, [0, 2])
   assert.deepEqual(await numbers(), [0, 0, 0, 0, 0, 0])
@@ -2587,6 +2587,8 @@ test('codes for people: the discount, the share, the bank details, the statement
   assert.deepEqual(await admin('POST', '/coupons/RAVI5/payouts', { amountPaise: 4500 }), [409, 'PAYOUT_CHANGED'])
   await confirmedAt(null)
   await change(main.id, { dispatchedAt: new Date(now) })
+  assert.deepEqual(await numbers(), [1, 90000, 0, 4500, 0, 0])
+  await change(main.id, { deliveredAt: new Date(now) })
   assert.deepEqual(await numbers(), [1, 90000, 4500, 0, 0, 4500])
   assert.deepEqual((await admin('GET', '/orders/' + main.id))[1].couponShare, { name: 'Fixture Ravi', percent: 5, sweetsPaise: 90000, sharePaise: 4500, flags: [] })
   // The customer never sees the person or the share.
@@ -2920,13 +2922,13 @@ test('codes for people: the discount, the share, the bank details, the statement
   assert.equal((await visit('/verify', {}))[0], 200)
   confirmations++
 
-  // The month, by India's day the parcel was sent: numbers and sums only. 00:30 on 1 December in India is still November in UTC.
+  // The month, by India's day the delivery was confirmed: numbers and sums only. 00:30 on 1 December in India is still November in UTC.
   const later = await placed(await buyer(), [0, 1])
-  await change(later.id, { paymentState: 'PAID', paidAt: new Date(now), dispatchedAt: new Date('2026-11-30T19:00:00Z') })
+  await change(later.id, { paymentState: 'PAID', paidAt: new Date(now), dispatchedAt: new Date(now), deliveredAt: new Date('2026-11-30T19:00:00Z') })
   const number = id => id.slice(0, 8).toUpperCase()
   const [, november] = await admin('GET', '/coupons/RAVI5/statement?month=2026-11')
   const byNumber = Object.fromEntries(november.orders.map(row => [row.number, [row.day, row.state, row.sweetsPaise, row.sharePaise]]))
-  assert.deepEqual(byNumber, { [number(main.id)]: ['2026-11-25', 'sent', 80000, 4000], [number(own.id)]: ['2026-11-25', 'waiting', 45000, 0],
+  assert.deepEqual(byNumber, { [number(main.id)]: ['2026-11-25', 'delivered', 80000, 4000], [number(own.id)]: ['2026-11-25', 'waiting', 45000, 0],
     [number(near.id)]: ['2026-11-25', 'cancelled', 45000, 0] })
   assert.deepEqual(november.payouts.map(row => [row.amountPaise, row.voidedAt !== null]).sort(), [[4000, false], [4000, true]])
   assert.ok(!/Ravi |Gift Guest|[+]9190000|Street/.test(JSON.stringify(november)))
@@ -2937,7 +2939,7 @@ test('codes for people: the discount, the share, the bank details, the statement
   }
   assert.deepEqual(await admin('GET', '/coupons/PLAIN10/statement?month=2026-11'), [404, 'NOT_FOUND'])
 
-  // Archiving a sent order keeps its share. A cancel after the payment takes it off the next one.
+  // Archiving a delivered order keeps its share. A cancel after the payment takes it off the next one.
   await change(main.id, { adminArchivedAt: new Date(now) })
   assert.equal((await ravi()).toPayPaise, 4500)
   await change(main.id, { cancelledAt: new Date(now), cancelReason: 'customer' })

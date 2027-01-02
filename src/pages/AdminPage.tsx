@@ -29,6 +29,7 @@ import { mergeCharges, waitingForCharge, watchCharges } from '../data/chargeWatc
 import { AdminOrderAlert } from './AdminOrderAlert'
 import { AdminCancelRefund, ConfirmedLink } from './AdminCancelRefund'
 import { AdminOrderChecks, AdminOrderSteps, mailSent, type OrderMail } from './AdminOrderChecks'
+import { ConfirmDelivery, type DeliveryCodeTimes } from './AdminDelivered'
 import { orderNumberIn } from '../data/orderNumber'
 import { CouponsAdmin } from './AdminCoupons'
 import { orderCoupon } from './CouponCheckout'
@@ -81,6 +82,7 @@ type StoreOrder = Partial<AdminOrderStageFields> & {
   mails?: OrderMail[]; paymentFailed?: { at: string | null; reason: string | null } | null
   whatsappMessages?: WhatsAppMessages
   dispatch?: SentAs | null
+  deliveryCode?: DeliveryCodeTimes | null
   // The courier charge sent to the buyer on WhatsApp with a payment link.
   courierRefundDue?: boolean; courierRefundedAt?: string | null; courierRefundId?: string | null; courierRefundFailed?: boolean; deliveryChargePaise?: number | null; deliveryChargeStatus?: 'NONE' | 'SENT' | 'PAID'; deliveryLinkUrl?: string | null; deliveryPaidAt?: string | null
   // R17: the coupon snapshot (docs/coupon-codes-spec.md, asOrder).
@@ -1166,6 +1168,8 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
         <AdminOrderMeta order={order} part="status" />
         {orderRoutes && persistent && section === ordersSection && !orderArchived && <AdminOrderSteps order={order} />}
         {orderRoutes && persistent && section === ordersSection && !orderArchived && orderCharge(order)}
+        {orderRoutes && persistent && section === ordersSection && !orderArchived && <ConfirmDelivery order={order} csrfToken={csrfToken}
+          changed={update => setOrders(items => items.map(item => item.reference === order.reference ? { ...item, ...update } : item))} />}
         <AdminOrderChecks order={order} csrfToken={csrfToken} canAct={Boolean(orderRoutes && persistent && section === ordersSection && !orderArchived)}
           queued={mail => setOrders(items => items.map(item => item.reference === order.reference ? { ...item, ...mailSent(item, mail) } : item))} />
         {orderRoutes && persistent && section === ordersSection && !orderArchived && <AdminWhatsAppPanel order={{ ...order, recipient: chatName(order.quote?.customer), contact: order.quote?.customer?.contact }} csrfToken={csrfToken} refresh={() => setOrderRefresh(value => value + 1)} />}

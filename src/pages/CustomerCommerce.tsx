@@ -505,7 +505,7 @@ export function AccountOrderDetails({ order, changed }: { order: AccountOrder; c
     {!order.quoteState && order.dispatch && <QuoteOrderStatus order={order} cancel={async () => {}} />}
     <OrderCancelInfo order={order} />
     {/* A cancelled order has no charge to come and no day to send it. */}
-    {!order.cancelledAt && order.deliveryPaise !== undefined && chargeKnown && (paidToCourier(order.deliveryPaise) ? order.stage !== 'sent' && <p>{COURIER_NOTE}</p> : <p>Delivery charge {formatPrice(order.deliveryPaise / 100)}</p>)}
+    {!order.cancelledAt && order.deliveryPaise !== undefined && chargeKnown && (paidToCourier(order.deliveryPaise) ? order.stage !== 'sent' && order.stage !== 'delivered' && <p>{COURIER_NOTE}</p> : <p>Delivery charge {formatPrice(order.deliveryPaise / 100)}</p>)}
     {/* A courier order has no time slot: its dispatch date only, never the slot id "dispatch". */}
     {!order.cancelledAt && order.dispatchDate && <p>Dispatch date {order.deliverySlot === 'dispatch' ? deliveryDate(order.dispatchDate.slice(0, 10)) : orderDate.format(new Date(order.dispatchDate))}</p>}
     {!order.cancelledAt && order.deliverySlot && order.deliverySlot !== 'dispatch' && <p>Delivery slot {order.deliverySlot}</p>}

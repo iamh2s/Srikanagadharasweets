@@ -172,6 +172,9 @@ model CommerceOrder {
   // A paid order cancelled by an admin: everything that goes back, part refunds from before the cancel included.
   cancelRefundPaise Int?
   dispatchedAt   DateTime?           @db.Timestamptz(3)
+  // The customer's code confirmed the delivery (server/infrastructure/deliveryCode.ts). A person's share is to pay from then on.
+  deliveredAt    DateTime?           @db.Timestamptz(3)
+  deliveryCode   DeliveryCode?
   courierName    String?             @db.VarChar(60)
   trackingNumber String?             @db.VarChar(60)
   // The courier charge after payment (owner, 22 Dec): what the buyer pays on its own Payment Link, the 3 % fee included.
@@ -203,6 +206,16 @@ model CommerceOrder {
   @@index([dispatchDate, heldUntil])
   @@index([quoteState, heldUntil])
   @@index([couponCode])
+}
+
+// The open code of "Order delivered" (owner, 2 Jan 2027). Only its HMAC is kept; a new code replaces it and the right one removes it.
+model DeliveryCode {
+  orderId    String        @id @db.Uuid
+  order      CommerceOrder @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  mac        String        @db.Char(64)
+  sentAt     DateTime      @db.Timestamptz(3)
+  expiresAt  DateTime      @db.Timestamptz(3)
+  wrongTries Int           @default(0) @db.SmallInt
 }
 
 enum DeliveryChargeStatus {

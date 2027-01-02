@@ -12,6 +12,7 @@ import { AdminMediaError, adminMedia } from './adminMedia.js'
 import { announcementAdminRoutes, announcementStore } from './announcements.js'
 import { orderAlertRoutes } from './orderAlert.js'
 import { couponAdminRoutes, orderCoupon, orderShares } from './couponStore.js'
+import { deliveryCodeRoutes, MAX_TRIES } from './deliveryCode.js'
 import { deliveryZoneAdminRoutes, deliveryZoneStore } from './deliveryZoneStore.js'
 import { deliveryZoneNames, type DeliveryZoneId } from '../deliveryZones.js'
 import { chargeSelect, endedCharge } from '../deliveryQuotes.js'
@@ -34,6 +35,7 @@ const orderData = {
   customer: { select: { firebaseUid: true, name: true, email: true, phone: true } },
   quotes: { where: { state: 'ACTIVE' }, take: 1 },
   notifications: { select: { channel: true, state: true, lastError: true, sentAt: true } },
+  deliveryCode: { select: { sentAt: true, expiresAt: true, wrongTries: true } },
   captures: chargeSelect,
   refunds: ownRefunds,
 } satisfies Prisma.CommerceOrderInclude
@@ -190,6 +192,8 @@ function asOrder(row: OrderRow, at: number, whatsappEnabled: boolean, shares: Ma
     courierRefundId: row.deliveryRefundedAt && (courier.get(row.id)?.id ?? null), courierRefundFailed: !row.deliveryRefundedAt && (courier.get(row.id)?.failed ?? false),
     // R16: null on FIXED orders; dispatch is set once by "Mark as sent" (docs/delivery-quotes-spec.md §6, §10).
     quoteState: row.quoteState, endedCharge: endedCharge(row.paymentState, row.captures), dispatch: row.dispatchedAt ? { at: row.dispatchedAt, courier: row.courierName, tracking: row.trackingNumber } : null,
+    // The code that the customer can tell now (deliveryCode.ts): only its times.
+    deliveryCode: row.deliveryCode && row.deliveryCode.wrongTries < MAX_TRIES && row.deliveryCode.expiresAt.getTime() > at ? { sentAt: row.deliveryCode.sentAt, expiresAt: row.deliveryCode.expiresAt } : null,
     // null means only "not opted in". Opted in with no row reads QUEUED (Waiting) only while a message can still come.
     // Never the phone number or provider text.
     whatsapp: !row.whatsappOptInAt ? null : automaticRow(row)
@@ -228,7 +232,7 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
   // Given only while payments are on: asks Razorpay about these courier links; true when one became paid.
   askCharges?: (linkIds: string[]) => Promise<boolean>,
   stillFailed?: (orderId: string) => Promise<'failed' | 'later' | 'no'>,
-  // For the two messages to a code's person.
+  // For the two messages to a code's person and the delivery code.
   customerMail?: CustomerMailConfig, request: typeof fetch = fetch,
 ) {
   const router = Router()
@@ -278,6 +282,7 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
   router.use(orderAlertRoutes(db, adminOnly, whatsappEnabled))
   router.use(deliveryZoneAdminRoutes(deliveryZoneStore(db), adminOnly))
   router.use(couponAdminRoutes(db, adminOnly, now, customerMail, request))
+  router.use(deliveryCodeRoutes(db, adminOnly, now, customerMail, request))
   if (erasures) router.use(erasures)
 
   router.get('/offers', async (_req, res) => res.json({ data: await offers.list(true) }))

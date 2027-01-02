@@ -134,9 +134,9 @@ The share is counted only in the database, so there is one place for it. Only sw
 - `orderAmounts()` and the payment path stay as they are
 
 **Money** (`couponStore.ts`), always counted from the orders, never stored:
-- earned: paid, sent and not cancelled; waiting: paid, not sent, not cancelled; to pay: earned minus payouts that are not voided
+- earned: paid, delivered and not cancelled; waiting: paid, not delivered yet, not cancelled; to pay: earned minus payouts that are not voided. Delivered means confirmed with the customer's code (owner, 2 Jan 2027; before that, sent was enough)
 - `GET /coupons` adds `owner: null | { name, phone, email, percent, hasBank, accountEnd, orders, sweetsPaise, earnedPaise, waitingPaise, paidPaise, toPayPaise, paidThisTaxYearPaise }`
-- `GET /coupons/:code/statement?month=2026-12`: every order of that month (by the day it was sent, India time) with number, day, sweets paid, share, state and flags (the person's own number or address), plus the payouts; an order not sent yet is listed by the day it was paid
+- `GET /coupons/:code/statement?month=2026-12`: every order of that month (by the day the delivery was confirmed, India time) with number, day, sweets paid, share, state and flags (the person's own number or address), plus the payouts; an order not delivered yet is listed by the day it was paid
 - an archived order still counts, so tidying the order list never changes what the shop owes
 - `POST /coupons/:code/payouts { amountPaise }`: locks the coupon row, counts again, 409 `PAYOUT_CHANGED` when "to pay" is not that amount. So a double press or two admins can't pay twice.
 - `DELETE /coupons/:code/payouts/:id` voids a wrong press and keeps the row

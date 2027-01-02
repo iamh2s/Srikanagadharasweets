@@ -481,6 +481,7 @@ test('the page treats an order as confirmed ONLY when the server stage says so, 
   const { landingOf, keepChecking, POLL_EVERY_MS, POLL_FOR_MS, clearsBag } = await vite.ssrLoadModule('/src/data/orderStage.ts')
   assert.equal(landingOf('confirmed'), 'confirmed')
   assert.equal(landingOf('sent'), 'confirmed')
+  assert.equal(landingOf('delivered'), 'confirmed')
   assert.equal(landingOf('processing'), 'checking')
   assert.equal(landingOf('review'), 'checking')
   assert.equal(landingOf('pending'), 'pending')
@@ -500,7 +501,7 @@ test('the page treats an order as confirmed ONLY when the server stage says so, 
   assert.equal(keepChecking('processing', 0), true)
   assert.equal(keepChecking('review', POLL_FOR_MS - 1), true)
   assert.equal(keepChecking('review', POLL_FOR_MS), false)
-  for (const stage of ['pending', 'confirmed', 'sent', 'cancelled', 'timed_out', 'awaiting_quote', undefined]) assert.equal(keepChecking(stage, 0), false, String(stage))
+  for (const stage of ['pending', 'confirmed', 'sent', 'delivered', 'cancelled', 'timed_out', 'awaiting_quote', undefined]) assert.equal(keepChecking(stage, 0), false, String(stage))
 })
 
 test('time left, the bag clears once per order, and account labels come from the stage', async () => {
@@ -533,8 +534,8 @@ async function landing(fields, props = {}) {
   return plain(html)
 }
 
-test('Order confirmed shows for a confirmed or sent order only, with the reference, the amount and a link to the order', async () => {
-  for (const stage of ['confirmed', 'sent']) {
+test('Order confirmed shows for a confirmed, sent or delivered order only, with the reference, the amount and a link to the order', async () => {
+  for (const stage of ['confirmed', 'sent', 'delivered']) {
     const html = await landing({ stage })
     assert.match(html, /<h2[^>]*>Order confirmed<\/h2>/, stage)
     assert.match(html, /3F2B8C1E/, 'the order number')
@@ -654,6 +655,9 @@ test('the admin order row shows the short reference with the full id, the custom
   const sent = await adminMeta({ stage: 'sent', sentAt: '2026-12-21T05:00:00Z' })
   assert.match(sent, />Sent<\/span>/)
   assert.match(sent, /Sent<\/dt><dd>21 Dec 2026, 10:30 am IST/)
+  assert.doesNotMatch(sent, /Delivered/)
+  const delivered = await adminMeta({ stage: 'delivered', sentAt: '2026-12-21T05:00:00Z', deliveredAt: '2026-12-23T05:00:00Z' })
+  assert.match(delivered, /Delivered<\/dt><dd>23 Dec 2026, 10:30 am IST/)
 })
 
 test('every stage has its admin label, a cancelled order shows who and when, and an older server without a stage still renders', async () => {
@@ -749,7 +753,7 @@ test('the order page tells the delivery note until the order is sent; then it ca
     id: '0b4c1f7e-0000-4000-8000-000000000001', status: 'PAID', stage, items: [], deliveryPaise: 0, totalPaise: 100000, createdAt: '2026-12-29T05:00:00.000Z',
   } }))))
   assert.ok(show('confirmed').includes(COURIER_NOTE))
-  assert.ok(!show('sent').includes('we send it to you by email'))
+  for (const stage of ['sent', 'delivered']) assert.ok(!show(stage).includes('we send it to you by email'), stage)
 })
 
 test('the policy pages say delivery is by courier only, not in the price, sent later by email with no amount named (owner, 30 December), paid by a link that adds a 3% online payment fee, and a cancelled order is refunded in full; privacy names the courier', async () => {
@@ -881,11 +885,12 @@ test('a paid delivery charge is a success message with the amount and the India 
   assert.match(view({ deliveryChargeStatus: 'PAID', deliveryChargePaise: 20600 }), /has paid the delivery charge: ₹206<\/strong><\/p>/, 'no time kept, none shown')
 })
 
-test('"Send: order is on the way" is there in every charge state, the same big green button', async () => {
+test('"Send: order is on the way" is there in every charge state, the same big green button, and a small one once it is sent', async () => {
   const { MarkSent } = await vite.ssrLoadModule('/src/pages/AdminCourierCharge.tsx')
   const view = (extra, props) => plain(renderToString(createElement(MarkSent, { csrfToken: 't', changed() {}, ...props,
     order: { reference: '3f2a9c1e-aaaa', recipient: 'Ravi', contact: '+919876543210', amountPaise: 100000, sentAt: null, cancel: null, ...extra } })))
   const button = label => new RegExp('<button[^>]*class="ks-admin-primary ks-courier-next"[^>]*>' + label + '</button>')
+  const small = label => new RegExp('<button[^>]*class="ks-admin-edit ks-courier-link"[^>]*>' + label + '</button>')
   for (const deliveryChargeStatus of ['NONE', 'SENT', 'PAID', undefined]) {
     const html = view({ deliveryChargeStatus })
     assert.match(html, button('Send: order is on the way'))
@@ -903,12 +908,12 @@ test('"Send: order is on the way" is there in every charge state, the same big g
   // Already sent and e-mail possible: the button stays. "again" only when such a mail went out or is waiting.
   const gone = { sentAt: '2026-12-31T05:00:00.000Z', deliveryChargeStatus: 'SENT', dispatch: { at: 'then', courier: 'DTDC', tracking: 'X123' } }
   for (const emails of [{}, { order_on_its_way: 'failed' }]) {
-    assert.match(view({ ...gone, emails }), button('Send: order is on the way'))
+    assert.match(view({ ...gone, emails }), small('Send: order is on the way'))
     assert.match(ask({ ...gone, emails }), /<strong>Send the “on the way” email\?<\/strong>/)
   }
   for (const order_on_its_way of ['queued', 'sent']) {
     const emails = { order_on_its_way }
-    assert.match(view({ ...gone, emails }), button('Send again: order is on the way'))
+    assert.match(view({ ...gone, emails }), small('Send again: order is on the way'))
     const open = ask({ ...gone, emails })
     assert.match(open, /<strong>Send the “on the way” email again\?<\/strong>/)
     assert.match(open, /value="DTDC"/)
@@ -922,7 +927,8 @@ test('"Send: order is on the way" is there in every charge state, the same big g
     assert.equal(view({ ...extra, cancel: { at: null, reason: 'customer_asked' } }), '')
     assert.equal(view({ ...extra, refunds: refunds(100000, 'PROCESSED') }), '')
     assert.equal(view({ ...extra, refunds: refunds(100000, 'PENDING') }), '')
-    for (const left of [refunds(40000, 'PROCESSED'), refunds(100000, 'FAILED'), []]) assert.match(view({ ...extra, refunds: left }), button('Send: order is on the way'))
+    for (const left of [refunds(40000, 'PROCESSED'), refunds(100000, 'FAILED'), []]) assert.match(view({ ...extra, refunds: left }), (extra.sentAt ? small : button)('Send: order is on the way'))
+    assert.equal(view({ ...gone, ...extra, emails: {}, deliveredAt: '2027-01-02T11:00:00.000Z' }), '', 'delivered: nothing more to send')
   }
   // One place in the box whatever the status, so an open question and what was typed stay when the payment arrives.
   const admin = readFileSync(new URL('../src/pages/AdminPage.tsx', import.meta.url), 'utf8')
@@ -1174,6 +1180,7 @@ test('the buyer reads how to cancel a paid order, and what happened to the money
   assert.match(notSent, /href="tel:[^"]+"[^>]*>Call the shop/)
   assert.match(notSent, /href="\/returns"[^>]*>Send a message/)
   assert.ok(show({ stage: 'sent' }).includes('This order is on its way, so it can’t be cancelled.'))
+  assert.ok(show({ stage: 'delivered' }).includes('This order was delivered, so it can’t be cancelled.'))
   const money = { paidPaise: 100000, refundPaise: 80000, keptPaise: 20000, refundState: 'on_its_way' }
   const cancelled = show({ stage: 'cancelled', money, cancelledAt: '2026-12-29T05:00:00.000Z' })
   for (const words of ['Cancelled on 29 December 2026.', 'You paid ₹1,000.', 'Cancellation fee ₹200.', 'We send ₹800 back within 10 business days']) assert.ok(cancelled.includes(words), words)
@@ -1624,8 +1631,8 @@ test('a flag on an order says who it is about and whether the commission counts'
 test('the month’s WhatsApp text has counts and sums only, as the privacy page says', async () => {
   const { monthMessage } = await codeOwnerModule()
   const order = (number, state, sharePaise) => ({ number, day: '2026-12-02', state, sweetsPaise: 90000, sharePaise, flags: ['SAME_ADDRESS'] })
-  const text = monthMessage({ code: 'RAVI10', month: '2026-12', payouts: [], orders: [order('1A2B3C4D', 'sent', 4500), order('2A2B3C4D', 'waiting', 4500), order('3A2B3C4D', 'cancelled', 0)] }, 4500)
-  assert.ok(text.includes('Orders: 2. Sweets: ₹1,800. Your commission: ₹90') && text.includes('Not sent yet: 1, commission ₹45') && text.includes('To pay now: ₹45'), text)
+  const text = monthMessage({ code: 'RAVI10', month: '2026-12', payouts: [], orders: [order('1A2B3C4D', 'delivered', 4500), order('2A2B3C4D', 'waiting', 4500), order('3A2B3C4D', 'cancelled', 0)] }, 4500)
+  assert.ok(text.includes('Orders: 2. Sweets: ₹1,800. Your commission: ₹90') && text.includes('Not delivered yet: 1, commission ₹45') && text.includes('To pay now: ₹45'), text)
   assert.ok(!/[0-9A-F]{8}|address|phone/i.test(text), text)
 })
 
@@ -1789,6 +1796,29 @@ test('the quiet refresh also runs while an e-mail waits, and never undoes a send
   assert.equal(mergeCharges(pressed, fresh, started)[0], pressed[0])
 })
 
+test('"Order delivered": one button on a sent order, then the box for the code, then the date; the commission waits until then', async () => {
+  const { ConfirmDelivery } = await vite.ssrLoadModule('/src/pages/AdminDelivered.tsx')
+  const sent = { reference: '3f2a9c1e-aaaa', stage: 'sent', sentAt: '2027-01-02T05:00:00.000Z', amountPaise: 90000, couponShare: { name: 'Ravi', code: 'RAVI10', sharePaise: 4500, flags: [] } }
+  const view = extra => plain(renderToString(createElement(ConfirmDelivery, { csrfToken: 't', changed() {}, order: { ...sent, ...extra } })).replaceAll('<!-- -->', ''))
+  const first = view({})
+  assert.match(first, /<button type="button" class="ks-admin-primary ks-courier-next"[^>]*>Order delivered<\/button>/)
+  assert.ok(first.includes('The customer gets a code by email. Type it here to confirm the delivery.') && first.includes('Ravi’s commission of ₹45 waits until the delivery is confirmed.'), first)
+  assert.doesNotMatch(first, /<input|Confirm delivery/)
+  // A code is out: when it went and until when it works, never the code.
+  const typed = view({ deliveryCode: { sentAt: '2027-01-02T11:35:00.000Z', expiresAt: '2027-01-05T11:35:00.000Z' } })
+  assert.match(typed, /role="status"><strong>✓ Code sent<\/strong> to the customer’s email, 2 Jan, 5:05 pm\. Call the customer and ask for it\./)
+  assert.match(typed, /<label[^>]*>Code from the customer<input[^>]*inputMode="numeric"[^>]*>/)
+  assert.match(typed, /<button type="submit"[^>]*disabled=""[^>]*>Confirm delivery<\/button>/, 'nothing typed yet')
+  assert.ok(typed.includes('>Send a new code</button>') && typed.includes('The code works until 5 Jan, 5:05 pm.') && !typed.includes('>Order delivered</button>'), typed)
+  const done = view({ stage: 'delivered', deliveredAt: '2027-01-02T11:40:00.000Z', deliveryCode: null })
+  assert.ok(done.includes('<strong>✓ Delivered</strong><span>2 Jan, 5:10 pm IST. Ravi’s commission of ₹45 can be paid now.</span>') && !/<button|<input/.test(done), done)
+  // No person, or the person's own order: no word about a commission.
+  for (const couponShare of [null, { ...sent.couponShare, sharePaise: 0 }]) assert.doesNotMatch(view({ couponShare }), /commission/)
+  // Not sent yet, cancelled, or all the money back: nothing.
+  for (const extra of [{ sentAt: null }, { stage: 'cancelled' }, { cancel: { at: null, reason: 'customer_asked' } }, { refunds: [{ id: 'r', amountPaise: 90000, state: 'PROCESSED', createdAt: 'x' }] }]) assert.equal(view(extra), '')
+  assert.match(readFileSync(new URL('../src/pages/AdminPage.tsx', import.meta.url), 'utf8'), /orderCharge\(order\)\}\s+\{[^\n]*<ConfirmDelivery order=\{order\}/, 'right under the delivery charge')
+})
+
 test('steps of this order: one line with the step to do now and one sentence for what comes next, in every state', async () => {
   const { AdminOrderSteps } = await vite.ssrLoadModule('/src/pages/AdminOrderChecks.tsx')
   const order = { reference: 'r', orderStatus: 'Paid', amountPaise: 16000, deliveryChargeStatus: 'NONE', quote: { deliveryPaise: 0 } }
@@ -1796,22 +1826,25 @@ test('steps of this order: one line with the step to do now and one sentence for
   const text = html => html.replace(/<span class="ks-step-sign" aria-hidden="true">[^<]*<\/span>/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
   const said = extra => text(draw(extra))
   const unpaid = { orderStatus: 'Awaiting payment' }
-  assert.equal(said(unpaid), 'Order paid Now Delivery charge paid Later On the way Later Next: wait for the customer to pay.')
+  assert.equal(said(unpaid), 'Order paid Now Delivery charge paid Later On the way Later Delivered Later Next: wait for the customer to pay.')
   const failed = { ...unpaid, paymentFailed: { at: 'x', reason: 'declined' } }
   const mail = state => ({ mails: [{ mail: 'payment_failed', state }] })
   for (const state of ['waiting', 'sent'])
-    assert.equal(said({ ...failed, ...mail(state) }), 'Order paid Failed Delivery charge paid Later On the way Later Next: nothing to do. The customer gets an email with “Try again”.')
+    assert.equal(said({ ...failed, ...mail(state) }), 'Order paid Failed Delivery charge paid Later On the way Later Delivered Later Next: nothing to do. The customer gets an email with “Try again”.')
   // No such email, or one that did not go: the shop calls.
   for (const extra of [{}, mail('failed')]) assert.match(said({ ...failed, ...extra }), /Order paid Failed .* Next: call the customer\.$/)
-  assert.equal(said({ orderStatus: 'Expired' }), 'Order paid Time over Delivery charge paid Later On the way Later Nothing to do. The time to pay is over.')
-  assert.equal(said({ orderStatus: 'Payment review' }), 'Order paid Being checked Delivery charge paid Later On the way Later Next: nothing to do yet. The shop keeps checking this payment with Razorpay.')
-  assert.equal(said({}), 'Order paid Done Delivery charge paid Now On the way Later Next: type the courier charge and send it.')
-  assert.equal(said({ deliveryChargeStatus: 'SENT' }), 'Order paid Done Delivery charge paid Now On the way Later Next: wait. When the customer pays, it shows here by itself.')
-  assert.equal(said({ deliveryChargeStatus: 'PAID' }), 'Order paid Done Delivery charge paid Done On the way Now Next: give the parcel to the courier, then press “Send: order is on the way”.')
-  assert.equal(said({ deliveryChargeStatus: 'PAID', sentAt: 'x' }), 'Order paid Done Delivery charge paid Done On the way Done Done. The order is on the way.')
-  assert.equal(said({ deliveryChargeStatus: 'SENT', sentAt: 'x' }), 'Order paid Done Delivery charge paid Not paid On the way Done Done. The order is on the way.')
-  // Delivery paid with the sweets: two steps.
-  assert.equal(said({ quote: { deliveryPaise: 4000 } }), 'Order paid Done On the way Now Next: give the parcel to the courier, then press “Send: order is on the way”.')
+  assert.equal(said({ orderStatus: 'Expired' }), 'Order paid Time over Delivery charge paid Later On the way Later Delivered Later Nothing to do. The time to pay is over.')
+  assert.equal(said({ orderStatus: 'Payment review' }), 'Order paid Being checked Delivery charge paid Later On the way Later Delivered Later Next: nothing to do yet. The shop keeps checking this payment with Razorpay.')
+  assert.equal(said({}), 'Order paid Done Delivery charge paid Now On the way Later Delivered Later Next: type the courier charge and send it.')
+  assert.equal(said({ deliveryChargeStatus: 'SENT' }), 'Order paid Done Delivery charge paid Now On the way Later Delivered Later Next: wait. When the customer pays, it shows here by itself.')
+  assert.equal(said({ deliveryChargeStatus: 'PAID' }), 'Order paid Done Delivery charge paid Done On the way Now Delivered Later Next: give the parcel to the courier, then press “Send: order is on the way”.')
+  assert.equal(said({ deliveryChargeStatus: 'PAID', sentAt: 'x' }), 'Order paid Done Delivery charge paid Done On the way Done Delivered Now Next: when the sweets have arrived, press “Order delivered”.')
+  assert.equal(said({ deliveryChargeStatus: 'SENT', sentAt: 'x' }), 'Order paid Done Delivery charge paid Not paid On the way Done Delivered Now Next: when the sweets have arrived, press “Order delivered”.')
+  const sent = { deliveryChargeStatus: 'PAID', sentAt: 'x' }
+  assert.match(said({ ...sent, deliveryCode: { sentAt: 'x', expiresAt: 'y' } }), /Delivered Now Next: ask the customer for the code and type it below\.$/)
+  assert.match(said({ ...sent, deliveredAt: 'x' }), /On the way Done Delivered Done Done\. The order is delivered\.$/)
+  // Delivery paid with the sweets: one step less.
+  assert.equal(said({ quote: { deliveryPaise: 4000 } }), 'Order paid Done On the way Now Delivered Later Next: give the parcel to the courier, then press “Send: order is on the way”.')
   // One step is marked for a screen reader, the signs are hidden, and the sentence is read when it changes.
   const html = draw({})
   assert.match(html, /<ol aria-label="Steps of this order">/)

@@ -64,8 +64,9 @@ const statementQuery = z.strictObject({ month: z.string().regex(/^20\d{2}-(?:0[1
 
 // The share of each paid order with a person's code, always counted from the order and its refunds, never stored. "paise" is
 // the sweets after the discount, less every refund that has not failed; a cancelled order earns nothing. An archived order
-// still counts: tidying the order list must not change what the shop owes.
-const shareRows = Prisma.sql`SELECT o."id", o."couponCode" AS "code", o."paidAt", o."dispatchedAt", o."cancelledAt", m."paise",
+// still counts: tidying the order list must not change what the shop owes. It is earned when the customer's code confirmed the
+// delivery (deliveryCode.ts; owner, 2 Jan 2027) and waits until then.
+const shareRows = Prisma.sql`SELECT o."id", o."couponCode" AS "code", o."paidAt", o."deliveredAt", o."cancelledAt", m."paise",
     CASE WHEN o."cancelledAt" IS NULL THEN m."paise" * o."couponSharePercent" / 100 ELSE 0 END AS "share"
   FROM "CommerceOrder" o CROSS JOIN LATERAL (SELECT GREATEST(0, o."subtotalPaise" - o."offerPaise" - o."discountPaise"
     - COALESCE((SELECT sum(r."amountPaise") FROM "CommerceRefund" r
@@ -85,8 +86,8 @@ async function ownerSums(db: Prisma.TransactionClient, now: number, code?: strin
       COALESCE(s."waiting", 0)::float8 AS "waitingPaise", COALESCE(p."paid", 0)::float8 AS "paidPaise",
       COALESCE(p."taxYear", 0)::float8 AS "paidThisTaxYearPaise"
     FROM "Coupon" c
-    LEFT JOIN (SELECT "code", count(*) AS "orders", sum("paise") AS "sweets", sum("share") FILTER (WHERE "dispatchedAt" IS NOT NULL) AS "earned",
-        sum("share") FILTER (WHERE "dispatchedAt" IS NULL) AS "waiting"
+    LEFT JOIN (SELECT "code", count(*) AS "orders", sum("paise") AS "sweets", sum("share") FILTER (WHERE "deliveredAt" IS NOT NULL) AS "earned",
+        sum("share") FILTER (WHERE "deliveredAt" IS NULL) AS "waiting"
       FROM (${shareRows}) r WHERE "cancelledAt" IS NULL GROUP BY "code") s ON s."code" = c."code"
     LEFT JOIN (SELECT "code", sum("amountPaise") AS "paid", sum("amountPaise") FILTER (WHERE "paidAt" >= ${taxYearStart(now)}) AS "taxYear"
       FROM "CouponPayout" WHERE "voidedAt" IS NULL GROUP BY "code") p ON p."code" = c."code"
@@ -94,7 +95,7 @@ async function ownerSums(db: Prisma.TransactionClient, now: number, code?: strin
   return new Map(rows.map(row => [row.code, row]))
 }
 
-type ShareRow = { id: string, name: string, percent: number, sweetsPaise: number, sharePaise: number, paidAt: Date, dispatchedAt: Date | null,
+type ShareRow = { id: string, name: string, percent: number, sweetsPaise: number, sharePaise: number, paidAt: Date, deliveredAt: Date | null,
   cancelledAt: Date | null, own: boolean, sameAddress: boolean }
 // The orders `where` picks (o is the order, r its share row), each with what an admin should look at before paying: the
 // person's own phone, or an address the person ordered to with it. The same customer ordering again is normal.
@@ -104,13 +105,13 @@ async function shareDetails(db: PrismaClient, where: Prisma.Sql) {
   // NULL once the address was deleted, so deleted ones never match each other.
   const address = (order: string) => Prisma.raw(`lower(regexp_replace((${order}."deliveryAddress"->>'street') || (${order}."deliveryAddress"->>'pincode'), '[[:space:][:punct:]]', '', 'g'))`)
   const rows = await db.$queryRaw<ShareRow[]>`SELECT o."id", c."ownerName" AS "name", o."couponSharePercent" AS "percent",
-      r."paise"::float8 AS "sweetsPaise", r."share"::float8 AS "sharePaise", r."paidAt", r."dispatchedAt", r."cancelledAt",
+      r."paise"::float8 AS "sweetsPaise", r."share"::float8 AS "sharePaise", r."paidAt", r."deliveredAt", r."cancelledAt",
       (o."couponSharePercent" = 0 OR COALESCE(${contact('o')} = c."ownerPhone", false) OR COALESCE(k."phone" = c."ownerPhone", false)) AS "own",
       EXISTS (SELECT 1 FROM "CommerceOrder" x WHERE x."id" <> o."id" AND x."paymentState" = 'PAID' AND x."cancelledAt" IS NULL
         AND ${contact('x')} = c."ownerPhone" AND ${address('x')} = ${address('o')}) AS "sameAddress"
     FROM (${shareRows}) r JOIN "CommerceOrder" o ON o."id" = r."id" JOIN "Coupon" c ON c."code" = r."code"
       JOIN "Customer" k ON k."id" = o."customerId"
-    WHERE ${where} ORDER BY COALESCE(r."dispatchedAt", r."paidAt"), o."id"`
+    WHERE ${where} ORDER BY COALESCE(r."deliveredAt", r."paidAt"), o."id"`
   return rows.map(({ own, sameAddress, ...row }) => ({ ...row,
     flags: [own && 'OWNER', sameAddress && 'SAME_ADDRESS'].filter(Boolean) as ShareFlag[] }))
 }
@@ -395,13 +396,13 @@ export function couponAdminRoutes(db: PrismaClient, adminOnly: RequestHandler, n
     const [year, number] = month.split('-').map(Number)
     const [from, to] = [number - 1, number].map(index => new Date(Date.UTC(year, index, 1) - istOffset))
     const [orders, payouts, owner, sentAt] = await Promise.all([
-      shareDetails(db, Prisma.sql`r."code" = ${code.data} AND COALESCE(r."dispatchedAt", r."paidAt") >= ${from} AND COALESCE(r."dispatchedAt", r."paidAt") < ${to}`),
+      shareDetails(db, Prisma.sql`r."code" = ${code.data} AND COALESCE(r."deliveredAt", r."paidAt") >= ${from} AND COALESCE(r."deliveredAt", r."paidAt") < ${to}`),
       db.couponPayout.findMany({ where: { code: code.data }, select: payoutFields, orderBy: [{ paidAt: 'desc' }, { id: 'desc' }], take: 100 }),
       isStoreOwner(res), messagesSent(db, code.data),
     ])
     res.json({ data: { code: code.data, month, payouts: payouts.map((row, index) => owner ? describePayout(row, sentAt(code.data, row.id)) : describePayout({ ...row, id: String(index + 1) })), orders: orders.map(order => ({
-      number: order.id.slice(0, 8).toUpperCase(), day: new Date((order.dispatchedAt ?? order.paidAt).getTime() + istOffset).toISOString().slice(0, 10),
-      state: order.cancelledAt ? 'cancelled' : order.dispatchedAt ? 'sent' : 'waiting',
+      number: order.id.slice(0, 8).toUpperCase(), day: new Date((order.deliveredAt ?? order.paidAt).getTime() + istOffset).toISOString().slice(0, 10),
+      state: order.cancelledAt ? 'cancelled' : order.deliveredAt ? 'delivered' : 'waiting',
       sweetsPaise: order.sweetsPaise, sharePaise: order.sharePaise, flags: order.flags })) } satisfies CodeStatement })
   })
 

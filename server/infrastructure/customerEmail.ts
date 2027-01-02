@@ -71,6 +71,16 @@ export function dispatchMail(order: Parameters<typeof dispatchParameters>[0]) {
     'On<br>the way', words('good news: your sweets are on the way.') + card('YOUR ORDER', number(order.id), facts(...rows)))
 }
 
+// "Order delivered" (deliveryCode.ts): the customer tells this code to the shop, which then marks the order as delivered.
+export const CODE_DAYS = 3
+export function deliveryCodeMail(order: { id: string, buyerName: string | null }, code: string) {
+  const what = 'have your sweets arrived? Then please tell this code to our shop.', shown = code.slice(0, 3) + ' ' + code.slice(3)
+  const notes = [`You can tell it when we call you, or just reply to this email. Our number: ${storePhone}.`,
+    'Your sweets have not arrived? Then keep the code and call us.', `The code works for ${CODE_DAYS} days. Only the newest code works.`]
+  return mail(`Your delivery code for order ${number(order.id)}`, buyerFirstName(order.buyerName), [what, lines([['Order', number(order.id)], ['Your code', shown]]), ...notes],
+    'Delivery<br>code', words(what) + card('YOUR CODE', shown, facts(['Order', number(order.id)])) + notes.map(note).join(''))
+}
+
 // The receipt for a form sent while signed in. `topic` is one of our own words (enquiryTopic), and nothing typed in the form is in it.
 export function receiptMail(enquiry: { id: string, createdAt: Date }, topic: string, buyerName: string | null) {
   const found = buyerFirstName(buyerName), name = found === 'there' ? '' : found

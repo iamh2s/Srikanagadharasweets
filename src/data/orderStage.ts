@@ -5,7 +5,7 @@ import { customerStageLabels, type OrderStage } from '../../shared/orderStages'
 
 export type Landing = 'confirmed' | 'checking' | 'pending' | 'timed_out' | 'cancelled' | 'waiting' | 'unknown'
 const landings: Record<OrderStage, Landing> = {
-  sent: 'confirmed', confirmed: 'confirmed', review: 'checking', processing: 'checking',
+  delivered: 'confirmed', sent: 'confirmed', confirmed: 'confirmed', review: 'checking', processing: 'checking',
   cancelled: 'cancelled', timed_out: 'timed_out', awaiting_quote: 'waiting', pending: 'pending',
 }
 // A stage this build does not know (an older server, a typo) is 'unknown': never confirmed.

@@ -13,6 +13,7 @@
 .ks-courier-link { min-height: 48px; padding-inline: 18px; justify-content: center; }
 .ks-courier-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .ks-courier-field { display: grid; gap: 6px; max-width: 280px; }
+.ks-courier-form { display: grid; gap: 10px; }
 .ks-courier-field label { font-size: 13px; font-weight: 700; }
 .ks-courier-input { position: relative; display: flex; align-items: center; }
 .ks-courier-input > span { position: absolute; inset-inline-start: 14px; color: var(--gd-muted); font-weight: 800; pointer-events: none; }

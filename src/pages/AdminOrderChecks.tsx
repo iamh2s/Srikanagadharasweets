@@ -122,8 +122,8 @@ function Row({ name, tone, words }: Check & { name: string }) {
 type Step = { name: string; state: 'done' | 'now' | 'later' | 'failed'; word: string }
 
 /** "Steps of this order": where it stands and, in one sentence, what comes next. Nothing for a cancelled order or one paid back. */
-export function AdminOrderSteps({ order }: { order: CheckedOrder & { sentAt?: string | null } }) {
-  const { orderStatus, sentAt, deliveryChargeStatus: charge } = order
+export function AdminOrderSteps({ order }: { order: CheckedOrder & { sentAt?: string | null; deliveredAt?: string | null; deliveryCode?: object | null } }) {
+  const { orderStatus, sentAt, deliveredAt, deliveryChargeStatus: charge } = order
   // An order still waiting for its delivery quote has nothing to pay yet: no line.
   if (!orderStatus || order.stage === 'awaiting_quote' || cancelled(order)) return null
   const paid = orderStatus === 'Paid', review = orderStatus === 'Payment review', over = orderStatus === 'Expired'
@@ -139,8 +139,10 @@ export function AdminOrderSteps({ order }: { order: CheckedOrder & { sentAt?: st
     ...(!apart ? [] : [charge === 'PAID' ? step('Delivery charge paid', 'done') : sentAt ? step('Delivery charge paid', 'later', 'Not paid')
       : step('Delivery charge paid', paid ? 'now' : 'later')]),
     step('On the way', sentAt ? 'done' : paid && (!apart || charge === 'PAID') ? 'now' : 'later'),
+    step('Delivered', deliveredAt ? 'done' : sentAt ? 'now' : 'later'),
   ]
-  const [lead, next] = sentAt ? ['Done.', 'The order is on the way.']
+  const [lead, next] = deliveredAt ? ['Done.', 'The order is delivered.']
+    : sentAt ? ['Next:', order.deliveryCode ? 'ask the customer for the code and type it below.' : 'when the sweets have arrived, press “Order delivered”.']
     : review ? ['Next:', 'nothing to do yet. The shop keeps checking this payment with Razorpay.']
     : failed ? ['Next:', told ? 'nothing to do. The customer gets an email with “Try again”.' : 'call the customer.']
     : over ? ['Nothing to do.', 'The time to pay is over.']

@@ -7,6 +7,7 @@ export type StageRow = {
   paymentState: 'UNPAID' | 'PAID' | 'PAYMENT_REVIEW'
   paidAt: Date | null
   dispatchedAt: Date | null
+  deliveredAt: Date | null
   quoteState: string | null
   quoteEndReason: string | null
   cancelledAt: Date | null
@@ -38,10 +39,10 @@ export function quoteView<Quote extends { expireBy: Date }>(
 }
 
 // One stage per order, from stored data and the server clock only (docs/order-status-spec.md §1), in the precedence
-// order: sent, confirmed, review, processing, cancelled, timed_out, awaiting_quote, pending. A paid order that an admin
+// order: delivered, sent, confirmed, review, processing, cancelled, timed_out, awaiting_quote, pending. A paid order that an admin
 // cancelled is cancelled, sent or not.
 export function orderStage(order: StageRow, now: number): OrderStage {
-  if (order.paymentState === 'PAID') return order.cancelledAt ? 'cancelled' : order.dispatchedAt ? 'sent' : 'confirmed'
+  if (order.paymentState === 'PAID') return order.cancelledAt ? 'cancelled' : order.deliveredAt ? 'delivered' : order.dispatchedAt ? 'sent' : 'confirmed'
   if (order.paymentState === 'PAYMENT_REVIEW') return 'review'
   const { status } = quoteView(order, now)
   const closed = order.cancelledAt || status === 'CANCELLED' ? 'cancelled' : status === 'AWAITING_QUOTE' ? 'awaiting_quote'
@@ -106,13 +107,13 @@ const oldCancelReason = (stored: string | null): CancelReason => stored === 'NOT
 
 export function adminStageFields(order: StageRow & { customer: { firebaseUid: string; name: string | null; email: string | null } },
   // Times stay Dates here; JSON sends them as the ISO strings the shared type describes.
-  now: number): Omit<AdminOrderStageFields, 'paidAt' | 'sentAt' | 'cancel'>
-  & { paidAt: Date | null; sentAt: Date | null; cancel: { at: Date | null; reason: CancelReason } | null } {
+  now: number): Omit<AdminOrderStageFields, 'paidAt' | 'sentAt' | 'deliveredAt' | 'cancel'>
+  & { paidAt: Date | null; sentAt: Date | null; deliveredAt: Date | null; cancel: { at: Date | null; reason: CancelReason } | null } {
   const { stage, lastPayment } = customerStageFields(order, now)
   return {
     stage, lastPayment,
     account: { uid: order.customer.firebaseUid, name: order.customer.name, email: order.customer.email },
-    paidAt: order.paidAt, sentAt: order.dispatchedAt,
+    paidAt: order.paidAt, sentAt: order.dispatchedAt, deliveredAt: order.deliveredAt,
     cancel: order.cancelledAt ? { at: order.cancelledAt, reason: order.cancelReason as CancelReason }
       : order.quoteState === 'CANCELLED' ? { at: null, reason: oldCancelReason(order.quoteEndReason) } : null,
   }
@@ -142,7 +143,8 @@ export function stageWhere(stage: OrderStage, now: number): Prisma.CommerceOrder
   const late: Prisma.CommerceOrderWhereInput = { AND: [ended, { captures: { some: {} } }] }
   const open: Prisma.CommerceOrderWhereInput = { AND: [{ paymentState: 'UNPAID' }, { NOT: [reported, late] }] }
   switch (stage) {
-    case 'sent': return { paymentState: 'PAID', cancelledAt: null, dispatchedAt: { not: null } }
+    case 'delivered': return { paymentState: 'PAID', cancelledAt: null, deliveredAt: { not: null } }
+    case 'sent': return { paymentState: 'PAID', cancelledAt: null, dispatchedAt: { not: null }, deliveredAt: null }
     case 'confirmed': return { paymentState: 'PAID', cancelledAt: null, dispatchedAt: null }
     case 'review': return { OR: [{ paymentState: 'PAYMENT_REVIEW' }, late] }
     case 'processing': return { AND: [{ paymentState: 'UNPAID' }, reported, { NOT: late }] }

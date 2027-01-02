@@ -29,7 +29,7 @@ export function AdminOrderStagePill({ order }: { order: Pick<AdminOrderMetaOrder
 // stay in the existing details list beneath.
 // part: "reference" is the small grey id, "status" is the pill and the times; no part shows both (the order list puts them in two columns).
 export function AdminOrderMeta({ order, part }: { order: AdminOrderMetaOrder; part?: 'reference' | 'status' }) {
-  const { account, paidAt, sentAt, cancel } = order
+  const { account, paidAt, sentAt, deliveredAt, cancel } = order
   const hasTimes = Boolean(account || order.stage || cancel)
   return <>
     {part !== 'status' && <small>{/^[a-f0-9-]{36}$/i.test(order.reference) ? `Reference ${order.reference.slice(0, 8).toUpperCase()} · ${order.reference}` : `Reference ${order.reference}`}</small>}
@@ -40,6 +40,7 @@ export function AdminOrderMeta({ order, part }: { order: AdminOrderMetaOrder; pa
       {order.stage && <>
         <dt>Paid</dt><dd>{paidAt ? istTime(paidAt) : 'Not paid'}</dd>
         <dt>Sent</dt><dd>{sentAt ? istTime(sentAt) : 'Not sent yet'}</dd>
+        {deliveredAt && <><dt>Delivered</dt><dd>{istTime(deliveredAt)}</dd></>}
       </>}
       {cancel && <><dt>Cancelled</dt><dd>{cancel.at ? istTime(cancel.at) : 'time not recorded'} ({cancelReasons[cancel.reason]})</dd></>}
     </dl>}

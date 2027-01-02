@@ -134,7 +134,7 @@ export const allMoneyBack = (order: { amountPaise?: number; refunds?: AdminRefun
 /** "Send: order is on the way" on a paid order, asked twice because it can't be undone. Once sent it stays, to send the
  *  e-mail again. The shop tells the customer on WhatsApp itself when there is no e-mail, unless the server does. */
 export function MarkSent({ order, csrfToken, changed, startOpen }: {
-  order: MarkedOrder & Parameters<typeof courierPanelShows>[0] & { sentAt?: string | null; cancel?: object | null; dispatch?: SentAs | null; amountPaise?: number; refunds?: AdminRefund[] }
+  order: MarkedOrder & Parameters<typeof courierPanelShows>[0] & { sentAt?: string | null; deliveredAt?: string | null; cancel?: object | null; dispatch?: SentAs | null; amountPaise?: number; refunds?: AdminRefund[] }
   csrfToken: string; startOpen?: boolean; changed: (sent: ReturnType<typeof sentUpdate>) => void
 }) {
   const id = useId()
@@ -149,8 +149,8 @@ export function MarkSent({ order, csrfToken, changed, startOpen }: {
   const result = useRef<HTMLParagraphElement>(null)
   useEffect(() => { if (asking) question.current?.focus() }, [asking])
   useEffect(() => { if (sent) result.current?.focus() }, [sent])
-  // Once sent, only an e-mail can go again. Nothing for an order that is cancelled or paid back in full.
-  const canSend = !order.cancel && !allMoneyBack(order) && (!order.sentAt || Boolean(order.emails))
+  // Once sent, only an e-mail can go again. Nothing for an order that is delivered, cancelled or paid back in full.
+  const canSend = !order.cancel && !order.deliveredAt && !allMoneyBack(order) && (!order.sentAt || Boolean(order.emails))
   // The box stays after its own send, to say what happened.
   if (!sent && !canSend) return null
   const again = Boolean(order.sentAt) && mailed(order.emails, 'order_on_its_way')
@@ -181,7 +181,7 @@ export function MarkSent({ order, csrfToken, changed, startOpen }: {
       <p ref={result} tabIndex={-1} role="status">{sent.again ? 'The customer gets it by email in a minute.' : sent.itself ? 'Marked as sent. The customer gets a WhatsApp message by itself.' : byMail ? 'Marked as sent. The customer gets it by email in a minute.' : 'Marked as sent.'}</p>
       {chat && <a href={chat} className="ks-admin-edit ks-courier-link" target="_blank" rel="noopener noreferrer">Tell the customer on WhatsApp</a>}
     </>}
-    {!canSend ? null : !asking ? <button type="button" className="ks-admin-primary ks-courier-next" autoFocus={asking === false} onClick={open}>
+    {!canSend ? null : !asking ? <button type="button" className={order.sentAt ? 'ks-admin-edit ks-courier-link' : 'ks-admin-primary ks-courier-next'} autoFocus={asking === false} onClick={open}>
       {again ? 'Send again: order is on the way' : 'Send: order is on the way'}</button>
       : <div className="ks-refund-confirm" role="group" aria-labelledby={id + 'question'}>
         <p id={id + 'question'} ref={question} tabIndex={-1}><strong>{order.sentAt ? `Send the “on the way” email${again ? ' again' : ''}?`

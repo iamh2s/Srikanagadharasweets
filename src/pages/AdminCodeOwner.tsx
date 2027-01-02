@@ -47,7 +47,7 @@ export function monthMessage({ code, month, orders }: CodeStatement, toPayPaise:
   return [
     `Code ${code}, ${monthName(month)}`,
     `Orders: ${counted.length}. Sweets: ${sum(counted, 'sweetsPaise')}. Your commission: ${sum(counted, 'sharePaise')}`,
-    ...waiting.length ? [`Not sent yet: ${waiting.length}, commission ${sum(waiting, 'sharePaise')}`] : [],
+    ...waiting.length ? [`Not delivered yet: ${waiting.length}, commission ${sum(waiting, 'sharePaise')}`] : [],
     toPayPaise < 0 ? `${rupees(-toPayPaise)} comes off the next payment.` : `To pay now: ${rupees(toPayPaise)}`,
   ].join('\n')
 }
@@ -445,7 +445,7 @@ export function Payouts({ payouts, code, owner, busy, takeBack, csrfToken }: Pay
 export function MonthStatement({ statement, name, toPayPaise }: { statement: CodeStatement; name: string; toPayPaise: number }) {
   return <>
     {statement.orders.length ? <ul className="ks-code-list">{statement.orders.map(order => <li key={order.number}>
-      <span>Order {order.number} · {day.format(new Date(order.day))} · {order.state === 'sent' ? 'sent' : order.state === 'waiting' ? 'not sent yet' : 'cancelled'}
+      <span>Order {order.number} · {day.format(new Date(order.day))} · {order.state === 'delivered' ? 'delivered' : order.state === 'waiting' ? 'not delivered yet' : 'cancelled'}
         {' '}· sweets {rupees(order.sweetsPaise)} · commission {rupees(order.sharePaise)}</span>
       {order.flags.length > 0 && <span className="ks-code-check">{flagLine(order.flags, name)}</span>}
     </li>)}</ul> : <p>No orders in {monthName(statement.month)}.</p>}
@@ -531,6 +531,7 @@ export function OwnerPanel({ code, version, percentOff, owner, storeOwner, check
       <div><dt>Paid</dt><dd>{rupees(owner.paidPaise)}</dd></div>
       <div><dt>To pay</dt><dd>{rupees(Math.max(0, owner.toPayPaise))}</dd></div>
     </dl>
+    {owner.waitingPaise > 0 && <p>{rupees(owner.waitingPaise)} waits: you can pay it after the delivery is confirmed with the customer’s code.</p>}
     {owner.toPayPaise < 0 && <p>{rupees(-owner.toPayPaise)} comes off the next payment.</p>}
     {owner.paidThisTaxYearPaise > TDS_LIMIT_PAISE && <p className="ks-code-check">Paid {rupees(owner.paidThisTaxYearPaise)} this tax year. Ask your accountant about 2% TDS.</p>}
     <AddressCheck code={code} percentOff={percentOff} owner={owner} storeOwner={storeOwner} check={check} csrfToken={csrfToken} />

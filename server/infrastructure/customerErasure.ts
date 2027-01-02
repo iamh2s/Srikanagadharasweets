@@ -223,11 +223,12 @@ async function scrubGiftOrder(tx: Prisma.TransactionClient, id: string) {
   return 1
 }
 
-// §3.1 and §5 step 6 for scrubbed orders: the pay link goes, and unsent WhatsApp rows end FAILED ERASED. A row
+// §3.1 and §5 step 6 for scrubbed orders: the pay link and an open delivery code go, and unsent WhatsApp rows end FAILED ERASED. A row
 // SENDING inside its lease is ended by the sender itself; the shop's own alert is left alone.
 async function closeOrders(tx: Prisma.TransactionClient, ids: string[]) {
   if (!ids.length) return 0
   await tx.deliveryQuote.updateMany({ where: { orderId: { in: ids }, shortUrl: { not: null } }, data: { shortUrl: null } })
+  await tx.deliveryCode.deleteMany({ where: { orderId: { in: ids } } })
   return tx.$executeRaw`UPDATE "CommerceNotification" SET "state" = 'FAILED', "lastError" = 'ERASED', "leaseUntil" = NULL
     WHERE "orderId" IN (${Prisma.join(ids.map(id => Prisma.sql`${id}::uuid`))}) AND "channel" <> 'WA_SHOP_NEW'
       AND ("state" = 'QUEUED' OR ("state" = 'SENDING' AND "leaseUntil" < now()))`

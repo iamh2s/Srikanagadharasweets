@@ -3,11 +3,12 @@ import type { CancelledBy } from './cancelRule.js'
 // Order stages: the read shapes of contract C (docs/api-contracts.md, docs/order-status-spec.md §1).
 // The server derives `stage`; the storefront and admin only show it. In precedence order: when more than one fits,
 // the first wins.
-export const orderStages = ['sent', 'confirmed', 'review', 'processing', 'cancelled', 'timed_out', 'awaiting_quote', 'pending'] as const
+export const orderStages = ['delivered', 'sent', 'confirmed', 'review', 'processing', 'cancelled', 'timed_out', 'awaiting_quote', 'pending'] as const
 export type OrderStage = typeof orderStages[number]
 
 // The labels from the spec's table.
 export const customerStageLabels: Record<OrderStage, string> = {
+  delivered: 'Delivered',
   sent: 'Sent',
   confirmed: 'Order confirmed',
   review: 'Processing: checking your payment',
@@ -18,6 +19,7 @@ export const customerStageLabels: Record<OrderStage, string> = {
   pending: 'Payment pending',
 }
 export const adminStageLabels: Record<OrderStage, string> = {
+  delivered: 'Delivered',
   sent: 'Sent',
   confirmed: 'Confirmed',
   review: 'Payment review',
@@ -65,6 +67,8 @@ export type AdminOrderStageFields = {
   account: { uid: string; name: string | null; email: string | null }
   paidAt: string | null
   sentAt: string | null
+  // When the customer's code confirmed the delivery. Missing from an older server.
+  deliveredAt?: string | null
   // `at` is null for quote orders cancelled before this change.
   // The amounts are set only on a paid order. missingPaise above 0: a refund failed and this much has not been sent again.
   cancel: { at: string | null; reason: CancelReason; refundPaise?: number | null; keptPaise?: number | null; missingPaise?: number | null } | null

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { addressed, cancelledMail, confirmedMail, deliveryChargeMail, dispatchMail, paymentFailedMail, readCustomerMail } from './dist/server/infrastructure/customerEmail.js'
+import { addressed, cancelledMail, confirmedMail, deliveryChargeMail, deliveryCodeMail, dispatchMail, paymentFailedMail, readCustomerMail } from './dist/server/infrastructure/customerEmail.js'
 import { codeMail, moneyMail } from './dist/shared/codeMail.js'
 import { messageRound, readOrderEmail } from './dist/server/infrastructure/orderEmail.js'
 import { mailChannels, orderMails } from './dist/server/infrastructure/orderMails.js'
@@ -54,13 +54,17 @@ test('each email holds its facts in both versions, and never a phone number or a
   assert.equal(sent.subject, 'Your order 3F2A9C1E is on the way')
   has(sent, 'DTDC', 'X123')
   has(dispatchMail({ id, buyerName, courierName: null, trackingNumber: null }), 'not available')
-  for (const mail of [confirmed, cancelled, charge, sent]) assert.ok(!/\p{Extended_Pictographic}/u.test(mail.subject + mail.text + mail.html), 'no emojis')
+  // The code is never in the subject: a locked phone shows that.
+  const arrived = deliveryCodeMail({ id, buyerName }, '012345')
+  assert.equal(arrived.subject, 'Your delivery code for order 3F2A9C1E')
+  has(arrived, 'Hello Ravi,', '012 345', '3F2A9C1E', '+91 76039 45699', 'Then keep the code and call us.', 'The code works for 3 days. Only the newest code works.')
+  for (const mail of [confirmed, cancelled, charge, sent, arrived]) assert.ok(!/\p{Extended_Pictographic}/u.test(mail.subject + mail.text + mail.html), 'no emojis')
 })
 
 test('stored text stays text: no tag, no new line and no way out of the link', () => {
   const evil = '<img src=x>"\'&\r\nBcc: x@example.test'
   const mails = [confirmedMail({ ...order, buyerName: evil, lines: [{ productName: evil, weightGrams: 250, quantity: 1 }], offerLines: [{ title: evil, quantity: 1 }] }, 'https://shop.example.test/account/orders'),
-    dispatchMail({ id, buyerName: evil, courierName: evil, trackingNumber: evil }), deliveryChargeMail({ id, buyerName: evil, deliveryChargePaise: 12400 }, 'https://rzp.io/a"onclick=x')]
+    dispatchMail({ id, buyerName: evil, courierName: evil, trackingNumber: evil }), deliveryChargeMail({ id, buyerName: evil, deliveryChargePaise: 12400 }, 'https://rzp.io/a"onclick=x'), deliveryCodeMail({ id, buyerName: evil }, '012345')]
   for (const mail of mails) {
     assert.doesNotMatch(mail.html, /<img src=x|"onclick/)
     assert.doesNotMatch(mail.text, /\nBcc/)

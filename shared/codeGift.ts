@@ -32,10 +32,10 @@ export type MyCodes = { name: string | null, codes: {
   code: string, percentOff: number, percent: number, active: boolean, verifiedAt: string | null
   payouts: Omit<CodePayout, 'voidedAt' | 'messageSentAt'>[]
 }[] }
-// GET /api/v1/admin/coupons/:code/statement?month=2026-12. day is when the parcel was sent, or paid while it is not sent.
+// GET /api/v1/admin/coupons/:code/statement?month=2026-12. day is when the delivery was confirmed, or paid until then.
 export type CodeStatement = {
   code: string, month: string
-  orders: { number: string, day: string, state: 'sent' | 'waiting' | 'cancelled', sweetsPaise: number, sharePaise: number, flags: ShareFlag[] }[]
+  orders: { number: string, day: string, state: 'delivered' | 'waiting' | 'cancelled', sweetsPaise: number, sharePaise: number, flags: ShareFlag[] }[]
   payouts: CodePayout[]
 }
 

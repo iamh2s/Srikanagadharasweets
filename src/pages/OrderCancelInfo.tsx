@@ -35,6 +35,7 @@ export function OrderCancelInfo({ order }: { order: CancelInfoOrder }) {
       : `${rupees(money.refundPaise)} is on its way back to you, within ${REFUND_BUSINESS_DAYS} business days.`}</p>}
     {charge}
     {stage === 'sent' && <p>This order is on its way, so it can’t be cancelled.</p>}
+    {stage === 'delivered' && <p>This order was delivered, so it can’t be cancelled.</p>}
     {stage === 'confirmed' && <div className="cc-stack">
       <p><strong>Need to cancel?</strong> Please call us or send us a message.</p>
       <p>If we approve it, we keep {CANCEL_FEE_PERCENT}% of the price of the sweets as a fee and send the rest back.{' '}

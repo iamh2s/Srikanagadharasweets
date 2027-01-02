@@ -218,6 +218,8 @@ export const inventory = {
   'POST /api/v1/admin/orders/:id/restore': admin(0),
   'POST /api/v1/admin/orders/:orderId/courier-refunded': admin(1),
   'POST /api/v1/admin/orders/:orderId/dispatch': admin(1),
+  'POST /api/v1/admin/orders/:orderId/delivery-code': admin(1),
+  'POST /api/v1/admin/orders/:orderId/delivered': admin(1),
   'POST /api/v1/admin/orders/:orderId/whatsapp': admin(1),
   'POST /api/v1/admin/orders/:orderId/emails': admin(1),
   'POST /api/v1/admin/orders/:orderId/delivery-charge': admin(1),
