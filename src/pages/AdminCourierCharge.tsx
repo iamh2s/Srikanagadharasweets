@@ -35,30 +35,28 @@ export const courierPanelShows = (order: { orderStatus?: string; stage?: string;
   // Delivery paid with the sweets: there is no courier link to send (409). One already sent still shows.
   && !(order.deliveryChargeStatus === 'NONE' && (order.quote?.deliveryPaise ?? 0) > 0)
 
-/** A paid courier charge on a fully refunded order is refunded by hand in Razorpay: this is the reminder, or null. */
-export const courierRefundNote = (order: { courierRefundDue?: boolean; deliveryChargePaise?: number | null }) =>
-  order.courierRefundDue && order.deliveryChargePaise ? `Refund the courier charge (${formatOfferPrice(order.deliveryChargePaise)}) in Razorpay, then press here.` : null
-
 const paidTime = new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' })
 const refundDay = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' })
 
-/** The reminder to refund a paid courier charge by hand, and the button that says it was done (a second press is harmless). */
+/** A paid delivery charge goes back by itself when the order is cancelled. When it is due and not back, this button sends it
+ *  (a second press is harmless); once back, it says when. */
 export function CourierRefund({ order, csrfToken, done }: {
   order: { reference: string; courierRefundDue?: boolean; courierRefundedAt?: string | null; deliveryChargePaise?: number | null }
   csrfToken: string; done: (courierRefundedAt: string) => void
 }) {
   const [pending, setPending] = useState(false)
   const [pressed, setPressed] = useState(false)
-  // The second step, like the other money buttons: nothing is saved before it.
+  // The second step, like the other money buttons: nothing is sent before it.
   const [asking, setAsking] = useState(false)
   const [error, setError] = useState('')
   const question = useRef<HTMLParagraphElement>(null)
   const result = useRef<HTMLParagraphElement>(null)
-  const note = courierRefundNote(order)
-  // The button goes away with the reminder: focus moves to what took its place.
-  useEffect(() => { if (pressed && !note) result.current?.focus() }, [pressed, note])
+  const amount = order.deliveryChargePaise ? formatOfferPrice(order.deliveryChargePaise) : ''
+  const due = Boolean(order.courierRefundDue && amount)
+  // The button goes away with the money: focus moves to what took its place.
+  useEffect(() => { if (pressed && !due) result.current?.focus() }, [pressed, due])
   useEffect(() => { if (asking) question.current?.focus() }, [asking])
-  async function mark() {
+  async function send() {
     if (pending) return
     setPending(true); setError('')
     const response = await fetch(`/api/v1/admin/orders/${order.reference}/courier-refunded`, {
@@ -67,19 +65,18 @@ export function CourierRefund({ order, csrfToken, done }: {
     const answer = await response?.json().catch(() => null)
     const at = answer?.data?.courierRefundedAt
     if (response?.ok && typeof at === 'string') { setPressed(true); done(at) }
-    else setError(answer?.error?.message ?? 'Not saved. Try again.')
+    else setError(answer?.error?.message ?? 'No answer from the shop server. Try again.')
     setPending(false)
   }
-  if (!note) return order.courierRefundedAt
-    ? <p ref={result} tabIndex={-1} role="status">Courier charge refunded on {refundDay.format(new Date(order.courierRefundedAt))}.</p> : null
+  if (!due) return order.courierRefundedAt && amount
+    ? <p ref={result} tabIndex={-1} role="status">The delivery charge of {amount} was sent back on {refundDay.format(new Date(order.courierRefundedAt))}.</p> : null
   return <div className="ks-admin-courier">
-    <p role="status"><strong>{note}</strong></p>
-    {!asking ? <button type="button" className="ks-admin-edit ks-courier-link" onClick={() => setAsking(true)}>Courier charge refunded</button>
+    {!asking ? <button type="button" className="ks-admin-primary ks-courier-send" onClick={() => setAsking(true)}>Send the delivery charge back: {amount}</button>
       : <div className="ks-refund-confirm" role="group" aria-labelledby={'courier-' + order.reference}>
-        <p id={'courier-' + order.reference} ref={question} tabIndex={-1}><strong>Did you already refund it in Razorpay? This button sends no money.</strong></p>
+        <p id={'courier-' + order.reference} ref={question} tabIndex={-1}><strong>Send {amount} back to the customer?</strong></p>
         <div className="ks-courier-actions">
-          <button type="button" className="ks-admin-primary ks-courier-send" disabled={pending} aria-busy={pending} onClick={() => void mark()}>
-            {pending ? 'Saving…' : 'Yes, it is refunded'}</button>
+          <button type="button" className="ks-admin-primary ks-courier-send" disabled={pending} aria-busy={pending} onClick={() => void send()}>
+            {pending ? 'Sending…' : 'Yes, send it back'}</button>
           <button type="button" className="ks-admin-edit ks-courier-link" disabled={pending} onClick={() => { setAsking(false); setError('') }}>Go back</button>
         </div>
       </div>}
