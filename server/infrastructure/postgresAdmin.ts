@@ -431,7 +431,7 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
       if (order && orderMails(order, (await mailFacts(db, [order])).get(order.id)).some(item => item.mail === mail && item.canSend)) {
         const answer = await stillFailed?.(order.id).catch(() => undefined)
         if (!answer) return adminFailure(res, 503, 'PAYMENT_UNCONFIRMED', 'Razorpay did not answer. Try again in a minute.')
-        if (answer === 'later') return adminFailure(res, 409, 'NOT_ALLOWED_NOW', 'The customer tried again a short time ago. Look here again in 15 minutes.')
+        if (answer === 'later') return adminFailure(res, 409, 'NOT_ALLOWED_NOW', 'The customer just tried again. This email waits 15 minutes.')
         if (answer === 'no') return adminFailure(res, 409, 'NOT_ALLOWED_NOW', 'Razorpay still shows a payment for this order. Check it there first.')
       }
     }

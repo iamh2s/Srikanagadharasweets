@@ -175,6 +175,7 @@ export const inventory = {
   'POST /api/v1/orders/:id/cancel': customer(0),
   'POST /api/v1/payments/attempts': customer(4),
   'POST /api/v1/payments/verify': customer(4),
+  'POST /api/v1/payments/check': customer(4),
   // Signature-only: Razorpay's retries must never meet a route limit (the global /api limit still applies).
   'POST /api/v1/webhooks/razorpay': { kind: 'webhook', limits: [], body: 64 },
   'DELETE /api/v1/admin/categories/:slug': admin(0),

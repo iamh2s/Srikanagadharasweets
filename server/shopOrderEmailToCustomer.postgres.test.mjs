@@ -413,7 +413,7 @@ test('a failed payment: one email per order, 15 minutes after the last try, only
   // By hand Razorpay is asked before anything is queued: a refusal or no answer changes nothing and uses up no send.
   const byHand = await failedPay(25 * 60)
   for (const [reply, status, words] of [[async () => 'no', 409, 'Razorpay still shows a payment for this order. Check it there first.'],
-    [async () => 'later', 409, 'The customer tried again a short time ago. Look here again in 15 minutes.'],
+    [async () => 'later', 409, 'The customer just tried again. This email waits 15 minutes.'],
     [async () => { throw new Error('Razorpay is down') }, 503, 'Razorpay did not answer. Try again in a minute.']]) {
     answer = reply
     const refused = await post(byHand.id, { mail: 'payment_failed' })

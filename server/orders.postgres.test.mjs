@@ -1985,6 +1985,8 @@ async function stageFilterAgrees(adminApi) {
 }
 
 test('order stages: payment failures, the processing marker, DB-only reads and the admin stage filter (order-status spec)', async t => {
+  // The Razorpay order that gets no answer.
+  let silent
   const connectionString = process.env.SKS_ORDER_TEST_DATABASE_URL ?? ''
   assert.match(new URL(connectionString).pathname, /^\/sks_order_test_[a-z0-9]+$/)
   const db = new PrismaClient({ adapter: new PrismaPg({ connectionString }) })
@@ -2010,6 +2012,7 @@ test('order stages: payment failures, the processing marker, DB-only reads and t
   let created = 0
   const provider = async (target, init) => {
     providerCalls++
+    if (silent && target.includes(silent)) return new Promise(() => {})
     if (target.endsWith('/orders')) return Response.json({ ...JSON.parse(init.body), id: 'order_stage' + ++created })
     if (target.endsWith('/payments')) {
       return Response.json({ items: [...gatewayPayments.values()].filter(payment => payment.order_id === target.split('/').at(-2)) })
@@ -2236,6 +2239,44 @@ test('order stages: payment failures, the processing marker, DB-only reads and t
   assert.deepEqual([sentRow.account, sentRow.sentAt !== null, sentRow.paidAt !== null, sentRow.cancel],
     [{ uid: 'fixture-stage-a', name: 'Stage Fixture', email: 'stage.fixture@example.test' }, true, true, null])
   assert.equal((await fetch(adminApi + '/orders?stage=sent')).status, 403)
+
+  // The customer's page asks once after Razorpay's window: a failure or a late success shows at once.
+  const check = async (body, uid = 'fixture-stage-a') => {
+    const before = providerCalls
+    const response = await fetch(api + '/payments/check', { method: 'POST', headers: as(uid), body: JSON.stringify(body) })
+    return { status: response.status, body: await response.json(), asked: providerCalls - before }
+  }
+  const status = async order => (await fetch(api + '/payments/attempts/' + order.id + '/status', { headers: as('fixture-stage-a') })).json()
+  const checked = await place(), checkedProvider = await attempt(checked)
+  now += 5_000
+  const tryOf = { id: 'pay_stagecheck1', order_id: checkedProvider, amount: checked.totalPaise, currency: 'INR', created_at: Math.floor(now / 1000) }
+  gatewayPayments.set(tryOf.id, { ...tryOf, status: 'failed', error_code: 'BAD_REQUEST_ERROR', error_reason: 'card_declined' })
+  for (const [body, uid, code] of [[{ orderId: checked.id }, 'fixture-stage-b', 404], [{ orderId: randomUUID() }, 'fixture-stage-a', 404],
+    [{ orderId: checked.id, status: 'PAID' }, 'fixture-stage-a', 400], [{ orderId: 'x' }, 'fixture-stage-a', 400], [{}, 'fixture-stage-a', 400]]) {
+    const refused = await check(body, uid)
+    assert.deepEqual([refused.status, refused.asked], [code, 0])
+  }
+  assert.equal((await read(checked)).lastPayment, null)
+  const first = await check({ orderId: checked.id })
+  assert.deepEqual([first.status, first.asked, first.body, (await read(checked)).lastPayment], [200, 1, await status(checked), 'failed'])
+  assert.deepEqual(Object.keys(first.body.data).sort(), ['amountPaise', 'currency', 'keyId', 'orderId', 'providerOrderId', 'status', 'whatsappOptIn'])
+  // Within 10 seconds Razorpay isn't asked again; another order still is. Then a late success confirms the order.
+  gatewayPayments.set(tryOf.id, { ...tryOf, status: 'captured' })
+  const other = await place()
+  await attempt(other)
+  now += 9_999
+  assert.deepEqual([(await check({ orderId: checked.id })).asked, (await check({ orderId: other.id })).asked, (await read(checked)).stage], [0, 1, 'pending'])
+  now += 1
+  const late = await check({ orderId: checked.id })
+  assert.deepEqual([late.status, late.asked > 0, late.body.data.status, (await read(checked)).stage], [200, true, 'PAID', 'confirmed'])
+  now += 10_000
+  assert.deepEqual([(await check({ orderId: checked.id })).asked, (await check({ orderId: pending.id })).asked], [0, 0])
+  // Razorpay is silent: the answer comes after 3 seconds with the state we have.
+  silent = (await status(other)).data.providerOrderId
+  const started = Date.now()
+  const quiet = await check({ orderId: other.id })
+  assert.deepEqual([quiet.status, quiet.asked, quiet.body.data.status], [200, 1, 'PENDING'])
+  assert.ok(Date.now() - started >= 2_900 && Date.now() - started < 8_000)
 })
 
 test('the customer cancel (S2): own pending direct orders only, stock back at once, a repeat is a read, later money goes to review', async t => {

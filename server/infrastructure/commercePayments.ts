@@ -325,12 +325,31 @@ export function commercePaymentRoutes(
   routes.get('/payments/attempts/:id/status', customerOnly, async (req, res) => {
     const id = z.uuid().safeParse(req.params.id)
     if (!id.success) return fail(res, 400, 'INVALID_INPUT', 'Provide an order ID.')
-    const order = await owned(id.data, res.locals.customerUid)
+    await sendStatus(res, id.data)
+  })
+  // The customer's page asks once when Razorpay's window failed or was closed, so the order shows it at once in place of after the next
+  // timed check. Each order at most once in 10 seconds. Waits 3 seconds at most: the check then ends by itself.
+  const checkedAt = new Map<string, number>()
+  routes.post('/payments/check', customerOnly, parser, async (req, res) => {
+    const parsed = input.safeParse(req.body)
+    if (!parsed.success) return fail(res, 400, 'INVALID_INPUT', 'Provide an order ID.')
+    const order = await owned(parsed.data.orderId, res.locals.customerUid)
+    if (!order) return fail(res, 404, 'ORDER_NOT_FOUND', 'Order unavailable.')
+    const at = now()
+    for (const [id, asked] of checkedAt) if (at - asked >= 10_000) checkedAt.delete(id)
+    if (order.paymentState === 'UNPAID' && order.payment?.state === 'PENDING' && order.payment.providerOrderId && !checkedAt.has(order.id)) {
+      checkedAt.set(order.id, at)
+      await Promise.race([reconcile(order.payment.providerOrderId), new Promise(done => setTimeout(done, 3_000).unref())]).catch(() => undefined)
+    }
+    await sendStatus(res, order.id)
+  })
+  async function sendStatus(res: Response, id: string) {
+    const order = await owned(id, res.locals.customerUid)
     if (!order) return fail(res, 404, 'ORDER_NOT_FOUND', 'Order unavailable.')
     // The stored WhatsApp choice, for the success page's line (docs/whatsapp-order-messages-spec.md).
     const { whatsappOptInAt } = await db.commerceOrder.findUniqueOrThrow({ where: { id: order.id }, select: { whatsappOptInAt: true } })
     res.json({ data: { ...describe(order), whatsappOptIn: whatsappOptInAt !== null } })
-  })
+  }
   routes.post('/payments/verify', customerOnly, parser, async (req, res) => {
     const parsed = callback.safeParse(req.body)
     if (!parsed.success) return fail(res, 400, 'INVALID_INPUT', 'Invalid payment response.')
