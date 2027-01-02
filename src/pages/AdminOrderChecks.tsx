@@ -45,9 +45,11 @@ function paymentCheck({ orderStatus, paidAt, paymentFailed }: CheckedOrder): Che
   return { tone: 'none', words: orderStatus === 'Expired' ? 'Not paid: the time to pay is over' : 'Not paid yet' }
 }
 
-function mailCheck({ state, at: time, reason, canSend }: OrderMail): Check {
+function mailCheck({ mail, state, at: time, reason, canSend }: OrderMail): Check {
   // The server sends codes only; one this page does not know gets a plain sentence.
-  const why = reason && mailReasons[reason] ? ': ' + mailReasons[reason] : '. It did not go out.'
+  // Right before the payment-failed email the server also asks Razorpay, which may be the one that did not answer.
+  const known = mail === 'payment_failed' && reason === 'NO_ANSWER' ? 'Razorpay or the email service did not answer' : reason && mailReasons[reason]
+  const why = known ? ': ' + known : '. It did not go out.'
   if (state === 'sent') return { tone: 'ok', words: 'Sent' + at(time) }
   if (state === 'failed') return { tone: 'bad', words: 'Failed' + why }
   if (state === 'waiting') return { tone: 'wait', words: reason ? 'Waiting' + why : 'Going out now' }

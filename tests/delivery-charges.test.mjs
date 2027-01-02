@@ -1738,6 +1738,9 @@ test('checks for this order: a sign and a word in every row, and a send button o
   const early = draw({ orderStatus: 'Awaiting payment', paidAt: null, mails: [mail('payment_failed', 'waiting', { reason: 'ANOTHER_TRY' })] })
   assert.match(text(early), /… Payment failed Waiting: it goes out 15 minutes after the failed payment/)
   assert.doesNotMatch(early, /<button/)
+  // Razorpay is asked right before the payment-failed email, so no answer may be theirs. The other emails keep their words.
+  assert.match(text(draw({ mails: [mail('payment_failed', 'failed', { reason: 'NO_ANSWER' }), mail('order_cancelled', 'failed', { reason: 'NO_ANSWER' })] })),
+    /Payment failed Failed: Razorpay or the email service did not answer .*Order cancelled Failed: the email service did not answer/)
   // E-mails off: the payment alone.
   assert.doesNotMatch(draw({ mails: [] }), /Emails to|<button/)
   assert.equal(draw({ orderStatus: undefined }), '')
