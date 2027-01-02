@@ -249,7 +249,7 @@ test('a used-up daily allowance is tried again for hours, not eight times; the t
 })
 
 // The admin's order answer and the button of each email, with the senders behind it.
-async function desk(t, emailsOn = true) {
+async function desk(t, emailsOn = true, stillFailed = undefined) {
   const server = express().use('/admin', postgresAdminRoutes(db, {}, (req, res, next) => {
     // 'revoked' passes the first guard and fails the write's second check.
     res.locals.checks = (res.locals.checks ?? 0) + 1
@@ -257,7 +257,7 @@ async function desk(t, emailsOn = true) {
     res.locals.adminUid = 'fixture-admin'
     res.locals.requestId ??= randomUUID()
     next()
-  }, undefined, undefined, undefined, undefined, Date.now, false, undefined, emailsOn)).listen(0, '127.0.0.1')
+  }, undefined, undefined, undefined, undefined, Date.now, false, undefined, emailsOn, undefined, stillFailed)).listen(0, '127.0.0.1')
   t.after(() => new Promise(resolve => server.close(resolve)))
   await once(server, 'listening')
   const base = 'http://127.0.0.1:' + server.address().port + '/admin/orders/'
@@ -372,7 +372,7 @@ test('a failed payment: one email per order, 15 minutes after the last try, only
     paid: await failedPay(16, { paymentState: 'PAID', paidAt: ago(30) }), review: await failedPay(16, { paymentState: 'PAYMENT_REVIEW' }), gone: await failedPay(16, { cancelledAt: new Date(), cancelReason: 'customer' }),
     quote: await failedPay(16, { quoteState: 'QUOTED' }), late: await failedPay(16, { captures: capture }), nobody: await failedPay(16, { customer: await buyer(null) }), erased: await failedPay(16, { deliveryAddress: erased }) }
   const { calls, request } = resend()
-  const asked = []
+  const asked = [], clicks = []
   let answer = async () => 'failed'
   const sender = customerEmailSender(db, config, request, id => { asked.push(id); return answer() })
   await Promise.all([sender.run(), sender.run()])
@@ -384,7 +384,7 @@ test('a failed payment: one email per order, 15 minutes after the last try, only
   // A second failure of the same order: no second email by itself, but the shop can send it.
   await db.commercePayment.update({ where: { orderId: failed.id }, data: { failedAt: new Date(Date.now() - 17 * 60_000) } })
   await sender.run()
-  const { press, check, read } = await desk(t)
+  const { press, check, read, post } = await desk(t, true, id => { clicks.push(id); return answer() })
   const { mails, paymentFailed } = await read(failed)
   assert.deepEqual([calls.length, mails.map(({ mail, to, state }) => [mail, to, state]), paymentFailed.reason], [1, [['payment_failed', 'customer', 'sent']], 'declined'])
   assert.deepEqual([await press(failed, 'payment_failed'), await press(quiet.old, 'payment_failed'), await press(quiet.early, 'payment_failed'), await press(quiet.gone, 'payment_failed')],
@@ -410,6 +410,24 @@ test('a failed payment: one email per order, 15 minutes after the last try, only
   answer = async () => 'failed'
   await sender.run()
   assert.deepEqual([await states(twice), await states(fresh), await check(fresh, 'payment_failed')], [{ MAIL_PAY_FAILED: 'SENT' }, {}, ['waiting', 'ANOTHER_TRY', false]])
+  // By hand Razorpay is asked before anything is queued: a refusal or no answer changes nothing and uses up no send.
+  const byHand = await failedPay(25 * 60)
+  for (const [reply, status, words] of [[async () => 'no', 409, 'Razorpay still shows a payment for this order. Check it there first.'],
+    [async () => 'later', 409, 'The customer tried again a short time ago. Look here again in 15 minutes.'],
+    [async () => { throw new Error('Razorpay is down') }, 503, 'Razorpay did not answer. Try again in a minute.']]) {
+    answer = reply
+    const refused = await post(byHand.id, { mail: 'payment_failed' })
+    assert.deepEqual([refused.status, (await refused.json()).error.message], [status, words])
+  }
+  assert.deepEqual([await states(byHand), await pressed(byHand)], [{}, []])
+  // It is not asked when the email doesn't fit anyway, or for another email.
+  clicks.length = 0
+  answer = async () => 'failed'
+  await press(quiet.gone, 'payment_failed')
+  await press(quiet.paid, 'order_confirmed')
+  assert.deepEqual([await press(byHand, 'payment_failed'), clicks], ['queued', [byHand.id]])
+  await sender.run()
+  assert.deepEqual(await states(byHand), { MAIL_PAY_FAILED: 'SENT' })
   const sentSoFar = calls.length
   // Razorpay doesn't answer: later. It shows money: never. And a sender that can't ask sends none.
   const open = await failedPay(16), money = await failedPay(16), unasked = await failedPay(16)
