@@ -730,6 +730,18 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
     return count ? 'paid' as const : 'done' as const
   }
 
+  // While an admin watches the order list: asks Razorpay now instead of waiting for the sweep. true when one became paid.
+  // Never throws: the sweep asks again. Each link at most once in 15 seconds, however many admins watch.
+  const askedAt = new Map<string, number>()
+  async function askCharges(linkIds: string[]) {
+    const at = now()
+    for (const [id, asked] of askedAt) if (at - asked >= 15_000) askedAt.delete(id)
+    const due = linkIds.filter(id => !askedAt.has(id)).slice(0, 10)
+    for (const id of due) askedAt.set(id, at)
+    const results = await Promise.allSettled(due.map(id => deliveryLinkEvent(id, Date.now() + 2_000)))
+    return results.some(result => result.status === 'fulfilled' && result.value === 'paid')
+  }
+
   // After a refund of the order's own payment: once it is refunded in full or cancelled, an open courier link is cancelled, so nobody
   // pays for a delivery that won't happen. Best effort: a failure is logged, and the link still expires after 7 days.
   // The link id and charge stay on the order, so a payment that raced the cancel still reads as paid.
@@ -835,7 +847,7 @@ export function deliveryQuoteService(db: PrismaClient, links: PaymentLinkClient,
   }
 
   return { requestQuote, resend, resolveUnfinished, applyLinkPayment, linkEvent, verifyCapture, cancelOrder, check, sweep, deliveryCharge,
-    deliveryLinkEvent, closeCourierLink, refundCourier }
+    deliveryLinkEvent, askCharges, closeCourierLink, refundCourier }
 }
 export type DeliveryQuoteService = ReturnType<typeof deliveryQuoteService>
 

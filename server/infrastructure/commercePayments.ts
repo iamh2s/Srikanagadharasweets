@@ -483,5 +483,6 @@ export function commercePaymentRoutes(
   }
   routes.use(parseError)
   // The quote sweep shares this service; index.ts runs it where these routes mount (docs/delivery-quotes-spec.md §13).
-  return Object.assign(routes, { sweep: quotes.sweep })
+  // askCharges is for the admin's order list.
+  return Object.assign(routes, { sweep: quotes.sweep, askCharges: quotes.askCharges })
 }

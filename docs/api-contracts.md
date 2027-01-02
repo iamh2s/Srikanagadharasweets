@@ -328,7 +328,7 @@ With `RESEND_API_KEY` set, every order that is paid, not cancelled, refunded in 
 
 A paid delivery charge sends the shop one more plain email, under the same rules (channel `MAIL_SHOP_DC`, subject `Delivery charge paid: C64BC448`): once per order, within 24 hours of `deliveryPaidAt`, after any waiting new order email. It holds the short order number, the charge paid, city and PIN and the same address, and says what to do next: give the parcel to the courier and press "Send: order is on the way"; nothing more once the order is sent; or, when the charge must go back (the cases of `courierRefundDue`), send it back. A charge already marked as refunded gives no email. The admin order JSON does not change for it: `deliveryChargeStatus`, `deliveryChargePaise` and `deliveryPaidAt` are in the list and in the single order.
 
-A courier link turns `PAID` by Razorpay's webhook or by the 5-minute delivery-quote sweep, which asks Razorpay about up to 10 open links each round and counts the ones it finds as `courierPaid` in its log line.
+A courier link turns `PAID` by Razorpay's webhook or by the 5-minute delivery-quote sweep, which asks Razorpay about up to 10 open links each round and counts the ones it finds as `courierPaid` in its log line. While payments are on, `GET /api/v1/admin/orders` and `/orders/:id` with `X-SKS-Quiet: 1` also ask about the open links of the orders they return (up to 10, each at most once in 15 seconds, 2 seconds at most), so that answer already says `PAID`. When Razorpay doesn't answer, it is the stored state.
 
 ### Order emails for the customer
 

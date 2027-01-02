@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util'
-import { Router, json, type ErrorRequestHandler, type RequestHandler } from 'express'
+import { Router, json, type ErrorRequestHandler, type Request, type RequestHandler } from 'express'
 import { z } from 'zod'
 import { reportingDays } from '../adminReporting.js'
 import { sendMedia } from '../mediaResponse.js'
@@ -207,8 +207,17 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
   // Given only while WhatsApp is on.
   whatsappCodes?: () => Promise<{ today: number, limit: number } | undefined>,
   emailsEnabled = false,
+  // Given only while payments are on: asks Razorpay about these courier links; true when one became paid.
+  askCharges?: (linkIds: string[]) => Promise<boolean>,
 ) {
   const router = Router()
+  // The page's own timed read (X-SKS-Quiet) asks about the open courier links it is about to show, so a payment shows at once.
+  async function freshOrders(req: Request, read: () => Promise<OrderRow[]>) {
+    const rows = await read()
+    if (!askCharges || req.get('X-SKS-Quiet') !== '1') return rows
+    const open = rows.flatMap(row => row.deliveryChargeStatus === 'SENT' && row.deliveryLinkId && !row.cancelledAt ? [row.deliveryLinkId] : [])
+    return await askCharges(open) ? read() : rows
+  }
   router.use(noStore, adminOnly)
   router.get('/workspace', (_req, res) => res.json({ data: { source: 'postgres', ...(directory && { administratorManagement: true }), ...status } }))
   router.use(adminCatalog(db, media, adminOnly))
@@ -333,12 +342,12 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
     const anchor = cursor ? await db.commerceOrder.findFirst({ where: { ...where, id: cursor }, select: { id: true, createdAt: true } }) : null
     if (cursor && !anchor) return adminFailure(res, 404, 'NOT_FOUND', 'Order page unavailable. Refresh to continue.')
     const at = now()
-    const rows = await db.commerceOrder.findMany({
+    const rows = await freshOrders(req, () => db.commerceOrder.findMany({
       // The stage filter runs in the database before paging; the cursor row may have changed stage since, so it is
       // found without it.
       where: { AND: [where, ...(stage ? [stageWhere(stage, at)] : []), ...(anchor ? [{ OR: [{ createdAt: { lt: anchor.createdAt } }, { createdAt: anchor.createdAt, id: { lt: anchor.id } }] }] : [])] },
       include: orderData, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 21,
-    })
+    }))
     const [shares, courier] = await Promise.all([orderShares(db, rows), courierRefunds(db, rows)])
     res.json({ data: rows.slice(0, 20).map(row => asOrder(row, at, whatsappEnabled, shares, emailsEnabled, courier)), nextCursor: rows.length > 20 ? rows[19].id : null,
       whatsappCodes: await codes })
@@ -346,7 +355,7 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
   router.get('/orders/:id', async (req, res) => {
     const id = identifier.safeParse(req.params.id)
     if (!id.success) return adminFailure(res, 400, 'INVALID_INPUT', 'Use a valid order ID.')
-    const order = await db.commerceOrder.findUnique({ where: { id: id.data, adminArchivedAt: null }, include: orderData })
+    const [order] = await freshOrders(req, () => db.commerceOrder.findMany({ where: { id: id.data, adminArchivedAt: null }, include: orderData }))
     if (!order) return adminFailure(res, 404, 'NOT_FOUND', 'Order unavailable.')
     res.json({ data: asOrder(order, now(), whatsappEnabled, await orderShares(db, [order]), emailsEnabled, await courierRefunds(db, [order])) })
   })
