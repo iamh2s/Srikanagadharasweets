@@ -1746,7 +1746,7 @@ test('the shop says it sends email, not WhatsApp: before paying and after, and t
   const { publicPages } = await vite.ssrLoadModule('/shared/seo.ts')
   const said = JSON.stringify([topics.faq, topics.shipping, topics.returns, topics.terms, deliveryPage, publicPages])
   assert.doesNotMatch(said.replaceAll('call or WhatsApp us with your choice', ''), /whats ?app/i)
-  for (const words of [/so this data leaves India\./, /email address, first name, order number, sweets, amounts, delivery dates, courier name, tracking number and, for a delivery charge, its payment link,/, /Resend is a company in the USA\. It stores a copy of these emails there for 30 days\./, /For every new message from a form on this site, that inbox also gets an email through Resend with the request number, the topic and the time\. It never has your name or anything you typed\./]) assert.match(JSON.stringify(topics.privacy), words)
+  for (const words of [/and a message when a payment did not go through, to the Google address/, /so this data leaves India\./, /email address, first name, order number, sweets, amounts, delivery dates, courier name, tracking number and, for a delivery charge, its payment link,/, /Resend is a company in the USA\. It stores a copy of these emails there for 30 days\./, /For every new message from a form on this site, that inbox also gets an email through Resend with the request number, the topic and the time\. It never has your name or anything you typed\./]) assert.match(JSON.stringify(topics.privacy), words)
 })
 
 test('the hand-sent WhatsApp link of an order is hidden only while its mail is waiting or sent', async () => {
