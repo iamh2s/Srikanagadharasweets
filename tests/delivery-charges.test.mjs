@@ -884,21 +884,74 @@ test('a paid delivery charge is a success message with the amount and the India 
   assert.match(view({ deliveryChargeStatus: 'PAID', deliveryChargePaise: 20600 }), /has paid the delivery charge: ₹206<\/strong><\/p>/, 'no time kept, none shown')
 })
 
-test('the next step: a big "on the way" button once paid, a quiet one while waiting, "Mark as sent" without a charge', async () => {
+test('"Send: order is on the way" is there in every charge state, the same big green button', async () => {
   const { MarkSent } = await vite.ssrLoadModule('/src/pages/AdminCourierCharge.tsx')
-  const view = extra => plain(renderToString(createElement(MarkSent, { csrfToken: 't', changed() {},
-    order: { reference: '3f2a9c1e-aaaa', recipient: 'Ravi', contact: '+919876543210', sentAt: null, cancel: null, ...extra } })))
-  assert.match(view({ deliveryChargeStatus: 'PAID' }), /<button[^>]*class="ks-admin-primary ks-courier-next"[^>]*>Send: order is on the way<\/button>/)
-  assert.match(view({ deliveryChargeStatus: 'SENT' }), /<button[^>]*class="ks-admin-edit ks-courier-link"[^>]*>Paid another way\? Mark as sent<\/button>/)
-  for (const status of ['NONE', undefined]) assert.match(view({ deliveryChargeStatus: status }), /<button[^>]*class="ks-admin-edit ks-courier-link"[^>]*>Mark as sent<\/button>/)
-  assert.equal(view({ deliveryChargeStatus: 'PAID', sentAt: '2026-12-31T05:00:00.000Z' }), '', 'already on its way: only the message')
-  const source = readFileSync(new URL('../src/pages/AdminCourierCharge.tsx', import.meta.url), 'utf8')
-  assert.match(source, /Yes, it is sent/)
+  const view = (extra, props) => plain(renderToString(createElement(MarkSent, { csrfToken: 't', changed() {}, ...props,
+    order: { reference: '3f2a9c1e-aaaa', recipient: 'Ravi', contact: '+919876543210', amountPaise: 100000, sentAt: null, cancel: null, ...extra } })))
+  const button = label => new RegExp('<button[^>]*class="ks-admin-primary ks-courier-next"[^>]*>' + label + '</button>')
+  for (const deliveryChargeStatus of ['NONE', 'SENT', 'PAID', undefined]) {
+    const html = view({ deliveryChargeStatus })
+    assert.match(html, button('Send: order is on the way'))
+    assert.doesNotMatch(html, /Mark as sent|Paid another way/)
+  }
+  // Not paid yet: the question says so first. The others ask as before.
+  const ask = extra => view(extra, { startOpen: true })
+  assert.match(ask({ deliveryChargeStatus: 'SENT' }), /<strong>The delivery charge is not paid yet\. Is the parcel with the courier\? You can’t undo this\.<\/strong>/)
+  for (const deliveryChargeStatus of ['NONE', 'PAID', undefined]) assert.match(ask({ deliveryChargeStatus }), /<strong>Is the parcel with the courier\? You can’t undo this\.<\/strong>/)
+  assert.match(ask({}), />Yes, send it<\/button>/)
+  // Already sent and e-mail possible: the button stays. "again" only when such a mail went out or is waiting.
+  const gone = { sentAt: '2026-12-31T05:00:00.000Z', deliveryChargeStatus: 'SENT', dispatch: { at: 'then', courier: 'DTDC', tracking: 'X123' } }
+  for (const emails of [{}, { order_on_its_way: 'failed' }]) {
+    assert.match(view({ ...gone, emails }), button('Send: order is on the way'))
+    assert.match(ask({ ...gone, emails }), /<strong>Send the “on the way” email\?<\/strong>/)
+  }
+  for (const order_on_its_way of ['queued', 'sent']) {
+    const emails = { order_on_its_way }
+    assert.match(view({ ...gone, emails }), button('Send again: order is on the way'))
+    const open = ask({ ...gone, emails })
+    assert.match(open, /<strong>Send the “on the way” email again\?<\/strong>/)
+    assert.match(open, /value="DTDC"/)
+    assert.match(open, /value="X123"/)
+    assert.doesNotMatch(open, /not paid yet|wa\.me/)
+  }
+  assert.equal(view(gone), '', 'no e-mail, already sent: nothing, as before')
+  // Cancelled, or all the money sent back: no button. A part, or a refund that failed, changes nothing.
+  const refunds = (amountPaise, state) => [{ id: 'r', amountPaise, state, createdAt: 'then' }]
+  for (const extra of [{}, { ...gone, emails: {} }]) {
+    assert.equal(view({ ...extra, cancel: { at: null, reason: 'customer_asked' } }), '')
+    assert.equal(view({ ...extra, refunds: refunds(100000, 'PROCESSED') }), '')
+    assert.equal(view({ ...extra, refunds: refunds(100000, 'PENDING') }), '')
+    for (const left of [refunds(40000, 'PROCESSED'), refunds(100000, 'FAILED'), []]) assert.match(view({ ...extra, refunds: left }), button('Send: order is on the way'))
+  }
   // One place in the box whatever the status, so an open question and what was typed stay when the payment arrives.
   const admin = readFileSync(new URL('../src/pages/AdminPage.tsx', import.meta.url), 'utf8')
-  assert.match(admin, /\{order\.deliveryChargeStatus !== 'NONE' && markSent\}\s*<\/AdminCourierCharge>/)
-  assert.match(admin, /\{\(!courierPanelShows\(order\) \|\| order\.deliveryChargeStatus === 'NONE'\) && markSent\}/)
+  assert.match(admin, /\{markSent\}\s*<\/AdminCourierCharge>/)
+  assert.match(admin, /\{!courierPanelShows\(order\) && markSent\}/)
+  assert.match(admin, /stage: item\.sentAt \? item\.stage : 'sent'/, 'sending again moves no stage')
   assert.match(admin, /deliveryPaidAt: order\.deliveryPaidAt/)
+})
+
+test('sending again posts again: true, keeps the server’s words, and the card shows the mail as waiting', async () => {
+  const { markSent, sentUpdate } = await vite.ssrLoadModule('/src/pages/AdminCourierCharge.tsx')
+  const order = { reference: '3f2a9c1e-aaaa', whatsappMessages: { enabled: true, status: { order_on_its_way: 'sent' } } }
+  const dispatch = { at: 'first', courier: 'DTDC', tracking: null }
+  const realFetch = globalThis.fetch, asked = []
+  try {
+    globalThis.fetch = async (url, options) => { asked.push([url, JSON.parse(options.body ?? 'null')]); return Response.json({ data: { dispatch } }) }
+    // Nothing else is read for a second send: it is the e-mail that goes again.
+    assert.deepEqual(await markSent(order, ' DTDC ', '', 't', true), { dispatch })
+    assert.deepEqual(asked, [['/api/v1/admin/orders/3f2a9c1e-aaaa/dispatch', { courier: 'DTDC', again: true }]])
+    asked.length = 0
+    await markSent({ reference: 'x' }, '', '', 't')
+    assert.deepEqual(asked[0][1], {}, 'a first send has no "again"')
+    for (const words of ['The email is just going out. Try again in a minute.', 'This order is cancelled.']) {
+      globalThis.fetch = async () => Response.json({ error: { message: words } }, { status: 409 })
+      await assert.rejects(markSent(order, '', '', 't', true), { message: words })
+    }
+  } finally { globalThis.fetch = realFetch }
+  assert.deepEqual(sentUpdate({ delivery_charge: 'sent', order_on_its_way: 'failed' }, { dispatch }),
+    { dispatch, sentAt: 'first', emails: { delivery_charge: 'sent', order_on_its_way: 'queued' } })
+  assert.deepEqual(sentUpdate(undefined, { dispatch }), { dispatch, sentAt: 'first' }, 'no e-mail for this order: none made up')
 })
 
 test('privacy says the shop inbox also hears of a paid delivery charge', async () => {
@@ -1579,7 +1632,7 @@ test('a paid order can be marked as sent once, and the hand-sent message carries
   assert.doesNotMatch(panel(messages(true, 'failed'), { cancel: {} }), /wa\.me/)
   for (const none of [messages(true), messages(false, 'queued'), messages(false, 'failed')]) assert.doesNotMatch(panel(none), /On its way|wa\.me/)
   const show = extra => renderToString(createElement(MarkSent, { order: { ...order, ...extra }, csrfToken: 't', changed: () => {} }))
-  assert.match(show({ sentAt: null, cancel: null }), />Mark as sent</)
+  assert.match(show({ sentAt: null, cancel: null }), />Send: order is on the way</)
   assert.equal(show({ sentAt: '2026-12-30T05:00:00.000Z' }), '')
   assert.equal(show({ sentAt: null, cancel: { at: null, reason: 'customer_asked' } }), '')
 })

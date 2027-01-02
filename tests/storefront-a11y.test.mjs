@@ -1775,9 +1775,10 @@ test('the hand-sent WhatsApp link of an order is hidden only while its mail is w
 
   const sent = (emails, extra) => html(MarkSent, { emails, sentAt: '2026-12-30T05:00:00.000Z', dispatch: { at: 'then', courier: 'DTDC', tracking: 'X1' }, ...extra })
   assert.equal(sent(undefined), '', 'email off: as before')
-  for (const emails of [{}, { order_on_its_way: 'failed' }]) assert.match(sent(emails), /href="https:\/\/wa\.me\/919876543210\?text=[^"]*DTDC[^"]*"[^>]*>Tell the customer on WhatsApp/)
-  for (const state of ['queued', 'sent']) assert.equal(sent({ order_on_its_way: state }), '')
-  assert.equal(sent({}, { whatsappMessages: { enabled: true, status: {} } }), '', 'with WhatsApp on, its own panel has the link')
+  // E-mail possible: the button replaces the hand link, and says "again" once such a mail is waiting or gone.
+  for (const emails of [{}, { order_on_its_way: 'failed' }]) assert.match(sent(emails), />Send: order is on the way<\/button>/)
+  for (const state of ['queued', 'sent']) assert.match(sent({ order_on_its_way: state }), />Send again: order is on the way<\/button>/)
+  assert.doesNotMatch(sent({}, { whatsappMessages: { enabled: false, status: {} } }), /wa\.me/)
 
   const charge = (emails, status = 'SENT') => html(AdminCourierCharge, { emails, deliveryChargeStatus: status, deliveryChargePaise: 10300, deliveryLinkUrl: 'https://rzp.io/i/abc' })
   assert.match(charge(undefined), />Delivery charge on WhatsApp</)

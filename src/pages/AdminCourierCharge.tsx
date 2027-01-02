@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
+import type { AdminRefund } from '../../shared/orderStages'
 import { formatOfferPrice } from '../data/specialOfferClient'
 import { storePhone } from '../data/storeContact'
 import type { WhatsAppMessages } from './AdminWhatsAppPanel'
@@ -106,75 +107,85 @@ type MarkedOrder = SentChatOrder & { whatsappMessages?: WhatsAppMessages; emails
 /** True when the server queued its own "on its way" message and messages are on, so nobody has to send one by hand. */
 export const sendsItself = (messages?: WhatsAppMessages) => Boolean(messages?.enabled && ['queued', 'sent'].includes(messages.status.order_on_its_way ?? ''))
 
-/** Marks the order sent. With messages on, it then reads the order again: only the server knows whether it queued its message. */
-export async function markSent(order: MarkedOrder, courier: string, tracking: string, csrfToken: string) {
+/** Marks the order sent. With messages on, it then reads the order again: only the server knows whether it queued its message.
+ *  again: the order is sent already and only the e-mail goes once more. */
+export async function markSent(order: MarkedOrder, courier: string, tracking: string, csrfToken: string, again = false) {
   const response = await fetch(`/api/v1/admin/orders/${order.reference}/dispatch`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-SKS-Auth': '1', 'X-CSRF-Token': csrfToken },
-    body: JSON.stringify({ courier: courier.trim() || undefined, tracking: tracking.trim() || undefined }),
+    body: JSON.stringify({ courier: courier.trim() || undefined, tracking: tracking.trim() || undefined, again: again || undefined }),
   }).catch(() => null)
   const answer = await response?.json().catch(() => null)
   const dispatch = answer?.data?.dispatch as SentAs | undefined
   if (!response?.ok || !dispatch) throw new Error(answer?.error?.message ?? 'Not saved. Try again.')
-  if (!order.whatsappMessages?.enabled) return { dispatch }
+  if (again || !order.whatsappMessages?.enabled) return { dispatch }
   // If this read fails the hand button shows: better told twice than not at all.
   const fresh = await fetch(`/api/v1/admin/orders/${order.reference}`, { cache: 'no-store' }).then(read => read.ok ? read.json() : null).catch(() => null)
   const whatsappMessages = fresh?.data?.whatsappMessages as WhatsAppMessages | undefined
   return { dispatch, ...(whatsappMessages && { whatsappMessages }) }
 }
 
-/** "Mark as sent" on a paid order, asked twice because it can't be undone. The shop tells the customer itself, unless the server does. */
-export function MarkSent({ order, csrfToken, changed }: {
-  order: MarkedOrder & { sentAt?: string | null; cancel?: object | null; dispatch?: SentAs | null }
-  csrfToken: string; changed: (sent: { sentAt: string; dispatch: SentAs; whatsappMessages?: WhatsAppMessages }) => void
+/** What the card keeps after a send: the mail, if this order has one, is waiting to go. */
+export const sentUpdate = (emails: OrderEmails | undefined, done: { dispatch: SentAs; whatsappMessages?: WhatsAppMessages }) =>
+  ({ ...done, sentAt: done.dispatch.at, ...(emails && { emails: { ...emails, order_on_its_way: 'queued' as const } }) })
+
+/** "Send: order is on the way" on a paid order, asked twice because it can't be undone. Once sent it stays, to send the
+ *  e-mail again. The shop tells the customer on WhatsApp itself when there is no e-mail, unless the server does. */
+export function MarkSent({ order, csrfToken, changed, startOpen }: {
+  order: MarkedOrder & { sentAt?: string | null; cancel?: object | null; dispatch?: SentAs | null; amountPaise?: number; refunds?: AdminRefund[] }
+  csrfToken: string; startOpen?: boolean; changed: (sent: ReturnType<typeof sentUpdate>) => void
 }) {
   const id = useId()
   // null until the button is first pressed, so that only "Go back" moves the focus to it.
-  const [asking, setAsking] = useState<boolean | null>(null)
-  const [courier, setCourier] = useState('')
-  const [tracking, setTracking] = useState('')
+  const [asking, setAsking] = useState<boolean | null>(startOpen ?? null)
+  const [courier, setCourier] = useState(order.dispatch?.courier ?? '')
+  const [tracking, setTracking] = useState(order.dispatch?.tracking ?? '')
   const [pending, setPending] = useState(false)
   const [error, setError] = useState('')
-  const [sent, setSent] = useState<(SentAs & { itself: boolean }) | null>(null)
+  const [sent, setSent] = useState<(SentAs & { itself: boolean; again: boolean }) | null>(null)
   const question = useRef<HTMLParagraphElement>(null)
   const result = useRef<HTMLParagraphElement>(null)
   useEffect(() => { if (asking) question.current?.focus() }, [asking])
   useEffect(() => { if (sent) result.current?.focus() }, [sent])
-  // The box stays after its own send, when the order already says "sent".
-  if (!sent && (order.sentAt || order.cancel)) {
-    // Email is on but no "on its way" mail is waiting or gone: the hand message is the way left. With WhatsApp on, its panel has it.
-    const hand = !order.cancel && order.emails && !mailed(order.emails, 'order_on_its_way') && !order.whatsappMessages?.enabled
-      && sentChat(order, order.dispatch?.courier ?? null, order.dispatch?.tracking ?? null)
-    return hand ? <div className="ks-admin-courier ks-admin-refund">
-      <a href={hand} className="ks-admin-edit ks-courier-link" target="_blank" rel="noopener noreferrer">Tell the customer on WhatsApp</a>
-    </div> : null
+  const refundedInFull = (order.refunds ?? []).reduce((sum, refund) => sum + (refund.state === 'FAILED' ? 0 : refund.amountPaise), 0) >= (order.amountPaise ?? Infinity)
+  // Once sent, only an e-mail can go again. Nothing for an order that is cancelled or paid back in full.
+  const canSend = !order.cancel && !refundedInFull && (!order.sentAt || Boolean(order.emails))
+  // The box stays after its own send, to say what happened.
+  if (!sent && !canSend) return null
+  const again = Boolean(order.sentAt) && mailed(order.emails, 'order_on_its_way')
+  function open() {
+    // A second send starts from what is stored; a first one keeps what was typed before "Go back".
+    if (order.sentAt) { setCourier(order.dispatch?.courier ?? ''); setTracking(order.dispatch?.tracking ?? '') }
+    setSent(null); setError(''); setAsking(true)
   }
   async function mark() {
     if (pending) return
     setPending(true); setError('')
     try {
-      const done = await markSent(order, courier, tracking, csrfToken)
-      setSent({ ...done.dispatch, itself: sendsItself(done.whatsappMessages) })
-      changed({ ...done, sentAt: done.dispatch.at })
+      const resend = Boolean(order.sentAt)
+      const done = await markSent(order, courier, tracking, csrfToken, resend)
+      setSent({ ...done.dispatch, itself: sendsItself(done.whatsappMessages), again: resend })
+      setAsking(null)
+      changed(sentUpdate(order.emails, done))
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'Not saved. Try again.') }
     setPending(false)
   }
   const byMail = mailComing(order.emails, 'order_on_its_way')
-  // Paid: sending is the next step. Still waiting: the parcel may have been paid for some other way.
-  const paid = order.deliveryChargeStatus === 'PAID'
   const chat = sent && !sent.itself && !byMail && sentChat(order, sent.courier, sent.tracking)
   return <div className="ks-admin-courier ks-admin-refund">
-    {sent ? <>
-      <p ref={result} tabIndex={-1} role="status">{sent.itself ? 'Marked as sent. The customer gets a WhatsApp message by itself.' : byMail ? 'Marked as sent. The customer gets it by email in a minute.' : 'Marked as sent.'}</p>
+    {sent && <>
+      <p ref={result} tabIndex={-1} role="status">{sent.again ? 'The customer gets it by email in a minute.' : sent.itself ? 'Marked as sent. The customer gets a WhatsApp message by itself.' : byMail ? 'Marked as sent. The customer gets it by email in a minute.' : 'Marked as sent.'}</p>
       {chat && <a href={chat} className="ks-admin-edit ks-courier-link" target="_blank" rel="noopener noreferrer">Tell the customer on WhatsApp</a>}
-    </> : !asking ? <button type="button" className={paid ? 'ks-admin-primary ks-courier-next' : 'ks-admin-edit ks-courier-link'} autoFocus={asking === false} onClick={() => setAsking(true)}>
-      {paid ? 'Send: order is on the way' : order.deliveryChargeStatus === 'SENT' ? 'Paid another way? Mark as sent' : 'Mark as sent'}</button>
+    </>}
+    {!canSend ? null : !asking ? <button type="button" className="ks-admin-primary ks-courier-next" autoFocus={asking === false} onClick={open}>
+      {again ? 'Send again: order is on the way' : 'Send: order is on the way'}</button>
       : <div className="ks-refund-confirm" role="group" aria-labelledby={id + 'question'}>
-        <p id={id + 'question'} ref={question} tabIndex={-1}><strong>Is the parcel with the courier? You can’t undo this.</strong></p>
+        <p id={id + 'question'} ref={question} tabIndex={-1}><strong>{order.sentAt ? `Send the “on the way” email${again ? ' again' : ''}?`
+          : (order.deliveryChargeStatus === 'SENT' ? 'The delivery charge is not paid yet. ' : '') + 'Is the parcel with the courier? You can’t undo this.'}</strong></p>
         {([['Courier', courier, setCourier], ['Tracking number', tracking, setTracking]] as const).map(([label, value, set]) => <label key={label} className="ks-courier-field">
           {label} (optional)<input className="ks-control" maxLength={60} autoComplete="off" value={value} disabled={pending} onChange={event => set(event.target.value)} /></label>)}
         <div className="ks-courier-actions">
           <button type="button" className="ks-admin-primary ks-courier-send" disabled={pending} aria-busy={pending} onClick={() => void mark()}>
-            {pending ? 'Saving…' : 'Yes, it is sent'}</button>
+            {pending ? 'Saving…' : 'Yes, send it'}</button>
           <button type="button" className="ks-admin-edit ks-courier-link" disabled={pending} onClick={() => { setAsking(false); setError('') }}>Go back</button>
         </div>
       </div>}
