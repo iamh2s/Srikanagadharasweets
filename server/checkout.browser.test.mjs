@@ -155,6 +155,8 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   }, { authOrigin: origin, secure: false, captcha: { siteKey: 'fixture', verify: async token => token === 'fixture-captcha' } })
   const secret = randomUUID()
   const created = new Map()
+  // The orders Razorpay has money for. The page asks as soon as the window closes, so an order is added only once the admin should find its payment.
+  const settled = new Set()
   function capture(id) {
     return { id: 'pay_fixture' + id.replace('order_fixture', ''), order_id: id,
       amount: created.get(id).amount, currency: 'INR', status: 'captured', created_at: Math.floor(Date.now() / 1000) }
@@ -165,7 +167,10 @@ test('configured checkout and the admin review queue work in Chrome using dispos
       created.set(order.id, order)
       return Response.json(order)
     }
-    if (url.endsWith('/payments')) return Response.json({ items: [capture(url.split('/').at(-2))] })
+    if (url.endsWith('/payments')) {
+      const id = url.split('/').at(-2)
+      return Response.json({ items: settled.has(id) ? [capture(id)] : [] })
+    }
     return Response.json(capture(url.split('/').at(-1).replace('pay_fixture', 'order_fixture')))
   }
   const orders = customerOrderRoutes(db, identity.customerOnly)
@@ -330,6 +335,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   assert.equal(await run("fetch('/api/v1/auth/me?intent=admin').then(async response => (await response.json()).data.role)"), 'superAdmin')
   await send('Page.navigate', { url: origin + '/adminofkanagadhara' })
   await wait("document.body?.innerText.includes('Check Razorpay')")
+  settled.add('order_fixture' + created.size)
   await click('Check Razorpay')
   await wait("document.body?.innerText.includes('Payment confirmed and stock updated.')")
   assert.equal((await db.product.findUniqueOrThrow({ where: { slug: 'fixture-mysore-pak' } })).stockLeftGrams / 250, 0)
@@ -391,6 +397,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   assert.equal(created.get('order_fixture3').amount, 25200, 'Razorpay is asked for the discounted total')
   await send('Page.navigate', { url: origin + '/adminofkanagadhara' })
   await wait("document.body?.innerText.includes('Check Razorpay')")
+  settled.add('order_fixture' + created.size)
   await click('Check Razorpay')
   await wait("document.body?.innerText.includes('Payment confirmed and stock updated.')")
   // The shopper's order details and the admin's order view both show the coupon line.
@@ -448,6 +455,7 @@ test('configured checkout and the admin review queue work in Chrome using dispos
   assert.equal([...created.values()].at(-1).amount, 100200, 'Razorpay is asked for the server total')
   await send('Page.navigate', { url: origin + '/adminofkanagadhara' })
   await wait("document.body?.innerText.includes('Check Razorpay')")
+  settled.add('order_fixture' + created.size)
   await click('Check Razorpay')
   await wait("document.body?.innerText.includes('Payment confirmed and stock updated.')")
   assert.equal((await db.commerceOrder.findUniqueOrThrow({ where: { id: boxOrder.id } })).paymentState, 'PAID')
