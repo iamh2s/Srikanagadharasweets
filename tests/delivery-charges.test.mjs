@@ -1382,11 +1382,11 @@ test('the plain message has the words and the page ready', async () => {
   const money = moneyMail({ ...hari, code: 'HARI10', amountPaise: 720, paidAt: pending.paidAt, origin })
   assert.equal(money.subject, 'Hari, we sent you ₹7.20')
   assert.equal(money.text, 'Hello Hari,\n\nwe sent you ₹7.20 for your code HARI10.\n\nPlease look in your bank account. When the money is there, open this page, sign in with this Gmail and press "Yes, I got the money":\n\n' + link
-    + '\n\nWe never ask for an OTP, a PIN or a bank password.\n\nThank you!\nSri Kanagadhara Sweets\n+91 76039 45699')
+    + '\n\nWe never ask for a payment OTP, a PIN or a bank password.\n\nThank you!\nSri Kanagadhara Sweets\n+91 76039 45699')
   const code = codeMail({ name: 'Ravi Kumar', email: 'ravi@gmail.com', code: 'RAVI10', percentOff: 10, percent: 5, origin })
   assert.equal(code.subject, 'Ravi, your own code RAVI10 is ready')
   assert.equal(code.text, 'Hello Ravi,\n\nyou have your own code at Sri Kanagadhara Sweets: RAVI10.\n\nPlease open this page and sign in with this Gmail. That is all: after that we can send you your money.\n\n' + link
-    + '\n\nWhen you share your code, please write that you earn from it, for example #ad.\n\nWe never ask for an OTP, a PIN or a bank password.\n\nThank you!\nSri Kanagadhara Sweets\n+91 76039 45699')
+    + '\n\nWhen you share your code, please write that you earn from it, for example #ad.\n\nWe never ask for a payment OTP, a PIN or a bank password.\n\nThank you!\nSri Kanagadhara Sweets\n+91 76039 45699')
   // No key in any address any more.
   assert.ok(![money, code].some(mail => /my-code[#?]/.test(mail.text + mail.html)))
 })
@@ -1398,9 +1398,9 @@ test('the colour message is the design: the same page and amount, no emojis, and
   // Twenty letters stay inside the card on the smallest phone: the smallest size. A very long name breaks instead of pushing out.
   assert.match(code.html, /font-size:16px;[^"]*letter-spacing:0px">ABCDEFGHIJ0123456789</)
   assert.match(code.html, /<h1 style="[^"]*word-break:break-word/)
-  for (const words of ['Your code<br>is ready', 'href="' + link + '"', '10% off', '>5%<', 'A unit of SHAKSHA GROUP LLP.', '+91 76039 45699', 'for example #ad', 'We never ask for an OTP, a PIN or a bank password.']) assert.ok(code.html.includes(words), words)
+  for (const words of ['Your code<br>is ready', 'href="' + link + '"', '10% off', '>5%<', 'A unit of SHAKSHA GROUP LLP.', '+91 76039 45699', 'for example #ad', 'We never ask for a payment OTP, a PIN or a bank password.']) assert.ok(code.html.includes(words), words)
   const money = moneyMail({ ...hari, code: 'HARI10', amountPaise: 54000, paidAt: pending.paidAt, origin })
-  for (const words of ['Payment<br>sent', 'href="' + link + '"', '>₹540<', 'on 29 December 2026', 'Yes, I got the money', 'We never ask for an OTP, a PIN or a bank password.']) assert.ok(money.html.includes(words), words)
+  for (const words of ['Payment<br>sent', 'href="' + link + '"', '>₹540<', 'on 29 December 2026', 'Yes, I got the money', 'We never ask for a payment OTP, a PIN or a bank password.']) assert.ok(money.html.includes(words), words)
   // One picture, the logo, from the picture host (ours answers same-origin, which hides it in a mail). A still one.
   for (const mail of [code, money]) {
     const pictures = [...mail.html.matchAll(/src="([^"]*)"/g)].map(match => new URL(match[1]))
@@ -1806,7 +1806,7 @@ test('"Order delivered": one button on a sent order, then the box for the code, 
   assert.doesNotMatch(first, /<input|Confirm delivery/)
   // A code is out: when it went and until when it works, never the code.
   const typed = view({ deliveryCode: { sentAt: '2027-01-02T11:35:00.000Z', expiresAt: '2027-01-05T11:35:00.000Z' } })
-  assert.match(typed, /role="status"><strong>✓ Code sent<\/strong> to the customer’s email, 2 Jan, 5:05 pm\. Call the customer and ask for it\./)
+  assert.match(typed, /role="status" class="ks-courier-success"><strong>✓ Code sent to the customer’s email<\/strong><span>2 Jan, 5:05 pm IST\. Call the customer and ask for the code\.</)
   assert.match(typed, /<label[^>]*>Code from the customer<input[^>]*inputMode="numeric"[^>]*>/)
   assert.match(typed, /<button type="submit"[^>]*disabled=""[^>]*>Confirm delivery<\/button>/, 'nothing typed yet')
   assert.ok(typed.includes('>Send a new code</button>') && typed.includes('The code works until 5 Jan, 5:05 pm.') && !typed.includes('>Order delivered</button>'), typed)

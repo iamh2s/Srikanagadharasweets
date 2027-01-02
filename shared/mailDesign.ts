@@ -6,7 +6,8 @@ import { storePhoneText } from './storeLocation.js'
 // window would stay empty there. A PNG, because some mail apps can't read WebP.
 const LOGO = cloudinaryMedia('/brand/sri-kanagadhara-logo.webp').replace('/upload/', '/upload/f_png,q_auto,w_472/')
 
-export const SAFE = 'We never ask for an OTP, a PIN or a bank password.'
+// "payment": the shop does ask for the delivery code (customerEmail.ts).
+export const SAFE = 'We never ask for a payment OTP, a PIN or a bank password.'
 export const LINE = '#ead7ab'
 const DEEP = '#05260f', GREEN = '#08351f', GOLD = '#c9983a', PALE = '#f0d48a', CREAM = '#fffaf0', INK = '#3a2a1c', SOFT = '#6d5a45', WINE = '#6f1322'
 // FIGURES: letters and digits of one height, so the 0 in a code never looks like an o (Georgia's does).

@@ -56,7 +56,8 @@ export function ConfirmDelivery({ order, csrfToken, changed }: {
     <p ref={result} tabIndex={-1} role="status" className="ks-courier-success"><strong>✓ Delivered</strong><span>{time(deliveredAt)} IST{share && `. ${share} can be paid now.`}</span></p>
   </div>
   return <section className="ks-admin-courier" aria-label="Delivery confirmation">
-    <p ref={result} tabIndex={-1} role="status">{deliveryCode && <><strong>✓ Code sent</strong> to the customer’s email, {time(deliveryCode.sentAt)}. Call the customer and ask for it.</>}</p>
+    <p ref={result} tabIndex={-1} role="status" className={deliveryCode ? 'ks-courier-success' : 'ks-courier-news'}>{deliveryCode && <>
+      <strong>✓ Code sent to the customer’s email</strong><span>{time(deliveryCode.sentAt)} IST. Call the customer and ask for the code.</span></>}</p>
     {!deliveryCode ? <>
       <button type="button" className="ks-admin-primary ks-courier-next" disabled={pending !== ''} aria-busy={pending === 'send'} onClick={() => void send()}>
         {pending === 'send' ? 'Sending the code…' : 'Order delivered'}</button>

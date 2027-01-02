@@ -75,7 +75,7 @@ export function dispatchMail(order: Parameters<typeof dispatchParameters>[0]) {
 export const CODE_DAYS = 3
 export function deliveryCodeMail(order: { id: string, buyerName: string | null }, code: string) {
   const what = 'have your sweets arrived? Then please tell this code to our shop.', shown = code.slice(0, 3) + ' ' + code.slice(3)
-  const notes = [`You can tell it when we call you, or just reply to this email. Our number: ${storePhone}.`,
+  const notes = ['You can tell it when we call you, or just reply to this email.',
     'Your sweets have not arrived? Then keep the code and call us.', `The code works for ${CODE_DAYS} days. Only the newest code works.`]
   return mail(`Your delivery code for order ${number(order.id)}`, buyerFirstName(order.buyerName), [what, lines([['Order', number(order.id)], ['Your code', shown]]), ...notes],
     'Delivery<br>code', words(what) + card('YOUR CODE', shown, facts(['Order', number(order.id)])) + notes.map(note).join(''))
