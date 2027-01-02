@@ -117,7 +117,8 @@ export function customerEmailSender(db: PrismaClient, config: CustomerMailConfig
     const fail = (code: 'ERASED' | 'NOT_ELIGIBLE' | 'GAVE_UP'): Outcome => ({ kind: 'fail', code })
     const [order] = await db.$queryRaw<Recheck[]>`
       SELECT o."id", e."erased", CASE WHEN NOT e."erased" THEN c."name" END AS "buyerName", CASE WHEN NOT e."erased" THEN c."email" END AS "email", o."paymentState" = 'PAID' AS "paid", o."cancelledAt", o."totalPaise", ${refundedPaise} AS "refundedPaise",
-        COALESCE(CASE ${row.channel} WHEN 'MAIL_CONFIRMED' THEN o."paidAt" WHEN 'MAIL_CANCELLED' THEN o."cancelledAt" WHEN 'MAIL_DISPATCH' THEN o."dispatchedAt"
+        COALESCE(CASE ${row.channel} WHEN 'MAIL_CONFIRMED' THEN o."paidAt" WHEN 'MAIL_CANCELLED' THEN o."cancelledAt" WHEN 'MAIL_DISPATCH' THEN GREATEST(o."dispatchedAt",
+            (SELECT max(a."occurredAt") FROM "AdminAuditEvent" a WHERE a."action" = 'Order on the way sent again' AND a."reference" = o."id"::text))
           ELSE (SELECT max(a."occurredAt") FROM "AdminAuditEvent" a WHERE a."action" = 'Delivery charge sent' AND a."reference" = o."id"::text) END
           > now() - ${SEND_WINDOW_HOURS}::int * interval '1 hour', false) AS "inWindow",
         o."deliveryPaise", o."dispatchDate", o."deliverySlot", o."deliveryMinDays", o."deliveryMaxDays", o."dispatchedAt", o."courierName", o."trackingNumber",

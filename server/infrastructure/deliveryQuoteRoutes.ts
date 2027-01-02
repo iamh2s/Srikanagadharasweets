@@ -5,7 +5,8 @@ import { chargeSelect, endedCharge, quoteInput, storedSend } from '../deliveryQu
 import { checkoutDetails } from '../security/identity.js'
 import { recheckAdmin, recordAction } from './adminCatalog.js'
 import { orderCoupon } from './couponStore.js'
-import type { DeliveryQuoteService, Refusal } from './deliveryQuoteService.js'
+import { mailable } from './customerEmail.js'
+import { refundedInFull, type DeliveryQuoteService, type Refusal } from './deliveryQuoteService.js'
 import { enqueueMessage } from './whatsapp.js'
 
 // The UI shows these texts as they are (docs/delivery-quotes-spec.md §10).
@@ -24,7 +25,9 @@ export const quoteMessages: Record<string, string> = {
   ALREADY_SENT: 'This order is already marked as sent.',
   DELIVERY_ALREADY_PAID: 'The customer has already paid the delivery charge. Nothing was sent.',
   ORDER_CANCELLED: 'This order is cancelled.',
-  ORDER_REFUNDED: 'This order has been refunded in full, so no delivery charge can be sent.',
+  ORDER_REFUNDED: 'This order has been refunded in full, so nothing can be sent.',
+  MESSAGE_WAITING: 'The email is just going out. Try again in a minute.',
+  NO_EMAIL: 'No email can go to this customer: there is no email address, or emails are off. Nothing was changed.',
   QUOTE_CAP: 'This order has had 20 delivery charges. Cancel it and ask the customer to order again.',
   NOTIFY_LIMIT: 'The link has been sent 3 times. Copy it and send it to the customer yourself.',
   ORDER_NOT_FOUND: 'Order unavailable.',
@@ -35,7 +38,7 @@ const versioned = z.strictObject({ version: z.number().int().min(0).max(20) })
 const cancelInput = versioned.extend({ reason: z.enum(['NOT_DELIVERABLE', 'CUSTOMER_ASKED']) })
 // At most 60 printable characters; blank means "not given" (§6).
 const sentText = z.string().max(60).regex(/^[^\p{C}]*$/u).optional().transform(value => value?.trim() || null)
-const dispatchInput = z.strictObject({ courier: sentText, tracking: sentText })
+const dispatchInput = z.strictObject({ courier: sentText, tracking: sentText, again: z.literal(true).optional() })
 const courierInput = z.strictObject({ courierRupees: z.number().int().min(1).max(5000) })
 const parser = json({ limit: '1kb', inflate: false })
 const listed = {
@@ -76,7 +79,7 @@ export async function capturesNotVerified(db: PrismaClient) {
 
 // The admin's quote, send-again, check, cancel and "Mark as sent" routes (§3–§6). The caller mounts them where the
 // order routes are (§13), so they are 404 everywhere else.
-export function deliveryQuoteAdminRoutes(db: PrismaClient, quotes: DeliveryQuoteService, adminOnly: RequestHandler, now = Date.now) {
+export function deliveryQuoteAdminRoutes(db: PrismaClient, quotes: DeliveryQuoteService, adminOnly: RequestHandler, now = Date.now, emailsOn = false) {
   const routes = Router()
   const fail = (res: Response, status: number, code: string, words?: string) =>
     res.status(status).json({ error: { code, message: quoteMessages[code] + (words ? ` Razorpay says: "${words}"` : '') }, requestId: res.locals.requestId })
@@ -170,20 +173,38 @@ export function deliveryQuoteAdminRoutes(db: PrismaClient, quotes: DeliveryQuote
     answer(res, await quotes.deliveryCharge(id.data, input.data.courierRupees, actor(res)))
   })
 
-  // "Mark as sent" for every PAID order, FIXED and QUOTE alike (§6). It can't be undone in V1.
+  // "Mark as sent" for every PAID order, FIXED and QUOTE alike (§6). It can't be undone in V1; `again` sends the customer's
+  // email once more, with the courier details as they are now.
   routes.post('/orders/:orderId/dispatch', adminOnly, parser, async (req, res) => {
     const id = orderId.safeParse(req.params.orderId)
     const input = dispatchInput.safeParse(req.body ?? {})
     if (!id.success || !input.success) return fail(res, 400, 'INVALID_INPUT')
     if (!await recheckAdmin(adminOnly, req, res)) return
-    const { courier, tracking } = input.data
+    const { courier, tracking, again } = input.data
     const result = await db.$transaction(async tx => {
-      const [order] = await tx.$queryRaw<{ paymentState: string, dispatchedAt: Date | null, cancelledAt: Date | null }[]>`SELECT
-        "paymentState"::text AS "paymentState", "dispatchedAt", "cancelledAt" FROM "CommerceOrder" WHERE "id" = ${id.data}::uuid FOR UPDATE`
+      // NO KEY: the email sender may be adding this order's row right now, and its foreign key check must not wait for us while we wait for its row.
+      const [order] = await tx.$queryRaw<{ paymentState: string, dispatchedAt: Date | null, cancelledAt: Date | null, erased: boolean, email: string | null }[]>`SELECT
+        o."paymentState"::text AS "paymentState", o."dispatchedAt", o."cancelledAt", (o."deliveryAddress"->>'erased') IS NOT DISTINCT FROM 'true' AS "erased", c."email"
+        FROM "CommerceOrder" o JOIN "Customer" c ON c."id" = o."customerId" WHERE o."id" = ${id.data}::uuid FOR NO KEY UPDATE OF o`
       if (!order) return 'ORDER_NOT_FOUND'
       if (order.paymentState !== 'PAID') return 'NOT_PAID'
       if (order.cancelledAt) return 'ORDER_CANCELLED'
-      if (order.dispatchedAt) return 'ALREADY_SENT'
+      if (order.dispatchedAt) {
+        if (!again) return 'ALREADY_SENT'
+        if (await refundedInFull(tx, id.data)) return 'ORDER_REFUNDED'
+        if (!emailsOn || order.erased || !order.email || !mailable.test(order.email)) return 'NO_EMAIL'
+        // A new row, because its id is the Idempotency-Key: Resend would not send the old one twice.
+        const mail = { orderId: id.data, channel: 'MAIL_DISPATCH' }
+        const [old] = await tx.$queryRaw<{ state: string }[]>`SELECT "state" FROM "CommerceNotification"
+          WHERE "orderId" = ${id.data}::uuid AND "channel" = 'MAIL_DISPATCH' FOR UPDATE`
+        if (old && old.state !== 'SENT' && old.state !== 'FAILED') return 'MESSAGE_WAITING'
+        await tx.commerceNotification.deleteMany({ where: mail })
+        // None added: the sender queued its own first email this moment.
+        if (!(await tx.commerceNotification.createMany({ data: [{ ...mail, nextAttemptAt: new Date() }], skipDuplicates: true })).count) return 'MESSAGE_WAITING'
+        await tx.commerceOrder.update({ where: { id: id.data }, data: { courierName: courier, trackingNumber: tracking } })
+        await recordAction(tx, res, 'Order on the way sent again', id.data)
+        return { at: order.dispatchedAt, courier, tracking }
+      }
       const at = new Date(now())
       await tx.commerceOrder.update({ where: { id: id.data }, data: { dispatchedAt: at, courierName: courier, trackingNumber: tracking } })
       await enqueueMessage(tx, id.data, 'WA_DISPATCH')

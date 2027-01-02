@@ -10,7 +10,8 @@ import { catalogDatabase } from './dist/server/catalogDatabase.js'
 import { customerOrderRoutes } from './dist/server/infrastructure/customerOrders.js'
 import { commercePaymentRoutes } from './dist/server/infrastructure/commercePayments.js'
 import { postgresAdminRoutes } from './dist/server/infrastructure/postgresAdmin.js'
-import { mailLinkChannel } from './dist/server/infrastructure/customerEmail.js'
+import { customerEmailSender, mailLinkChannel, readCustomerMail } from './dist/server/infrastructure/customerEmail.js'
+import { deliveryQuoteAdminRoutes } from './dist/server/infrastructure/deliveryQuoteRoutes.js'
 import { orderEmailSender, readOrderEmail } from './dist/server/infrastructure/orderEmail.js'
 import { istTime, readQuoteMessages, whatsAppSender } from './dist/server/infrastructure/whatsapp.js'
 
@@ -160,7 +161,7 @@ before(async () => {
   }
   const orders = customerOrderRoutes(db, fixtureCustomer, () => now)
   payments = commercePaymentRoutes(db, fixtureCustomer, { keyId: 'rzp_test_fixture', keySecret: randomUUID(), webhookSecret },
-    razorpay.request, () => now, fixtureAdmin)
+    razorpay.request, () => now, fixtureAdmin, false, true)
   catalog = catalogDatabase(':memory:')
   // The whole file runs inside a minute, past the default 240 requests a minute.
   server = createApp(2000, catalog, false, undefined, async () => true, undefined, undefined, orders, payments)
@@ -1408,6 +1409,105 @@ test('a paid courier link is found without the webhook, once; an open, expired o
   await mail.run()
   assert.deepEqual(mails, ['Delivery charge paid: ' + both.id.slice(0, 8).toUpperCase()])
   for (const line of lines) for (const { id, link } of [paid, open, expired, failing, both]) assert.ok(!line.includes(link) && !line.includes(id) && !line.includes('rzp.io'), line)
+})
+
+test('"on the way" can be sent again for an order already marked as sent: one new email per click, and nothing when none can go', async t => {
+  const env = { RESEND_API_KEY: 're_fixture_' + 'x'.repeat(24), AUTH_ORIGIN: 'https://shop.example.test', CHECKOUT_MODE: 'live' }
+  const mails = []
+  const sender = customerEmailSender(db, readCustomerMail(readOrderEmail(env), env), async (_target, init) => {
+    mails.push({ key: init.headers['Idempotency-Key'], ...JSON.parse(init.body) })
+    return Response.json({ id: 'mail' })
+  })
+  const row = id => db.commerceOrder.findUniqueOrThrow({ where: { id } })
+  const mailRow = id => db.commerceNotification.findUnique({ where: { orderId_channel: { orderId: id, channel: 'MAIL_DISPATCH' } } })
+  const setMail = (id, data) => db.commerceNotification.update({ where: { orderId_channel: { orderId: id, channel: 'MAIL_DISPATCH' } }, data })
+  // Other files' orders share this database, so their emails may go first.
+  async function sendMine(id) {
+    for (let round = 0; round < 30 && (await mailRow(id)).state === 'QUEUED'; round++) await sender.run()
+    const { id: key, state, lastError } = await mailRow(id)
+    assert.deepEqual([state, lastError], ['SENT', null])
+    return mails.filter(mail => mail.key === key)
+  }
+  const dispatch = (id, body = {}) => admin('/orders/' + id + '/dispatch', { method: 'POST', body })
+  const refused = async (id, body) => { const answer = await dispatch(id, body); return [answer.status, answer.body.error?.code] }
+  const audits = id => db.adminAuditEvent.count({ where: { action: 'Order on the way sent again', reference: id } })
+  async function paidOrder(fields = {}) {
+    const placed = await placeOrder(await newBuyer())
+    await db.commerceOrder.update({ where: { id: placed.id }, data: { paymentState: 'PAID', paidAt: new Date(now), ...fields } })
+    return placed.id
+  }
+
+  // The first send is as before, also with "again". The suite's clock is days ago, so this order has no email row: as one sent before the emails existed.
+  const id = await paidOrder({ whatsappOptInAt: new Date(now), whatsappOptInLabel: 'wa-v2' })
+  assert.equal((await dispatch(id, { again: 'yes' })).status, 400)
+  assert.equal((await dispatch(id, { again: false })).status, 400)
+  const first = await dispatch(id, { courier: 'DTDC', tracking: 'WRONG1', again: true })
+  assert.equal(first.status, 200, JSON.stringify(first.body))
+  const sentAt = (await row(id)).dispatchedAt
+  const whatsapp = () => db.commerceNotification.findMany({ where: { orderId: id, channel: 'WA_DISPATCH' } })
+  const firstWhatsapp = await whatsapp()
+  assert.deepEqual([firstWhatsapp.length, await audits(id), await mailRow(id)], [1, 0, null])
+  assert.deepEqual(await refused(id, { courier: 'Else' }), [409, 'ALREADY_SENT'])
+
+  // No row yet, then after a sent and after a failed one; the order was sent weeks ago and the email still goes.
+  now += 60_000
+  const keys = []
+  for (const [tracking, before] of [['RIGHT2', undefined], ['RIGHT3', 'SENT'], [undefined, 'FAILED']]) {
+    if (before === 'FAILED') await setMail(id, { state: 'FAILED', lastError: 'GAVE_UP' })
+    const again = await dispatch(id, { courier: 'DTDC', tracking, again: true })
+    assert.deepEqual([again.status, again.body.data], [200, { orderId: id, dispatch: { at: sentAt.toISOString(), courier: 'DTDC', tracking: tracking ?? null } }])
+    const saved = await row(id)
+    assert.deepEqual([saved.dispatchedAt.getTime(), saved.courierName, saved.trackingNumber], [sentAt.getTime(), 'DTDC', tracking ?? null])
+    // While it waits or is on its way, another click changes nothing.
+    assert.deepEqual(await refused(id, { courier: 'Else', again: true }), [409, 'MESSAGE_WAITING'])
+    await setMail(id, { state: 'SENDING', leaseUntil: new Date(Date.now() + 60_000) })
+    assert.deepEqual(await refused(id, { courier: 'Else', again: true }), [409, 'MESSAGE_WAITING'])
+    assert.equal((await row(id)).courierName, 'DTDC')
+    await setMail(id, { state: 'QUEUED', leaseUntil: null })
+    const mine = await sendMine(id)
+    assert.equal(mine.length, 1)
+    assert.equal(mine[0].subject, 'Your order ' + id.slice(0, 8).toUpperCase() + ' is on the way')
+    assert.match(mine[0].text, new RegExp('Tracking number: ' + (tracking ?? 'not available')))
+    keys.push(mine[0].key)
+  }
+  assert.equal(new Set(keys).size, 3, 'a new key each time, or Resend would not send it')
+  assert.equal(await audits(id), 3)
+  assert.deepEqual(await whatsapp(), firstWhatsapp, 'WhatsApp gets nothing new')
+
+  // Two clicks at the same moment, also when no email row is there yet: one email.
+  for (const fresh of [id, await paidOrder()]) {
+    if (fresh !== id) assert.equal((await dispatch(fresh)).status, 200)
+    const clicks = await Promise.all([dispatch(fresh, { again: true }), dispatch(fresh, { again: true })])
+    assert.deepEqual(clicks.map(click => click.status).sort(), [200, 409])
+    assert.equal((await sendMine(fresh)).length, 1)
+  }
+  // The 24 hours run from the click: a day later a waiting one is given up.
+  assert.equal((await dispatch(id, { again: true })).status, 200)
+  await db.adminAuditEvent.updateMany({ where: { action: 'Order on the way sent again', reference: id }, data: { occurredAt: new Date(Date.now() - 25 * hour) } })
+  for (let round = 0; round < 30 && (await mailRow(id)).state === 'QUEUED'; round++) await sender.run()
+  assert.equal((await mailRow(id)).lastError, 'GAVE_UP')
+
+  // Nothing can or should go: a plain refusal, and the order, its rows and the log stay as they are.
+  const erasedOrder = await paidOrder(), noAddress = await paidOrder(), cancelled = await paidOrder(), refunded = await paidOrder(), unpaid = (await placeOrder(await newBuyer())).id
+  for (const order of [erasedOrder, noAddress, cancelled, refunded]) assert.equal((await dispatch(order, { courier: 'DTDC' })).status, 200)
+  await db.commerceOrder.update({ where: { id: erasedOrder }, data: { deliveryAddress: { erased: true, state: 'Delhi', pincode: '110001' } } })
+  await db.customer.update({ where: { id: (await row(noAddress)).customerId }, data: { email: null } })
+  await db.commerceOrder.update({ where: { id: cancelled }, data: { cancelledAt: new Date(now), cancelReason: 'customer' } })
+  await db.commerceRefund.create({ data: { orderId: refunded, idempotencyKey: randomUUID(), amountPaise: (await row(refunded)).totalPaise, reason: 'fixture', requestedBy: 'fixture' } })
+  for (const [order, code] of [[erasedOrder, 'NO_EMAIL'], [noAddress, 'NO_EMAIL'], [cancelled, 'ORDER_CANCELLED'], [refunded, 'ORDER_REFUNDED'], [unpaid, 'NOT_PAID']]) {
+    assert.deepEqual(await refused(order, { courier: 'Else', again: true }), [409, code])
+    assert.deepEqual([(await row(order)).courierName, await mailRow(order), await audits(order)], [order === unpaid ? null : 'DTDC', null, 0], code)
+  }
+  // Emails off: the same.
+  const off = express().use((_req, res, next) => { res.locals.adminUid = 'fixture-admin'; res.locals.requestId = randomUUID(); next() },
+    deliveryQuoteAdminRoutes(db, {}, (_req, _res, next) => next(), () => now)).listen(0, '127.0.0.1')
+  t.after(() => new Promise(resolve => off.close(resolve)))
+  await once(off, 'listening')
+  const answer = await fetch('http://127.0.0.1:' + off.address().port + '/orders/' + id + '/dispatch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"again":true}' })
+  assert.deepEqual([answer.status, (await answer.json()).error], [409, { code: 'NO_EMAIL', message: 'No email can go to this customer: there is no email address, or emails are off. Nothing was changed.' }])
+  assert.equal((await mailRow(id)).lastError, 'GAVE_UP')
+  // Later tests run the WhatsApp sender on this database.
+  await db.commerceNotification.deleteMany({ where: { orderId: id, channel: 'WA_DISPATCH' } })
 })
 
 test('courier charge on a refunded order: a full refund cancels the open link, and a paid charge asks the shop to refund it too', async () => {

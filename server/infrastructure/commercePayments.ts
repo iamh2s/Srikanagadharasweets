@@ -196,7 +196,7 @@ export function createCommercePaymentService(db: PrismaClient, { keyId, keySecre
 
 export function commercePaymentRoutes(
   db: PrismaClient, customerOnly: RequestHandler, credentials: Credentials,
-  request = fetch, now = Date.now, adminOnly?: RequestHandler, closing = false,
+  request = fetch, now = Date.now, adminOnly?: RequestHandler, closing = false, emailsOn = false,
 ) {
   const routes = Router()
   const parser = json({ limit: '4kb', inflate: false })
@@ -471,7 +471,7 @@ export function commercePaymentRoutes(
         fail(res, 503, 'PAYMENT_UNCONFIRMED', 'The provider status could not be confirmed.')
       }
     })
-    routes.use('/admin', deliveryQuoteAdminRoutes(db, quotes, adminOnly, now))
+    routes.use('/admin', deliveryQuoteAdminRoutes(db, quotes, adminOnly, now, emailsOn))
   }
   const parseError: ErrorRequestHandler = (error, _req, res, next) => {
     if ([400, 413, 415].includes(error.status)) fail(res, error.status, 'INVALID_INPUT', 'Invalid payment request body.')

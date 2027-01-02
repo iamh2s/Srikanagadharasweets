@@ -270,7 +270,7 @@ Each end sets `quoteEndReason`, which the buyer's order page shows:
 - **Guards:** admin guards and audit "Order sent".
 - **Which orders:** every PAID order: FIXED, QUOTE and local-slot alike. One admin action and one "on the way" message for all.
 - **Effect:** sets `dispatchedAt`, `courierName` and `trackingNumber`, and enqueues the dispatch message.
-- **Errors:** 409 NOT_PAID; 409 ALREADY_SENT on a second press. "Sent" can't be undone in V1 (corrections are an R17 candidate).
+- **Errors:** 409 NOT_PAID; 409 ALREADY_SENT on a second press. "Sent" can't be undone in V1. `"again": true` sends the customer's email once more and corrects the courier details (docs/api-contracts.md).
 
 ### 7. Messages
 
