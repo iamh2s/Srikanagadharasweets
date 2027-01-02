@@ -2214,11 +2214,11 @@ test('a sent message or concern leaves the customer a copy, gone when the form c
 })
 
 test('the payment window: a failed or closed payment asks the server to check, one request at a time, then opens the order page', async t => {
-  const { openPayment } = await vite.ssrLoadModule('/src/pages/openPayment.ts')
   const realFetch = globalThis.fetch, realWindow = globalThis.window
   const posted = [], checks = [], waiting = []
   let options, failed
-  globalThis.window = { dispatchEvent() {}, Razorpay: class {
+  // The checkout modules read the address as they load.
+  globalThis.window = { location: { hostname: 'shop.test' }, dispatchEvent() {}, Razorpay: class {
     constructor(given) { options = given }
     on(event, handler) { if (event === 'payment.failed') failed = handler }
     open() {}
@@ -2234,6 +2234,7 @@ test('the payment window: a failed or closed payment asks the server to check, o
   const settle = async () => { for (let turn = 0; turn < 5; turn++) await new Promise(resolve => setImmediate(resolve)) }
   let opened = 0
   try {
+    const { openPayment } = await vite.ssrLoadModule('/src/pages/openPayment.ts')
     t.mock.timers.enable({ apis: ['setTimeout'] })
     await openPayment({ orderId: 'o1', totalPaise: 100, csrfToken: 'token', prefill: { contact: '9' }, done: () => { opened++ } })
     // Failed twice, then closed, before the server answered: one request, and nothing opens yet.
