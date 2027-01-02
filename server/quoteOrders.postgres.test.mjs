@@ -183,7 +183,7 @@ before(async () => {
   api = 'http://127.0.0.1:' + server.address().port + '/api/v1'
   // The admin order list (asOrder) with the same fixture admin.
   adminServer = express().use('/api/v1/admin', postgresAdminRoutes(db, catalog.specialOffers(), fixtureAdmin,
-    undefined, undefined, undefined, undefined, () => now)).listen(0, '127.0.0.1')
+    undefined, undefined, undefined, undefined, () => now, undefined, undefined, undefined, payments.askCharges)).listen(0, '127.0.0.1')
   await once(adminServer, 'listening')
 })
 
@@ -1424,6 +1424,92 @@ test('a paid courier link is found without the webhook, once; an open, expired o
   const number = both.id.slice(0, 8).toUpperCase()
   assert.deepEqual(mails.filter(subject => subject.endsWith(number)), ['Delivery charge paid: ' + number])
   for (const line of lines) for (const { id, link } of [paid, open, expired, failing, both]) assert.ok(!line.includes(link) && !line.includes(id) && !line.includes('rzp.io'), line)
+})
+
+test('the admin page’s quiet read shows a paid courier link at once; any other read asks Razorpay nothing', async () => {
+  const row = id => db.commerceOrder.findUniqueOrThrow({ where: { id } })
+  async function withLink() {
+    const { id } = await placeOrder(await newBuyer())
+    await db.commerceOrder.update({ where: { id }, data: { paymentState: 'PAID', paidAt: new Date(now) } })
+    assert.equal((await admin('/orders/' + id + '/delivery-charge', { method: 'POST', body: { courierRupees: 41 } })).status, 200)
+    const path = 'payment_links/' + (await row(id)).deliveryLinkId
+    return { id, link: path.slice(14), path, asked: () => razorpay.calls.filter(call => call.method === 'GET' && call.path === path).length }
+  }
+  const pay = ({ link }) => razorpay.pay(link, 'pay_DC' + randomUUID().replaceAll('-', '').slice(0, 12))
+  const read = async (path, quiet) => {
+    const response = await fetch('http://127.0.0.1:' + adminServer.address().port + '/api/v1/admin/orders' + path,
+      { headers: { 'X-Order-Test-Admin': 'fixture-admin', ...(quiet && { 'X-SKS-Quiet': quiet }) } })
+    assert.equal(response.status, 200)
+    return (await response.json()).data
+  }
+  const one = async ({ id }, quiet = '1') => (await read('/' + id, quiet)).deliveryChargeStatus
+  // By its number: on a shared database other files' orders are in the list too.
+  const listed = async ({ id }, quiet = '1') => (await read('?q=' + id.slice(0, 8), quiet)).find(order => order.reference === id).deliveryChargeStatus
+
+  const order = await withLink()
+  pay(order)
+  for (const look of [one, listed]) for (const quiet of [null, '0']) assert.equal(await look(order, quiet), 'SENT')
+  assert.equal(order.asked(), 0)
+  assert.equal(await listed(order), 'PAID')
+  assert.deepEqual([order.asked(), (await row(order.id)).deliveryPaidAt.getTime()], [1, now])
+  assert.equal((await payments.sweep()).courierPaid, 0)
+  // The shop's email comes as it does after the sweep. Its 24 hours run on the database's clock, not the suite's.
+  await db.commerceOrder.update({ where: { id: order.id }, data: { deliveryPaidAt: new Date() } })
+  const mails = []
+  await orderEmailSender(db, readOrderEmail({ RESEND_API_KEY: 're_fixture_' + 'x'.repeat(24), AUTH_ORIGIN: 'https://shop.example.test' }),
+    async (_target, init) => { mails.push(JSON.parse(init.body).subject); return Response.json({ id: 'mail' }) }).run()
+  const number = order.id.slice(0, 8).toUpperCase()
+  assert.deepEqual(mails.filter(subject => subject.endsWith(number)), ['Delivery charge paid: ' + number])
+
+  // Asked once in 15 seconds, by both routes together; paid in between, the next round shows it.
+  const later = await withLink()
+  assert.deepEqual([await one(later), await listed(later), later.asked()], ['SENT', 'SENT', 1])
+  pay(later)
+  now += 14_999
+  assert.deepEqual([await one(later), later.asked()], ['SENT', 1])
+  now += 1
+  assert.deepEqual([await one(later), later.asked()], ['PAID', 2])
+
+  // Razorpay down or slow: the stored state, within the 2 seconds.
+  const waiting = await withLink()
+  pay(waiting)
+  razorpay.down.add(waiting.path)
+  assert.equal(await one(waiting), 'SENT')
+  razorpay.down.delete(waiting.path)
+  now += 15_000
+  razorpay.slow.set(waiting.path, 20_000)
+  const started = Date.now()
+  assert.equal(await one(waiting), 'SENT')
+  assert.ok(Date.now() - started < 5_000)
+  razorpay.slow.delete(waiting.path)
+
+  // An order that is only the start of the next page is not asked about. A day of its own, so no other order is in the list.
+  const next = await withLink()
+  const day = n => new Date(Date.UTC(2001, 0, 1, 6, n))
+  await db.commerceOrder.update({ where: { id: next.id }, data: { createdAt: day(0) } })
+  const copy = Object.fromEntries(Object.entries(await row(next.id)).filter(([, value]) => value !== null))
+  const newer = Array.from({ length: 20 }, (_, n) => ({ ...copy, id: randomUUID(), idempotencyKey: randomUUID(), createdAt: day(n + 1),
+    deliveryChargeStatus: 'NONE', deliveryChargePaise: null, deliveryLinkId: null, deliveryLinkUrl: null }))
+  await db.commerceOrder.createMany({ data: newer })
+  const page = await read('?from=2001-01-01&to=2001-01-01', '1')
+  assert.deepEqual([page.length, page.some(order => order.reference === next.id), next.asked()], [20, false, 0])
+  await db.commerceOrder.deleteMany({ where: { id: { in: newer.map(order => order.id) } } })
+
+  // An expired link changes nothing, and a cancelled order is not asked about.
+  const expired = await withLink()
+  razorpay.links.get(expired.link).status = 'expired'
+  assert.deepEqual([await one(expired), (await row(expired.id)).deliveryPaidAt, expired.asked()], ['SENT', null, 1])
+  const gone = await withLink()
+  await db.commerceOrder.update({ where: { id: gone.id }, data: { cancelledAt: new Date(now), cancelReason: 'customer' } })
+  assert.deepEqual([await one(gone), gone.asked()], ['SENT', 0])
+
+  // At most 10 of a page's links in one read.
+  const many = []
+  for (let n = 0; n < 11; n++) many.push(await withLink())
+  assert.equal(await payments.askCharges(many.map(item => item.link)), false)
+  assert.equal(many.filter(item => item.asked()).length, 10)
+  // Later tests count the sweep's open links.
+  await db.commerceOrder.updateMany({ where: { id: { in: [waiting, next, expired, gone, ...many].map(item => item.id) } }, data: { deliveryChargeStatus: 'NONE', deliveryLinkUrl: null } })
 })
 
 test('"on the way" can be sent again for an order already marked as sent: one new email per click, and nothing when none can go', async t => {

@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util'
-import { Router, json, type ErrorRequestHandler, type RequestHandler } from 'express'
+import { Router, json, type ErrorRequestHandler, type Request, type RequestHandler } from 'express'
 import { z } from 'zod'
 import { reportingDays } from '../adminReporting.js'
 import { sendMedia } from '../mediaResponse.js'
@@ -16,8 +16,10 @@ import { deliveryZoneAdminRoutes, deliveryZoneStore } from './deliveryZoneStore.
 import { deliveryZoneNames, type DeliveryZoneId } from '../deliveryZones.js'
 import { chargeSelect, endedCharge } from '../deliveryQuotes.js'
 import { mailLinkChannel } from './customerEmail.js'
-import { ADMIN_MESSAGES, courierChannel, payButtonSuffix, rupees, SEND_WINDOW_HOURS, UPDATE_OPT_IN_LABELS, unqueuedWhatsApp, type AdminMessage } from './whatsapp.js'
+import { mailChannels, orderMails } from './orderMails.js'
+import { ADMIN_MESSAGES, courierChannel, HAND_SEND, payButtonSuffix, rupees, SEND_WINDOW_HOURS, UPDATE_OPT_IN_LABELS, unqueuedWhatsApp, type AdminMessage } from './whatsapp.js'
 import { adminStageFields, courierBackPaise, courierRefundDue, missingRefund, orderMoney, ownRefunds, stageWhere } from './orderStage.js'
+import { ORDER_MAILS } from '../../shared/orderMails.js'
 import { orderStages } from '../../shared/orderStages.js'
 import type { OrderShare } from '../../shared/codeGift.js'
 
@@ -28,10 +30,10 @@ const paymentState = z.enum(['UNPAID', 'PAID', 'PAYMENT_REVIEW'])
 const orderData = {
   lines: { orderBy: { variantId: 'asc' } },
   offerLines: { orderBy: { offerId: 'asc' } },
-  payment: { select: { providerOrderId: true, providerPaymentId: true, state: true, reportedAt: true, failedAt: true, reviewReason: true } },
+  payment: { select: { providerOrderId: true, providerPaymentId: true, state: true, reportedAt: true, failedAt: true, failureCode: true, reviewReason: true } },
   customer: { select: { firebaseUid: true, name: true, email: true, phone: true } },
   quotes: { where: { state: 'ACTIVE' }, take: 1 },
-  notifications: { select: { channel: true, state: true, lastError: true } },
+  notifications: { select: { channel: true, state: true, lastError: true, sentAt: true } },
   captures: chargeSelect,
   refunds: ownRefunds,
 } satisfies Prisma.CommerceOrderInclude
@@ -153,8 +155,22 @@ async function courierRefunds(db: PrismaClient, rows: OrderRow[]) {
     id: detail?.match(/rfnd_\w+$/)?.[0] ?? null }]))
 }
 
+// What the email checks need from outside the order: when its open courier link was made (only in the audit log), and whether the
+// customer paid another order after this one's payment failed.
+async function mailFacts(db: Prisma.TransactionClient, rows: OrderRow[]) {
+  const reference = { in: rows.filter(row => row.deliveryChargeStatus === 'SENT').map(row => row.id) }
+  const events = reference.in.length ? await db.adminAuditEvent.findMany({ where: { action: 'Delivery charge sent', reference },
+    orderBy: { occurredAt: 'asc' }, select: { reference: true, occurredAt: true } }) : []
+  const made = new Map(events.map(event => [event.reference, event.occurredAt]))
+  const failed = rows.filter(row => row.paymentState === 'UNPAID' && row.payment?.failedAt)
+  const paid = failed.length ? await db.commerceOrder.findMany({ where: { OR: failed.map(row => ({ customerId: row.customerId, paidAt: { gt: row.payment!.failedAt! } })) },
+    select: { customerId: true, paidAt: true } }) : []
+  return new Map(rows.map(row => [row.id, { linkMadeAt: made.get(row.id),
+    paidAnother: paid.some(other => other.customerId === row.customerId && row.payment?.failedAt && other.paidAt! > row.payment.failedAt) }]))
+}
+
 function asOrder(row: OrderRow, at: number, whatsappEnabled: boolean, shares: Map<string, OrderShare>, emailsEnabled: boolean,
-  courier: Awaited<ReturnType<typeof courierRefunds>>) {
+  courier: Awaited<ReturnType<typeof courierRefunds>>, facts: Awaited<ReturnType<typeof mailFacts>>) {
   const date = row.dispatchDate.toISOString().slice(0, 10)
   const [start, end] = row.deliverySlot === 'morning' ? ['09:00', '12:00']
     : row.deliverySlot === 'afternoon' ? ['14:00', '18:00'] : ['', '']
@@ -180,6 +196,8 @@ function asOrder(row: OrderRow, at: number, whatsappEnabled: boolean, shares: Ma
       ? { state: automaticRow(row)!.state, lastError: automaticRow(row)!.lastError } : unqueuedWhatsApp(row),
     whatsappMessages: whatsAppMessages(row, whatsappEnabled).public,
     emails: customerEmails(row, emailsEnabled),
+    mails: emailsEnabled ? orderMails(row, facts.get(row.id)) : [],
+    paymentFailed: row.paymentState === 'UNPAID' && row.payment?.failedAt ? { at: row.payment.failedAt, reason: row.payment.failureCode ?? 'other' } : null,
     orderStatus: row.paymentState === 'PAID' ? 'Paid' : row.paymentState === 'PAYMENT_REVIEW' ? 'Payment review'
       : row.expiresAt.getTime() <= at ? 'Expired' : 'Awaiting payment',
     quote: { pincode: address.pincode ?? '', slot: { startsAt: start ? date + 'T' + start : date, endsAt: end ? date + 'T' + end : date },
@@ -207,8 +225,18 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
   // Given only while WhatsApp is on.
   whatsappCodes?: () => Promise<{ today: number, limit: number } | undefined>,
   emailsEnabled = false,
+  // Given only while payments are on: asks Razorpay about these courier links; true when one became paid.
+  askCharges?: (linkIds: string[]) => Promise<boolean>,
 ) {
   const router = Router()
+  // The page's own timed read (X-SKS-Quiet) asks about the open courier links it is about to show, so a payment shows at once.
+  async function freshOrders(req: Request, read: () => Promise<OrderRow[]>) {
+    const rows = await read()
+    if (!askCharges || req.get('X-SKS-Quiet') !== '1') return rows
+    // The 21st row only says that there is another page.
+    const open = rows.slice(0, 20).flatMap(row => row.deliveryChargeStatus === 'SENT' && row.deliveryLinkId && !row.cancelledAt ? [row.deliveryLinkId] : [])
+    return await askCharges(open) ? read() : rows
+  }
   router.use(noStore, adminOnly)
   router.get('/workspace', (_req, res) => res.json({ data: { source: 'postgres', ...(directory && { administratorManagement: true }), ...status } }))
   router.use(adminCatalog(db, media, adminOnly))
@@ -333,22 +361,23 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
     const anchor = cursor ? await db.commerceOrder.findFirst({ where: { ...where, id: cursor }, select: { id: true, createdAt: true } }) : null
     if (cursor && !anchor) return adminFailure(res, 404, 'NOT_FOUND', 'Order page unavailable. Refresh to continue.')
     const at = now()
-    const rows = await db.commerceOrder.findMany({
+    const rows = await freshOrders(req, () => db.commerceOrder.findMany({
       // The stage filter runs in the database before paging; the cursor row may have changed stage since, so it is
       // found without it.
       where: { AND: [where, ...(stage ? [stageWhere(stage, at)] : []), ...(anchor ? [{ OR: [{ createdAt: { lt: anchor.createdAt } }, { createdAt: anchor.createdAt, id: { lt: anchor.id } }] }] : [])] },
       include: orderData, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 21,
-    })
-    const [shares, courier] = await Promise.all([orderShares(db, rows), courierRefunds(db, rows)])
-    res.json({ data: rows.slice(0, 20).map(row => asOrder(row, at, whatsappEnabled, shares, emailsEnabled, courier)), nextCursor: rows.length > 20 ? rows[19].id : null,
+    }))
+    const [shares, courier, facts] = await Promise.all([orderShares(db, rows), courierRefunds(db, rows), mailFacts(db, rows)])
+    res.json({ data: rows.slice(0, 20).map(row => asOrder(row, at, whatsappEnabled, shares, emailsEnabled, courier, facts)), nextCursor: rows.length > 20 ? rows[19].id : null,
       whatsappCodes: await codes })
   })
   router.get('/orders/:id', async (req, res) => {
     const id = identifier.safeParse(req.params.id)
     if (!id.success) return adminFailure(res, 400, 'INVALID_INPUT', 'Use a valid order ID.')
-    const order = await db.commerceOrder.findUnique({ where: { id: id.data, adminArchivedAt: null }, include: orderData })
+    const [order] = await freshOrders(req, () => db.commerceOrder.findMany({ where: { id: id.data, adminArchivedAt: null }, include: orderData }))
     if (!order) return adminFailure(res, 404, 'NOT_FOUND', 'Order unavailable.')
-    res.json({ data: asOrder(order, now(), whatsappEnabled, await orderShares(db, [order]), emailsEnabled, await courierRefunds(db, [order])) })
+    res.json({ data: asOrder(order, now(), whatsappEnabled, await orderShares(db, [order]), emailsEnabled, await courierRefunds(db, [order]),
+      await mailFacts(db, [order])) })
   })
 
   // An admin sends one of three WhatsApp templates (owner, 21 Dec). Only the message name comes from the client; the
@@ -383,6 +412,46 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
       NO_WHATSAPP_OPT_IN: [409, 'The customer did not agree to this WhatsApp message.'],
       ALREADY_SENT: [409, 'This message is already queued or sent for this order.'],
       NOT_ALLOWED_NOW: [409, 'This message does not fit the order right now.'] } as const
+    if (outcome !== 'QUEUED') return adminFailure(res, errors[outcome][0], outcome, errors[outcome][1])
+    res.status(202).json({ status: 'queued' })
+  })
+
+  // Sends one email of the order once more, or for the first time (owner, 2 Jan 2027). Only its name comes from the browser; the sender
+  // writes it from the stored order, and its 24 hours count from this click.
+  router.post('/orders/:orderId/emails', json({ limit: '1kb', inflate: false }), async (req, res) => {
+    const id = identifier.safeParse(req.params.orderId)
+    const input = z.strictObject({ mail: z.enum(ORDER_MAILS) }).safeParse(req.body)
+    if (!id.success || !input.success) return adminFailure(res, 400, 'INVALID_INPUT', 'Choose one of the emails of this order.')
+    if (!await recheckAdmin(adminOnly, req, res)) return
+    const { mail } = input.data
+    const outcome = await db.$transaction(async tx => {
+      // NO KEY, as in "dispatch": the sender may be adding a row of this order right now. Then the rows, so their states hold still.
+      await tx.$queryRaw`SELECT "id" FROM "CommerceOrder" WHERE "id" = ${id.data}::uuid FOR NO KEY UPDATE`
+      await tx.$queryRaw`SELECT "id" FROM "CommerceNotification" WHERE "orderId" = ${id.data}::uuid AND "channel" LIKE 'M%' ORDER BY "id" FOR UPDATE`
+      const order = await tx.commerceOrder.findFirst({ where: { id: id.data, adminArchivedAt: null }, include: orderData })
+      if (!order) return 'NOT_FOUND'
+      if (!emailsEnabled) return 'NO_EMAIL'
+      const check = orderMails(order, (await mailFacts(tx, [order])).get(order.id)).find(item => item.mail === mail)
+      if (!check?.canSend) return check?.reason === 'NO_EMAIL' ? 'NO_EMAIL' : check?.state === 'waiting' ? 'MESSAGE_WAITING' : 'NOT_ALLOWED_NOW'
+      const row = { orderId: order.id, channel: mailChannels(order)[mail] }
+      if (check.state === 'waiting') {
+        // The same row and id, so Resend never sends it twice when an answer got lost.
+        await tx.commerceNotification.update({ where: { orderId_channel: row }, data: { nextAttemptAt: new Date(), lastError: null } })
+      } else {
+        if (await tx.adminAuditEvent.count({ where: { reference: order.id, occurredAt: { gt: new Date(Date.now() - 86_400_000) },
+          OR: [{ action: HAND_SEND, detail: mail }, ...(mail === 'order_on_its_way' ? [{ action: 'Order on the way sent again' }] : [])] } }) >= 3) return 'MAIL_LIMIT'
+        // A new row, because its id is the Idempotency-Key: Resend would not send the old one twice.
+        await tx.commerceNotification.deleteMany({ where: row })
+        // None added: the sender queued its own this moment.
+        if (!(await tx.commerceNotification.createMany({ data: [{ ...row, nextAttemptAt: new Date() }], skipDuplicates: true })).count) return 'MESSAGE_WAITING'
+      }
+      await recordAction(tx, res, HAND_SEND, order.id, mail)
+      return 'QUEUED'
+    }, { isolationLevel: 'ReadCommitted' })
+    const errors = { NOT_FOUND: [404, 'Order unavailable.'], NOT_ALLOWED_NOW: [409, 'This email does not fit the order right now.'],
+      MESSAGE_WAITING: [409, 'The email is just going out. Try again in a minute.'],
+      NO_EMAIL: [409, 'No email can go to this customer: there is no email address, or emails are off.'],
+      MAIL_LIMIT: [409, 'This email was sent 3 times today. Please call the customer.'] } as const
     if (outcome !== 'QUEUED') return adminFailure(res, errors[outcome][0], outcome, errors[outcome][1])
     res.status(202).json({ status: 'queued' })
   })

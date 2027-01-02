@@ -243,6 +243,8 @@ model CommercePayment {
   reportedAt         DateTime?            @db.Timestamptz(3)
   failedAt           DateTime?            @db.Timestamptz(3)
   failureCode        String?              @db.VarChar(24)
+  // When "Pay" was pressed again on the same Razorpay order: a try from before it no longer counts as the last one.
+  triedAt            DateTime?            @db.Timestamptz(3)
   events             CommercePaymentEvent[]
 
   @@index([state, nextReconcileAt])

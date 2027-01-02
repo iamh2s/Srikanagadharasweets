@@ -19,7 +19,10 @@ const providerOrder = z.object({ id: orderId, amount: z.number().int(), currency
 // Razorpay's payment entity. Its `created_at` (Unix seconds) judges the hold (docs/delivery-quotes-spec.md §4 rule 5).
 const providerPayment = linkedPayment
 // A failed payment keeps only its order and two reason fields, read through failureCode's fixed list (M1).
-const failedPayment = z.object({ id: paymentId, order_id: orderId, error_code: z.unknown(), error_reason: z.unknown() })
+const failedPayment = z.object({ id: paymentId, order_id: orderId, error_code: z.unknown(), error_reason: z.unknown(),
+  created_at: z.number().int().positive().optional().catch(undefined) })
+// A try from before "Pay" was last pressed is not the last try (Razorpay's time has whole seconds).
+const stillLastTry = (createdAt: number) => ({ OR: [{ triedAt: null }, { triedAt: { lt: new Date((createdAt + 1) * 1000) } }] })
 export type CaptureEvent = { eventId: string; payloadHash: string }
 // A quote order's payment: the row its link belongs to. The core fills `failed` with the CREATING rows it ended, whose
 // links the caller cancels after commit (§4 rule 7).
@@ -149,17 +152,50 @@ export function createCommercePaymentService(db: PrismaClient, { keyId, keySecre
     })
   }
 
+  async function triesOf(id: string) {
+    const list = z.object({ items: z.array(providerPayment.extend({ error_code: z.unknown().optional(), error_reason: z.unknown().optional() })).max(100) }).parse(await provider('orders/' + id + '/payments'))
+    return list.items.filter(item => item.order_id === id).sort((a, b) => b.created_at - a.created_at)
+  }
+
+  // No money is taken or on its way: every try failed or never got further than the bank's page.
+  type Tries = Awaited<ReturnType<typeof triesOf>>
+  const onlyFailed = (tries: Tries) => tries.some(item => item.status === 'failed') && tries.every(item => item.status === 'failed' || item.status === 'created')
+  // The newest try failed and we don't know it yet: recorded as Razorpay's message would, when that one never came.
+  const recordNewest = ([newest]: Tries) => db.commercePayment.updateMany({ where: { providerOrderId: newest.order_id, state: 'PENDING',
+    AND: [{ OR: [{ failedAt: null }, { failedAt: { lt: new Date(newest.created_at * 1000) } }] }, stillLastTry(newest.created_at)] },
+  data: { failedAt: new Date(now()), failureCode: failureCode(newest.error_reason, newest.error_code) } })
+
+  // Asked right before the "payment failed" email. 'failed': Razorpay shows no money and no try after the failure, and nothing changed
+  // here meanwhile. 'later': a newer try failed too, or "Pay" was pressed just now. Throws when Razorpay doesn't answer.
+  async function stillFailed(id: string): Promise<'failed' | 'later' | 'no'> {
+    const failure = () => db.commercePayment.findFirst({ where: { orderId: id, failedAt: { not: null }, reportedAt: null, order: { paymentState: 'UNPAID', cancelledAt: null } },
+      select: { providerOrderId: true, failedAt: true } })
+    const known = await failure()
+    if (!known?.failedAt || !known.providerOrderId) return 'no'
+    const at = known.failedAt.getTime()
+    const tries = await triesOf(orderId.parse(known.providerOrderId))
+    if (!onlyFailed(tries)) return 'no'
+    if (tries[0].created_at * 1000 > at) {
+      if (tries[0].status !== 'failed') return 'no'
+      await recordNewest(tries)
+      return 'later'
+    }
+    return (await failure())?.failedAt?.getTime() === at ? 'failed' : 'later'
+  }
+
   async function reconcile(providerId: string) {
     const id = orderId.parse(providerId)
-    const list = z.object({ items: z.array(providerPayment).max(100) }).parse(await provider('orders/' + id + '/payments'))
-    const captures = list.items.filter(item => item.order_id === id && item.status === 'captured')
+    const tries = await triesOf(id)
+    const captures = tries.filter(item => item.status === 'captured')
       .sort((a, b) => a.created_at - b.created_at || a.id.localeCompare(b.id))
     if (captures.length > 1) {
       // Every capture is recorded: the earliest binds the order's review row, the rest wait for refund (auditor I-a).
       for (const capture of captures) await applyCapture(capture, undefined, 'MULTIPLE_CAPTURES')
       return 'multiple'
     }
-    return captures.length === 1 ? applyCapture(captures[0]) : 'pending'
+    if (captures.length === 1) return applyCapture(captures[0])
+    if (onlyFailed(tries) && tries[0].status === 'failed') await recordNewest(tries)
+    return 'pending'
   }
 
   async function reconcileDue() {
@@ -191,7 +227,7 @@ export function createCommercePaymentService(db: PrismaClient, { keyId, keySecre
     }
     return counts
   }
-  return { provider, applyCapture, recordUnverified, reconcile, reconcileDue }
+  return { provider, applyCapture, recordUnverified, reconcile, reconcileDue, stillFailed }
 }
 
 export function commercePaymentRoutes(
@@ -201,7 +237,7 @@ export function commercePaymentRoutes(
   const routes = Router()
   const parser = json({ limit: '4kb', inflate: false })
   const { keyId, keySecret, webhookSecret } = credentials
-  const { provider, applyCapture, recordUnverified, reconcile } = createCommercePaymentService(db, credentials, request, now)
+  const { provider, applyCapture, recordUnverified, reconcile, stillFailed } = createCommercePaymentService(db, credentials, request, now)
   const links = paymentLinkClient(request, keyId, keySecret)
   const quotes = deliveryQuoteService(db, links, applyCapture, now, closing)
   const fail = (res: Response, status: number, code: string, message: string) =>
@@ -224,7 +260,7 @@ export function commercePaymentRoutes(
     await tx.$queryRaw`SELECT "id" FROM "CommerceOrder" WHERE "id" = ${row.orderId}::uuid FOR UPDATE`
     const prior = await tx.commercePaymentEvent.findUnique({ where: { eventId: event.eventId } })
     if (prior) return prior.paymentId === row.orderId && prior.payloadHash === event.payloadHash ? 'duplicate' : 'conflict'
-    await tx.commercePayment.update({ where: { orderId: row.orderId },
+    await tx.commercePayment.updateMany({ where: { orderId: row.orderId, ...(gateway.created_at ? stillLastTry(gateway.created_at) : {}) },
       data: { failedAt: new Date(now()), failureCode: failureCode(gateway.error_reason, gateway.error_code) } })
     await tx.commercePaymentEvent.create({ data: { ...event, paymentId: row.orderId } })
     return 'recorded'
@@ -243,9 +279,7 @@ export function commercePaymentRoutes(
     if (order.cancelledAt) return fail(res, 409, 'ORDER_CANCELLED', 'This order was cancelled.')
     if (order.payment?.providerOrderId) {
       // Pay pressed again is a new try on the same Razorpay order: the last try's failure no longer describes it (O-1).
-      if (order.payment.failedAt) {
-        await db.commercePayment.updateMany({ where: { orderId: order.id, failedAt: { not: null } }, data: { failedAt: null, failureCode: null } })
-      }
+      await db.commercePayment.updateMany({ where: { orderId: order.id }, data: { failedAt: null, failureCode: null, triedAt: new Date(now()) } })
       return res.json({ data: describe(order) })
     }
     // Closing refuses only a new attempt; one opened before it answers above, so its buyer can still pay (PG2-L2).
@@ -483,5 +517,6 @@ export function commercePaymentRoutes(
   }
   routes.use(parseError)
   // The quote sweep shares this service; index.ts runs it where these routes mount (docs/delivery-quotes-spec.md §13).
-  return Object.assign(routes, { sweep: quotes.sweep })
+  // askCharges is for the admin's order list.
+  return Object.assign(routes, { sweep: quotes.sweep, askCharges: quotes.askCharges, stillFailed })
 }
