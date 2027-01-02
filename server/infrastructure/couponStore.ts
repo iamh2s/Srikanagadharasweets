@@ -141,7 +141,7 @@ async function messagesSent(db: Prisma.TransactionClient, code?: string): Promis
   return (code, payoutId) => {
     const at = sent.find(row => row.code === code && row.detail === messageName(payoutId))?.at
     // A new address, or a deleted code added again, has had no message yet.
-    const since = payoutId ? null : addresses.find(row => row.reference === code)?._max.occurredAt
+    const since = addresses.find(row => row.reference === code)?._max.occurredAt
     return at && (!since || at >= since) ? at.toISOString() : null
   }
 }

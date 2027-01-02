@@ -2805,9 +2805,11 @@ test('codes for people: the discount, the share, the bank details, the statement
   await older()
   // A new address has had no message yet.
   await db.coupon.update({ where: { code: 'RAVI5' }, data: { ownerEmail: before.ownerEmail, ownerEmailKey: before.ownerEmailKey } })
-  assert.notEqual((await ravi()).codeMessageSentAt, null)
+  const { codeMessageSentAt: codeSentAt, lastPayout: withMoney } = await ravi()
+  assert.notEqual(codeSentAt, null)
   const [, readdressed] = await save({ email: 'fixture.new@gmail.com' })
   assert.deepEqual([readdressed.owner.codeMessageSentAt, (await say(aboutCode))[0], mails.at(-1).to, (await ravi()).codeMessageSentAt !== null], [null, 200, 'fixture.new@gmail.com', true])
+  assert.deepEqual([withMoney.messageSentAt !== null, readdressed.owner.lastPayout.messageSentAt, await messaged(admin)], [true, null, [null, null]])
   // Without a key for emails.
   const { default: express } = await import('express')
   const off = express().use(postgresAdminRoutes(db, catalog.specialOffers(), fixtureAdmin)).listen(0, '127.0.0.1')
