@@ -2,6 +2,7 @@ import { getSeoPage, publicPages, type SeoPage } from './seo.js'
 import { postalAddress, internationalPhone, storeEmail } from './storeLocation.js'
 import { catalogProducts, categories } from './catalog.js'
 import { catalogSlug } from './catalogSlug.js'
+import { alsoListedIn } from './sweetIngredients.js'
 import { topics } from './supportTopics.js'
 import { deliveryPage } from './deliveryPage.js'
 import { cloudinaryMedia } from './cloudinaryMedia.js'
@@ -18,7 +19,7 @@ export type LiveOffer = { weight: string; price: number; availability: 'InStock'
 function listedProducts(path: string) {
   if (path === '/shop-all') return catalogProducts
   const category = categories.find(item => path === '/sweets/' + catalogSlug(item.name))
-  return category ? catalogProducts.filter(item => item.category === category.name) : []
+  return category ? catalogProducts.filter(item => item.category === category.name || alsoListedIn(catalogSlug(category.name), catalogSlug(item.name))) : []
 }
 
 // Only what we know: no rating, founding date, coordinates or social links.

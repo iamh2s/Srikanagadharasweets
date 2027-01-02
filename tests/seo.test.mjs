@@ -314,7 +314,7 @@ test('the wedding, festival and sweet pages carry the words people search for', 
     assert.ok(html.includes(words), path)
     assert.ok(!html.includes(old), path)
   }
-  for (const [slug, line] of [['baatusha', 'Also called Badusha.'], ['laddu', 'Also spelled Laddoo or Ladoo.'], ['sonpapdi', 'Also called Soan Papdi.'],
+  for (const [slug, line] of [['baatusha', 'Also called Badusha.'], ['laddu', 'Also spelled Laddoo or Ladoo. Made with oil and a little ghee. Want it made only with ghee? See our <a href="/products/special-laddoo">Special Laddoo</a>, which also has a little cashew.'], ['sonpapdi', 'Also called Soan Papdi.'],
     ['ghee-mysore-pak', 'Made only with ghee. We do not add oil or vanaspati.'], ['special-laddoo', 'Made only with ghee. We do not add oil or vanaspati.'],
     ['mysore-pak', 'Made with oil and a little ghee. Want it made only with ghee? See our <a href="/products/ghee-mysore-pak">Ghee Mysore Pak</a>.']]) {
     const html = await htmlFor('/products/' + slug)
@@ -626,4 +626,51 @@ test('the footer, the cookie and sign-in box and the added-to-bag message never 
   assert.match(await read('index.html'), /<div id="store-startup"[^>]* data-nosnippet>/)
   for (const file of ['scripts/storefrontSeo.ts', 'server/liveSeo.ts']) assert.match(await read(file), /<div data-nosnippet><nav aria-label="Explore /, file)
   assert.match(await read('scripts/storefrontSeo.ts'), /page\.path === '\/' \? `<div data-nosnippet>\$\{shop\}<\/div>`/)
+})
+
+test('the new answers of 2 January are on their pages, and the maida, laddu and ghee ones agree with the ingredient list', async t => {
+  const [{ ingredientLines, alsoListedIn }, { catalogProducts }, { catalogSlug }] = await fromSource(t, '/shared/sweetIngredients.ts', '/shared/catalog.ts', '/shared/catalogSlug.ts')
+  const answers = async path => Object.fromEntries([...(await htmlFor(path)).matchAll(/<section[^>]*><h2>([^<]+)<\/h2><p>([^<]+)<\/p><\/section>/g)].map(match => [match[1], match[2]]))
+  const ingredients = product => ingredientLines(catalogSlug(product.name))[0]
+  const names = products => products.map(product => product.name).sort()
+  const listed = text => text.split(/, | and /).sort()
+
+  const faq = await answers('/faq')
+  assert.equal(faq['Do you have cash on delivery?'], 'No. Payment is online only: UPI, card, net banking or wallet. We send your sweets only after your payment is confirmed.')
+  // For people with an allergy: every sweet with maida is named, and every other one with wheat.
+  const [maida, other, kitchen] = faq['Which sweets have maida?'].split('. ')
+  assert.deepEqual(listed(maida.replace(/^Six of our sweets: /, '')), names(catalogProducts.filter(product => ingredients(product).includes('maida'))))
+  assert.equal(listed(maida.replace(/^Six of our sweets: /, '')).length, 6)
+  assert.deepEqual(listed(other.replace(/ are made with wheat and corn flour$/, '')),
+    names(catalogProducts.filter(product => /wheat/.test(ingredients(product)) && !ingredients(product).includes('maida'))))
+  for (const name of listed(other.replace(/ are made .*$/, ''))) assert.match(ingredients({ name }), /wheat, corn flour/, name)
+  assert.equal(kitchen, 'All our sweets are made in the same kitchen, so any sweet may have small traces of wheat.')
+  const asked = node(graphOf(await htmlFor('/faq')), 'FAQPage').mainEntity.map(item => item.name)
+  assert.equal(asked[asked.indexOf('How do I order?') + 1], 'Do you have cash on delivery?')
+  assert.equal(asked[asked.indexOf('Which sweets have nuts?') + 1], 'Which sweets have maida?')
+  assert.match(faq['How do I choose a pack size?'], /^Choose 250 g, 500 g or 1 kg\. Every sweet comes in these three packs\./)
+  for (const product of catalogProducts) assert.deepEqual(Object.keys(product.prices), ['250g', '500g', '1kg'], product.name)
+
+  assert.equal((await answers('/bulk-enquiry'))['How many kilos of sweets do I need for 100 guests?'], '25 kg, if you give each guest one 250 g pack. For 500 g packs, you need 50 kg.')
+  assert.ok((await htmlFor('/products/ghee-mysore-pak')).includes('<h2>How many pieces are in 1 kg of Ghee Mysore Pak?</h2><p>18 to 20 pieces.</p>'))
+  // The laddu line says oil and a little ghee, and that the Special Laddoo is ghee only with a little cashew.
+  assert.match(ingredients({ name: 'Laddu' }), /sunflower oil, a little ghee/)
+  assert.match(ingredients({ name: 'Special Laddoo' }), /^(?!.*oil).*ghee, a little cashew/)
+
+  for (const [path, words] of [['/faq', 'Answers about courier delivery, payment, cancelling an order, ingredients and pack sizes at Sri Kanagadhara Sweets.'],
+    ['/festival-preorders', 'Traditional sweets for your festival, made in Ambur and sent by courier all over Tamil Nadu and India.'],
+    ['/sweets/ghee-sweets', 'Ghee Mysore Pak and Special Laddoo in 250 g, 500 g and 1 kg packs. Sent from Ambur by courier all over Tamil Nadu and India.']]) {
+    const html = await htmlFor(path)
+    assert.ok(html.includes(`name="description" content="${words}"`), path)
+    assert.ok(html.includes(`</h1><p>${words}</p>`), path)
+  }
+
+  // Ghee Sweets lists the two ghee-only sweets, in the text and in the structured data; the laddoo stays a traditional sweet too.
+  assert.deepEqual(names(catalogProducts.filter(product => alsoListedIn('ghee-sweets', catalogSlug(product.name)))), ['Ghee Mysore Pak', 'Special Laddoo'])
+  assert.equal(alsoListedIn('milk-sweets', 'special-laddoo'), false)
+  const ghee = await htmlFor('/sweets/ghee-sweets')
+  assert.ok(ghee.includes('<h2>Products</h2><ul><li><a href="/products/special-laddoo">Special Laddoo</a></li><li><a href="/products/ghee-mysore-pak">Ghee Mysore Pak</a></li></ul>'))
+  const items = async path => node(graphOf(await htmlFor(path)), 'ItemList').itemListElement.map(item => item.name)
+  assert.deepEqual(await items('/sweets/ghee-sweets'), ['Special Laddoo', 'Ghee Mysore Pak'])
+  assert.ok((await items('/sweets/traditional-sweets')).includes('Special Laddoo'))
 })

@@ -1192,6 +1192,10 @@ test('a sweet names its other spelling or its ghee and oil under the description
   assert.match(page('Sonpapdi'), /Fixture\.<\/p><p class="product-description">Also called Soan Papdi\.<\/p>/)
   assert.match(page('Mysore Pak'), /Made with oil and a little ghee\. Want it made only with ghee\? See our <a href="\/products\/ghee-mysore-pak"[^>]*>Ghee Mysore Pak<\/a>\.<\/p>/)
   assert.match(page('Ghee Mysore Pak'), /Made only with ghee\. We do not add oil or vanaspati\.<\/p>/)
+  assert.match(page('Ghee Mysore Pak'), /<strong>How many pieces are in 1 kg of Ghee Mysore Pak\?<\/strong><br\/>18 to 20 pieces\.<\/p>/)
+  assert.match(page('Laddu'), /See our <a href="\/products\/special-laddoo"[^>]*>Special Laddoo<\/a>, which also has a little cashew\.<\/p>/)
+  // The live list of a category takes the ghee-only sweets too.
+  assert.match(readFileSync(new URL('../src/App.tsx', import.meta.url), 'utf8'), /=== category\.slug \|\| alsoListedIn\(category\.slug, productSlug\(item\)\)/)
   assert.doesNotMatch(page('Kalakand'), /Also (called|spelled)|Made (only )?with/)
 })
 

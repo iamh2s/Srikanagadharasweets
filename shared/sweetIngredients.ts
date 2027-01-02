@@ -19,6 +19,11 @@ const facts: Partial<Record<string, [ingredients: string, contains: string]>> = 
   suryakala: ['wheat flour (maida), sugar, sunflower oil, a little ghee, khoya, cashew', 'wheat, milk, nuts'],
 }
 export const kitchenLine = 'All our sweets are made in the same kitchen, so any sweet may have small traces of nuts, milk and wheat.'
+// Ghee Sweets also lists every sweet made only with ghee, whatever its own category is (2 Jan 2027).
+export function alsoListedIn(category: string, sweet: string) {
+  const ingredients = facts[sweet]?.[0] ?? ''
+  return category === 'ghee-sweets' && ingredients.includes('ghee') && !ingredients.includes('oil')
+}
 const ask = 'Please confirm dietary requirements with the shop before ordering.'
 
 // The paragraphs of the box on a sweet's page. A sweet added later in the admin has no list yet, and its box says so.
