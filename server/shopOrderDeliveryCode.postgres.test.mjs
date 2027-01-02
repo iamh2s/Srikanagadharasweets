@@ -10,7 +10,7 @@ import { readCustomerMail } from './dist/server/infrastructure/customerEmail.js'
 import { readOrderEmail } from './dist/server/infrastructure/orderEmail.js'
 import { postgresAdminRoutes } from './dist/server/infrastructure/postgresAdmin.js'
 
-// "Order delivered" with the customer's code (owner, 2 Jan 2027). Tests never call Resend: the routes' fetch is injected; the key is a fake shape.
+// "Order delivered" with the customer's code (owner, 2 Jan 2027). The file's name puts it after orders.postgres, which needs an empty database. Tests never call Resend: the routes' fetch is injected; the key is a fake shape.
 const connectionString = process.env.SKS_ORDER_TEST_DATABASE_URL ?? ''
 const url = new URL(connectionString || 'postgresql://invalid')
 assert.equal(url.hostname, '127.0.0.1')

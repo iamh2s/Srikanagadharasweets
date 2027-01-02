@@ -1976,7 +1976,7 @@ async function adminOrders(adminApi, query = {}) {
 async function stageFilterAgrees(adminApi) {
   const all = await adminOrders(adminApi)
   const byStage = {}
-  for (const stage of ['sent', 'confirmed', 'review', 'processing', 'cancelled', 'timed_out', 'awaiting_quote', 'pending']) {
+  for (const stage of ['delivered', 'sent', 'confirmed', 'review', 'processing', 'cancelled', 'timed_out', 'awaiting_quote', 'pending']) {
     byStage[stage] = (await adminOrders(adminApi, { stage })).map(order => order.reference).sort()
     assert.deepEqual(byStage[stage], all.filter(order => order.stage === stage).map(order => order.reference).sort(), stage)
   }

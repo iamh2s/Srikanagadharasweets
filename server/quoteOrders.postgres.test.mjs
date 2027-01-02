@@ -239,7 +239,7 @@ async function stagesAgree() {
   }
   const all = await list({})
   let listed = 0
-  for (const stage of ['sent', 'confirmed', 'review', 'processing', 'cancelled', 'timed_out', 'awaiting_quote', 'pending']) {
+  for (const stage of ['delivered', 'sent', 'confirmed', 'review', 'processing', 'cancelled', 'timed_out', 'awaiting_quote', 'pending']) {
     const ids = (await list({ stage })).map(row => row.reference).sort()
     assert.deepEqual(ids, all.filter(row => row.stage === stage).map(row => row.reference).sort(), stage)
     listed += ids.length
