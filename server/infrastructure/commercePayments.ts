@@ -446,7 +446,11 @@ export function commercePaymentRoutes(
   })
   if (adminOnly) {
     routes.use('/admin/refunds', commerceRefundRoutes(db, adminOnly, keyId, keySecret, request, now, credentials.mode,
-      (orderId, res) => quotes.closeCourierLink(orderId, { uid: String(res.locals.adminUid), requestId: String(res.locals.requestId) })))
+      async (orderId, res) => {
+        const actor = { uid: String(res.locals.adminUid), requestId: String(res.locals.requestId) }
+        await quotes.closeCourierLink(orderId, actor)
+        await quotes.refundCourier(orderId, actor)
+      }))
     routes.get('/admin/payment-review', adminOnly, async (_req, res) => {
       const queue = await db.commercePayment.findMany({
         where: { OR: [{ state: { in: ['CREATING', 'PENDING', 'REVIEW'] } }, { reviewReason: { not: null } }] },

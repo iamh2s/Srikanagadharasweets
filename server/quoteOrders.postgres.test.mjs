@@ -47,6 +47,9 @@ function fakeRazorpay() {
   let serial = 0
   let loseNextCreate = false
   let refuseCreate
+  // For the next refund: 'lost' makes it but loses the answer, 'failed' makes it fail, other text is Razorpay's refusal.
+  let nextRefund
+  let listLags = false
   let onCreate
   let shortUrl
   const reply = (body, status = 200) => Response.json(body, { status })
@@ -63,11 +66,17 @@ function fakeRazorpay() {
     links.set(id, link)
     return link
   }
+  // Without a receipt: a refund made by hand in Razorpay's dashboard.
+  function addRefund(payment_id, amount, receipt = null, status = 'processed') {
+    const refund = { id: 'rfnd_R16' + ++serial, payment_id, amount, receipt, currency: 'INR', status }
+    refunds.set(refund.id, refund)
+    return refund
+  }
   async function request(target, init = {}) {
     const path = target.replace('https://api.razorpay.com/v1/', '')
     const method = init.method ?? 'GET'
     const body = init.body ? JSON.parse(init.body) : undefined
-    calls.push({ method, path, body })
+    calls.push({ method, path, body, headers: init.headers })
     if ([...down].some(prefix => path.startsWith(prefix))) return new Response(null, { status: 503 })
     // A slow answer still honours the caller's timeout, as fetch does.
     if (slow.has(path)) await new Promise((resolve, reject) => {
@@ -108,13 +117,17 @@ function fakeRazorpay() {
     if ((match = path.match(/^payment_links\/(plink_\w+)$/))) return links.has(match[1]) ? reply(read(links.get(match[1]))) : reply({}, 404)
     if ((match = path.match(/^payments\/(pay_\w+)\/refunds\?count=100$/))) {
       const id = match[1]
-      return reply({ entity: 'collection', items: [...refunds.values()].filter(refund => refund.payment_id === id) })
+      return reply({ entity: 'collection', items: listLags ? [] : [...refunds.values()].filter(refund => refund.payment_id === id) })
     }
     if (method === 'POST' && (match = path.match(/^payments\/(pay_\w+)\/refund$/))) {
-      const refund = { id: 'rfnd_R16' + ++serial, payment_id: match[1], amount: body.amount, receipt: body.receipt, currency: 'INR',
-        status: 'processed' }
-      refunds.set(refund.id, refund)
-      return reply(refund)
+      const plan = nextRefund
+      nextRefund = undefined
+      if (plan && plan !== 'lost' && plan !== 'failed') return reply({ error: { code: 'BAD_REQUEST_ERROR', description: plan } }, 400)
+      // The same receipt on the same payment is the same refund, never a second one.
+      const known = [...refunds.values()].find(refund => refund.payment_id === match[1] && refund.receipt === body.receipt)
+      if (known) return known.amount === body.amount ? reply(known) : reply({ error: { code: 'BAD_REQUEST_ERROR' } }, 400)
+      const refund = addRefund(match[1], body.amount, body.receipt, plan === 'failed' ? 'failed' : 'processed')
+      return plan === 'lost' ? new Response(null, { status: 504 }) : reply(refund)
     }
     if ((match = path.match(/^refunds\/(rfnd_\w+)$/))) return reply(refunds.get(match[1]))
     if ((match = path.match(/^payments\/(pay_\w+)$/))) return payments.has(match[1]) ? reply(payments.get(match[1])) : reply({}, 404)
@@ -131,7 +144,7 @@ function fakeRazorpay() {
     link.status = link.amount_paid >= link.amount ? 'paid' : 'partially_paid'
     return payment
   }
-  return { request, links, calls, down, slow, pay, addLink, loseNextCreate: () => { loseNextCreate = true }, refuseCreates: words => { refuseCreate = words },
+  return { request, links, calls, down, slow, pay, payments, addLink, addRefund, refunds, nextRefund: plan => { nextRefund = plan }, listLags: on => { listLags = on }, loseNextCreate: () => { loseNextCreate = true }, refuseCreates: words => { refuseCreate = words },
     beforeCreate: hook => { onCreate = hook }, shortUrlNext: url => { shortUrl = url } }
 }
 
@@ -1510,7 +1523,7 @@ test('"on the way" can be sent again for an order already marked as sent: one ne
   await db.commerceNotification.deleteMany({ where: { orderId: id, channel: 'WA_DISPATCH' } })
 })
 
-test('courier charge on a refunded order: a full refund cancels the open link, and a paid charge asks the shop to refund it too', async () => {
+test('courier charge on a refunded order: a full refund cancels the open link, and a paid charge goes back too', async () => {
   const send = (id, rupees) => admin('/orders/' + id + '/delivery-charge', { method: 'POST', body: { courierRupees: rupees } })
   const adminOrder = async id => (await (await fetch('http://127.0.0.1:' + adminServer.address().port + '/api/v1/admin/orders/' + id,
     { headers: { 'X-Order-Test-Admin': 'fixture-admin' } })).json()).data
@@ -1544,7 +1557,7 @@ test('courier charge on a refunded order: a full refund cancels the open link, a
   assert.deepEqual([again.status, again.body.error?.code, razorpay.calls.length], [409, 'ORDER_REFUNDED', calls])
   assert.equal((await adminOrder(open.id)).courierRefundDue, false)
 
-  // A paid charge stays paid on a full refund, and the admin is told to refund it too.
+  // A paid charge stays paid on a full refund, and goes back too.
   const paid = await paidOrder()
   assert.equal((await send(paid.id, 85)).status, 200)
   const paidLink = (await row(paid.id)).deliveryLinkId
@@ -1553,7 +1566,7 @@ test('courier charge on a refunded order: a full refund cancels the open link, a
   assert.equal((await adminOrder(paid.id)).courierRefundDue, false)
   assert.equal((await refundOf(paid, paid.totalPaise)).status, 201)
   const shown = await adminOrder(paid.id)
-  assert.deepEqual([shown.deliveryChargeStatus, shown.deliveryChargePaise, shown.courierRefundDue], ['PAID', 8800, true])
+  assert.deepEqual([shown.deliveryChargeStatus, shown.deliveryChargePaise, shown.courierRefundDue, shown.courierRefundedAt], ['PAID', 8800, false, new Date(now).toISOString()])
 })
 
 test('cancel with a refund: once, with the stock, the courier link, the lists and the numbers right, whatever arrives at the same time', async () => {
@@ -1687,19 +1700,20 @@ test('cancel with a refund: once, with the stock, the courier link, the lists an
     assert.equal((await webhook('payment_link.paid', { payment_link: razorpay.links.get(lateLink), payment })).status, 204)
     const late = await adminRead('/orders/' + paidLate.id)
     assert.deepEqual([late.deliveryChargeStatus, late.courierRefundDue, late.cancel.refundPaise, late.cancel.keptPaise], ['PAID', true, 14000, 6000])
-    // Refunded in Razorpay's dashboard: the first press stores the time, a second changes nothing.
-    const mark = id => fetch('http://127.0.0.1:' + adminServer.address().port + '/api/v1/admin/orders/' + id + '/courier-refunded',
-      { method: 'POST', headers: { 'X-Order-Test-Admin': 'fixture-admin' } }).then(async answer => [answer.status, await answer.json()])
+    // The button sends the money back: the first press stores the time, a second changes nothing.
+    const mark = async id => { const { status, body } = await admin('/orders/' + id + '/courier-refunded', { method: 'POST' }); return [status, body] }
     const refundedAt = new Date(now).toISOString()
-    assert.deepEqual(await mark(paidLate.id), [200, { data: { courierRefundedAt: refundedAt } }])
+    const pressed = await mark(paidLate.id)
+    assert.deepEqual(pressed, [200, { data: { courierRefundedAt: refundedAt, courierRefundId: [...razorpay.refunds.values()].find(item => item.payment_id === payment.id).id } }])
     now += 1000
-    assert.deepEqual(await mark(paidLate.id), [200, { data: { courierRefundedAt: refundedAt } }])
+    assert.deepEqual(await mark(paidLate.id), [200, { data: { courierRefundedAt: refundedAt, courierRefundId: null } }])
     now -= 1000
     // Razorpay sends the same event again: still refunded.
     assert.equal((await webhook('payment_link.paid', { payment_link: razorpay.links.get(lateLink), payment })).status, 204)
     const marked = await adminRead('/orders/' + paidLate.id)
     assert.deepEqual([marked.deliveryChargeStatus, marked.courierRefundDue, marked.courierRefundedAt], ['PAID', false, refundedAt])
-    assert.deepEqual((await db.adminAuditEvent.findMany({ where: { action: 'Courier charge refunded', reference: paidLate.id } })).map(event => event.detail), ['₹103, in Razorpay'])
+    assert.deepEqual((await db.adminAuditEvent.findMany({ where: { action: 'Courier charge refunded', reference: paidLate.id } })).map(event => event.detail), ['₹103, ' + [...razorpay.refunds.values()].find(item => item.payment_id === payment.id).id])
+    assert.deepEqual([...razorpay.refunds.values()].filter(item => item.payment_id === payment.id).map(item => item.amount), [10300])
     const [status, body] = await mark(none.id)
     assert.deepEqual([status, body.error.code, (await mark(randomUUID()))[0], (await mark('x'))[0]], [409, 'NOT_DUE', 404, 400])
   }
@@ -1730,6 +1744,170 @@ test('cancel with a refund: once, with the stock, the courier link, the lists an
     assert.ok((await row(mixed.id)).refunds.reduce((sum, item) => sum + item.amountPaise, 0) <= 20000)
   }
   await stagesAgree()
+  now -= 1000
+})
+
+test('a paid courier charge that is due back goes back by itself, whole and only once', async t => {
+  now += 1000
+  const warnings = []
+  t.mock.method(console, 'warn', line => { warnings.push(String(line)) })
+  const row = id => db.commerceOrder.findUniqueOrThrow({ where: { id }, include: { refunds: true } })
+  // An order paid for its sweets (₹200), with its courier charge (₹103) paid on the courier link.
+  async function charged({ sent = false } = {}) {
+    const buyer = await newBuyer()
+    const { id } = await placeOrder(buyer)
+    const suffix = randomUUID().replaceAll('-', '')
+    await db.commerceOrder.update({ where: { id }, data: { paymentState: 'PAID', paidAt: new Date(now) } })
+    await db.commercePayment.create({ data: { orderId: id, providerOrderId: 'order_' + suffix, providerPaymentId: 'pay_' + suffix, state: 'CAPTURED', verifiedAt: new Date(now) } })
+    assert.equal((await admin('/orders/' + id + '/delivery-charge', { method: 'POST', body: { courierRupees: 100 } })).status, 200)
+    const linkId = (await row(id)).deliveryLinkId
+    const payment = razorpay.pay(linkId, 'pay_CB' + suffix.slice(0, 20))
+    assert.equal((await webhook('payment_link.paid', { payment_link: razorpay.links.get(linkId), payment })).status, 204)
+    assert.equal((await row(id)).deliveryChargeStatus, 'PAID')
+    if (sent) assert.equal((await admin('/orders/' + id + '/dispatch', { method: 'POST', body: {} })).status, 200)
+    return { id, linkId, paymentId: payment.id, sweetsId: 'pay_' + suffix, money: async () => (await asBuyer(buyer, '/orders/' + id)).body.data.money }
+  }
+  const cancel = (order, amountPaise, by = 'customer') => refund({ orderId: order.id, amountPaise, reason: 'CUSTOMER_REQUEST', cancel: by })
+  const press = async order => { const { status, body } = await admin('/orders/' + order.id + '/courier-refunded', { method: 'POST' }); return [status, body.error?.code ?? body.data.courierRefundedAt] }
+  const posts = order => razorpay.calls.filter(call => call.method === 'POST' && call.path === 'payments/' + order.paymentId + '/refund')
+  // What Razorpay really sent back of the courier payment.
+  const back = order => [...razorpay.refunds.values()].filter(item => item.payment_id === order.paymentId && item.status !== 'failed').map(item => item.amount)
+  const audits = async order => (await db.adminAuditEvent.findMany({ where: { reference: order.id, action: 'Courier charge refunded' } })).map(event => event.detail)
+  // Cancelled while Razorpay can't be asked about the courier link: the cancel stands and the charge stays due.
+  async function stillDue() {
+    const order = await charged()
+    razorpay.down.add('payment_links/' + order.linkId)
+    assert.equal((await cancel(order, 16000)).status, 201)
+    razorpay.down.clear()
+    // The sweep and a repeated webhook never send money.
+    await payments.sweep()
+    assert.equal((await webhook('payment_link.paid', { payment_link: razorpay.links.get(order.linkId), payment: { id: order.paymentId } })).status, 204)
+    assert.deepEqual([(await row(order.id)).deliveryRefundedAt, back(order), await audits(order)], [null, [], []])
+    return order
+  }
+  const at = new Date(now).toISOString()
+
+  // Cancelled by the customer or by the shop before it was sent, or refunded in full while the order goes on.
+  for (const end of [order => cancel(order, 16000), order => cancel(order, 20000, 'shop'), order => refund({ orderId: order.id, amountPaise: 20000, reason: 'ORDER_ISSUE' })]) {
+    const order = await charged()
+    const answer = await end(order)
+    assert.equal(answer.status, 201, JSON.stringify(answer.body))
+    assert.deepEqual([back(order), (await row(order.id)).deliveryRefundedAt?.toISOString()], [[10300], at])
+    const receipt = 'dc-' + order.id.replaceAll('-', '') + '-0'
+    assert.deepEqual(posts(order).map(call => [call.body, call.headers['X-Refund-Idempotency']]), [[{ amount: 10300, receipt }, receipt]])
+    const money = await order.money()
+    assert.deepEqual([money.refundPaise, money.deliveryBackPaise, money.deliveryBackAt], [answer.body.data.amountPaise, 10300, at])
+    assert.match((await audits(order)).join(), /^₹103, rfnd_\w+$/)
+    // The button afterwards: the same time, and no more money.
+    now += 1000
+    assert.deepEqual(await press(order), [200, at])
+    now -= 1000
+    assert.deepEqual([posts(order).length, (await audits(order)).length], [1, 1])
+  }
+
+  // It stays: the parcel was sent before the cancel, only a part went back, or Razorpay refused the full refund of an order that goes on.
+  const gone = await charged({ sent: true }), part = await charged(), refusedFull = await charged()
+  // Later than its charge was paid: the clock stands still here.
+  now += 1000
+  assert.equal((await cancel(gone, 16000)).status, 201)
+  now -= 1000
+  assert.equal((await refund({ orderId: part.id, amountPaise: 2000, reason: 'ORDER_ISSUE' })).status, 201)
+  razorpay.nextRefund('failed')
+  assert.equal((await refund({ orderId: refusedFull.id, amountPaise: 20000, reason: 'ORDER_ISSUE' })).body.data.state, 'FAILED')
+  for (const order of [gone, part, refusedFull]) {
+    assert.deepEqual([back(order), (await row(order.id)).deliveryRefundedAt, 'deliveryBackPaise' in (await order.money() ?? {})], [[], null, false])
+    assert.deepEqual(await press(order), [409, 'NOT_DUE'])
+  }
+  assert.deepEqual([(await admin('/orders/' + randomUUID() + '/courier-refunded', { method: 'POST' })).body.error.code, (await admin('/orders/x/courier-refunded', { method: 'POST' })).status], ['NOT_FOUND', 400])
+
+  // Two presses at once: one refund, one audit row.
+  const twice = await stillDue()
+  assert.deepEqual([(await twice.money()).deliveryBackPaise, (await twice.money()).deliveryBackAt], [10300, null])
+  assert.deepEqual(await Promise.all([press(twice), press(twice)]), [[200, at], [200, at]])
+  assert.deepEqual([posts(twice).length, back(twice), (await audits(twice)).length], [1, [10300], 1])
+
+  // The cancel and a press at once.
+  const race = await charged()
+  assert.deepEqual([(await Promise.all([cancel(race, 16000), press(race)]))[0].status, (await row(race.id)).deliveryRefundedAt?.toISOString()], [201, at])
+  assert.deepEqual([posts(race).length, back(race), (await audits(race)).length], [1, [10300], 1])
+
+  // The answer got lost: nothing is saved, and the next press finds the refund, also while Razorpay's list doesn't show it yet.
+  for (const lags of [false, true]) {
+    const lost = await stillDue()
+    razorpay.nextRefund('lost')
+    assert.deepEqual(await press(lost), [503, 'COURIER_REFUND_UNCONFIRMED'])
+    assert.deepEqual([(await row(lost.id)).deliveryRefundedAt, await audits(lost)], [null, []])
+    razorpay.listLags(lags)
+    assert.deepEqual(await press(lost), [200, at])
+    // A refund of this hour that the list doesn't show yet is not taken for a failed one.
+    assert.equal((await payments.sweep()).courierDueAgain, 0)
+    razorpay.listLags(false)
+    assert.deepEqual([posts(lost).length, back(lost)], [lags ? 2 : 1, [10300]])
+  }
+
+  // Made by hand in Razorpay: all of it is only marked; of a part, only the rest goes.
+  const byHand = await stillDue(), partByHand = await stillDue()
+  razorpay.addRefund(byHand.paymentId, 10300)
+  razorpay.addRefund(partByHand.paymentId, 4000)
+  razorpay.addRefund(partByHand.paymentId, 6300, null, 'failed')
+  for (const order of [byHand, partByHand]) assert.deepEqual(await press(order), [200, at])
+  assert.deepEqual([posts(byHand).length, back(byHand), await audits(byHand)], [0, [10300], ['₹103, already back in Razorpay']])
+  assert.deepEqual([posts(partByHand).map(call => call.body.amount), back(partByHand)], [[6300], [4000, 6300]])
+  assert.match((await audits(partByHand)).join(), /^₹63 of ₹103, rfnd_/)
+
+  // Razorpay refuses: the admin reads its words, and nothing is saved. After a refund that failed there, the next one gets a new key.
+  const poor = await stillDue()
+  razorpay.nextRefund('Your account does not have enough balance of 42.')
+  const answer = await admin('/orders/' + poor.id + '/courier-refunded', { method: 'POST' })
+  assert.deepEqual([answer.status, answer.body.error.code], [409, 'COURIER_REFUND_FAILED'])
+  assert.match(answer.body.error.message, /^Razorpay did not send the delivery charge back\. .*enough balance of ##\./)
+  razorpay.nextRefund('failed')
+  assert.deepEqual(await press(poor), [409, 'COURIER_REFUND_FAILED'])
+  assert.deepEqual([(await row(poor.id)).deliveryRefundedAt, await audits(poor)], [null, []])
+  assert.deepEqual(await press(poor), [200, at])
+  assert.deepEqual([posts(poor).map(call => call.body.receipt.slice(-2)), back(poor)], [['-0', '-0', '-1'], [10300]])
+
+  // A link that doesn't show exactly this one payment: nothing is sent.
+  for (const change of [{ amount_paid: 5000 }, { status: 'created', amount_paid: 0, payments: null }, { currency: 'USD' }, { payments: [] }, 'two payments', 'another amount']) {
+    const odd = await stillDue()
+    const link = razorpay.links.get(odd.linkId)
+    if (change === 'two payments') link.payments.push({ ...link.payments[0], payment_id: odd.sweetsId })
+    else if (change === 'another amount') razorpay.payments.get(odd.paymentId).amount = 9000
+    else Object.assign(link, change)
+    assert.deepEqual(await press(odd), [409, 'COURIER_REFUND_FAILED'])
+    assert.deepEqual([posts(odd).length, (await row(odd.id)).deliveryRefundedAt], [0, null], JSON.stringify(change))
+  }
+  // A field in the press is refused before anything is asked.
+  const strict = await stillDue()
+  assert.equal((await admin('/orders/' + strict.id + '/courier-refunded', { method: 'POST', body: { amountPaise: 1 } })).status, 400)
+  assert.equal(posts(strict).length, 0)
+
+  // A refund that fails after Razorpay took it: due again, in the admin's list too, and the next press pays once more with a new key.
+  const shown = async order => { const { courierRefundDue, courierRefundedAt, courierRefundId, courierRefundFailed } = await (await fetch('http://127.0.0.1:' + adminServer.address().port + '/api/v1/admin/orders/' + order.id,
+    { headers: { 'X-Order-Test-Admin': 'fixture-admin' } })).json().then(answer => answer.data); return [courierRefundDue, courierRefundedAt, courierRefundId, courierRefundFailed] }
+  const bounced = await charged()
+  assert.equal((await cancel(bounced, 16000)).status, 201)
+  const sentBack = [...razorpay.refunds.values()].find(item => item.payment_id === bounced.paymentId)
+  assert.deepEqual(await shown(bounced), [false, at, sentBack.id, false])
+  const others = (await db.commerceOrder.findMany({ where: { deliveryRefundedAt: { not: null }, id: { not: bounced.id } }, select: { id: true } })).map(item => item.id)
+  await db.commerceOrder.updateMany({ where: { id: { in: others } }, data: { deliveryRefundedAt: new Date(now - 30 * 86_400_000) } })
+  now += 2 * hour
+  assert.equal((await payments.sweep()).courierDueAgain, 0)
+  assert.deepEqual(await shown(bounced), [false, at, sentBack.id, false])
+  sentBack.status = 'failed'
+  assert.equal((await payments.sweep()).courierDueAgain, 1)
+  assert.equal((await payments.sweep()).courierDueAgain, 0)
+  assert.deepEqual([await shown(bounced), posts(bounced).length], [[true, null, null, true], 1])
+  assert.deepEqual((await db.adminAuditEvent.findMany({ where: { reference: bounced.id, action: 'Courier refund came back' } })).map(event => [event.actor, event.detail]), [['payment-sweep', '₹103 of ₹103 is not back']])
+  assert.deepEqual(await press(bounced), [200, new Date(now).toISOString()])
+  assert.deepEqual([posts(bounced).map(call => call.body.receipt.slice(-2)), back(bounced), (await shown(bounced))[3]], [['-0', '-1'], [10300], false])
+  now -= 2 * hour
+
+  // Logged with the order and codes only.
+  const failures = warnings.filter(line => line.includes('courier_refund_failed'))
+  assert.ok(failures.length >= 10)
+  for (const line of failures) assert.deepEqual(Object.keys(JSON.parse(line)), ['event', 'orderId', 'code', 'status'])
+  for (const line of failures) assert.doesNotMatch(line, /pay_|rfnd_|plink_|Quote|@/)
   now -= 1000
 })
 
@@ -1864,6 +2042,12 @@ test('admin WhatsApp messages: the shop sends the confirmed, cancelled and deliv
     assert.deepEqual((await shown(cancelled.id)).allowed, { order_confirmed: false, order_cancelled: true, delivery_charge: false })
     assert.deepEqual(await say(cancelled.id, { message: 'order_cancelled' }), [202, 'queued'])
     assert.deepEqual(await sent(), [['sks_order_cancelled', 'Quote', cancelled.id, '140']])
+    // With a paid courier charge that goes back: the sum.
+    const both = await paidOrder()
+    await db.commerceOrder.update({ where: { id: both.id }, data: { deliveryChargeStatus: 'PAID', deliveryChargePaise: 10300, deliveryPaidAt: new Date(now) } })
+    assert.equal((await refund({ orderId: both.id, amountPaise: 14000, reason: 'CUSTOMER_REQUEST', cancel: 'customer' })).status, 201)
+    assert.deepEqual(await say(both.id, { message: 'order_cancelled' }), [202, 'queued'])
+    assert.deepEqual(await sent(), [['sks_order_cancelled', 'Quote', both.id, '243']])
     assert.equal(await db.commerceNotification.count({ where: { orderId: cancelled.id, channel: 'WHATSAPP' } }), 0)
     // A confirmation queued just before the cancel is not sent.
     const late = await paidOrder()

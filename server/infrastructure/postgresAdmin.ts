@@ -17,7 +17,7 @@ import { deliveryZoneNames, type DeliveryZoneId } from '../deliveryZones.js'
 import { chargeSelect, endedCharge } from '../deliveryQuotes.js'
 import { mailLinkChannel } from './customerEmail.js'
 import { ADMIN_MESSAGES, courierChannel, payButtonSuffix, rupees, SEND_WINDOW_HOURS, UPDATE_OPT_IN_LABELS, unqueuedWhatsApp, type AdminMessage } from './whatsapp.js'
-import { adminStageFields, missingRefund, orderMoney, ownRefunds, stageWhere } from './orderStage.js'
+import { adminStageFields, courierRefundDue, missingRefund, orderMoney, ownRefunds, stageWhere } from './orderStage.js'
 import { orderStages } from '../../shared/orderStages.js'
 import type { OrderShare } from '../../shared/codeGift.js'
 
@@ -143,13 +143,18 @@ function customerEmails(row: OrderRow, enabled: boolean) {
   return Object.fromEntries(Object.entries(channels).flatMap(([mail, channel]) => rows.has(channel) ? [[mail, messageStatus(rows.get(channel))]] : []))
 }
 
-// A paid courier charge on an order refunded in full, cancelled before it was sent, or cancelled before this charge was
-// paid: the shop refunds that charge too, in Razorpay, and then marks it here.
-const courierRefundDue = (row: OrderRow) => row.deliveryChargeStatus === 'PAID' && !row.deliveryRefundedAt &&
-  ((orderMoney(row)?.refundPaise ?? 0) >= row.totalPaise ||
-    Boolean(row.cancelledAt && (!row.dispatchedAt || (row.deliveryPaidAt && row.deliveryPaidAt >= row.cancelledAt))))
+// The last refund of each courier charge, from the audit log: its ID at Razorpay (null for one made by hand there), and whether it
+// failed after Razorpay had taken it.
+async function courierRefunds(db: PrismaClient, rows: OrderRow[]) {
+  const reference = { in: rows.filter(row => row.deliveryChargeStatus === 'PAID').map(row => row.id) }
+  const events = reference.in.length ? await db.adminAuditEvent.findMany({ where: { reference, action: { in: ['Courier charge refunded', 'Courier refund came back'] } },
+    orderBy: [{ occurredAt: 'asc' }, { id: 'asc' }], select: { reference: true, action: true, detail: true } }) : []
+  return new Map(events.map(({ reference, action, detail }) => [reference, { failed: action === 'Courier refund came back',
+    id: detail?.match(/rfnd_\w+$/)?.[0] ?? null }]))
+}
 
-function asOrder(row: OrderRow, at: number, whatsappEnabled: boolean, shares: Map<string, OrderShare>, emailsEnabled: boolean) {
+function asOrder(row: OrderRow, at: number, whatsappEnabled: boolean, shares: Map<string, OrderShare>, emailsEnabled: boolean,
+  courier: Awaited<ReturnType<typeof courierRefunds>>) {
   const date = row.dispatchDate.toISOString().slice(0, 10)
   const [start, end] = row.deliverySlot === 'morning' ? ['09:00', '12:00']
     : row.deliverySlot === 'afternoon' ? ['14:00', '18:00'] : ['', '']
@@ -166,6 +171,7 @@ function asOrder(row: OrderRow, at: number, whatsappEnabled: boolean, shares: Ma
     deliveryChargePaise: row.deliveryChargePaise, deliveryChargeStatus: row.deliveryChargeStatus, deliveryLinkUrl: row.deliveryLinkUrl,
     deliveryPaidAt: row.deliveryPaidAt,
     courierRefundDue: courierRefundDue(row), courierRefundedAt: row.deliveryRefundedAt,
+    courierRefundId: row.deliveryRefundedAt && (courier.get(row.id)?.id ?? null), courierRefundFailed: !row.deliveryRefundedAt && (courier.get(row.id)?.failed ?? false),
     // R16: null on FIXED orders; dispatch is set once by "Mark as sent" (docs/delivery-quotes-spec.md §6, §10).
     quoteState: row.quoteState, endedCharge: endedCharge(row.paymentState, row.captures), dispatch: row.dispatchedAt ? { at: row.dispatchedAt, courier: row.courierName, tracking: row.trackingNumber } : null,
     // null means only "not opted in". Opted in with no row reads QUEUED (Waiting) only while a message can still come.
@@ -333,8 +339,8 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
       where: { AND: [where, ...(stage ? [stageWhere(stage, at)] : []), ...(anchor ? [{ OR: [{ createdAt: { lt: anchor.createdAt } }, { createdAt: anchor.createdAt, id: { lt: anchor.id } }] }] : [])] },
       include: orderData, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 21,
     })
-    const shares = await orderShares(db, rows)
-    res.json({ data: rows.slice(0, 20).map(row => asOrder(row, at, whatsappEnabled, shares, emailsEnabled)), nextCursor: rows.length > 20 ? rows[19].id : null,
+    const [shares, courier] = await Promise.all([orderShares(db, rows), courierRefunds(db, rows)])
+    res.json({ data: rows.slice(0, 20).map(row => asOrder(row, at, whatsappEnabled, shares, emailsEnabled, courier)), nextCursor: rows.length > 20 ? rows[19].id : null,
       whatsappCodes: await codes })
   })
   router.get('/orders/:id', async (req, res) => {
@@ -342,7 +348,7 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
     if (!id.success) return adminFailure(res, 400, 'INVALID_INPUT', 'Use a valid order ID.')
     const order = await db.commerceOrder.findUnique({ where: { id: id.data, adminArchivedAt: null }, include: orderData })
     if (!order) return adminFailure(res, 404, 'NOT_FOUND', 'Order unavailable.')
-    res.json({ data: asOrder(order, now(), whatsappEnabled, await orderShares(db, [order]), emailsEnabled) })
+    res.json({ data: asOrder(order, now(), whatsappEnabled, await orderShares(db, [order]), emailsEnabled, await courierRefunds(db, [order])) })
   })
 
   // An admin sends one of three WhatsApp templates (owner, 21 Dec). Only the message name comes from the client; the
@@ -379,26 +385,6 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
       NOT_ALLOWED_NOW: [409, 'This message does not fit the order right now.'] } as const
     if (outcome !== 'QUEUED') return adminFailure(res, errors[outcome][0], outcome, errors[outcome][1])
     res.status(202).json({ status: 'queued' })
-  })
-
-  // The admin refunded a paid courier charge in Razorpay's dashboard: takes the reminder off. It moves no money.
-  router.post('/orders/:id/courier-refunded', async (req, res) => {
-    const id = identifier.safeParse(req.params.id)
-    if (!id.success) return adminFailure(res, 400, 'INVALID_INPUT', 'Use a valid record ID.')
-    const outcome = await db.$transaction(async tx => {
-      await tx.$queryRaw`SELECT "id" FROM "CommerceOrder" WHERE "id" = ${id.data}::uuid FOR UPDATE`
-      const row = await tx.commerceOrder.findFirst({ where: { id: id.data, adminArchivedAt: null }, include: orderData })
-      if (!row) return 'NOT_FOUND'
-      if (row.deliveryRefundedAt) return row.deliveryRefundedAt
-      if (!courierRefundDue(row)) return 'NOT_DUE'
-      const at = new Date(now())
-      await tx.commerceOrder.update({ where: { id: id.data }, data: { deliveryRefundedAt: at } })
-      await recordAction(tx, res, 'Courier charge refunded', id.data, `₹${rupees(row.deliveryChargePaise ?? 0)}, in Razorpay`)
-      return at
-    })
-    if (outcome === 'NOT_FOUND') return adminFailure(res, 404, outcome, 'Order unavailable.')
-    if (outcome === 'NOT_DUE') return adminFailure(res, 409, outcome, 'This order has no courier charge to refund.')
-    res.json({ data: { courierRefundedAt: outcome } })
   })
 
   router.patch('/orders/:id', json({ limit: '4kb', inflate: false }), async (req, res) => {

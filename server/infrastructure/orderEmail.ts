@@ -30,7 +30,7 @@ export function orderEmail(config: OrderEmailConfig, order: Parameters<typeof ne
     text: [`Order: ${number}`, `Total: ₹${total}`, `Sweets: ${sweets}`, `Town and PIN code: ${place}`, '', `Open the orders: ${config.ordersPage}`].join('\n') }
 }
 
-// `open`: the parcel still has to go. `refundDue`: the same rule as the admin's order (postgresAdmin.ts courierRefundDue).
+// `open`: the parcel still has to go. `refundDue`: the same rule as the admin's order (orderStage.ts courierRefundDue).
 export function deliveryPaidEmail(config: OrderEmailConfig, order: { id: string, deliveryChargePaise: number, deliveryAddress: unknown, open: boolean, refundDue: boolean }) {
   const number = order.id.slice(0, 8).toUpperCase()
   const next = order.refundDue ? ['This order is cancelled. Please send the delivery charge back: open the order.']

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { Prisma, type PrismaClient } from '../generated/prisma/client.js'
 import { deliverySlotLabel } from '../delivery.js'
 import { storedSend } from '../deliveryQuotes.js'
+import { courierBackPaise } from './orderStage.js'
 import type { WhatsAppError } from '../../shared/whatsapp.js'
 import { topics } from '../../shared/supportTopics.js'
 
@@ -169,7 +170,7 @@ export const courierChannel = (linkId: string) => 'WA_DC_' + createHash('sha256'
 // The courier fee behind a stored charge: the charge is ceil(courier × 1.03) whole rupees, which grows by more than a
 // rupee per courier rupee, so floor(charge / 1.03) gives the courier rupees back exactly (deliveryQuoteService.ts).
 export const courierRupees = (chargePaise: number) => Math.floor(chargePaise / 103)
-// order_cancelled's {{1}}..{{3}}: name, order id, the amount refunded.
+// order_cancelled's {{1}}..{{3}}: name, order id, everything that goes back.
 export const cancelledParameters = (order: { id: string, buyerName: string | null, refundedPaise: number }) =>
   [buyerFirstName(order.buyerName), order.id, rupees(order.refundedPaise)].map(text => sanitize(text, 60))
 // delivery_charge's {{1}}..{{5}}: name, order id, courier, online payment fee, total. The link goes in the Pay now button.
@@ -292,7 +293,7 @@ type Recheck = { id: string, totalPaise: number, dispatchDate: Date, deliverySlo
 type QuoteRecheck = { id: string, subtotalPaise: number, discountPaise: number, paymentState: string, quoteState: string | null, quoteEndReason: string | null,
   heldUntil: Date, dispatchedAt: Date | null, courierName: string | null, trackingNumber: string | null, deliveryAddress: unknown,
   whatsappOptInLabel: string | null, buyerName: string | null, paidAt: Date | null, cancelledAt: Date | null, captured: boolean, totalPaise: number, refundedPaise: number,
-  deliveryChargeStatus: string, deliveryChargePaise: number | null, deliveryLinkId: string | null, deliveryLinkUrl: string | null }
+  deliveryChargeStatus: string, deliveryChargePaise: number | null, deliveryPaidAt: Date | null, deliveryLinkId: string | null, deliveryLinkUrl: string | null }
 
 // What went back of an order "o", or goes back.
 export const refundedPaise = Prisma.sql`GREATEST(COALESCE(o."cancelRefundPaise", 0), (SELECT COALESCE(SUM(r."amountPaise"), 0) FROM "CommerceRefund" r
@@ -398,7 +399,7 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
         o."dispatchedAt", o."courierName", o."trackingNumber", o."deliveryAddress", o."whatsappOptInLabel", c."name" AS "buyerName", o."paidAt", o."cancelledAt",
         EXISTS (SELECT 1 FROM "CommerceCapture" k WHERE k."orderId" = o."id") AS "captured", o."totalPaise",
         ${refundedPaise} AS "refundedPaise",
-        o."deliveryChargeStatus"::text AS "deliveryChargeStatus", o."deliveryChargePaise", o."deliveryLinkId", o."deliveryLinkUrl"
+        o."deliveryChargeStatus"::text AS "deliveryChargeStatus", o."deliveryChargePaise", o."deliveryPaidAt", o."deliveryLinkId", o."deliveryLinkUrl"
       FROM "CommerceOrder" o JOIN "Customer" c ON c."id" = o."customerId" WHERE o."id" = ${row.orderId}::uuid`
     // The shop's own alert has no customer contact in it; every other channel ends for an erased order.
     if (row.channel !== 'WA_SHOP_NEW' && erased(order)) return fail('ERASED')
@@ -426,7 +427,7 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
     // An admin's message (owner, 21 Dec): sent only while the order still fits it.
     if (row.channel === 'WA_CANCELLED') {
       if (order.paymentState !== 'PAID' || !order.refundedPaise || (!order.cancelledAt && order.refundedPaise < order.totalPaise)) return fail('NOT_ELIGIBLE')
-      return post(contact, messages.cancelled, cancelledParameters(order))
+      return post(contact, messages.cancelled, cancelledParameters({ ...order, refundedPaise: order.refundedPaise + courierBackPaise(order, order.refundedPaise) }))
     }
     if (row.channel.startsWith('WA_DC_')) {
       const button = payButtonSuffix(order.deliveryLinkUrl)

@@ -379,6 +379,9 @@ test('6. open orders, payments in review and admin accounts block; the cases jus
     // A cancelled paid order is closed once its money went back; a failed refund is still owed.
     [null, { paymentState: 'PAID', cancelBack: 50_000, refund: 'PROCESSED' }], [null, { paymentState: 'PAID', cancelBack: 0 }],
     ['PAYMENT_IN_REVIEW', { paymentState: 'PAID', cancelBack: 50_000, refund: 'FAILED' }],
+    // A paid courier charge that is due back, already back, or kept because the parcel went.
+    ['PAYMENT_IN_REVIEW', { paymentState: 'PAID', cancelBack: 0, charge: {} }], [null, { paymentState: 'PAID', cancelBack: 0, charge: { deliveryRefundedAt: new Date() } }],
+    [null, { paymentState: 'PAID', dispatched: true, charge: {} }],
     [null, { quoteState: 'CANCELLED' }], [null, { quoteState: 'QUOTED', held: -1 }], [null, { paymentState: 'PAID', dispatched: true }],
     [null, { paymentState: 'PAID', dispatched: true, capture: 'APPLIED' }],
     [null, { paymentState: 'PAID', dispatched: true, capture: 'DUPLICATE_CAPTURE', refunded: ['PROCESSED', 'FAILED'] }],
@@ -388,6 +391,7 @@ test('6. open orders, payments in review and admin accounts block; the cases jus
     const person = await h.customer({ email })
     const id = await h.order(person.id, setup)
     if (setup.refund) await h.refund(id, setup.refund)
+    if (setup.charge) await h.db.commerceOrder.update({ where: { id }, data: { deliveryChargeStatus: 'PAID', deliveryChargePaise: 10300, deliveryPaidAt: new Date(0), ...setup.charge } })
     if (setup.capture) {
       const payment = await h.capture(id, setup.capture, 50_000)
       for (const state of setup.refunded ?? []) await h.refund(id, state, setup.part ? 20_000 : 50_000, payment)

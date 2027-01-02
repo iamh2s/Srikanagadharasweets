@@ -28,6 +28,10 @@ export const quoteMessages: Record<string, string> = {
   ORDER_REFUNDED: 'This order has been refunded in full, so nothing can be sent.',
   MESSAGE_WAITING: 'The email is just going out. Try again in a minute.',
   NO_EMAIL: 'No email can go to this customer: there is no email address, or emails are off. Nothing was changed.',
+  NOT_FOUND: 'Order unavailable.',
+  NOT_DUE: 'This order has no courier charge to refund.',
+  COURIER_REFUND_UNCONFIRMED: 'Razorpay did not answer. Press again in a minute: the money is never sent twice.',
+  COURIER_REFUND_FAILED: 'Razorpay did not send the delivery charge back. Look at this payment and your balance in Razorpay, then press again.',
   QUOTE_CAP: 'This order has had 20 delivery charges. Cancel it and ask the customer to order again.',
   NOTIFY_LIMIT: 'The link has been sent 3 times. Copy it and send it to the customer yourself.',
   ORDER_NOT_FOUND: 'Order unavailable.',
@@ -171,6 +175,15 @@ export function deliveryQuoteAdminRoutes(db: PrismaClient, quotes: DeliveryQuote
     if (!id.success || !input.success) return fail(res, 400, 'INVALID_INPUT')
     if (!await recheckAdmin(adminOnly, req, res)) return
     answer(res, await quotes.deliveryCharge(id.data, input.data.courierRupees, actor(res)))
+  })
+
+  // Sends a due courier charge back to the customer: for one paid after the cancel, or when the cancel itself could not.
+  routes.post('/orders/:orderId/courier-refunded', adminOnly, parser, async (req, res) => {
+    const id = orderId.safeParse(req.params.orderId)
+    // No fields: the amount is never the browser's.
+    if (!id.success || !z.strictObject({}).safeParse(req.body ?? {}).success) return fail(res, 400, 'INVALID_INPUT')
+    if (!await recheckAdmin(adminOnly, req, res)) return
+    answer(res, await quotes.refundCourier(id.data, actor(res)))
   })
 
   // "Mark as sent" for every PAID order, FIXED and QUOTE alike (§6). It can't be undone in V1; `again` sends the customer's

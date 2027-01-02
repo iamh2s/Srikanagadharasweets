@@ -37,6 +37,12 @@ test('each email holds its facts in both versions, and never a phone number or a
   has(cancelled, '₹1,249.50', 'Cancellation charge', '₹249', '₹1,000.50', 'The money goes back to your original payment method within 10 business days.')
   assert.doesNotMatch(cancelledMail({ id, buyerName, totalPaise: 124950, refundedPaise: 124950 }).text, /Cancellation charge/)
 
+  // A paid delivery charge that goes back is a row of its own and part of the sum.
+  const withCharge = cancelledMail({ id, buyerName, totalPaise: 124950, refundedPaise: 100050, deliveryBackPaise: 20600 })
+  has(withCharge, 'Delivery charge', '₹206', 'Cancellation charge', '₹249', '₹1,206.50')
+  assert.match(withCharge.text, /Goes back to you: ₹1,206\.50/)
+  assert.doesNotMatch(cancelled.text, /Delivery charge/)
+
   const charge = deliveryChargeMail({ id, buyerName, deliveryChargePaise: 12400 }, 'https://rzp.io/rzp/fixture')
   assert.equal(charge.subject, 'Delivery charge for your order 3F2A9C1E: ₹124')
   has(charge, '₹120', 'Online payment fee (3%)', '₹4', '₹124', 'https://rzp.io/rzp/fixture', 'The link works for 7 days.')
