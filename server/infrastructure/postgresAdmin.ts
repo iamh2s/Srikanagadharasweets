@@ -227,7 +227,8 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
   async function freshOrders(req: Request, read: () => Promise<OrderRow[]>) {
     const rows = await read()
     if (!askCharges || req.get('X-SKS-Quiet') !== '1') return rows
-    const open = rows.flatMap(row => row.deliveryChargeStatus === 'SENT' && row.deliveryLinkId && !row.cancelledAt ? [row.deliveryLinkId] : [])
+    // The 21st row only says that there is another page.
+    const open = rows.slice(0, 20).flatMap(row => row.deliveryChargeStatus === 'SENT' && row.deliveryLinkId && !row.cancelledAt ? [row.deliveryLinkId] : [])
     return await askCharges(open) ? read() : rows
   }
   router.use(noStore, adminOnly)

@@ -1444,11 +1444,11 @@ test('the admin page’s quiet read shows a paid courier link at once; any other
   }
   const one = async ({ id }, quiet = '1') => (await read('/' + id, quiet)).deliveryChargeStatus
   // By its number: on a shared database other files' orders are in the list too.
-  const listed = async ({ id }, quiet = '1') => (await read('?q=' + id.slice(0, 8), quiet)).find(order => order.id === id).deliveryChargeStatus
+  const listed = async ({ id }, quiet = '1') => (await read('?q=' + id.slice(0, 8), quiet)).find(order => order.reference === id).deliveryChargeStatus
 
   const order = await withLink()
   pay(order)
-  for (const look of [one, listed]) for (const quiet of [undefined, '0']) assert.equal(await look(order, quiet), 'SENT')
+  for (const look of [one, listed]) for (const quiet of [null, '0']) assert.equal(await look(order, quiet), 'SENT')
   assert.equal(order.asked(), 0)
   assert.equal(await listed(order), 'PAID')
   assert.deepEqual([order.asked(), (await row(order.id)).deliveryPaidAt.getTime()], [1, now])
@@ -1480,15 +1480,23 @@ test('the admin page’s quiet read shows a paid courier link at once; any other
   razorpay.slow.set(waiting.path, 20_000)
   const started = Date.now()
   assert.equal(await one(waiting), 'SENT')
-  assert.ok(Date.now() - started < 10_000)
+  assert.ok(Date.now() - started < 5_000)
   razorpay.slow.delete(waiting.path)
+
+  // An order that is only the start of the next page is not asked about.
+  const next = await withLink()
+  const before = (await db.commerceOrder.findMany({ where: { adminArchivedAt: null, id: { not: next.id } }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 20 })).at(-1)
+  await db.commerceOrder.update({ where: { id: next.id }, data: { createdAt: new Date(before.createdAt.getTime() - 1) } })
+  const page = await read('', '1')
+  assert.deepEqual([page.length, page.some(order => order.reference === next.id)], [20, false])
+  assert.equal(next.asked(), 0)
 
   // An expired link changes nothing, and a cancelled order is not asked about.
   const expired = await withLink()
   razorpay.links.get(expired.link).status = 'expired'
   assert.deepEqual([await one(expired), (await row(expired.id)).deliveryPaidAt, expired.asked()], ['SENT', null, 1])
   const gone = await withLink()
-  await db.commerceOrder.update({ where: { id: gone.id }, data: { cancelledAt: new Date(now) } })
+  await db.commerceOrder.update({ where: { id: gone.id }, data: { cancelledAt: new Date(now), cancelReason: 'customer' } })
   assert.deepEqual([await one(gone), gone.asked()], ['SENT', 0])
 
   // At most 10 of a page's links in one read.
@@ -1497,7 +1505,7 @@ test('the admin page’s quiet read shows a paid courier link at once; any other
   assert.equal(await payments.askCharges(many.map(item => item.link)), false)
   assert.equal(many.filter(item => item.asked()).length, 10)
   // Later tests count the sweep's open links.
-  await db.commerceOrder.updateMany({ where: { id: { in: [waiting, expired, gone, ...many].map(item => item.id) } }, data: { deliveryChargeStatus: 'NONE', deliveryLinkUrl: null } })
+  await db.commerceOrder.updateMany({ where: { id: { in: [waiting, next, expired, gone, ...many].map(item => item.id) } }, data: { deliveryChargeStatus: 'NONE', deliveryLinkUrl: null } })
 })
 
 test('"on the way" can be sent again for an order already marked as sent: one new email per click, and nothing when none can go', async t => {
