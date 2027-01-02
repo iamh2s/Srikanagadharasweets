@@ -32,7 +32,7 @@ import { AdminOrderChecks, AdminOrderSteps, mailSent, type OrderMail } from './A
 import { orderNumberIn } from '../data/orderNumber'
 import { CouponsAdmin } from './AdminCoupons'
 import { orderCoupon } from './CouponCheckout'
-import { OrderShareLine } from './AdminCodeOwner'
+import { OrderShareLine, TestShop } from './AdminCodeOwner'
 import type { OrderShare } from '../../shared/codeGift'
 import { AdminOrderMeta, adminStageOptions, stageFilterParam } from './AdminOrderStage'
 import type { AdminOrderStageFields } from '../../shared/orderStages'
@@ -1224,7 +1224,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
       {section === 'Database' && <AdminDatabase links={new Set(routes.map(item => item.path.slice(adminPath.length)))} />}
       {section === 'Super Admin Management' && <SuperAdminManagement csrfToken={csrfToken} signOut={signOut} />}
       {section === 'Delete customer data' && persistent && <CustomerErasureAdmin csrfToken={csrfToken} signOut={signOut} />}
-      {section === 'Coupons' && orderRoutes && <CouponsAdmin csrfToken={csrfToken} />}
+      {section === 'Coupons' && orderRoutes && <TestShop.Provider value={operating.checkoutMode === 'razorpay_test'}><CouponsAdmin csrfToken={csrfToken} /></TestShop.Provider>}
       {section === 'Payment review' && orderRoutes && <section className="ks-admin-panel"><PaymentReview csrfToken={csrfToken} /></section>}
       {section === 'Audit log' && <AdminAudit />}
       {section === 'Offers' && <><SpecialOffersAdmin csrfToken={csrfToken} /><AnnouncementsAdmin csrfToken={csrfToken} /></>}

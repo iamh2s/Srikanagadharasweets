@@ -63,7 +63,7 @@ export function OrderLandingView({ order, now, stalled, busy, error, pay, cancel
         <p><strong>Order not confirmed yet.</strong> {left ? `Your sweets are held for ${left}.` : 'Your hold is about to end.'}</p>
         {order.lastPayment === 'failed' && <p role="status">{PAYMENT_FAILED_LINE}</p>}
         {problem}
-        <div className="cc-stack">
+        <div className="cc-stack ks-pay-actions">
           <CancelFeeLine />
           <button type="button" className="button button-primary" disabled={busy} onClick={pay}>Pay now</button>
           <button type="button" className="cc-link" disabled={busy} onClick={cancel}>Remove this unpaid order</button>
