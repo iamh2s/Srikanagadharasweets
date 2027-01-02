@@ -128,7 +128,7 @@ export const sentUpdate = (emails: OrderEmails | undefined, done: { dispatch: Se
 /** "Send: order is on the way" on a paid order, asked twice because it can't be undone. Once sent it stays, to send the
  *  e-mail again. The shop tells the customer on WhatsApp itself when there is no e-mail, unless the server does. */
 export function MarkSent({ order, csrfToken, changed, startOpen }: {
-  order: MarkedOrder & { sentAt?: string | null; cancel?: object | null; dispatch?: SentAs | null; amountPaise?: number; refunds?: AdminRefund[] }
+  order: MarkedOrder & Parameters<typeof courierPanelShows>[0] & { sentAt?: string | null; cancel?: object | null; dispatch?: SentAs | null; amountPaise?: number; refunds?: AdminRefund[] }
   csrfToken: string; startOpen?: boolean; changed: (sent: ReturnType<typeof sentUpdate>) => void
 }) {
   const id = useId()
@@ -149,6 +149,9 @@ export function MarkSent({ order, csrfToken, changed, startOpen }: {
   // The box stays after its own send, to say what happened.
   if (!sent && !canSend) return null
   const again = Boolean(order.sentAt) && mailed(order.emails, 'order_on_its_way')
+  // A charge still to be paid, or not even sent from the box next to the button, is said first: nobody sends by mistake.
+  const warning = order.deliveryChargeStatus === 'SENT' ? 'The delivery charge is not paid yet. '
+    : order.deliveryChargeStatus === 'NONE' && courierPanelShows(order) ? 'The delivery charge is not sent yet. ' : ''
   function open() {
     // A second send starts from what is stored; a first one keeps what was typed before "Go back".
     if (order.sentAt) { setCourier(order.dispatch?.courier ?? ''); setTracking(order.dispatch?.tracking ?? '') }
@@ -177,7 +180,7 @@ export function MarkSent({ order, csrfToken, changed, startOpen }: {
       {again ? 'Send again: order is on the way' : 'Send: order is on the way'}</button>
       : <div className="ks-refund-confirm" role="group" aria-labelledby={id + 'question'}>
         <p id={id + 'question'} ref={question} tabIndex={-1}><strong>{order.sentAt ? `Send the “on the way” email${again ? ' again' : ''}?`
-          : (order.deliveryChargeStatus === 'SENT' ? 'The delivery charge is not paid yet. ' : '') + 'Is the parcel with the courier? You can’t undo this.'}</strong></p>
+          : warning + 'Is the parcel with the courier? You can’t undo this.'}</strong></p>
         {([['Courier', courier, setCourier], ['Tracking number', tracking, setTracking]] as const).map(([label, value, set]) => <label key={label} className="ks-courier-field">
           {label} (optional)<input className="ks-control" maxLength={60} autoComplete="off" value={value} disabled={pending} onChange={event => set(event.target.value)} /></label>)}
         <div className="ks-courier-actions">

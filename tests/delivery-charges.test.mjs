@@ -895,6 +895,10 @@ test('"Send: order is on the way" is there in every charge state, the same big g
   const ask = extra => view(extra, { startOpen: true })
   assert.match(ask({ deliveryChargeStatus: 'SENT' }), /<strong>The delivery charge is not paid yet\. Is the parcel with the courier\? You can’t undo this\.<\/strong>/)
   for (const deliveryChargeStatus of ['NONE', 'PAID', undefined]) assert.match(ask({ deliveryChargeStatus }), /<strong>Is the parcel with the courier\? You can’t undo this\.<\/strong>/)
+  // In the delivery charge box with no charge sent, it says that. An order that paid delivery with the sweets has no box.
+  const box = deliveryPaise => ask({ deliveryChargeStatus: 'NONE', orderStatus: 'Paid', quote: { deliveryPaise } })
+  assert.match(box(0), /<strong>The delivery charge is not sent yet\. Is the parcel with the courier\? You can’t undo this\.<\/strong>/)
+  assert.match(box(5000), /<strong>Is the parcel with the courier\? You can’t undo this\.<\/strong>/)
   assert.match(ask({}), />Yes, send it<\/button>/)
   // Already sent and e-mail possible: the button stays. "again" only when such a mail went out or is waiting.
   const gone = { sentAt: '2026-12-31T05:00:00.000Z', deliveryChargeStatus: 'SENT', dispatch: { at: 'then', courier: 'DTDC', tracking: 'X123' } }
