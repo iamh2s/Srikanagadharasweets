@@ -1406,7 +1406,9 @@ test('a paid courier link is found without the webhook, once; an open, expired o
   assert.equal((await event()).status, 204)
   await payments.sweep()
   await mail.run()
-  assert.deepEqual(mails, ['Delivery charge paid: ' + both.id.slice(0, 8).toUpperCase()])
+  // Only this order’s emails count: on a shared database other files’ paid orders get theirs too.
+  const number = both.id.slice(0, 8).toUpperCase()
+  assert.deepEqual(mails.filter(subject => subject.endsWith(number)), ['Delivery charge paid: ' + number])
   for (const line of lines) for (const { id, link } of [paid, open, expired, failing, both]) assert.ok(!line.includes(link) && !line.includes(id) && !line.includes('rzp.io'), line)
 })
 
