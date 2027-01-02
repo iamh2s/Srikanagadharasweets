@@ -824,9 +824,6 @@ test('the courier panel shows only on paid orders that carry the charge fields',
 })
 
 test('a fully refunded order with a paid courier charge shows the reminder to refund it in Razorpay', async () => {
-  const { courierRefundNote } = await vite.ssrLoadModule('/src/pages/AdminCourierCharge.tsx')
-  assert.equal(courierRefundNote({ courierRefundDue: true, deliveryChargePaise: 10300 }), 'Refund the courier charge (₹103) in Razorpay, then press here.')
-  for (const order of [{ courierRefundDue: false, deliveryChargePaise: 10300 }, { deliveryChargePaise: 10300 }, { courierRefundDue: true }]) assert.equal(courierRefundNote(order), null)
   assert.match(readFileSync(new URL('../src/pages/AdminPage.tsx', import.meta.url), 'utf8'), /<CourierRefund order=\{order\}/)
 })
 
@@ -884,21 +881,78 @@ test('a paid delivery charge is a success message with the amount and the India 
   assert.match(view({ deliveryChargeStatus: 'PAID', deliveryChargePaise: 20600 }), /has paid the delivery charge: ₹206<\/strong><\/p>/, 'no time kept, none shown')
 })
 
-test('the next step: a big "on the way" button once paid, a quiet one while waiting, "Mark as sent" without a charge', async () => {
+test('"Send: order is on the way" is there in every charge state, the same big green button', async () => {
   const { MarkSent } = await vite.ssrLoadModule('/src/pages/AdminCourierCharge.tsx')
-  const view = extra => plain(renderToString(createElement(MarkSent, { csrfToken: 't', changed() {},
-    order: { reference: '3f2a9c1e-aaaa', recipient: 'Ravi', contact: '+919876543210', sentAt: null, cancel: null, ...extra } })))
-  assert.match(view({ deliveryChargeStatus: 'PAID' }), /<button[^>]*class="ks-admin-primary ks-courier-next"[^>]*>Send: order is on the way<\/button>/)
-  assert.match(view({ deliveryChargeStatus: 'SENT' }), /<button[^>]*class="ks-admin-edit ks-courier-link"[^>]*>Paid another way\? Mark as sent<\/button>/)
-  for (const status of ['NONE', undefined]) assert.match(view({ deliveryChargeStatus: status }), /<button[^>]*class="ks-admin-edit ks-courier-link"[^>]*>Mark as sent<\/button>/)
-  assert.equal(view({ deliveryChargeStatus: 'PAID', sentAt: '2026-12-31T05:00:00.000Z' }), '', 'already on its way: only the message')
-  const source = readFileSync(new URL('../src/pages/AdminCourierCharge.tsx', import.meta.url), 'utf8')
-  assert.match(source, /Yes, it is sent/)
+  const view = (extra, props) => plain(renderToString(createElement(MarkSent, { csrfToken: 't', changed() {}, ...props,
+    order: { reference: '3f2a9c1e-aaaa', recipient: 'Ravi', contact: '+919876543210', amountPaise: 100000, sentAt: null, cancel: null, ...extra } })))
+  const button = label => new RegExp('<button[^>]*class="ks-admin-primary ks-courier-next"[^>]*>' + label + '</button>')
+  for (const deliveryChargeStatus of ['NONE', 'SENT', 'PAID', undefined]) {
+    const html = view({ deliveryChargeStatus })
+    assert.match(html, button('Send: order is on the way'))
+    assert.doesNotMatch(html, /Mark as sent|Paid another way/)
+  }
+  // Not paid yet: the question says so first. The others ask as before.
+  const ask = extra => view(extra, { startOpen: true })
+  assert.match(ask({ deliveryChargeStatus: 'SENT' }), /<strong>The delivery charge is not paid yet\. Is the parcel with the courier\? You can’t undo this\.<\/strong>/)
+  for (const deliveryChargeStatus of ['NONE', 'PAID', undefined]) assert.match(ask({ deliveryChargeStatus }), /<strong>Is the parcel with the courier\? You can’t undo this\.<\/strong>/)
+  // In the delivery charge box with no charge sent, it says that. An order that paid delivery with the sweets has no box.
+  const box = deliveryPaise => ask({ deliveryChargeStatus: 'NONE', orderStatus: 'Paid', quote: { deliveryPaise } })
+  assert.match(box(0), /<strong>The delivery charge is not sent yet\. Is the parcel with the courier\? You can’t undo this\.<\/strong>/)
+  assert.match(box(5000), /<strong>Is the parcel with the courier\? You can’t undo this\.<\/strong>/)
+  assert.match(ask({}), />Yes, send it<\/button>/)
+  // Already sent and e-mail possible: the button stays. "again" only when such a mail went out or is waiting.
+  const gone = { sentAt: '2026-12-31T05:00:00.000Z', deliveryChargeStatus: 'SENT', dispatch: { at: 'then', courier: 'DTDC', tracking: 'X123' } }
+  for (const emails of [{}, { order_on_its_way: 'failed' }]) {
+    assert.match(view({ ...gone, emails }), button('Send: order is on the way'))
+    assert.match(ask({ ...gone, emails }), /<strong>Send the “on the way” email\?<\/strong>/)
+  }
+  for (const order_on_its_way of ['queued', 'sent']) {
+    const emails = { order_on_its_way }
+    assert.match(view({ ...gone, emails }), button('Send again: order is on the way'))
+    const open = ask({ ...gone, emails })
+    assert.match(open, /<strong>Send the “on the way” email again\?<\/strong>/)
+    assert.match(open, /value="DTDC"/)
+    assert.match(open, /value="X123"/)
+    assert.doesNotMatch(open, /not paid yet|wa\.me/)
+  }
+  assert.equal(view(gone), '', 'no e-mail, already sent: nothing, as before')
+  // Cancelled, or all the money sent back: no button. A part, or a refund that failed, changes nothing.
+  const refunds = (amountPaise, state) => [{ id: 'r', amountPaise, state, createdAt: 'then' }]
+  for (const extra of [{}, { ...gone, emails: {} }]) {
+    assert.equal(view({ ...extra, cancel: { at: null, reason: 'customer_asked' } }), '')
+    assert.equal(view({ ...extra, refunds: refunds(100000, 'PROCESSED') }), '')
+    assert.equal(view({ ...extra, refunds: refunds(100000, 'PENDING') }), '')
+    for (const left of [refunds(40000, 'PROCESSED'), refunds(100000, 'FAILED'), []]) assert.match(view({ ...extra, refunds: left }), button('Send: order is on the way'))
+  }
   // One place in the box whatever the status, so an open question and what was typed stay when the payment arrives.
   const admin = readFileSync(new URL('../src/pages/AdminPage.tsx', import.meta.url), 'utf8')
-  assert.match(admin, /\{order\.deliveryChargeStatus !== 'NONE' && markSent\}\s*<\/AdminCourierCharge>/)
-  assert.match(admin, /\{\(!courierPanelShows\(order\) \|\| order\.deliveryChargeStatus === 'NONE'\) && markSent\}/)
+  assert.match(admin, /\{markSent\}\s*<\/AdminCourierCharge>/)
+  assert.match(admin, /\{!courierPanelShows\(order\) && markSent\}/)
+  assert.match(admin, /stage: item\.sentAt \? item\.stage : 'sent'/, 'sending again moves no stage')
   assert.match(admin, /deliveryPaidAt: order\.deliveryPaidAt/)
+})
+
+test('sending again posts again: true, keeps the server’s words, and the card shows the mail as waiting', async () => {
+  const { markSent, sentUpdate } = await vite.ssrLoadModule('/src/pages/AdminCourierCharge.tsx')
+  const order = { reference: '3f2a9c1e-aaaa', whatsappMessages: { enabled: true, status: { order_on_its_way: 'sent' } } }
+  const dispatch = { at: 'first', courier: 'DTDC', tracking: null }
+  const realFetch = globalThis.fetch, asked = []
+  try {
+    globalThis.fetch = async (url, options) => { asked.push([url, JSON.parse(options.body ?? 'null')]); return Response.json({ data: { dispatch } }) }
+    // Nothing else is read for a second send: it is the e-mail that goes again.
+    assert.deepEqual(await markSent(order, ' DTDC ', '', 't', true), { dispatch })
+    assert.deepEqual(asked, [['/api/v1/admin/orders/3f2a9c1e-aaaa/dispatch', { courier: 'DTDC', tracking: '', again: true }]])
+    asked.length = 0
+    await markSent({ reference: 'x' }, '', '', 't')
+    assert.deepEqual(asked[0][1], { courier: '', tracking: '' }, 'both fields always go (blank is "not given"), and no "again": false')
+    for (const words of ['The email is just going out. Try again in a minute.', 'This order is cancelled.']) {
+      globalThis.fetch = async () => Response.json({ error: { message: words } }, { status: 409 })
+      await assert.rejects(markSent(order, '', '', 't', true), { message: words })
+    }
+  } finally { globalThis.fetch = realFetch }
+  assert.deepEqual(sentUpdate({ delivery_charge: 'sent', order_on_its_way: 'failed' }, { dispatch }),
+    { dispatch, sentAt: 'first', emails: { delivery_charge: 'sent', order_on_its_way: 'queued' } })
+  assert.deepEqual(sentUpdate(undefined, { dispatch }), { dispatch, sentAt: 'first' }, 'no e-mail for this order: none made up')
 })
 
 test('privacy says the shop inbox also hears of a paid delivery charge', async () => {
@@ -1117,6 +1171,14 @@ test('the buyer reads how to cancel a paid order, and what happened to the money
   for (const words of ['Cancelled on 29 December 2026.', 'You paid ₹1,000.', 'Cancellation fee ₹200.', 'We send ₹800 back within 10 business days']) assert.ok(cancelled.includes(words), words)
   assert.doesNotMatch(cancelled, /Need to cancel/)
   assert.ok(show({ stage: 'cancelled', money: { ...money, refundState: 'done' } }).includes('We have sent ₹800 back to you.'))
+  // A delivery charge that goes back is named too, after a cancel and after a full refund; without one nothing is said.
+  assert.doesNotMatch(cancelled, /delivery charge/)
+  for (const kept of [{}, { keptPaise: null }]) {
+    const back = extra => show({ stage: 'cancelled', money: { ...money, ...kept, deliveryBackPaise: 20600, ...extra } })
+    assert.ok(back({ deliveryBackAt: null }).includes('The delivery charge of ₹206 goes back to you too, all of it.'))
+    assert.ok(back({ deliveryBackAt: '2027-01-02T10:00:00.000Z' }).includes('We have sent the delivery charge of ₹206 back to you.'))
+    assert.doesNotMatch(back({ deliveryBackAt: '2027-01-02T10:00:00.000Z' }), /goes back to you too/)
+  }
   for (const stage of ['pending', 'timed_out', undefined]) assert.doesNotMatch(show({ stage }), /cancel/i, String(stage))
   const view = await landing({ stage: 'cancelled', money })
   assert.match(view, /Cancellation fee ₹200\./)
@@ -1138,13 +1200,66 @@ test('the report names the money kept from cancelled orders, and only when there
   assert.match(source, /\(sales\?\.keptPaise \?\? 0\) > 0 && <p>Kept from cancelled orders \{money\(sales!\.keptPaise!\)\}<\/p>/)
 })
 
-test('the courier reminder carries the "Courier charge refunded" button, and only while the refund is due', async () => {
+test('a delivery charge still to go back has its own button, and says when it was sent back', async () => {
   const { CourierRefund } = await vite.ssrLoadModule('/src/pages/AdminCourierCharge.tsx')
-  const draw = order => renderToString(createElement(CourierRefund, { order: { reference: 'r1', deliveryChargePaise: 10300, ...order }, csrfToken: 't', done() {} }))
-  assert.match(draw({ courierRefundDue: true }), /Refund the courier charge \([\s\S]*<button type="button"[^>]*>Courier charge refunded<\/button>/)
+  const draw = order => plain(renderToString(createElement(CourierRefund, { order: { reference: 'r1', deliveryChargePaise: 20600, ...order }, csrfToken: 't', done() {} })))
+  const due = draw({ courierRefundDue: true })
+  assert.match(due, /<button type="button"[^>]*>Send the delivery charge back: ₹206<\/button>/)
+  assert.doesNotMatch(due, /courier charge|Razorpay|did not go back/i)
   assert.equal(draw({ courierRefundDue: false }), '')
-  const done = draw({ courierRefundDue: false, courierRefundedAt: '2026-12-29T10:00:00.000Z' })
-  assert.ok(done.replaceAll('<!-- -->', '').includes('Courier charge refunded on 29 December 2026.') && !done.includes('<button'))
+  assert.equal(draw({ courierRefundDue: true, deliveryChargePaise: null }), '')
+  const done = draw({ courierRefundDue: false, courierRefundedAt: '2027-01-02T10:00:00.000Z' })
+  assert.match(done, /The delivery charge of ₹206 was sent back on 2 January 2027\./)
+  assert.doesNotMatch(done, /<button|refund id/)
+  // The end of Razorpay's refund id, when the shop's server sent the money itself.
+  assert.match(draw({ courierRefundedAt: '2027-01-02T10:00:00.000Z', courierRefundId: 'rfnd_Q1w2E3r4T5y6U7' }), /was sent back on 2 January 2027 \(refund id ending T5y6U7\)\./)
+  // Razorpay took the refund and it failed later: said above the button.
+  const failed = draw({ courierRefundDue: true, courierRefundFailed: true, courierRefundId: 'rfnd_Q1w2E3r4T5y6U7' })
+  assert.match(failed, /role="alert"[^>]*><strong>The money did not go back\.<\/strong><\/p><button[^>]*>Send the delivery charge back: ₹206</)
+  const admin = readFileSync(new URL('../src/pages/AdminPage.tsx', import.meta.url), 'utf8')
+  assert.match(admin, /courierRefundDue: false, courierRefundFailed: false, courierRefundedAt, courierRefundId: courierRefundId \?\? item\.courierRefundId/)
+  const source = readFileSync(new URL('../src/pages/AdminCourierCharge.tsx', import.meta.url), 'utf8')
+  assert.match(source, /Send \{amount\} back to the customer\?/)
+  assert.match(source, /'Yes, send it back'/)
+  assert.match(source, /courier-refunded/)
+})
+
+test('cancelling says whether the paid delivery charge goes back, before the click', async () => {
+  const { chargeBack, chargeLine, AdminCancelRefund } = await cancelModule()
+  const order = extra => paidOrder({ deliveryChargeStatus: 'PAID', deliveryChargePaise: 20600, sentAt: null, ...extra })
+  const sent = { sentAt: '2027-01-02T05:00:00.000Z' }
+  const goes = 'The delivery charge of ₹206 goes back too, all of it.'
+  const stays = 'The parcel is already sent: the delivery charge of ₹206 stays with you.'
+  const say = (choice, extra, paise) => { const back = chargeBack(choice, order(extra), paise); return back && chargeLine(back) }
+  assert.equal(say('customer', {}, 80000), goes, 'not sent yet')
+  assert.equal(say('customer', sent, 80000), stays)
+  assert.equal(say('customer', sent, 100000), goes, 'the full amount')
+  assert.equal(say('customer', { ...sent, refunds: [refund(40000, 'PROCESSED')] }, 60000), goes, 'the rest of it')
+  assert.equal(say('shop', sent, 100000), goes)
+  assert.equal(say('shop', sent, 50000), stays, 'less than the full amount for a sent parcel: the server keeps the charge, whoever cancels')
+  assert.equal(say('shop', {}, 50000), goes, 'not sent yet')
+  // Only money back, the order goes on: the charge goes with the full amount only.
+  assert.equal(say('money', {}, 80000), null)
+  assert.equal(say('money', {}, null), null)
+  assert.equal(say('money', sent, 100000), goes)
+  assert.equal(say('money', { refunds: [refund(100000, 'PROCESSED')] }, 0), null)
+  for (const extra of [{ deliveryChargeStatus: 'SENT' }, { deliveryChargeStatus: 'NONE' }, { deliveryChargeStatus: undefined }, { courierRefundedAt: '2027-01-01T00:00:00.000Z' }, { deliveryChargePaise: null }])
+    assert.equal(say('shop', extra, 100000), null, JSON.stringify(extra))
+  const open = extra => plain(renderToString(createElement(AdminCancelRefund, { order: order(extra), csrfToken: 't', changed() {}, startOpen: true })))
+  assert.ok(open({}).includes(goes))
+  assert.ok(open(sent).includes(stays))
+  assert.doesNotMatch(open({ deliveryChargeStatus: 'SENT' }), /goes back too|stays with you/)
+  const { refundWords } = await cancelModule()
+  const back = { paise: 20600, goes: true }
+  assert.equal(refundWords('customer', refund(12800, 'PENDING'), back), 'Order cancelled. ₹128 and the delivery charge of ₹206 are on their way back.')
+  assert.equal(refundWords('shop', null, back), 'Order cancelled. The delivery charge of ₹206 is on its way back.')
+  assert.equal(refundWords('customer', refund(12800, 'PENDING'), { ...back, goes: false }), 'Order cancelled. ₹128 is on its way back.')
+  assert.equal(refundWords('money', refund(12800, 'PROCESSED'), null), '₹128 is on its way back.')
+  assert.equal(refundWords('customer', refund(12800, 'FAILED'), back), 'Order cancelled. The money did not go back.')
+  assert.equal(refundWords('customer', null, null), 'Order cancelled.')
+  // The second step names it too.
+  const source = readFileSync(new URL('../src/pages/AdminCancelRefund.tsx', import.meta.url), 'utf8')
+  assert.match(source, /confirmText\(choice, order\.reference, asking\)\}[^\n]*chargeLine/)
 })
 
 // Codes for people (docs/cancel-and-code-owners-spec.md, part 2).
@@ -1579,7 +1694,7 @@ test('a paid order can be marked as sent once, and the hand-sent message carries
   assert.doesNotMatch(panel(messages(true, 'failed'), { cancel: {} }), /wa\.me/)
   for (const none of [messages(true), messages(false, 'queued'), messages(false, 'failed')]) assert.doesNotMatch(panel(none), /On its way|wa\.me/)
   const show = extra => renderToString(createElement(MarkSent, { order: { ...order, ...extra }, csrfToken: 't', changed: () => {} }))
-  assert.match(show({ sentAt: null, cancel: null }), />Mark as sent</)
+  assert.match(show({ sentAt: null, cancel: null }), />Send: order is on the way</)
   assert.equal(show({ sentAt: '2026-12-30T05:00:00.000Z' }), '')
   assert.equal(show({ sentAt: null, cancel: { at: null, reason: 'customer_asked' } }), '')
 })

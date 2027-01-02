@@ -19,6 +19,8 @@ export type CancelRefundOrder = Pick<Partial<AdminOrderStageFields>, 'cancel' | 
   quote?: { deliveryPaise?: number } | null
   whatsappMessages?: { allowed: { order_cancelled: boolean }; status: { order_cancelled?: string } }
   emails?: OrderEmails
+  // The delivery charge, paid apart from the order: it goes back with a cancel or a full refund.
+  deliveryChargeStatus?: 'NONE' | 'SENT' | 'PAID'; deliveryChargePaise?: number | null; courierRefundedAt?: string | null; sentAt?: string | null
 }
 export type Choice = CancelledBy | 'money'
 
@@ -39,6 +41,28 @@ export function amountProblem(choice: Choice, paise: number | null, left: number
   if (paise === null) return 'Enter the amount in rupees.'
   if (paise > left) return `Only ${rupees(left)} is left to send back.`
   return choice === 'money' && !paise ? 'Enter an amount above ₹0.' : ''
+}
+
+/** The paid delivery charge, and whether this cancel or refund sends it back (the server's rule). Null: nothing to say. */
+export function chargeBack(choice: Choice, order: CancelRefundOrder, amountPaise: number | null) {
+  if (order.deliveryChargeStatus !== 'PAID' || !order.deliveryChargePaise || order.courierRefundedAt) return null
+  const full = amountPaise !== null && amountPaise >= order.totalPaise - sentBack(order.refunds ?? [])
+  // Only money back, and the order goes on: the charge goes with the whole amount only.
+  if (choice === 'money' && !(full && amountPaise)) return null
+  return { paise: order.deliveryChargePaise, goes: full || !order.sentAt }
+}
+export const chargeLine = ({ paise, goes }: { paise: number; goes: boolean }) => goes
+  ? `The delivery charge of ${rupees(paise)} goes back too, all of it.`
+  : `The parcel is already sent: the delivery charge of ${rupees(paise)} stays with you.`
+
+/** Said once the server answered. The delivery charge's own result shows on the card, which is read again. */
+export function refundWords(by: Choice, refund: AdminRefund | null, back: ReturnType<typeof chargeBack>) {
+  const charge = back?.goes ? `the delivery charge of ${rupees(back.paise)}` : ''
+  const money = refund?.state === 'FAILED' ? 'The money did not go back.'
+    : refund && charge ? `${rupees(refund.amountPaise)} and ${charge} are on their way back.`
+      : refund ? `${rupees(refund.amountPaise)} is on its way back.`
+        : charge ? `T${charge.slice(1)} is on its way back.` : ''
+  return [by === 'money' ? '' : 'Order cancelled.', money].filter(Boolean).join(' ')
 }
 
 export function confirmText(choice: Choice, id: string, paise: number) {
@@ -152,6 +176,8 @@ export function AdminCancelRefund({ order, csrfToken, changed, startOpen = false
   const text = typed ?? (suggestion === null ? '' : String(suggestion / 100))
   const paise = parseRupees(text)
   const problem = amountProblem(choice, paise, left)
+  const back = problem ? null : chargeBack(choice, order, paise)
+  const askedBack = asking === null ? null : chargeBack(choice, order, asking)
   const waiting = refunds.filter(refund => refund.state === 'UNCONFIRMED' || refund.state === 'PENDING')
 
   async function run(action: () => Promise<string>) {
@@ -164,6 +190,7 @@ export function AdminCancelRefund({ order, csrfToken, changed, startOpen = false
   }
   const send = (by: Choice, amountPaise: number) => run(async () => {
     const body = refundRequest(order.reference, by, amountPaise)
+    const back = chargeBack(by, order, amountPaise)
     const intent = JSON.stringify(body)
     const key = keys.current.get(intent) ?? crypto.randomUUID()
     keys.current.set(intent, key)
@@ -171,8 +198,7 @@ export function AdminCancelRefund({ order, csrfToken, changed, startOpen = false
     keys.current.delete(intent)
     if (by !== 'money' && refund && refund.state !== 'FAILED') setMailing(true)
     setOpen(false); setAsking(null); setTyped(null)
-    const money = !refund ? '' : refund.state === 'FAILED' ? 'The money did not go back.' : `${rupees(refund.amountPaise)} is on its way back.`
-    return [by === 'money' ? '' : 'Order cancelled.', money].filter(Boolean).join(' ')
+    return refundWords(by, refund, back)
   })
   const check = () => run(async () => {
     const checked = await Promise.all(waiting.map(refund => write(`/api/v1/admin/refunds/${refund.id}/check`, csrfToken)))
@@ -214,13 +240,14 @@ export function AdminCancelRefund({ order, csrfToken, changed, startOpen = false
             aria-describedby={id + 'keep'} onChange={event => setTyped(decimalOnly(event.target.value, 2, 10))} /></div>
       </div>
       <p id={id + 'keep'} className="ks-courier-total" data-ready={problem ? 'no' : 'yes'} aria-live="polite">
-        {problem || (choice === 'money' ? `${rupees(left - paise!)} of the payment stays with the shop.` : `You keep ${rupees(left - paise!)}.`)}</p>
+        {problem || (choice === 'money' ? `${rupees(left - paise!)} of the payment stays with the shop.` : `You keep ${rupees(left - paise!)}.`)}
+        {back && <span className="ks-refund-charge">{chargeLine(back)}</span>}</p>
       <p className="ks-field-hint">First check that the request came from the phone number on the order.</p>
       {asking === null ? <div className="ks-courier-actions">
         <button type="button" className="ks-admin-primary ks-courier-send" disabled={Boolean(problem)} onClick={() => setAsking(paise)}>Continue</button>
         <button type="button" className="ks-admin-edit ks-courier-link" onClick={() => { setOpen(false); setTyped(null); setError('') }}>Close</button>
       </div> : <div className="ks-refund-confirm" role="group" aria-labelledby={id + 'question'}>
-        <p id={id + 'question'} ref={question} tabIndex={-1}><strong>{confirmText(choice, order.reference, asking)}</strong></p>
+        <p id={id + 'question'} ref={question} tabIndex={-1}><strong>{confirmText(choice, order.reference, asking)}{askedBack && ' ' + chargeLine(askedBack)}</strong></p>
         <div className="ks-courier-actions">
           <button type="button" className="ks-admin-primary ks-courier-send" disabled={pending} aria-busy={pending} onClick={() => void send(choice, asking)}>
             {pending ? 'Sending…' : choice === 'money' ? 'Yes, send the money' : 'Yes, cancel the order'}</button>

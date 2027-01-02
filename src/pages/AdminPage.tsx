@@ -80,7 +80,7 @@ type StoreOrder = Partial<AdminOrderStageFields> & {
   whatsappMessages?: WhatsAppMessages
   dispatch?: SentAs | null
   // The courier charge sent to the buyer on WhatsApp with a payment link.
-  courierRefundDue?: boolean; courierRefundedAt?: string | null; deliveryChargePaise?: number | null; deliveryChargeStatus?: 'NONE' | 'SENT' | 'PAID'; deliveryLinkUrl?: string | null; deliveryPaidAt?: string | null
+  courierRefundDue?: boolean; courierRefundedAt?: string | null; courierRefundId?: string | null; courierRefundFailed?: boolean; deliveryChargePaise?: number | null; deliveryChargeStatus?: 'NONE' | 'SENT' | 'PAID'; deliveryLinkUrl?: string | null; deliveryPaidAt?: string | null
   // R17: the coupon snapshot (docs/coupon-codes-spec.md, asOrder).
   discountPaise?: number; coupon?: { code: string; percentOff: number } | null
   couponShare?: OrderShare | null
@@ -1128,20 +1128,20 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
   const catalogEmpty = catalog.length ? 'No products match these filters.' : archived ? 'No archived products.' : 'The managed catalog has no products yet.'
   const checkoutStatus = operating.checkoutMode === 'disabled' ? 'Online checkout is disabled in this environment.'
     : operating.checkoutMode === 'razorpay_test' ? 'Razorpay Test Mode is enabled. Payments in this environment are not real sales.' : undefined
-  // While a charge is out or paid, "Mark as sent" is the next step inside its box, at one place in it: an open question and
-  // what was typed stay when the payment arrives.
+  // "Send: order is on the way" sits inside the delivery charge box, at one place in it whatever the status: an open question
+  // and what was typed stay when the payment arrives.
   const orderCharge = (order: StoreOrder) => {
     const markSent = order.orderStatus === 'Paid' && <MarkSent csrfToken={csrfToken}
       order={{ ...order, recipient: chatName(order.quote?.customer), contact: order.quote?.customer?.contact }}
       // Changed in place: reading the list again would drop the card under a "Confirmed" filter, and the message with it.
-      changed={sent => setOrders(items => items.map(item => item.reference === order.reference ? { ...item, ...sent, stage: 'sent' } : item))} />
+      changed={sent => setOrders(items => items.map(item => item.reference === order.reference ? { ...item, ...sent, stage: item.sentAt ? item.stage : 'sent' } : item))} />
     return <>
       {courierPanelShows(order) && <AdminCourierCharge csrfToken={csrfToken}
         order={{ reference: order.reference, recipient: chatName(order.quote?.customer), contact: order.quote?.customer?.contact, deliveryChargeStatus: order.deliveryChargeStatus, deliveryChargePaise: order.deliveryChargePaise, deliveryLinkUrl: order.deliveryLinkUrl, deliveryPaidAt: order.deliveryPaidAt, emails: order.emails }}
         changed={update => setOrders(items => items.map(item => item.reference === order.reference ? { ...item, ...update } : item))}>
-        {order.deliveryChargeStatus !== 'NONE' && markSent}
+        {markSent}
       </AdminCourierCharge>}
-      {(!courierPanelShows(order) || order.deliveryChargeStatus === 'NONE') && markSent}
+      {!courierPanelShows(order) && markSent}
     </>
   }
   const orderRows = (data: StoreOrder[]) => <>
@@ -1184,7 +1184,8 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
           order={{ ...order, totalPaise: order.amountPaise, recipient: chatName(order.quote?.customer), contact: order.quote?.customer?.contact }}
           changed={() => setOrderRefresh(value => value + 1)} />}
         <CourierRefund order={order} csrfToken={csrfToken}
-          done={courierRefundedAt => setOrders(items => items.map(item => item.reference === order.reference ? { ...item, courierRefundDue: false, courierRefundedAt } : item))} />
+          done={(courierRefundedAt, courierRefundId) => setOrders(items => items.map(item => item.reference === order.reference
+            ? { ...item, courierRefundDue: false, courierRefundFailed: false, courierRefundedAt, courierRefundId: courierRefundId ?? item.courierRefundId } : item))} />
         {order.adminNote && <p><strong>Internal note</strong> {order.adminNote}</p>}
         <div className="ks-admin-record-actions">
         {persistent && section === ordersSection && !orderArchived && <button className="ks-admin-edit" type="button"
