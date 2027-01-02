@@ -1835,6 +1835,7 @@ test('steps of this order: one line with the step to do now and one sentence for
   assert.equal(draw({ refunds: [{ id: 'a', amountPaise: 16000, state: 'PROCESSED' }] }), '')
   assert.notEqual(draw({ refunds: [{ id: 'a', amountPaise: 16000, state: 'FAILED' }] }), '')
   assert.equal(draw({ orderStatus: undefined }), '')
+  assert.equal(draw({ orderStatus: 'Awaiting payment', stage: 'awaiting_quote' }), '')
   assert.match(readFileSync(new URL('../src/pages/AdminPage.tsx', import.meta.url), 'utf8'), /part="status" \/>\s+\{[^\n]*<AdminOrderSteps order=\{order\} \/>\}\s+\{[^\n]*orderCharge\(order\)\}/, 'under the status, before the delivery charge')
 })
 
