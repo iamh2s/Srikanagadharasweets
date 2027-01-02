@@ -1706,3 +1706,84 @@ test('a paid order can be marked as sent once, and the hand-sent message carries
   assert.equal(show({ sentAt: '2026-12-30T05:00:00.000Z' }), '')
   assert.equal(show({ sentAt: null, cancel: { at: null, reason: 'customer_asked' } }), '')
 })
+
+test('checks for this order: a sign and a word in every row, and a send button only where the server allows it', async () => {
+  const { AdminOrderChecks } = await vite.ssrLoadModule('/src/pages/AdminOrderChecks.tsx')
+  const mail = (name, state, extra) => ({ mail: name, to: name.startsWith('shop_') ? 'shop' : 'customer', state, at: null, reason: null, canSend: false, ...extra })
+  const order = { reference: 'r', orderStatus: 'Paid', paidAt: '2027-01-02T04:35:00.000Z' }
+  const draw = (extra, canAct = true) => renderToString(createElement(AdminOrderChecks, { order: { ...order, ...extra }, csrfToken: 'c', canAct, queued() {} })).replaceAll('<!-- -->', '')
+  const text = html => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
+  const sentAt = '2027-01-02T04:36:00.000Z'
+  const mails = [
+    mail('order_confirmed', 'failed', { reason: 'NO_ANSWER', canSend: true }), mail('delivery_charge', 'waiting', { canSend: true }),
+    mail('order_on_its_way', 'not_yet'), mail('shop_new_order', 'sent', { at: sentAt, canSend: true }),
+    mail('shop_charge_paid', 'waiting', { reason: 'DAY_LIMIT', canSend: true }),
+  ]
+  const html = draw({ mails })
+  assert.match(text(html), /Checks for this order ✓ Payment Paid · 2 Jan, 10:05 am/)
+  assert.match(text(html), /Emails to the customer ✗ Order confirmed Failed: the email service did not answer Send now … Delivery charge Going out now – Order is on the way Not yet/)
+  assert.match(text(html), /Emails to the shop ✓ New order Sent · 2 Jan, 10:06 am Send again … Delivery charge paid Waiting: today’s email limit is used up Try now/)
+  assert.deepEqual([...html.matchAll(/aria-label="([^"]*)"/g)].map(match => match[1]), ['Send now: Order confirmed email', 'Send again: New order email', 'Try now: Delivery charge paid email'])
+  assert.equal(html.match(/class="ks-check-sign" aria-hidden="true"/g).length, 6)
+  assert.match(html, /role="status" class="ks-check-said"><\/p>/)
+  assert.doesNotMatch(html, /Money back/)
+  // Archived, or a screen that only shows: the same rows, no button.
+  assert.doesNotMatch(draw({ mails }, false), /<button/)
+  // E-mails off: the payment alone.
+  assert.doesNotMatch(draw({ mails: [] }), /Emails to|<button/)
+  assert.equal(draw({ orderStatus: undefined }), '')
+  assert.match(text(draw({ orderStatus: 'Awaiting payment', paidAt: null, paymentFailed: { at: '2027-01-02T04:35:00.000Z', reason: 'declined' } })), /✗ Payment Failed: the bank said no · 2 Jan, 10:05 am/)
+  assert.match(text(draw({ orderStatus: 'Awaiting payment', paidAt: null })), /– Payment Not paid yet/)
+  assert.match(text(draw({ orderStatus: 'Expired', paidAt: null })), /– Payment Not paid: the time to pay is over/)
+})
+
+test('checks for this order: money back is listed only when there is some, the sweets and the delivery charge', async () => {
+  const { AdminOrderChecks } = await vite.ssrLoadModule('/src/pages/AdminOrderChecks.tsx')
+  const draw = extra => renderToString(createElement(AdminOrderChecks, { order: { reference: 'r', orderStatus: 'Paid', deliveryChargePaise: 20600, ...extra }, csrfToken: 'c', canAct: true, queued() {} }))
+    .replaceAll('<!-- -->', '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ')
+  const refund = (state, amountPaise = 12800) => ({ id: state, amountPaise, state, createdAt: '2027-01-02T05:32:00.000Z' })
+  assert.doesNotMatch(draw({}), /Money back/)
+  assert.match(draw({ refunds: [refund('PROCESSED')], courierRefundedAt: '2027-01-02T05:32:00.000Z' }),
+    /Money back ✓ Sweets: ₹128 Sent back · 2 Jan, 11:02 am ✓ Delivery charge: ₹206 Sent back · 2 Jan, 11:02 am/)
+  assert.match(draw({ refunds: [refund('PENDING')], courierRefundDue: true }), /… Sweets: ₹128 On its way · .* … Delivery charge: ₹206 Not sent back yet/)
+  assert.match(draw({ refunds: [refund('FAILED')], courierRefundDue: true, courierRefundFailed: true }),
+    /✗ Sweets: ₹128 Failed: the money did not go back ✗ Delivery charge: ₹206 Failed: the money did not go back/)
+  // A failed try that was sent again since is not shown; money still missing after a cancel is.
+  assert.doesNotMatch(draw({ refunds: [refund('FAILED'), refund('PROCESSED')] }), /did not go back/)
+  assert.match(draw({ refunds: [refund('PROCESSED', 10000), refund('FAILED', 2800)], cancel: { missingPaise: 2800 } }), /✓ Sweets: ₹100 .* ✗ Sweets: ₹28 Failed/)
+})
+
+test('checks for this order: a send posts the mail’s name alone, shows a refusal’s words, and the row then waits', async t => {
+  const { sendMail, mailSent } = await vite.ssrLoadModule('/src/pages/AdminOrderChecks.tsx')
+  const calls = []
+  let answer = async () => new Response('{"status":"queued"}', { status: 202 })
+  t.mock.method(globalThis, 'fetch', async (url, init) => { calls.push([url, init.method, init.body, init.headers['X-CSRF-Token']]); return answer() })
+  assert.equal(await sendMail('r', 'order_confirmed', 'c'), null)
+  assert.deepEqual(calls, [['/api/v1/admin/orders/r/emails', 'POST', '{"mail":"order_confirmed"}', 'c']])
+  const words = 'This email was sent 3 times today. Please call the customer.'
+  answer = async () => new Response(JSON.stringify({ error: { code: 'MAIL_LIMIT', message: words } }), { status: 409 })
+  assert.equal(await sendMail('r', 'order_confirmed', 'c'), words)
+  answer = async () => { throw new Error('offline') }
+  assert.equal(await sendMail('r', 'order_confirmed', 'c'), 'Not sent. Try again.')
+
+  const row = { mail: 'order_confirmed', to: 'customer', state: 'failed', at: 'then', reason: 'NO_ANSWER', canSend: true }
+  const other = { mail: 'shop_new_order', to: 'shop', state: 'sent', at: 'then', reason: null, canSend: true }
+  const after = mailSent({ mails: [row, other], emails: { order_confirmed: 'failed' } }, 'order_confirmed')
+  assert.deepEqual(after.mails, [{ ...row, state: 'waiting', at: null, reason: null, canSend: false }, other])
+  assert.deepEqual(after.emails, { order_confirmed: 'queued' })
+  assert.deepEqual(Object.keys(mailSent({ mails: [other] }, 'shop_new_order')), ['mails'], 'no customer e-mails made up')
+})
+
+test('the quiet refresh also runs while an e-mail waits, and never undoes a send made meanwhile', async () => {
+  const { mergeCharges, waitingForCharge } = await vite.ssrLoadModule('/src/data/chargeWatch.ts')
+  const mails = [{ state: 'waiting' }]
+  const items = [{ reference: 'm', deliveryChargeStatus: 'PAID', deliveryLinkUrl: 'u', mails }, { reference: 'n', deliveryChargeStatus: 'PAID', mails: [{ state: 'sent' }] }]
+  const started = waitingForCharge(items)
+  assert.deepEqual([...started.keys()], ['m'])
+  const fresh = [{ reference: 'm', deliveryChargeStatus: 'NONE', mails: [{ state: 'failed' }], emails: { order_confirmed: 'failed' } }]
+  const merged = mergeCharges(items, fresh, started)
+  assert.deepEqual(merged[0], { ...items[0], mails: [{ state: 'failed' }], emails: { order_confirmed: 'failed' } }, 'only the e-mails: no charge was awaited')
+  // "Send now" pressed while the read was on its way: the older answer is dropped.
+  const pressed = [{ ...items[0], mails: [{ state: 'waiting' }] }]
+  assert.equal(mergeCharges(pressed, fresh, started)[0], pressed[0])
+})

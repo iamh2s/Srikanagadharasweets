@@ -1,24 +1,28 @@
-// The quiet refresh of the admin's order list while a delivery charge waits to be paid (owner, 31 Dec).
+// The quiet refresh of the admin's order list while a delivery charge waits to be paid or an e-mail waits to go.
 import type { ChargeStatus, OrderEmails } from '../pages/AdminCourierCharge'
 
 type Charged = {
   reference: string; stage?: string; emails?: OrderEmails
   deliveryChargeStatus?: ChargeStatus; deliveryPaidAt?: string | null; deliveryLinkUrl?: string | null; deliveryChargePaise?: number | null
+  mails?: { state: string }[]
 }
+const chargeWaits = (item: Charged) => item.deliveryChargeStatus === 'SENT' && item.stage !== 'cancelled'
 
-/** The waiting cards, each with its payment link. */
+/** The waiting cards, each as it was when the read began: its charge, its payment link and its e-mails. */
 export const waitingForCharge = (items: Charged[]) =>
-  new Map(items.filter(item => item.deliveryChargeStatus === 'SENT' && item.stage !== 'cancelled').map(item => [item.reference, item.deliveryLinkUrl]))
+  new Map(items.filter(item => chargeWaits(item) || item.mails?.some(mail => mail.state === 'waiting'))
+    .map(item => [item.reference, { charge: chargeWaits(item), link: item.deliveryLinkUrl, mails: item.mails }]))
 
-/** Only the charge and the emails, and only into a card that was waiting when the read began and still has that link:
- *  an answer can be older than a charge just sent here. */
+/** Only the charge and the emails, and only into a card that was waiting when the read began, where nothing was sent since:
+ *  an answer can be older than a charge or an e-mail just sent here. */
 export function mergeCharges<T extends Charged>(items: T[], fresh: Charged[], waiting: ReturnType<typeof waitingForCharge>): T[] {
   const answers = new Map(fresh.map(order => [order.reference, order]))
   return items.map(item => {
-    const answer = waiting.has(item.reference) && waiting.get(item.reference) === item.deliveryLinkUrl && answers.get(item.reference)
-    if (!answer) return item
-    const { deliveryChargeStatus, deliveryPaidAt, deliveryLinkUrl, deliveryChargePaise, emails } = answer
-    return { ...item, deliveryChargeStatus, deliveryPaidAt, deliveryLinkUrl, deliveryChargePaise, emails }
+    const before = waiting.get(item.reference)
+    const answer = before && answers.get(item.reference)
+    if (!answer || (before.charge && before.link !== item.deliveryLinkUrl) || before.mails !== item.mails) return item
+    const { deliveryChargeStatus, deliveryPaidAt, deliveryLinkUrl, deliveryChargePaise, emails, mails } = answer
+    return { ...item, ...(before.charge && { deliveryChargeStatus, deliveryPaidAt, deliveryLinkUrl, deliveryChargePaise }), emails, ...(mails && { mails }) }
   })
 }
 

@@ -1,0 +1,21 @@
+/* "Checks for this order": one row per check, its button at the end. The box itself is the delivery charge box's. */
+.ks-admin-checks { gap: 8px; }
+.ks-admin-checks h4, .ks-admin-checks h5 { margin: 0; }
+.ks-admin-checks h4 { font-size: 15px; font-weight: 800; }
+.ks-admin-checks h5 { margin-top: 6px; color: var(--gd-muted); font-size: 13px; font-weight: 750; }
+.ks-admin-checks ul { margin: 0; padding: 0; list-style: none; }
+.ks-check { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; align-items: center; gap: 8px 12px; padding: 8px 0; border-top: 1px solid var(--gd-line); }
+.ks-check > .ks-refund-confirm, .ks-check > .ks-courier-error { grid-column: 1 / -1; margin: 0; }
+.ks-check-sign { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 50%; background: var(--gd-track); color: var(--gd-ink); font-weight: 800; }
+.ks-check[data-tone='ok'] .ks-check-sign { background: var(--gd-up-bg); color: var(--gd-up); }
+.ks-check[data-tone='bad'] .ks-check-sign { background: var(--gd-down-bg); color: var(--gd-down); }
+.ks-check[data-tone='wait'] .ks-check-sign { background: var(--gd-amber-bg); color: var(--gd-amber-ink); }
+.ks-check-text { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.ks-check-text strong { font-size: 14px; font-weight: 800; }
+.ks-check-text span { color: var(--gd-muted); font-size: 13px; }
+.ks-check[data-tone='bad'] .ks-check-text span { color: var(--gd-down); }
+.ks-check-button, .ks-check-now { justify-content: center; min-height: 44px; padding-inline: 16px; white-space: nowrap; cursor: pointer; }
+.gd-app .ks-admin-primary.ks-check-now:not(:disabled) { background: var(--gd-up); color: var(--gd-on-black); }
+.gd-app .ks-admin-primary.ks-check-now:hover:not(:disabled) { filter: brightness(1.12); }
+.ks-check-said { margin: 0; font-size: 13px; font-weight: 750; }
+.ks-check-said:empty { position: absolute; }

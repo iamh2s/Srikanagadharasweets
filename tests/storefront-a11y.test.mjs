@@ -1740,15 +1740,6 @@ test('the shop says it sends email, not WhatsApp: before paying and after, and t
   assert.equal(renderToString(createElement(ConfirmationMailLine)), line)
   assert.match(readFileSync(new URL('../src/pages/CustomerCommerce.tsx', import.meta.url), 'utf8'), /<ConfirmationMailLine \/>\s+\{postgresCheckoutEnabled \? <PostgresCheckoutPayment/, 'right before paying')
 
-  globalThis.window = { location: { hostname: 'shop.test' } }
-  const { CustomerEmails } = await vite.ssrLoadModule('/src/pages/AdminPage.tsx').finally(() => { delete globalThis.window })
-  const block = emails => renderToString(createElement(CustomerEmails, { emails })).replaceAll('<!-- -->', '')
-  assert.equal(block(undefined), '')
-  assert.equal(block({}), '')
-  assert.equal(block({ order_confirmed: 'sent', delivery_charge: 'queued', order_cancelled: 'failed' }),
-    '<dt>Emails to the customer</dt><dd><div>Order confirmed: Sent</div><div>Order cancelled: <strong>Failed</strong></div><div>Delivery charge: Waiting</div></dd>')
-  assert.match(block({ order_on_its_way: 'sent' }), /On the way: Sent/)
-
   // The shop sends nothing on WhatsApp. The customer may still write to it there, and the feature's privacy words stay.
   const { topics } = await vite.ssrLoadModule('/shared/supportTopics.ts')
   const { deliveryPage } = await vite.ssrLoadModule('/shared/deliveryPage.ts')
