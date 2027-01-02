@@ -1171,6 +1171,14 @@ test('the buyer reads how to cancel a paid order, and what happened to the money
   for (const words of ['Cancelled on 29 December 2026.', 'You paid ₹1,000.', 'Cancellation fee ₹200.', 'We send ₹800 back within 10 business days']) assert.ok(cancelled.includes(words), words)
   assert.doesNotMatch(cancelled, /Need to cancel/)
   assert.ok(show({ stage: 'cancelled', money: { ...money, refundState: 'done' } }).includes('We have sent ₹800 back to you.'))
+  // A delivery charge that goes back is named too, after a cancel and after a full refund; without one nothing is said.
+  assert.doesNotMatch(cancelled, /delivery charge/)
+  for (const kept of [{}, { keptPaise: null }]) {
+    const back = extra => show({ stage: 'cancelled', money: { ...money, ...kept, deliveryBackPaise: 20600, ...extra } })
+    assert.ok(back({ deliveryBackSent: false }).includes('The delivery charge of ₹206 goes back to you too, all of it.'))
+    assert.ok(back({ deliveryBackSent: true }).includes('We have sent the delivery charge of ₹206 back to you.'))
+    assert.doesNotMatch(back({ deliveryBackSent: true }), /goes back to you too/)
+  }
   for (const stage of ['pending', 'timed_out', undefined]) assert.doesNotMatch(show({ stage }), /cancel/i, String(stage))
   const view = await landing({ stage: 'cancelled', money })
   assert.match(view, /Cancellation fee ₹200\./)

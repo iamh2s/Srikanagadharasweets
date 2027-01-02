@@ -10,7 +10,8 @@ import { formatPrice } from '../data/storefront'
 export const CancelFeeLine = () => <p>If you cancel after paying, we keep {CANCEL_FEE_PERCENT}% of the price of the sweets.{' '}
   <Link className="cc-link cc-tap" to="/returns" target="_blank">Cancellation rules<span className="sr-only"> (opens in a new tab)</span></Link></p>
 
-export type CancelInfoOrder = { id: string; stage?: string; money?: OrderMoney | null; cancelledAt?: string | null }
+// deliveryBack…: only when the delivery charge, paid apart from the order, goes back too.
+export type CancelInfoOrder = { id: string; stage?: string; money?: (OrderMoney & { deliveryBackPaise?: number; deliveryBackSent?: boolean }) | null; cancelledAt?: string | null }
 
 const rupees = (paise: number) => formatPrice(paise / 100)
 const day = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' })
@@ -18,16 +19,21 @@ const day = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'long', ye
 export function OrderCancelInfo({ order }: { order: CancelInfoOrder }) {
   const { money, stage, cancelledAt } = order
   const sent = money?.refundState === 'done'
+  const charge = money?.deliveryBackPaise ? <p><strong>{money.deliveryBackSent
+    ? `We have sent the delivery charge of ${rupees(money.deliveryBackPaise)} back to you.`
+    : `The delivery charge of ${rupees(money.deliveryBackPaise)} goes back to you too, all of it.`}</strong></p> : null
   if (money && money.keptPaise !== null) return <div className="cc-stack">
     {cancelledAt && <p>Cancelled on {day.format(new Date(cancelledAt))}.</p>}
     <p>You paid {rupees(money.paidPaise)}.</p>
     {money.keptPaise > 0 && <p>Cancellation fee {rupees(money.keptPaise)}.</p>}
     {money.refundPaise > 0 && <p><strong>{sent ? `We have sent ${rupees(money.refundPaise)} back to you.`
       : `We send ${rupees(money.refundPaise)} back within ${REFUND_BUSINESS_DAYS} business days, to the account or card you paid with.`}</strong></p>}
+    {charge}
   </div>
   return <>
     {money && <p>{sent ? `We have sent ${rupees(money.refundPaise)} back to you.`
       : `${rupees(money.refundPaise)} is on its way back to you, within ${REFUND_BUSINESS_DAYS} business days.`}</p>}
+    {charge}
     {stage === 'sent' && <p>This order is on its way, so it can’t be cancelled.</p>}
     {stage === 'confirmed' && <div className="cc-stack">
       <p><strong>Need to cancel?</strong> Please call us or send us a message.</p>
