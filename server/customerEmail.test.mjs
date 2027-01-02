@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { addressed, cancelledMail, confirmedMail, deliveryChargeMail, dispatchMail, paymentFailedMail, readCustomerMail } from './dist/server/infrastructure/customerEmail.js'
+import { codeMail, moneyMail } from './dist/shared/codeMail.js'
 import { messageRound, readOrderEmail } from './dist/server/infrastructure/orderEmail.js'
 import { mailChannels, orderMails } from './dist/server/infrastructure/orderMails.js'
 
@@ -82,6 +83,17 @@ const open = { paymentState: 'PAID', quoteState: null, captures: [], payment: nu
   deliveryChargeStatus: 'NONE', deliveryChargePaise: null, deliveryPaidAt: null, deliveryRefundedAt: null, deliveryLinkId: null, deliveryLinkUrl: null,
   deliveryAddress: {}, adminArchivedAt: null, customer: { email: 'ravi@example.test' }, notifications: [] }
 const sentLink = { deliveryChargeStatus: 'SENT', deliveryChargePaise: 20600, deliveryLinkId: 'plink_checks', deliveryLinkUrl: 'https://rzp.io/rzp/checks' }
+test('the messages to a code’s person: a name is text, the subject is one short line, and the link is the shop’s own', () => {
+  const origin = 'https://store.example.invalid'
+  for (const name of ['<script>alert("1")</script>\r\nBcc: x@example.test', '"><img src=x onerror=\'1\'>', '\u0000Ra\u001bvi\u0007', 'R'.repeat(300)]) {
+    for (const mail of [codeMail({ name, email: 'fixture@gmail.com', origin, code: 'RAVI5', percentOff: 10, percent: 5 }), moneyMail({ name, email: 'fixture@gmail.com', origin, code: '<b>"5', amountPaise: 4000, paidAt: '2026-12-29T06:00:00.000Z' })]) {
+      assert.ok(!/<script|onerror='|<img src=x|<b>"5/.test(mail.html), name)
+      assert.ok(!/\p{Cc}/u.test(mail.subject) && !mail.subject.includes('Bcc') && mail.subject.length <= 150, mail.subject)
+      assert.deepEqual([...new Set([...mail.html.matchAll(/href="([^"]*)"/g)].map(match => match[1]))], [origin + '/my-code'])
+    }
+  }
+})
+
 const checks = (change = {}, linkMadeAt, paidAnother) => orderMails({ ...open, ...change }, { linkMadeAt, paidAnother }, at).map(({ mail, state, reason, canSend }) => [mail, state, reason, canSend])
 const check = (mail, change, linkMade) => checks(change, linkMade).find(([name]) => name === mail)?.slice(1)
 const row = (channel, state, lastError = null, sentAt = null) => ({ notifications: [{ channel, state, lastError, sentAt }] })

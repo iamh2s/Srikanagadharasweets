@@ -124,16 +124,22 @@ export async function orderShares(db: PrismaClient, orders: { id: string, coupon
 }
 
 // The messages sent to a code's person are in the audit log, never with the address. Every admin reads the log, so a payment is named there
-// by the start of its id only.
-const MESSAGE_SENT = "Message sent to the code's person"
+// by the start of its id only. Each is noted right before it goes; when it fails, a second row of the same request says so.
+const MESSAGE_SENT = "Message sent to the code's person", MESSAGE_NOT_SENT = "Message to the code's person failed"
+// Newest first.
+const sentMessages = (db: Prisma.TransactionClient, code?: string, detail?: string) => db.$queryRaw<{ id: string, code: string, detail: string, at: Date }[]>`
+  SELECT a."id", a."reference" AS "code", a."detail", a."occurredAt" AS "at" FROM "AdminAuditEvent" a WHERE a."action" = ${MESSAGE_SENT}
+    ${code === undefined ? Prisma.empty : Prisma.sql`AND a."reference" = ${code}`} ${detail === undefined ? Prisma.empty : Prisma.sql`AND a."detail" = ${detail}`}
+    AND NOT EXISTS (SELECT 1 FROM "AdminAuditEvent" f WHERE f."action" = ${MESSAGE_NOT_SENT} AND f."requestId" = a."requestId")
+  ORDER BY a."occurredAt" DESC, a."id" DESC`
 const messageName = (payoutId?: string) => payoutId ? 'money ' + payoutId.slice(0, 8) : 'code'
 type SentAt = (code: string, payoutId?: string) => string | null
 async function messagesSent(db: Prisma.TransactionClient, code?: string): Promise<SentAt> {
   const [sent, addresses] = await Promise.all([
-    db.adminAuditEvent.groupBy({ by: ['reference', 'detail'], where: { action: MESSAGE_SENT, reference: code }, _max: { occurredAt: true } }),
+    sentMessages(db, code),
     db.adminAuditEvent.groupBy({ by: ['reference'], where: { action: { in: ['Coupon added', 'E-mail address changed'] }, reference: code }, _max: { occurredAt: true } })])
   return (code, payoutId) => {
-    const at = sent.find(row => row.reference === code && row.detail === messageName(payoutId))?._max.occurredAt
+    const at = sent.find(row => row.code === code && row.detail === messageName(payoutId))?.at
     // A new address, or a deleted code added again, has had no message yet.
     const since = payoutId ? null : addresses.find(row => row.reference === code)?._max.occurredAt
     return at && (!since || at >= since) ? at.toISOString() : null
@@ -443,7 +449,7 @@ export function couponAdminRoutes(db: PrismaClient, adminOnly: RequestHandler, n
   })
 
   // "Your code is ready" or "we sent you money", sent now to the saved Gmail. The browser only says which one: the address, the words and
-  // the amount come from here. Only a sent message is noted, and the notes are the count of 3 a day.
+  // the amount come from here. Checked, counted and noted under the lock of the code; sent after that, so nothing waits for the mail.
   router.post('/coupons/:code/messages', body, storeOwner, async (req, res) => {
     const code = couponCode.safeParse(req.params.code)
     const input = messageInput.safeParse(req.body)
@@ -451,36 +457,38 @@ export function couponAdminRoutes(db: PrismaClient, adminOnly: RequestHandler, n
     if (!await recheckAdmin(adminOnly, req, res)) return
     if (!mail) return adminFailure(res, 503, 'MAIL_OFF', 'Emails are switched off on this server.')
     const payoutId = input.data.message === 'money' ? input.data.payoutId : undefined
-    const outcome = await db.$transaction(async tx => {
-      // Its own lock, not the coupon's row: an order with this code must not wait for the mail.
-      const [{ free }] = await tx.$queryRaw<{ free: boolean }[]>`SELECT pg_try_advisory_xact_lock(hashtext(${'sks:code-mail:' + code.data})) AS "free"`
-      if (!free) return 'SENDING'
+    const detail = messageName(payoutId)
+    const claim = await db.$transaction(async tx => {
+      await tx.$queryRaw`SELECT 1 FROM "Coupon" WHERE "code" = ${code.data} FOR UPDATE`
       const row = await tx.coupon.findFirst({ where: { code: code.data, ownerPercent: { not: null } }, select: fields })
       const payout = payoutId ? await tx.couponPayout.findFirst({ where: { id: payoutId, code: code.data }, select: payoutFields }) : null
       if (!row || (payoutId && !payout)) return 'NOT_FOUND'
       if (payout ? payout.voidedAt || payout.verifiedAt : !row.active) return 'NOT_ALLOWED_NOW'
       const email = gmail.safeParse(row.ownerEmail).data
       if (!email) return 'NO_EMAIL'
-      const detail = messageName(payoutId)
-      const sent = await tx.adminAuditEvent.findMany({ where: { action: MESSAGE_SENT, reference: row.code, detail }, orderBy: [{ occurredAt: 'desc' }, { id: 'desc' }], take: 3 })
-      if (sent.length === 3 && sent[2].occurredAt.getTime() > Date.now() - 86_400_000) return 'MAIL_LIMIT'
+      const [last, , third] = await sentMessages(tx, row.code, detail)
+      if (third && third.at.getTime() > Date.now() - 86_400_000) return 'MAIL_LIMIT'
+      // A double press. It is also longer than a mail can still be on its way.
+      if (last && last.at.getTime() > Date.now() - 15_000) return 'JUST_SENT'
       const person = { name: row.ownerName!, email, origin: new URL(mail.ordersPage).origin, code: row.code }
       const message = addressed(mail, payout ? moneyMail({ ...person, amountPaise: payout.amountPaise, paidAt: payout.paidAt.toISOString() })
         : codeMail({ ...person, percentOff: row.percentOff, percent: row.ownerPercent! }), email)
-      // The same key until one is noted as sent: when an answer got lost, the next press doesn't send it twice.
-      const key = createHash('sha256').update(JSON.stringify(message) + (sent[0]?.id ?? '')).digest('hex')
-      const result = await sendOrderEmail(mail, message, key, request)
-      if (result.kind === 'auth') console.warn(JSON.stringify({ event: 'shop_mail_auth_failed' }))
-      if (result.kind !== 'sent') return 'MAIL_NOT_SENT'
-      return recordAction(tx, res, MESSAGE_SENT, row.code, detail)
-    }, { timeout: 15_000 })
+      // The same key until one went out: when an answer got lost, the next press doesn't send it twice.
+      const key = createHash('sha256').update(JSON.stringify(message) + (last?.id ?? '')).digest('hex')
+      return { message, key, at: (await recordAction(tx, res, MESSAGE_SENT, row.code, detail)).occurredAt }
+    })
+    const result = typeof claim === 'string' ? undefined : await sendOrderEmail(mail, claim.message, claim.key, request)
+    if (result?.kind === 'auth') console.warn(JSON.stringify({ event: 'shop_mail_auth_failed' }))
+    // Takes the note back: it then counts for nothing.
+    if (result && result.kind !== 'sent') await recordAction(db, res, MESSAGE_NOT_SENT, code.data, detail)
+    const outcome = result && result.kind !== 'sent' ? 'MAIL_NOT_SENT' : claim
     const errors = { NOT_FOUND: [404, payoutId ? 'Payment unavailable.' : 'Coupon unavailable.'], NO_EMAIL: [409, 'Save the person\'s Gmail address first.'],
       NOT_ALLOWED_NOW: [409, payoutId ? 'This payment was taken back or is already confirmed.' : 'This code is off. Turn it on first.'],
-      SENDING: [409, 'A message to this person is just going out. Try again in a minute.'],
+      JUST_SENT: [409, 'This message was sent a moment ago. Try again in a minute.'],
       MAIL_LIMIT: [409, 'This message was sent 3 times today. Please call the person.'],
       MAIL_NOT_SENT: [503, 'The message was not sent. Try again in a minute.'] } as const
-    if (typeof outcome === 'string') return adminFailure(res, errors[outcome][0], outcome === 'SENDING' ? 'NOT_ALLOWED_NOW' : outcome, errors[outcome][1])
-    res.json({ data: { sentAt: outcome.occurredAt.toISOString() } })
+    if (typeof outcome === 'string') return adminFailure(res, errors[outcome][0], outcome === 'JUST_SENT' ? 'NOT_ALLOWED_NOW' : outcome, errors[outcome][1])
+    res.json({ data: { sentAt: outcome.at.toISOString() } })
   })
 
   const handleBody: ErrorRequestHandler = (error, _req, res, next) => {

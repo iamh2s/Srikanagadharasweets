@@ -12,12 +12,15 @@ export const myCodeLink = (origin: string) => origin + '/my-code'
 const SIGN_IN = 'Or open this page and sign in with this Gmail:'
 const sentOn = new Intl.DateTimeFormat('en-IN', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'Asia/Kolkata' })
 
+// One short line without control characters, whatever the name holds.
+const subject = (name: string, words: string) => `${first(name)}, ${words}`.replace(/\p{Cc}/gu, '').slice(0, 150)
+
 /** The message about a new code or a new address. */
 export function codeMail({ name, email, origin, code, percentOff, percent }: Person & { code: string; percentOff: number; percent: number }): Mail {
   const link = myCodeLink(origin)
   return {
     to: email,
-    subject: `${first(name)}, your own code ${code} is ready`,
+    subject: subject(name, `your own code ${code} is ready`),
     text: plain(name, [`you have your own code at Sri Kanagadhara Sweets: ${code}.`,
       'Please open this page and sign in with this Gmail. That is all: after that we can send you your money.', link, EARN_NOTE]),
     html: page('Your code<br>is ready', name, words('this is your own code. Share it with your friends. They pay less, and you earn.')
@@ -33,7 +36,7 @@ export function moneyMail({ name, email, origin, code, amountPaise, paidAt }: Pe
   const amount = rupees(amountPaise)
   return {
     to: email,
-    subject: `${first(name)}, we sent you ${amount}`,
+    subject: subject(name, `we sent you ${amount}`),
     text: plain(name, [`we sent you ${amount} for your code ${code}.`,
       'Please look in your bank account. When the money is there, open this page, sign in with this Gmail and press "Yes, I got the money":', link]),
     html: page('Payment<br>sent', name, words(`your friends used your code <b>${esc(code)}</b>. Thank&nbsp;you!`)

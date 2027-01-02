@@ -2728,12 +2728,18 @@ test('codes for people: the discount, the share, the bank details, the statement
   // The two messages to the person: the browser says only which one; the address, the words and the amount are the saved ones.
   const before = await db.coupon.findUniqueOrThrow({ where: { code: 'RAVI5' } })
   const notes = { action: "Message sent to the code's person" }
+  // Everything noted about the code is made this much older, so the next sending is no double press.
+  const older = (ms = 15_000) => db.$executeRaw`UPDATE "AdminAuditEvent" SET "occurredAt" = "occurredAt" - ${ms}::int * interval '1 millisecond' WHERE "reference" = 'RAVI5'`
   const say = (body, code = 'RAVI5') => admin('POST', '/coupons/' + code + '/messages', body)
   const aboutCode = { message: 'code' }, aboutMoney = { message: 'money', payoutId: kept.id }
   for (const body of [{}, [], { message: 'other' }, { message: 'money' }, { ...aboutCode, payoutId: kept.id }, { ...aboutCode, to: 'x@gmail.com' }, { ...aboutMoney, amountPaise: 1 }, { ...aboutMoney, payoutId: 'x' }, { ...aboutMoney, text: 'x' }]) {
     assert.deepEqual(await say(body), [400, 'INVALID_INPUT'], JSON.stringify(body))
   }
   for (const [body, code] of [[aboutCode, 'PLAIN10'], [aboutCode, 'NOPE5'], [aboutMoney, 'PLAIN10'], [{ ...aboutMoney, payoutId: randomUUID() }]]) assert.deepEqual(await say(body, code), [404, 'NOT_FOUND'])
+  // A payment of another code is not found, also with a code that has a person.
+  const foreign = await db.couponPayout.create({ data: { code: 'PLAIN10', amountPaise: 100, paidAt: new Date(now), paidBy: 'fixture-foreign' } })
+  assert.deepEqual(await say({ ...aboutMoney, payoutId: foreign.id }), [404, 'NOT_FOUND'])
+  await db.couponPayout.delete({ where: { id: foreign.id } })
   assert.deepEqual([await say({ ...aboutMoney, payoutId: paid.id }), mails.length, await db.adminAuditEvent.count({ where: notes })], [[409, 'NOT_ALLOWED_NOW'], 0, 0])
   // Refused or no answer: nothing is noted, and the same key goes again, so a mail whose answer got lost goes out once.
   const warnings = [], warn = console.warn
@@ -2743,7 +2749,8 @@ test('codes for people: the discount, the share, the bank details, the statement
     assert.deepEqual(await say(aboutCode), [503, 'MAIL_NOT_SENT'])
   }
   console.warn = warn
-  assert.deepEqual([warnings, (await ravi()).codeMessageSentAt], [['{"event":"shop_mail_auth_failed"}'], null])
+  const failures = await db.adminAuditEvent.findMany({ where: { action: "Message to the code's person failed" } })
+  assert.deepEqual([warnings, (await ravi()).codeMessageSentAt, failures.map(row => [row.reference, row.detail])], [['{"event":"shop_mail_auth_failed"}'], null, Array(3).fill(['RAVI5', 'code'])])
   resend = () => Response.json({ id: 'fixture-mail' })
   const [status, { sentAt }] = await say(aboutCode)
   assert.deepEqual([status, (await ravi()).codeMessageSentAt, new Set(mails.map(mail => mail.key)).size, mails.length], [200, sentAt, 1, 4])
@@ -2753,31 +2760,38 @@ test('codes for people: the discount, the share, the bank details, the statement
   assert.ok(ready.text.includes('https://store.example.invalid/my-code') && html.includes('RAVI5') && html.includes('10% off') && !/Ravi K|7890|9000000200/.test(ready.text + html))
   const [, money] = await say(aboutMoney)
   assert.deepEqual([mails.at(-1).subject, (await ravi()).lastPayout.messageSentAt, (await ravi()).codeMessageSentAt], ['Fixture, we sent you ₹40', money.sentAt, sentAt])
-  const messaged = async who => { const [, { payouts }] = await who('GET', '/coupons/RAVI5/statement?month=2026-11'); return payouts.map(row => row.messageSentAt) }
+  const messaged = async who => { const [, { payouts }] = await who('GET', '/coupons/RAVI5/statement?month=2026-11'); return payouts.map(row => row.messageSentAt).sort() }
   assert.deepEqual([await messaged(admin), await messaged(staff), (await staff('GET', '/coupons'))[1].find(coupon => coupon.code === 'RAVI5').owner.codeMessageSentAt], [[money.sentAt, null], [null, null], null])
-  // Pressed four times at once: one goes out. An order with this code doesn't wait for it.
+  // Four presses at once: one goes out, and while it is on its way nothing waits for it.
+  assert.deepEqual(await say(aboutCode), [409, 'NOT_ALLOWED_NOW'])
+  await older()
   let answerNow
   resend = () => new Promise(done => { answerNow = () => done(Response.json({ id: 'fixture-mail' })) })
   const sentBefore = mails.length
   const presses = [1, 2, 3, 4].map(() => say(aboutCode))
   while (mails.length === sentBefore) await new Promise(done => setTimeout(done, 10))
   await db.$transaction([db.$executeRaw`SET LOCAL lock_timeout = 500`, db.$queryRaw`SELECT 1 FROM "Coupon" WHERE "code" = 'RAVI5' FOR UPDATE`])
+  assert.deepEqual(await db.$queryRaw`SELECT 1 FROM pg_stat_activity WHERE "datname" = current_database() AND "state" LIKE 'idle in transaction%'`, [])
   const refused = await Promise.all(presses.map(press => Promise.race([press, new Promise(done => setTimeout(done, 1500, 'open'))])))
   answerNow()
   assert.deepEqual([refused.filter(answer => answer !== 'open'), (await Promise.all(presses)).filter(([code]) => code === 200).length, mails.length], [Array(3).fill([409, 'NOT_ALLOWED_NOW']), 1, sentBefore + 1])
   assert.notEqual(mails.at(-1).key, firstSend)
-  // Three in 24 hours, each message for itself.
+  // Three in 24 hours, each message for itself: at two, two presses at once make one more.
   resend = () => Response.json({ id: 'fixture-mail' })
-  assert.equal((await say(aboutCode))[0], 200)
+  await older()
+  assert.deepEqual((await Promise.all([1, 2].map(() => say(aboutCode)))).map(([code]) => code).sort(), [200, 409])
+  await older()
   assert.deepEqual([await say(aboutCode), (await say(aboutMoney))[0]], [[409, 'MAIL_LIMIT'], 200])
-  const oldest = await db.adminAuditEvent.findFirstOrThrow({ where: { ...notes, detail: 'code' }, orderBy: { occurredAt: 'asc' } })
+  const oldest = await db.adminAuditEvent.findFirstOrThrow({ where: { ...notes, detail: 'code', requestId: { notIn: failures.map(row => row.requestId) } }, orderBy: { occurredAt: 'asc' } })
   await db.adminAuditEvent.update({ where: { id: oldest.id }, data: { occurredAt: new Date(Date.now() - 86_401_000) } })
   assert.equal((await say(aboutCode))[0], 200)
-  // Nobody reads the address in the log.
+  // Nobody reads the address in the log: 4 code and 2 money messages that went out, 3 that failed.
   const noted = await db.adminAuditEvent.findMany({ where: notes })
-  assert.deepEqual([noted.length, [...new Set(noted.map(row => row.reference + ' ' + row.detail))].sort()], [6, ['RAVI5 code', 'RAVI5 money ' + kept.id.slice(0, 8)]])
-  assert.ok(!JSON.stringify(noted).includes('@'))
-  await db.adminAuditEvent.deleteMany({ where: { ...notes, detail: 'code', id: { not: noted.find(row => row.detail === 'code').id } } })
+  assert.deepEqual([noted.length, [...new Set(noted.map(row => row.reference + ' ' + row.detail))].sort()], [9, ['RAVI5 code', 'RAVI5 money ' + kept.id.slice(0, 8)]])
+  assert.ok(!/@|fixture\.ravi/.test(JSON.stringify([...noted, ...failures])))
+  const newest = await db.adminAuditEvent.findFirstOrThrow({ where: { ...notes, detail: 'code' }, orderBy: { occurredAt: 'desc' } })
+  await db.adminAuditEvent.deleteMany({ where: { ...notes, detail: 'code', id: { not: newest.id } } })
+  await older()
   // The test shop writes only to the shop. A code that is off is not announced; money that was paid still is.
   mailConfig.test = true
   await db.coupon.update({ where: { code: 'RAVI5' }, data: { active: false } })
@@ -2785,11 +2799,12 @@ test('codes for people: the discount, the share, the bank details, the statement
   assert.deepEqual([mails.at(-1).to, mails.at(-1).subject], ['srikanagadharasweets@gmail.com', 'TEST: Fixture, we sent you ₹40'])
   mailConfig.test = false
   for (const ownerEmail of [null, 'fixture@example.test']) {
-    await db.coupon.update({ where: { code: 'RAVI5' }, data: { active: true, ownerEmail } })
+    await db.coupon.update({ where: { code: 'RAVI5' }, data: { active: true, ownerEmail, ownerEmailKey: ownerEmail && randomUUID(), ownerEmailVerifiedAt: null } })
     assert.deepEqual(await say(aboutCode), [409, 'NO_EMAIL'])
   }
+  await older()
   // A new address has had no message yet.
-  await db.coupon.update({ where: { code: 'RAVI5' }, data: { ownerEmail: before.ownerEmail } })
+  await db.coupon.update({ where: { code: 'RAVI5' }, data: { ownerEmail: before.ownerEmail, ownerEmailKey: before.ownerEmailKey } })
   assert.notEqual((await ravi()).codeMessageSentAt, null)
   const [, readdressed] = await save({ email: 'fixture.new@gmail.com' })
   assert.deepEqual([readdressed.owner.codeMessageSentAt, (await say(aboutCode))[0], mails.at(-1).to, (await ravi()).codeMessageSentAt !== null], [null, 200, 'fixture.new@gmail.com', true])
@@ -2800,7 +2815,7 @@ test('codes for people: the discount, the share, the bank details, the statement
   const silent = await fetch('http://127.0.0.1:' + off.address().port + '/coupons/RAVI5/messages', { method: 'POST', headers: { 'X-Order-Test-Admin': storeOwner.firebaseUid, 'Content-Type': 'application/json' }, body: JSON.stringify(aboutCode) })
   assert.deepEqual([silent.status, (await silent.json()).error.code], [503, 'MAIL_OFF'])
   await new Promise(resolve => off.close(resolve))
-  await db.adminAuditEvent.deleteMany({ where: { OR: [notes, { reference: 'RAVI5', requestId: (await db.adminAuditEvent.findFirstOrThrow({ where: { reference: 'RAVI5', action: 'E-mail address changed' }, orderBy: { occurredAt: 'desc' } })).requestId }] } })
+  await db.adminAuditEvent.deleteMany({ where: { OR: [notes, { action: failures[0].action }, { reference: 'RAVI5', requestId: (await db.adminAuditEvent.findFirstOrThrow({ where: { reference: 'RAVI5', action: 'E-mail address changed' }, orderBy: { occurredAt: 'desc' } })).requestId }] } })
   await db.coupon.update({ where: { code: 'RAVI5' }, data: before })
 
   // On the page: every payment that isn't taken back. Looking changes nothing; "Yes, I got the money" counts once.
