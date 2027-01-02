@@ -15,7 +15,7 @@ import { couponAdminRoutes, orderCoupon, orderShares } from './couponStore.js'
 import { deliveryZoneAdminRoutes, deliveryZoneStore } from './deliveryZoneStore.js'
 import { deliveryZoneNames, type DeliveryZoneId } from '../deliveryZones.js'
 import { chargeSelect, endedCharge } from '../deliveryQuotes.js'
-import { mailLinkChannel } from './customerEmail.js'
+import { mailLinkChannel, type CustomerMailConfig } from './customerEmail.js'
 import { mailChannels, orderMails } from './orderMails.js'
 import { ADMIN_MESSAGES, courierChannel, HAND_SEND, payButtonSuffix, rupees, SEND_WINDOW_HOURS, UPDATE_OPT_IN_LABELS, unqueuedWhatsApp, type AdminMessage } from './whatsapp.js'
 import { adminStageFields, courierBackPaise, courierRefundDue, missingRefund, orderMoney, ownRefunds, stageWhere } from './orderStage.js'
@@ -228,6 +228,8 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
   // Given only while payments are on: asks Razorpay about these courier links; true when one became paid.
   askCharges?: (linkIds: string[]) => Promise<boolean>,
   stillFailed?: (orderId: string) => Promise<'failed' | 'later' | 'no'>,
+  // For the two messages to a code's person.
+  customerMail?: CustomerMailConfig, request: typeof fetch = fetch,
 ) {
   const router = Router()
   // The page's own timed read (X-SKS-Quiet) asks about the open courier links it is about to show, so a payment shows at once.
@@ -275,7 +277,7 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
   router.use(announcementAdminRoutes(announcementStore(db), adminOnly))
   router.use(orderAlertRoutes(db, adminOnly, whatsappEnabled))
   router.use(deliveryZoneAdminRoutes(deliveryZoneStore(db), adminOnly))
-  router.use(couponAdminRoutes(db, adminOnly, now))
+  router.use(couponAdminRoutes(db, adminOnly, now, customerMail, request))
   if (erasures) router.use(erasures)
 
   router.get('/offers', async (_req, res) => res.json({ data: await offers.list(true) }))

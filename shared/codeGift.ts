@@ -15,19 +15,22 @@ export type CodeOwner = {
   lastPayout: CodePayout | null
   // When the person first signed in on /my-code with this Gmail; no payment before that. A changed address starts again.
   emailVerifiedAt: string | null
+  // When the shop last sent "your code is ready" to the address saved now; null: never, or not the store owner.
+  codeMessageSentAt: string | null
 }
 // Why to look at an order before paying its share: the person's own phone, or an address they ordered to with it.
 export type ShareFlag = 'OWNER' | 'SAME_ADDRESS'
 // The admin order's field `couponShare`: the shop keeps sweetsPaise − sharePaise.
 export type OrderShare = { name: string, percent: number, sweetsPaise: number, sharePaise: number, flags: ShareFlag[] }
 // verifiedAt: the person pressed "Yes, I got the money" on /my-code. Then it can't be taken back.
-export type CodePayout = { id: string, amountPaise: number, paidAt: string, voidedAt: string | null, verifiedAt: string | null }
+// messageSentAt: when the shop last sent "we sent you money" for it; null: never, or not the store owner.
+export type CodePayout = { id: string, amountPaise: number, paidAt: string, voidedAt: string | null, verifiedAt: string | null, messageSentAt: string | null }
 // What /my-code shows the signed-in person: GET /api/v1/receipt, and the answer of POST /api/v1/receipt/verify with {} (right
 // after the sign-in) and of POST /api/v1/receipt/confirm with { id }, a payment's id. Every code whose saved address is the visitor's own Gmail; none: name null and codes [].
 // name is the first word of the person's name. verifiedAt: when this Gmail was confirmed. payouts: the newest 12 that count.
 export type MyCodes = { name: string | null, codes: {
   code: string, percentOff: number, percent: number, active: boolean, verifiedAt: string | null
-  payouts: Omit<CodePayout, 'voidedAt'>[]
+  payouts: Omit<CodePayout, 'voidedAt' | 'messageSentAt'>[]
 }[] }
 // GET /api/v1/admin/coupons/:code/statement?month=2026-12. day is when the parcel was sent, or paid while it is not sent.
 export type CodeStatement = {
