@@ -44,12 +44,14 @@ function paymentCheck({ orderStatus, paidAt, paymentFailed }: CheckedOrder): Che
   return { tone: 'none', words: orderStatus === 'Expired' ? 'Not paid: the time to pay is over' : 'Not paid yet' }
 }
 
-function mailCheck({ state, at: time, reason }: OrderMail): Check {
-  const why = reason ? mailReasons[reason] ?? 'it could not be sent' : ''
+function mailCheck({ state, at: time, reason, canSend }: OrderMail): Check {
+  // The server sends codes only; one this page does not know gets a plain sentence.
+  const why = reason && mailReasons[reason] ? ': ' + mailReasons[reason] : '. It did not go out.'
   if (state === 'sent') return { tone: 'ok', words: 'Sent' + at(time) }
-  if (state === 'failed') return { tone: 'bad', words: 'Failed: ' + (why || 'it could not be sent') }
-  if (state === 'waiting') return { tone: 'wait', words: why ? 'Waiting: ' + why : 'Going out now' }
-  return { tone: 'none', words: 'Not yet' }
+  if (state === 'failed') return { tone: 'bad', words: 'Failed' + why }
+  if (state === 'waiting') return { tone: 'wait', words: reason ? 'Waiting' + why : 'Going out now' }
+  // Nothing was ever made: with a button it can still be sent (an order from before the emails).
+  return { tone: 'none', words: canSend ? 'Not sent' : 'Not yet' }
 }
 
 /** Only when there is money to speak of: the sweets' refunds, and the delivery charge that goes back. */

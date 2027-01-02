@@ -1729,6 +1729,11 @@ test('checks for this order: a sign and a word in every row, and a send button o
   assert.doesNotMatch(html, /Money back/)
   // Archived, or a screen that only shows: the same rows, no button.
   assert.doesNotMatch(draw({ mails }, false), /<button/)
+  // An order from before the emails: nothing was ever made, and it can be sent.
+  assert.match(text(draw({ mails: [mail('order_confirmed', 'not_yet', { canSend: true })] })), /– Order confirmed Not sent Send now/)
+  // A reason this page does not know: a plain sentence, never the code.
+  assert.match(text(draw({ mails: [mail('order_confirmed', 'failed', { reason: 'NEW_CODE' })] })), /✗ Order confirmed Failed\. It did not go out\./)
+  assert.match(text(draw({ mails: [mail('order_confirmed', 'waiting', { reason: 'NEW_CODE' })] })), /… Order confirmed Waiting\. It did not go out\./)
   // E-mails off: the payment alone.
   assert.doesNotMatch(draw({ mails: [] }), /Emails to|<button/)
   assert.equal(draw({ orderStatus: undefined }), '')
