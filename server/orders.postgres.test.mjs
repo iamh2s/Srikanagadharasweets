@@ -2127,7 +2127,8 @@ test('order stages: payment failures, the processing marker, DB-only reads and t
   // Right before the "payment failed" email: money on its way, a later try, or "Pay" pressed again stops it.
   assert.equal(await checker.stillFailed(failing.id), true)
   for (const status of ['captured', 'authorized', 'created', 'failed']) {
-    tried(3, status, now)
+    // Money counts whenever it was tried; another failure only when it came later.
+    tried(3, status, status === 'failed' ? now : found)
     assert.equal(await checker.stillFailed(failing.id), false, status)
   }
   gatewayPayments.delete('pay_stagetry3')

@@ -1483,13 +1483,17 @@ test('the admin page’s quiet read shows a paid courier link at once; any other
   assert.ok(Date.now() - started < 5_000)
   razorpay.slow.delete(waiting.path)
 
-  // An order that is only the start of the next page is not asked about.
+  // An order that is only the start of the next page is not asked about. A day of its own, so no other order is in the list.
   const next = await withLink()
-  const before = (await db.commerceOrder.findMany({ where: { adminArchivedAt: null, id: { not: next.id } }, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 20 })).at(-1)
-  await db.commerceOrder.update({ where: { id: next.id }, data: { createdAt: new Date(before.createdAt.getTime() - 1) } })
-  const page = await read('', '1')
-  assert.deepEqual([page.length, page.some(order => order.reference === next.id)], [20, false])
-  assert.equal(next.asked(), 0)
+  const day = n => new Date(Date.UTC(2001, 0, 1, 6, n))
+  await db.commerceOrder.update({ where: { id: next.id }, data: { createdAt: day(0) } })
+  const copy = Object.fromEntries(Object.entries(await row(next.id)).filter(([, value]) => value !== null))
+  const newer = Array.from({ length: 20 }, (_, n) => ({ ...copy, id: randomUUID(), idempotencyKey: randomUUID(), createdAt: day(n + 1),
+    deliveryChargeStatus: 'NONE', deliveryChargePaise: null, deliveryLinkId: null, deliveryLinkUrl: null }))
+  await db.commerceOrder.createMany({ data: newer })
+  const page = await read('?from=2001-01-01&to=2001-01-01', '1')
+  assert.deepEqual([page.length, page.some(order => order.reference === next.id), next.asked()], [20, false, 0])
+  await db.commerceOrder.deleteMany({ where: { id: { in: newer.map(order => order.id) } } })
 
   // An expired link changes nothing, and a cancelled order is not asked about.
   const expired = await withLink()
