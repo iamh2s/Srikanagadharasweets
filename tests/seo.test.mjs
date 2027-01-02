@@ -638,13 +638,13 @@ test('the new answers of 2 January are on their pages, and the maida, laddu and 
   const faq = await answers('/faq')
   assert.equal(faq['Do you have cash on delivery?'], 'No. Payment is online only: UPI, card, net banking or wallet. We send your sweets only after your payment is confirmed.')
   // For people with an allergy: every sweet with maida is named, and every other one with wheat.
-  const [maida, other, kitchen] = faq['Which sweets have maida?'].split('. ')
+  const [maida, other, kitchen, call] = faq['Which sweets have maida?'].split('. ')
   assert.deepEqual(listed(maida.replace(/^Six of our sweets: /, '')), names(catalogProducts.filter(product => ingredients(product).includes('maida'))))
   assert.equal(listed(maida.replace(/^Six of our sweets: /, '')).length, 6)
   assert.deepEqual(listed(other.replace(/ are made with wheat and corn flour$/, '')),
     names(catalogProducts.filter(product => /wheat/.test(ingredients(product)) && !ingredients(product).includes('maida'))))
   for (const name of listed(other.replace(/ are made .*$/, ''))) assert.match(ingredients({ name }), /wheat, corn flour/, name)
-  assert.equal(kitchen, 'All our sweets are made in the same kitchen, so any sweet may have small traces of wheat.')
+  assert.equal(kitchen + '. ' + call, 'All our sweets are made in the same kitchen, so any sweet may have small traces of wheat. If you have a wheat allergy, please call us before you order.')
   const asked = node(graphOf(await htmlFor('/faq')), 'FAQPage').mainEntity.map(item => item.name)
   assert.equal(asked[asked.indexOf('How do I order?') + 1], 'Do you have cash on delivery?')
   assert.equal(asked[asked.indexOf('Which sweets have nuts?') + 1], 'Which sweets have maida?')
