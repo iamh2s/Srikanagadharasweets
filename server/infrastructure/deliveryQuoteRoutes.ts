@@ -29,7 +29,7 @@ export const quoteMessages: Record<string, string> = {
   MESSAGE_WAITING: 'The email is just going out. Try again in a minute.',
   NO_EMAIL: 'No email can go to this customer: there is no email address, or emails are off. Nothing was changed.',
   NOT_FOUND: 'Order unavailable.',
-  NOT_DUE: 'This order has no courier charge to refund.',
+  NOT_DUE: 'This order has no delivery charge to send back.',
   COURIER_REFUND_UNCONFIRMED: 'Razorpay did not answer. Press again in a minute: the money is never sent twice.',
   COURIER_REFUND_FAILED: 'Razorpay did not send the delivery charge back. Look at this payment and your balance in Razorpay, then press again.',
   QUOTE_CAP: 'This order has had 20 delivery charges. Cancel it and ask the customer to order again.',

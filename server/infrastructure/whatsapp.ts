@@ -295,6 +295,8 @@ type QuoteRecheck = { id: string, subtotalPaise: number, discountPaise: number, 
   whatsappOptInLabel: string | null, buyerName: string | null, paidAt: Date | null, cancelledAt: Date | null, captured: boolean, totalPaise: number, refundedPaise: number,
   deliveryChargeStatus: string, deliveryChargePaise: number | null, deliveryPaidAt: Date | null, deliveryLinkId: string | null, deliveryLinkUrl: string | null }
 
+// A paid courier charge of a cancelled order "o" goes back: cancelled before it was sent, or before the charge was paid (orderStage.ts courierBackPaise).
+export const cancelReturnsCourier = Prisma.sql`COALESCE(o."cancelledAt" IS NOT NULL AND (o."dispatchedAt" IS NULL OR o."deliveryPaidAt" >= o."cancelledAt"), false)`
 // What went back of an order "o", or goes back.
 export const refundedPaise = Prisma.sql`GREATEST(COALESCE(o."cancelRefundPaise", 0), (SELECT COALESCE(SUM(r."amountPaise"), 0) FROM "CommerceRefund" r
   WHERE r."orderId" = o."id" AND r."providerPaymentId" IS NULL AND r."state" <> 'FAILED'))::int`
@@ -426,8 +428,9 @@ export function whatsAppSender(db: PrismaClient, config: WhatsAppConfig, request
     if (typeof contact !== 'string' || !mobile.test(contact)) return fail('INVALID_NUMBER')
     // An admin's message (owner, 21 Dec): sent only while the order still fits it.
     if (row.channel === 'WA_CANCELLED') {
-      if (order.paymentState !== 'PAID' || !order.refundedPaise || (!order.cancelledAt && order.refundedPaise < order.totalPaise)) return fail('NOT_ELIGIBLE')
-      return post(contact, messages.cancelled, cancelledParameters({ ...order, refundedPaise: order.refundedPaise + courierBackPaise(order, order.refundedPaise) }))
+      const backPaise = order.refundedPaise + courierBackPaise(order, order.refundedPaise)
+      if (order.paymentState !== 'PAID' || !backPaise || (!order.cancelledAt && order.refundedPaise < order.totalPaise)) return fail('NOT_ELIGIBLE')
+      return post(contact, messages.cancelled, cancelledParameters({ ...order, refundedPaise: backPaise }))
     }
     if (row.channel.startsWith('WA_DC_')) {
       const button = payButtonSuffix(order.deliveryLinkUrl)

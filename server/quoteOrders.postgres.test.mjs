@@ -2043,11 +2043,17 @@ test('admin WhatsApp messages: the shop sends the confirmed, cancelled and deliv
     assert.deepEqual(await say(cancelled.id, { message: 'order_cancelled' }), [202, 'queued'])
     assert.deepEqual(await sent(), [['sks_order_cancelled', 'Quote', cancelled.id, '140']])
     // With a paid courier charge that goes back: the sum.
-    const both = await paidOrder()
-    await db.commerceOrder.update({ where: { id: both.id }, data: { deliveryChargeStatus: 'PAID', deliveryChargePaise: 10300, deliveryPaidAt: new Date(now) } })
-    assert.equal((await refund({ orderId: both.id, amountPaise: 14000, reason: 'CUSTOMER_REQUEST', cancel: 'customer' })).status, 201)
-    assert.deepEqual(await say(both.id, { message: 'order_cancelled' }), [202, 'queued'])
-    assert.deepEqual(await sent(), [['sks_order_cancelled', 'Quote', both.id, '243']])
+    for (const [amountPaise, sum] of [[14000, '243'], [0, '103']]) {
+      const both = await paidOrder()
+      await db.commerceOrder.update({ where: { id: both.id }, data: { deliveryChargeStatus: 'PAID', deliveryChargePaise: 10300, deliveryPaidAt: new Date(now) } })
+      assert.equal((await refund({ orderId: both.id, amountPaise, reason: 'CUSTOMER_REQUEST', cancel: 'customer' })).status, 201)
+      assert.deepEqual(await say(both.id, { message: 'order_cancelled' }), [202, 'queued'])
+      assert.deepEqual(await sent(), [['sks_order_cancelled', 'Quote', both.id, sum]])
+    }
+    // Nothing goes back at all: no message.
+    const nothing = await paidOrder()
+    assert.equal((await refund({ orderId: nothing.id, amountPaise: 0, reason: 'CUSTOMER_REQUEST', cancel: 'customer' })).status, 201)
+    assert.deepEqual(await say(nothing.id, { message: 'order_cancelled' }), [409, 'NOT_ALLOWED_NOW'])
     assert.equal(await db.commerceNotification.count({ where: { orderId: cancelled.id, channel: 'WHATSAPP' } }), 0)
     // A confirmation queued just before the cancel is not sent.
     const late = await paidOrder()

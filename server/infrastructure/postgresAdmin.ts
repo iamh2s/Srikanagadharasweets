@@ -17,7 +17,7 @@ import { deliveryZoneNames, type DeliveryZoneId } from '../deliveryZones.js'
 import { chargeSelect, endedCharge } from '../deliveryQuotes.js'
 import { mailLinkChannel } from './customerEmail.js'
 import { ADMIN_MESSAGES, courierChannel, payButtonSuffix, rupees, SEND_WINDOW_HOURS, UPDATE_OPT_IN_LABELS, unqueuedWhatsApp, type AdminMessage } from './whatsapp.js'
-import { adminStageFields, courierRefundDue, missingRefund, orderMoney, ownRefunds, stageWhere } from './orderStage.js'
+import { adminStageFields, courierBackPaise, courierRefundDue, missingRefund, orderMoney, ownRefunds, stageWhere } from './orderStage.js'
 import { orderStages } from '../../shared/orderStages.js'
 import type { OrderShare } from '../../shared/codeGift.js'
 
@@ -123,7 +123,7 @@ function whatsAppMessages(row: OrderRow, enabled: boolean) {
     // The confirmation keeps the sender's rule: only within 24 h of payment (SEND_WINDOW_HOURS).
     order_confirmed: row.paymentState === 'PAID' && !row.cancelledAt && Boolean(row.paidAt) && row.paidAt!.getTime() > Date.now() - SEND_WINDOW_HOURS * 3_600_000,
     // Its text names the money sent back, so it needs some.
-    order_cancelled: row.paymentState === 'PAID' && over && back > 0,
+    order_cancelled: row.paymentState === 'PAID' && over && back + courierBackPaise(row, back) > 0,
     delivery_charge: row.deliveryChargeStatus === 'SENT' && Boolean(row.deliveryLinkId && payButtonSuffix(row.deliveryLinkUrl)) && !over,
   }
   const done = (message: AdminMessage) => status[message] === 'queued' || status[message] === 'sent'

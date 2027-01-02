@@ -7,7 +7,7 @@ import type { PrismaClient } from '../generated/prisma/client.js'
 import { emailRound, type OrderEmailConfig, sendOrderEmail } from './orderEmail.js'
 import { courierBackPaise } from './orderStage.js'
 import { trustedShortUrl } from './paymentLinks.js'
-import { buyerFirstName, cancelledParameters, claimNotification, courierChannel, deliveryChargeParameters, dispatchParameters, istTime, orderParameters, type Outcome, PAY_BUTTON_BASE, payButtonSuffix,
+import { buyerFirstName, cancelledParameters, cancelReturnsCourier, claimNotification, courierChannel, deliveryChargeParameters, dispatchParameters, istTime, orderParameters, type Outcome, PAY_BUTTON_BASE, payButtonSuffix,
   recordNotification, refundedPaise, REQUEST_TOPICS, rupees, SEND_WINDOW_HOURS, sweetsText } from './whatsapp.js'
 
 // The customer's own order emails (owner, 31 Dec: no WhatsApp for now): the words and the look. Each is a colour version and
@@ -105,7 +105,7 @@ export function customerEmailSender(db: PrismaClient, config: CustomerMailConfig
     FROM since, "CommerceOrder" o JOIN "Customer" c ON c."id" = o."customerId" CROSS JOIN LATERAL (SELECT ${refundedPaise} AS "back") r
     CROSS JOIN LATERAL (VALUES
       ('MAIL_CONFIRMED', o."cancelledAt" IS NULL AND r."back" < o."totalPaise" AND o."paidAt" > since."at"),
-      ('MAIL_CANCELLED', o."cancelledAt" > since."at" AND r."back" > 0),
+      ('MAIL_CANCELLED', o."cancelledAt" > since."at" AND (r."back" > 0 OR (o."deliveryChargeStatus" = 'PAID' AND ${cancelReturnsCourier}))),
       ('MAIL_DISPATCH', o."cancelledAt" IS NULL AND r."back" < o."totalPaise" AND o."dispatchedAt" > since."at"),
       ('ML_DC_' || left(encode(sha256(convert_to(o."deliveryLinkId", 'UTF8')), 'hex'), 10), o."cancelledAt" IS NULL AND r."back" < o."totalPaise"
         AND o."deliveryChargeStatus" = 'SENT' AND o."deliveryLinkUrl" LIKE ${PAY_BUTTON_BASE + '%'} AND EXISTS (SELECT 1 FROM "AdminAuditEvent" a
@@ -133,7 +133,10 @@ export function customerEmailSender(db: PrismaClient, config: CustomerMailConfig
     if (!order?.paid || !order.email || !mailable.test(order.email)) return fail('NOT_ELIGIBLE')
     const { email } = order
     const send = async (mail: CustomerMail) => order.inWindow ? sendOrderEmail(config, addressed(config, mail, email), row.id, request) : fail('GAVE_UP')
-    if (row.channel === 'MAIL_CANCELLED') return order.cancelledAt && order.refundedPaise > 0 ? send(cancelledMail({ ...order, deliveryBackPaise: courierBackPaise(order, order.refundedPaise) })) : fail('NOT_ELIGIBLE')
+    if (row.channel === 'MAIL_CANCELLED') {
+      const deliveryBackPaise = courierBackPaise(order, order.refundedPaise)
+      return order.cancelledAt && order.refundedPaise + deliveryBackPaise > 0 ? send(cancelledMail({ ...order, deliveryBackPaise })) : fail('NOT_ELIGIBLE')
+    }
     if (order.cancelledAt || order.refundedPaise >= order.totalPaise) return fail('NOT_ELIGIBLE')
     if (row.channel === 'MAIL_DISPATCH') return order.dispatchedAt ? send(dispatchMail(order)) : fail('NOT_ELIGIBLE')
     if (row.channel === 'MAIL_CONFIRMED') {
