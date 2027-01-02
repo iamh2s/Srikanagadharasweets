@@ -82,7 +82,7 @@ const open = { paymentState: 'PAID', quoteState: null, captures: [], payment: nu
   deliveryChargeStatus: 'NONE', deliveryChargePaise: null, deliveryPaidAt: null, deliveryRefundedAt: null, deliveryLinkId: null, deliveryLinkUrl: null,
   deliveryAddress: {}, adminArchivedAt: null, customer: { email: 'ravi@example.test' }, notifications: [] }
 const sentLink = { deliveryChargeStatus: 'SENT', deliveryChargePaise: 20600, deliveryLinkId: 'plink_checks', deliveryLinkUrl: 'https://rzp.io/rzp/checks' }
-const checks = (change = {}, linkMade) => orderMails({ ...open, ...change }, linkMade, at).map(({ mail, state, reason, canSend }) => [mail, state, reason, canSend])
+const checks = (change = {}, linkMadeAt, paidAnother) => orderMails({ ...open, ...change }, { linkMadeAt, paidAnother }, at).map(({ mail, state, reason, canSend }) => [mail, state, reason, canSend])
 const check = (mail, change, linkMade) => checks(change, linkMade).find(([name]) => name === mail)?.slice(1)
 const row = (channel, state, lastError = null, sentAt = null) => ({ notifications: [{ channel, state, lastError, sentAt }] })
 
@@ -105,6 +105,11 @@ test('a failed payment has its own check, only while the order waits for money',
   const unpaid = { paymentState: 'UNPAID', paidAt: null, payment: { failedAt: ago(30), reportedAt: null } }
   assert.deepEqual(checks(unpaid), [['payment_failed', 'not_yet', null, true]])
   assert.deepEqual(checks({ ...unpaid, payment: { failedAt: ago(1), reportedAt: null } }), [['payment_failed', 'waiting', null, false]])
+  assert.deepEqual(checks(unpaid, undefined, true), [])
+  // The first 15 minutes belong to the customer, also when an earlier failure had its email.
+  const minutes = n => ({ ...unpaid, payment: { failedAt: new Date(at - n * 60_000), reportedAt: null } }), had = row('MAIL_PAY_FAILED', 'SENT')
+  assert.deepEqual([checks(minutes(14)), checks(minutes(15))], [[['payment_failed', 'waiting', 'ANOTHER_TRY', false]], [['payment_failed', 'waiting', null, false]]])
+  assert.deepEqual([checks({ ...minutes(14), ...had }), checks({ ...minutes(15), ...had })], [[['payment_failed', 'sent', null, false]], [['payment_failed', 'sent', null, true]]])
   for (const other of [{ payment: { failedAt: null, reportedAt: null } }, { payment: { failedAt: ago(1), reportedAt: ago(1) } }, { quoteState: 'QUOTED' }, { cancelledAt: ago(1) }, { captures: [{}] }, { paymentState: 'PAYMENT_REVIEW' }]) {
     assert.deepEqual(checks({ ...unpaid, ...other }), [])
     assert.deepEqual(checks({ ...unpaid, ...other, ...row('MAIL_PAY_FAILED', 'SENT') }), [['payment_failed', 'sent', null, false]])

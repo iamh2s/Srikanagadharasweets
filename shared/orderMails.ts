@@ -8,8 +8,8 @@ export type OrderMail = {
   state: 'sent' | 'waiting' | 'failed' | 'not_yet'
   // Only for sent: the table keeps no time for the others.
   at: string | null
-  // On failed, and on a waiting one that waits for its next try.
-  reason: 'NO_EMAIL' | 'NO_ANSWER' | 'DAY_LIMIT' | 'KEY_REFUSED' | 'GAVE_UP' | 'NOT_FITTING' | null
+  // On failed, and on a waiting one that waits for its next try. ANOTHER_TRY: the payment failed just now, so the customer gets time to try again.
+  reason: 'NO_EMAIL' | 'NO_ANSWER' | 'DAY_LIMIT' | 'KEY_REFUSED' | 'GAVE_UP' | 'NOT_FITTING' | 'ANOTHER_TRY' | null
   canSend: boolean
 }
 // Why the last try to pay failed: a code from our own list, never Razorpay's text.

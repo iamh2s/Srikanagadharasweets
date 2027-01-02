@@ -1,5 +1,5 @@
 import type { OrderMail, OrderMailName } from '../../shared/orderMails.js'
-import { LINK_DAYS, mailable, mailLinkChannel } from './customerEmail.js'
+import { LINK_DAYS, mailable, mailLinkChannel, PAY_FAILED_WAIT_MINUTES } from './customerEmail.js'
 import { courierBackPaise, orderMoney } from './orderStage.js'
 import { trustedShortUrl } from './paymentLinks.js'
 import { payButtonSuffix, SEND_WINDOW_HOURS } from './whatsapp.js'
@@ -17,8 +17,8 @@ export const mailChannels = (order: { deliveryLinkId: string | null }) => ({
   order_on_its_way: 'MAIL_DISPATCH', shop_new_order: 'MAIL_SHOP_ORDER', shop_charge_paid: 'MAIL_SHOP_DC' } satisfies Record<OrderMailName, string>)
 
 // Every email of an order with its state, and whether the admin may send it now: the senders' own rules (customerEmail.ts, orderEmail.ts).
-// `linkMadeAt`: when the open courier link was made, from the audit log.
-export function orderMails(order: MailOrder, linkMadeAt?: Date, now = Date.now()): OrderMail[] {
+// `linkMadeAt`: when the open courier link was made, from the audit log. `paidAnother`: the customer paid another order after this one's failure.
+export function orderMails(order: MailOrder, { linkMadeAt, paidAnother }: { linkMadeAt?: Date, paidAnother?: boolean } = {}, now = Date.now()): OrderMail[] {
   const rows = new Map(order.notifications.map(row => [row.channel, row]))
   const channels = mailChannels(order)
   const back = orderMoney(order)?.refundPaise ?? 0
@@ -28,11 +28,13 @@ export function orderMails(order: MailOrder, linkMadeAt?: Date, now = Date.now()
   const courier = open && (order.deliveryPaise === 0 || order.deliveryLinkId !== null)
   const moneyBack = paid && order.cancelledAt !== null && back + courierBackPaise(order, back) > 0
   const failed = order.paymentState === 'UNPAID' && order.payment?.failedAt != null && !order.payment.reportedAt && order.quoteState === null
-    && !order.cancelledAt && !order.captures.length
+    && !order.cancelledAt && !order.captures.length && !paidAnother
+  // The customer may still try again: this email waits.
+  const anotherTry = failed && order.payment!.failedAt!.getTime() > now - PAY_FAILED_WAIT_MINUTES * 60_000
   // [mail, belongs to this order, may go now, when its event was]
   const list: [OrderMailName, boolean, boolean, (Date | null)?][] = [
     ['order_confirmed', open, open, order.paidAt],
-    ['payment_failed', failed, failed, order.payment?.failedAt],
+    ['payment_failed', failed, failed && !anotherTry, order.payment?.failedAt],
     ['order_cancelled', moneyBack, moneyBack, order.cancelledAt],
     ['delivery_charge', courier, open && order.deliveryChargeStatus === 'SENT' && order.deliveryLinkUrl !== null && trustedShortUrl(order.deliveryLinkUrl)
       && Boolean(payButtonSuffix(order.deliveryLinkUrl)) && linkMadeAt !== undefined && linkMadeAt.getTime() > now - LINK_DAYS * day, linkMadeAt],
@@ -45,6 +47,7 @@ export function orderMails(order: MailOrder, linkMadeAt?: Date, now = Date.now()
     const noAddress = to === 'customer' && !mailable.test(order.customer.email ?? '')
     const row = rows.get(channels[mail])
     const may = fits && !closed && !noAddress
+    if (!row && mail === 'payment_failed' && anotherTry && !closed && !noAddress) return { mail, to, state: 'waiting', at: null, reason: 'ANOTHER_TRY', canSend: false }
     if (!row) {
       // Within 24 hours of its event the sender makes the row by itself.
       const coming = may && since != null && since.getTime() > now - SEND_WINDOW_HOURS * 3_600_000

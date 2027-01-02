@@ -155,16 +155,22 @@ async function courierRefunds(db: PrismaClient, rows: OrderRow[]) {
     id: detail?.match(/rfnd_\w+$/)?.[0] ?? null }]))
 }
 
-// When the open courier link of each order was made: it is only in the audit log.
-async function courierLinksMade(db: Prisma.TransactionClient, rows: OrderRow[]) {
+// What the email checks need from outside the order: when its open courier link was made (only in the audit log), and whether the
+// customer paid another order after this one's payment failed.
+async function mailFacts(db: Prisma.TransactionClient, rows: OrderRow[]) {
   const reference = { in: rows.filter(row => row.deliveryChargeStatus === 'SENT').map(row => row.id) }
   const events = reference.in.length ? await db.adminAuditEvent.findMany({ where: { action: 'Delivery charge sent', reference },
     orderBy: { occurredAt: 'asc' }, select: { reference: true, occurredAt: true } }) : []
-  return new Map(events.map(event => [event.reference, event.occurredAt]))
+  const made = new Map(events.map(event => [event.reference, event.occurredAt]))
+  const failed = rows.filter(row => row.paymentState === 'UNPAID' && row.payment?.failedAt)
+  const paid = failed.length ? await db.commerceOrder.findMany({ where: { OR: failed.map(row => ({ customerId: row.customerId, paidAt: { gt: row.payment!.failedAt! } })) },
+    select: { customerId: true, paidAt: true } }) : []
+  return new Map(rows.map(row => [row.id, { linkMadeAt: made.get(row.id),
+    paidAnother: paid.some(other => other.customerId === row.customerId && row.payment?.failedAt && other.paidAt! > row.payment.failedAt) }]))
 }
 
 function asOrder(row: OrderRow, at: number, whatsappEnabled: boolean, shares: Map<string, OrderShare>, emailsEnabled: boolean,
-  courier: Awaited<ReturnType<typeof courierRefunds>>, linksMade: Awaited<ReturnType<typeof courierLinksMade>>) {
+  courier: Awaited<ReturnType<typeof courierRefunds>>, facts: Awaited<ReturnType<typeof mailFacts>>) {
   const date = row.dispatchDate.toISOString().slice(0, 10)
   const [start, end] = row.deliverySlot === 'morning' ? ['09:00', '12:00']
     : row.deliverySlot === 'afternoon' ? ['14:00', '18:00'] : ['', '']
@@ -190,7 +196,7 @@ function asOrder(row: OrderRow, at: number, whatsappEnabled: boolean, shares: Ma
       ? { state: automaticRow(row)!.state, lastError: automaticRow(row)!.lastError } : unqueuedWhatsApp(row),
     whatsappMessages: whatsAppMessages(row, whatsappEnabled).public,
     emails: customerEmails(row, emailsEnabled),
-    mails: emailsEnabled ? orderMails(row, linksMade.get(row.id)) : [],
+    mails: emailsEnabled ? orderMails(row, facts.get(row.id)) : [],
     paymentFailed: row.paymentState === 'UNPAID' && row.payment?.failedAt ? { at: row.payment.failedAt, reason: row.payment.failureCode ?? 'other' } : null,
     orderStatus: row.paymentState === 'PAID' ? 'Paid' : row.paymentState === 'PAYMENT_REVIEW' ? 'Payment review'
       : row.expiresAt.getTime() <= at ? 'Expired' : 'Awaiting payment',
@@ -361,8 +367,8 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
       where: { AND: [where, ...(stage ? [stageWhere(stage, at)] : []), ...(anchor ? [{ OR: [{ createdAt: { lt: anchor.createdAt } }, { createdAt: anchor.createdAt, id: { lt: anchor.id } }] }] : [])] },
       include: orderData, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: 21,
     }))
-    const [shares, courier, linksMade] = await Promise.all([orderShares(db, rows), courierRefunds(db, rows), courierLinksMade(db, rows)])
-    res.json({ data: rows.slice(0, 20).map(row => asOrder(row, at, whatsappEnabled, shares, emailsEnabled, courier, linksMade)), nextCursor: rows.length > 20 ? rows[19].id : null,
+    const [shares, courier, facts] = await Promise.all([orderShares(db, rows), courierRefunds(db, rows), mailFacts(db, rows)])
+    res.json({ data: rows.slice(0, 20).map(row => asOrder(row, at, whatsappEnabled, shares, emailsEnabled, courier, facts)), nextCursor: rows.length > 20 ? rows[19].id : null,
       whatsappCodes: await codes })
   })
   router.get('/orders/:id', async (req, res) => {
@@ -371,7 +377,7 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
     const [order] = await freshOrders(req, () => db.commerceOrder.findMany({ where: { id: id.data, adminArchivedAt: null }, include: orderData }))
     if (!order) return adminFailure(res, 404, 'NOT_FOUND', 'Order unavailable.')
     res.json({ data: asOrder(order, now(), whatsappEnabled, await orderShares(db, [order]), emailsEnabled, await courierRefunds(db, [order]),
-      await courierLinksMade(db, [order])) })
+      await mailFacts(db, [order])) })
   })
 
   // An admin sends one of three WhatsApp templates (owner, 21 Dec). Only the message name comes from the client; the
@@ -425,7 +431,7 @@ export function postgresAdminRoutes(db: PrismaClient, offers: SpecialOfferStore,
       const order = await tx.commerceOrder.findFirst({ where: { id: id.data, adminArchivedAt: null }, include: orderData })
       if (!order) return 'NOT_FOUND'
       if (!emailsEnabled) return 'NO_EMAIL'
-      const check = orderMails(order, (await courierLinksMade(tx, [order])).get(order.id)).find(item => item.mail === mail)
+      const check = orderMails(order, (await mailFacts(tx, [order])).get(order.id)).find(item => item.mail === mail)
       if (!check?.canSend) return check?.reason === 'NO_EMAIL' ? 'NO_EMAIL' : check?.state === 'waiting' ? 'MESSAGE_WAITING' : 'NOT_ALLOWED_NOW'
       const row = { orderId: order.id, channel: mailChannels(order)[mail] }
       if (check.state === 'waiting') {

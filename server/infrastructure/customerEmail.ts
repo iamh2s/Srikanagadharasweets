@@ -105,18 +105,24 @@ export const mailLinkChannel = (linkId: string) => courierChannel(linkId).replac
 export const LINK_DAYS = 7
 const handNames: Record<string, OrderMailName> = { MAIL_CONFIRMED: 'order_confirmed', MAIL_PAY_FAILED: 'payment_failed', MAIL_CANCELLED: 'order_cancelled', MAIL_DISPATCH: 'order_on_its_way' }
 
-type Recheck = { id: string, erased: boolean, buyerName: string | null, email: string | null, paid: boolean, payFailed: boolean, cancelledAt: Date | null, inWindow: boolean, linkWorks: boolean,
+type Recheck = { id: string, erased: boolean, buyerName: string | null, email: string | null, paid: boolean, payFailed: boolean, waited: boolean, cancelledAt: Date | null, inWindow: boolean, linkWorks: boolean,
   totalPaise: number, refundedPaise: number, deliveryPaise: number, dispatchDate: Date, deliverySlot: string, deliveryMinDays: number | null, deliveryMaxDays: number | null,
   dispatchedAt: Date | null, courierName: string | null, trackingNumber: string | null,
   deliveryChargeStatus: string, deliveryChargePaise: number | null, deliveryPaidAt: Date | null, deliveryLinkId: string | null, deliveryLinkUrl: string | null }
 
-// The last try to pay the order "o" (payment row "p") failed and nothing else happened since: no money, no check, no cancel. orderMails.ts has the same rule.
+// How long the email about a failed payment waits. It must stay longer than the time in which Razorpay still takes an approved payment
+// (12 minutes, set in its dashboard), or someone reads "not paid" and the money still arrives.
+export const PAY_FAILED_WAIT_MINUTES = 15
+const waited = Prisma.sql`p."failedAt" <= now() - ${PAY_FAILED_WAIT_MINUTES}::int * interval '1 minute'`
+
+// The last try to pay the order "o" (payment row "p") failed and nothing else happened since: no money, no check, no cancel, no other paid order of this customer. orderMails.ts has the same rule.
 const payFailed = Prisma.sql`(p."failedAt" IS NOT NULL AND p."reportedAt" IS NULL AND o."paymentState" = 'UNPAID' AND o."quoteState" IS NULL AND o."cancelledAt" IS NULL
-  AND NOT EXISTS (SELECT 1 FROM "CommerceCapture" k WHERE k."orderId" = o."id"))`
+  AND NOT EXISTS (SELECT 1 FROM "CommerceCapture" k WHERE k."orderId" = o."id")
+  AND NOT EXISTS (SELECT 1 FROM "CommerceOrder" x WHERE x."customerId" = o."customerId" AND x."paidAt" > p."failedAt"))`
 
 export function customerEmailSender(db: PrismaClient, config: CustomerMailConfig, request: typeof fetch = fetch,
   // commercePayments.ts: asks Razorpay. Without it no "payment failed" email goes out.
-  stillFailed: (orderId: string) => Promise<boolean> = async () => false) {
+  stillFailed: (orderId: string) => Promise<'failed' | 'later' | 'no'> = async () => 'no') {
   // Found from stored data, so no payment, cancel or courier route knows about them. When a courier link was made is only in the
   // audit log, written with the link; without that check every open link would be mailed on the first run.
   const enqueueEvents = () => db.$executeRaw`WITH since AS (SELECT now() - ${SEND_WINDOW_HOURS}::int * interval '1 hour' AS "at")
@@ -135,22 +141,22 @@ export function customerEmailSender(db: PrismaClient, config: CustomerMailConfig
       AND m."wanted" AND c."email" IS NOT NULL AND (o."deliveryAddress"->>'erased') IS DISTINCT FROM 'true'
       AND NOT EXISTS (SELECT 1 FROM "CommerceNotification" n WHERE n."orderId" = o."id" AND n."channel" = m."channel")
     ON CONFLICT ("orderId", "channel") DO NOTHING`
-  // A failed payment, once per order: 10 minutes give the customer time for another try.
+  // A failed payment, once per order.
   const enqueueFailed = () => db.$executeRaw`
     INSERT INTO "CommerceNotification" ("id", "orderId", "channel", "state", "attempts", "nextAttemptAt", "createdAt")
     SELECT gen_random_uuid(), o."id", 'MAIL_PAY_FAILED', 'QUEUED', 0, now(), now()
     FROM "CommercePayment" p JOIN "CommerceOrder" o ON o."id" = p."orderId" JOIN "Customer" c ON c."id" = o."customerId"
-    WHERE p."failedAt" <= now() - interval '10 minutes' AND p."failedAt" > now() - ${SEND_WINDOW_HOURS}::int * interval '1 hour' AND ${payFailed}
+    WHERE ${waited} AND p."failedAt" > now() - ${SEND_WINDOW_HOURS}::int * interval '1 hour' AND ${payFailed}
       AND c."email" IS NOT NULL AND (o."deliveryAddress"->>'erased') IS DISTINCT FROM 'true'
       AND NOT EXISTS (SELECT 1 FROM "CommerceNotification" n WHERE n."orderId" = o."id" AND n."channel" = 'MAIL_PAY_FAILED')
     ON CONFLICT ("orderId", "channel") DO NOTHING`
   const enqueue = async () => await enqueueEvents() + await enqueueFailed()
 
   // Re-read the order, then send unless the email no longer fits.
-  async function attempt(row: { id: string, orderId: string, channel: string }): Promise<Outcome> {
+  async function attempt(row: { id: string, orderId: string, channel: string, claimToken: string }): Promise<Outcome> {
     const fail = (code: 'ERASED' | 'NOT_ELIGIBLE' | 'GAVE_UP'): Outcome => ({ kind: 'fail', code })
     const [order] = await db.$queryRaw<Recheck[]>`
-      SELECT o."id", e."erased", CASE WHEN NOT e."erased" THEN c."name" END AS "buyerName", CASE WHEN NOT e."erased" THEN c."email" END AS "email", o."paymentState" = 'PAID' AS "paid", COALESCE(${payFailed}, false) AS "payFailed", o."cancelledAt", o."totalPaise", ${refundedPaise} AS "refundedPaise",
+      SELECT o."id", e."erased", CASE WHEN NOT e."erased" THEN c."name" END AS "buyerName", CASE WHEN NOT e."erased" THEN c."email" END AS "email", o."paymentState" = 'PAID' AS "paid", COALESCE(${payFailed}, false) AS "payFailed", COALESCE(${waited}, false) AS "waited", o."cancelledAt", o."totalPaise", ${refundedPaise} AS "refundedPaise",
         COALESCE(GREATEST(${handSentAt(handNames[row.channel] ?? 'delivery_charge')}, CASE ${row.channel} WHEN 'MAIL_CONFIRMED' THEN o."paidAt" WHEN 'MAIL_PAY_FAILED' THEN p."failedAt" WHEN 'MAIL_CANCELLED' THEN o."cancelledAt" WHEN 'MAIL_DISPATCH' THEN GREATEST(o."dispatchedAt",
             (SELECT max(a."occurredAt") FROM "AdminAuditEvent" a WHERE a."action" = 'Order on the way sent again' AND a."reference" = o."id"::text))
           ELSE l."madeAt" END) > now() - ${SEND_WINDOW_HOURS}::int * interval '1 hour', false) AS "inWindow",
@@ -164,7 +170,12 @@ export function customerEmailSender(db: PrismaClient, config: CustomerMailConfig
     const failedMail = row.channel === 'MAIL_PAY_FAILED'
     if (!(failedMail ? order?.payFailed : order?.paid) || !order.email || !mailable.test(order.email)) return fail('NOT_ELIGIBLE')
     const { email } = order
-    if (failedMail && order.inWindow && !await stillFailed(order.id)) return fail('NOT_ELIGIBLE')
+    if (failedMail && order.inWindow) {
+      const answer = order.waited ? await stillFailed(order.id) : 'later'
+      // A newer failure: without this row the next rounds make a new one when its own wait is over.
+      if (answer === 'later') await db.commerceNotification.deleteMany({ where: { id: row.id, claimToken: row.claimToken } })
+      if (answer !== 'failed') return fail('NOT_ELIGIBLE')
+    }
     const send = async (mail: CustomerMail) => order.inWindow ? sendOrderEmail(config, addressed(config, mail, email), row.id, request) : fail('GAVE_UP')
     if (row.channel === 'MAIL_CANCELLED') {
       const deliveryBackPaise = courierBackPaise(order, order.refundedPaise)

@@ -157,16 +157,30 @@ export function createCommercePaymentService(db: PrismaClient, { keyId, keySecre
     return list.items.filter(item => item.order_id === id).sort((a, b) => b.created_at - a.created_at)
   }
 
-  // Asked right before the "payment failed" email: Razorpay shows no money taken or on its way and no try after the failure, and
-  // nothing changed here meanwhile. Throws when Razorpay doesn't answer.
-  async function stillFailed(id: string) {
+  // No money is taken or on its way: every try failed or never got further than the bank's page.
+  type Tries = Awaited<ReturnType<typeof triesOf>>
+  const onlyFailed = (tries: Tries) => tries.some(item => item.status === 'failed') && tries.every(item => item.status === 'failed' || item.status === 'created')
+  // The newest try failed and we don't know it yet: recorded as Razorpay's message would, when that one never came.
+  const recordNewest = ([newest]: Tries) => db.commercePayment.updateMany({ where: { providerOrderId: newest.order_id, state: 'PENDING',
+    AND: [{ OR: [{ failedAt: null }, { failedAt: { lt: new Date(newest.created_at * 1000) } }] }, stillLastTry(newest.created_at)] },
+  data: { failedAt: new Date(now()), failureCode: failureCode(newest.error_reason, newest.error_code) } })
+
+  // Asked right before the "payment failed" email. 'failed': Razorpay shows no money and no try after the failure, and nothing changed
+  // here meanwhile. 'later': a newer try failed too, or "Pay" was pressed just now. Throws when Razorpay doesn't answer.
+  async function stillFailed(id: string): Promise<'failed' | 'later' | 'no'> {
     const failure = () => db.commercePayment.findFirst({ where: { orderId: id, failedAt: { not: null }, reportedAt: null, order: { paymentState: 'UNPAID', cancelledAt: null } },
       select: { providerOrderId: true, failedAt: true } })
     const known = await failure()
-    if (!known?.failedAt || !known.providerOrderId) return false
+    if (!known?.failedAt || !known.providerOrderId) return 'no'
     const at = known.failedAt.getTime()
-    if (!(await triesOf(orderId.parse(known.providerOrderId))).every(item => item.status === 'failed' && item.created_at * 1000 <= at)) return false
-    return (await failure())?.failedAt?.getTime() === at
+    const tries = await triesOf(orderId.parse(known.providerOrderId))
+    if (!onlyFailed(tries)) return 'no'
+    if (tries[0].created_at * 1000 > at) {
+      if (tries[0].status !== 'failed') return 'no'
+      await recordNewest(tries)
+      return 'later'
+    }
+    return (await failure())?.failedAt?.getTime() === at ? 'failed' : 'later'
   }
 
   async function reconcile(providerId: string) {
@@ -180,11 +194,7 @@ export function createCommercePaymentService(db: PrismaClient, { keyId, keySecre
       return 'multiple'
     }
     if (captures.length === 1) return applyCapture(captures[0])
-    // No money taken and the newest try failed: recorded as Razorpay's message would, when that one never came.
-    if (tries[0]?.status === 'failed' && tries.every(item => item.status === 'failed' || item.status === 'created')) {
-      await db.commercePayment.updateMany({ where: { providerOrderId: id, state: 'PENDING', failedAt: null, ...stillLastTry(tries[0].created_at) },
-        data: { failedAt: new Date(now()), failureCode: failureCode(tries[0].error_reason, tries[0].error_code) } })
-    }
+    if (onlyFailed(tries) && tries[0].status === 'failed') await recordNewest(tries)
     return 'pending'
   }
 
