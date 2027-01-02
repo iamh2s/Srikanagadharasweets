@@ -112,7 +112,7 @@ export const sendsItself = (messages?: WhatsAppMessages) => Boolean(messages?.en
 export async function markSent(order: MarkedOrder, courier: string, tracking: string, csrfToken: string, again = false) {
   const response = await fetch(`/api/v1/admin/orders/${order.reference}/dispatch`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-SKS-Auth': '1', 'X-CSRF-Token': csrfToken },
-    body: JSON.stringify({ courier: courier.trim() || undefined, tracking: tracking.trim() || undefined, again: again || undefined }),
+    body: JSON.stringify({ courier: courier.trim(), tracking: tracking.trim(), again: again || undefined }),
   }).catch(() => null)
   const answer = await response?.json().catch(() => null)
   const dispatch = answer?.data?.dispatch as SentAs | undefined

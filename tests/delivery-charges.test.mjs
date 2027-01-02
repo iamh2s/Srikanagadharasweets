@@ -940,10 +940,10 @@ test('sending again posts again: true, keeps the server’s words, and the card 
     globalThis.fetch = async (url, options) => { asked.push([url, JSON.parse(options.body ?? 'null')]); return Response.json({ data: { dispatch } }) }
     // Nothing else is read for a second send: it is the e-mail that goes again.
     assert.deepEqual(await markSent(order, ' DTDC ', '', 't', true), { dispatch })
-    assert.deepEqual(asked, [['/api/v1/admin/orders/3f2a9c1e-aaaa/dispatch', { courier: 'DTDC', again: true }]])
+    assert.deepEqual(asked, [['/api/v1/admin/orders/3f2a9c1e-aaaa/dispatch', { courier: 'DTDC', tracking: '', again: true }]])
     asked.length = 0
     await markSent({ reference: 'x' }, '', '', 't')
-    assert.deepEqual(asked[0][1], {}, 'a first send has no "again"')
+    assert.deepEqual(asked[0][1], { courier: '', tracking: '' }, 'both fields always go (blank is "not given"), and no "again": false')
     for (const words of ['The email is just going out. Try again in a minute.', 'This order is cancelled.']) {
       globalThis.fetch = async () => Response.json({ error: { message: words } }, { status: 409 })
       await assert.rejects(markSent(order, '', '', 't', true), { message: words })
