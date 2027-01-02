@@ -1720,7 +1720,7 @@ test('checks for this order: a sign and a word in every row, and a send button o
     mail('shop_charge_paid', 'waiting', { reason: 'DAY_LIMIT', canSend: true }),
   ]
   const html = draw({ mails })
-  assert.match(text(html), /Checks for this order ✓ Payment Paid · 2 Jan, 10:05 am/)
+  assert.match(text(html), /Checks for this order ✓ Order payment Paid · 2 Jan, 10:05 am/)
   assert.match(text(html), /Emails to the customer ✗ Order confirmed Failed: the email service did not answer Send now … Delivery charge Going out now – Order is on the way Not yet/)
   assert.match(text(html), /Emails to the shop ✓ New order Sent · 2 Jan, 10:06 am Send again … Delivery charge paid Waiting: today’s email limit is used up Try now/)
   assert.deepEqual([...html.matchAll(/aria-label="([^"]*)"/g)].map(match => match[1]), ['Send now: Order confirmed email', 'Send again: New order email', 'Try now: Delivery charge paid email'])
@@ -1744,9 +1744,9 @@ test('checks for this order: a sign and a word in every row, and a send button o
   // E-mails off: the payment alone.
   assert.doesNotMatch(draw({ mails: [] }), /Emails to|<button/)
   assert.equal(draw({ orderStatus: undefined }), '')
-  assert.match(text(draw({ orderStatus: 'Awaiting payment', paidAt: null, paymentFailed: { at: '2027-01-02T04:35:00.000Z', reason: 'declined' } })), /✗ Payment Failed: the bank said no · 2 Jan, 10:05 am/)
-  assert.match(text(draw({ orderStatus: 'Awaiting payment', paidAt: null })), /– Payment Not paid yet/)
-  assert.match(text(draw({ orderStatus: 'Expired', paidAt: null })), /– Payment Not paid: the time to pay is over/)
+  assert.match(text(draw({ orderStatus: 'Awaiting payment', paidAt: null, paymentFailed: { at: '2027-01-02T04:35:00.000Z', reason: 'declined' } })), /✗ Order payment Failed: the bank said no · 2 Jan, 10:05 am/)
+  assert.match(text(draw({ orderStatus: 'Awaiting payment', paidAt: null })), /– Order payment Not paid yet/)
+  assert.match(text(draw({ orderStatus: 'Expired', paidAt: null })), /– Order payment Not paid: the time to pay is over/)
 })
 
 test('checks for this order: money back is listed only when there is some, the sweets and the delivery charge', async () => {
@@ -1847,4 +1847,26 @@ test('the quiet refresh turns an unpaid order to paid, so the step line moves by
   assert.deepEqual([...started.keys()], ['w'])
   const answer = { reference: 'w', orderStatus: 'Paid', stage: 'confirmed', paidAt: 'then', paymentFailed: null, sentAt: 'not copied', deliveryChargeStatus: 'PAID' }
   assert.deepEqual(mergeCharges(items, [answer], started)[0], { ...items[0], orderStatus: 'Paid', stage: 'confirmed', paidAt: 'then', paymentFailed: null, emails: undefined })
+})
+
+test('checks for this order: the delivery charge has its own row under the order payment, while it is paid apart', async () => {
+  const { AdminOrderChecks } = await vite.ssrLoadModule('/src/pages/AdminOrderChecks.tsx')
+  const order = { reference: 'r', orderStatus: 'Paid', paidAt: '2027-01-02T04:35:00.000Z', amountPaise: 16000, deliveryChargeStatus: 'NONE', deliveryChargePaise: null, quote: { deliveryPaise: 0 } }
+  const text = extra => renderToString(createElement(AdminOrderChecks, { order: { ...order, ...extra }, csrfToken: 'token', canAct: true, queued() {} }))
+    .replaceAll('<!-- -->', '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+  const rows = extra => text(extra).replace(/^Checks for this order /, '').replace(/ Money back .*$/, '')
+  const paid = '✓ Order payment Paid · 2 Jan, 10:05 am'
+  const sent = { deliveryChargeStatus: 'SENT', deliveryChargePaise: 4100 }
+  const done = { ...sent, deliveryChargeStatus: 'PAID', deliveryPaidAt: '2027-01-02T04:43:00.000Z' }
+  assert.equal(rows({}), paid + ' – Delivery charge Not sent yet')
+  assert.equal(rows(sent), paid + ' … Delivery charge Not paid yet: the customer pays ₹41')
+  assert.equal(rows(done), paid + ' ✓ Delivery charge Paid: ₹41 · 2 Jan, 10:13 am')
+  // A charge that was paid stays told on a cancelled order; one that never was has no row.
+  for (const gone of [{ stage: 'cancelled' }, { cancel: { at: null } }, { refunds: [{ id: 'a', amountPaise: 16000, state: 'PROCESSED' }] }]) {
+    assert.match(rows({ ...done, ...gone }), /✓ Delivery charge Paid: ₹41/)
+    for (const never of [{}, sent]) assert.doesNotMatch(text({ ...never, ...gone }), /Delivery charge (Not|Paid)/)
+  }
+  // Delivery part of the price, a quote not given yet, an order not paid, and a server without the charge: the order payment only.
+  for (const extra of [{ quote: { deliveryPaise: 4000 } }, { stage: 'awaiting_quote' }, { deliveryChargeStatus: undefined }]) assert.equal(rows(extra), paid)
+  assert.equal(rows({ orderStatus: 'Awaiting payment', paidAt: null }), '– Order payment Not paid yet')
 })

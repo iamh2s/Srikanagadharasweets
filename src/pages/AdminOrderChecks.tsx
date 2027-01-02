@@ -36,13 +36,29 @@ export type CheckedOrder = {
   refunds?: AdminRefund[]; cancel?: { missingPaise?: number | null } | null
   deliveryChargePaise?: number | null; courierRefundDue?: boolean; courierRefundedAt?: string | null; courierRefundFailed?: boolean
   mails?: OrderMail[]; emails?: OrderEmails
+  stage?: string; amountPaise?: number; deliveryChargeStatus?: ChargeStatus; deliveryPaidAt?: string | null; quote?: { deliveryPaise?: number } | null
 }
+
+// The delivery charge is paid apart from the order, not as part of its price.
+const paidApart = ({ deliveryChargeStatus: charge, quote }: CheckedOrder) => charge !== undefined && !(charge === 'NONE' && (quote?.deliveryPaise ?? 0) > 0)
+const cancelled = (order: CheckedOrder) => Boolean(order.cancel) || order.stage === 'cancelled' || allMoneyBack(order)
 
 function paymentCheck({ orderStatus, paidAt, paymentFailed }: CheckedOrder): Check {
   if (orderStatus === 'Paid') return { tone: 'ok', words: 'Paid' + at(paidAt) }
   if (orderStatus === 'Payment review') return { tone: 'wait', words: 'Being checked' }
   if (paymentFailed) return { tone: 'bad', words: `Failed: ${paymentReasons[paymentFailed.reason ?? ''] ?? paymentReasons.other}${at(paymentFailed.at)}` }
   return { tone: 'none', words: orderStatus === 'Expired' ? 'Not paid: the time to pay is over' : 'Not paid yet' }
+}
+
+/** Under the order's own payment: the delivery charge. None on a cancelled order that never paid it. */
+function chargeCheck(order: CheckedOrder): Check | null {
+  const { orderStatus, deliveryChargeStatus: charge, deliveryChargePaise: paise, deliveryPaidAt } = order
+  if (orderStatus !== 'Paid' || order.stage === 'awaiting_quote' || !paidApart(order)) return null
+  const amount = paise ? formatOfferPrice(paise) : ''
+  if (charge === 'PAID') return { tone: 'ok', words: 'Paid' + (amount && ': ' + amount) + at(deliveryPaidAt) }
+  if (cancelled(order)) return null
+  if (charge === 'SENT') return { tone: 'wait', words: 'Not paid yet' + (amount && ': the customer pays ' + amount) }
+  return { tone: 'none', words: 'Not sent yet' }
 }
 
 function mailCheck({ mail, state, at: time, reason, canSend }: OrderMail): Check {
@@ -106,18 +122,16 @@ function Row({ name, tone, words }: Check & { name: string }) {
 type Step = { name: string; state: 'done' | 'now' | 'later' | 'failed'; word: string }
 
 /** "Steps of this order": where it stands and, in one sentence, what comes next. Nothing for a cancelled order or one paid back. */
-export function AdminOrderSteps({ order }: { order: CheckedOrder & {
-  stage?: string; sentAt?: string | null; amountPaise?: number; deliveryChargeStatus?: ChargeStatus; quote?: { deliveryPaise?: number } | null
-} }) {
+export function AdminOrderSteps({ order }: { order: CheckedOrder & { sentAt?: string | null } }) {
   const { orderStatus, sentAt, deliveryChargeStatus: charge } = order
   // An order still waiting for its delivery quote has nothing to pay yet: no line.
-  if (!orderStatus || order.cancel || order.stage === 'cancelled' || order.stage === 'awaiting_quote' || allMoneyBack(order)) return null
+  if (!orderStatus || order.stage === 'awaiting_quote' || cancelled(order)) return null
   const paid = orderStatus === 'Paid', review = orderStatus === 'Payment review', over = orderStatus === 'Expired'
   const failed = !paid && !review && Boolean(order.paymentFailed)
   // The email with "Try again": only one that is going out or went.
   const told = order.mails?.some(mail => mail.mail === 'payment_failed' && (mail.state === 'waiting' || mail.state === 'sent'))
   // Delivery paid with the sweets: no charge to wait for.
-  const apart = charge !== undefined && !(charge === 'NONE' && (order.quote?.deliveryPaise ?? 0) > 0)
+  const apart = paidApart(order)
   const step = (name: string, state: Step['state'], word = { done: 'Done', now: 'Now', later: 'Later', failed: 'Failed' }[state]) => ({ name, state, word })
   const steps: Step[] = [
     paid ? step('Order paid', 'done') : failed ? step('Order paid', 'failed') : over ? step('Order paid', 'failed', 'Time over')
@@ -143,7 +157,7 @@ export function AdminOrderSteps({ order }: { order: CheckedOrder & {
   </div>
 }
 
-/** "Checks for this order": the payment, the money back and every e-mail, each e-mail with its send button. */
+/** "Checks for this order": the payments, the money back and every e-mail, each e-mail with its send button. */
 export function AdminOrderChecks({ order, csrfToken, canAct, queued }: {
   order: CheckedOrder; csrfToken: string; canAct: boolean; queued: (mail: MailKind) => void
 }) {
@@ -167,7 +181,7 @@ export function AdminOrderChecks({ order, csrfToken, canAct, queued }: {
     else { setAsking(null); setBack(null); setSaid(`${mailNames[mail]}: going out now.`); queued(mail) }
     setPending(null)
   }
-  const money = moneyBack(order)
+  const money = moneyBack(order), charge = chargeCheck(order)
   const mails = (to: OrderMail['to'], title: string) => {
     const rows = (order.mails ?? []).filter(mail => mail.to === to)
     if (!rows.length) return null
@@ -197,7 +211,10 @@ export function AdminOrderChecks({ order, csrfToken, canAct, queued }: {
   }
   return <section className="ks-admin-courier ks-admin-checks" aria-labelledby={id + 'title'}>
     <h4 id={id + 'title'}>Checks for this order</h4>
-    <ul><li className="ks-check" data-tone={paymentCheck(order).tone}><Row name="Payment" {...paymentCheck(order)} /></li></ul>
+    <ul>
+      <li className="ks-check" data-tone={paymentCheck(order).tone}><Row name="Order payment" {...paymentCheck(order)} /></li>
+      {charge && <li className="ks-check" data-tone={charge.tone}><Row name="Delivery charge" {...charge} /></li>}
+    </ul>
     {money.length > 0 && <><h5>Money back</h5><ul>{money.map(row => <li key={row.name + row.tone} className="ks-check" data-tone={row.tone}><Row {...row} /></li>)}</ul></>}
     {mails('customer', 'Emails to the customer')}
     {mails('shop', 'Emails to the shop')}
