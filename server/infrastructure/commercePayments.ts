@@ -328,18 +328,20 @@ export function commercePaymentRoutes(
     await sendStatus(res, id.data)
   })
   // The customer's page asks once when Razorpay's window failed or was closed, so the order shows it at once in place of after the next
-  // timed check. Each order at most once in 10 seconds. Waits 3 seconds at most: the check then ends by itself.
-  const checkedAt = new Map<string, number>()
+  // timed check. Each order at most once in 10 seconds, or 3 when Razorpay had neither money nor a failure yet. Waits 3 seconds at most: the
+  // check then ends by itself.
+  const nextCheckAt = new Map<string, number>()
   routes.post('/payments/check', customerOnly, parser, async (req, res) => {
     const parsed = input.safeParse(req.body)
     if (!parsed.success) return fail(res, 400, 'INVALID_INPUT', 'Provide an order ID.')
     const order = await owned(parsed.data.orderId, res.locals.customerUid)
     if (!order) return fail(res, 404, 'ORDER_NOT_FOUND', 'Order unavailable.')
     const at = now()
-    for (const [id, asked] of checkedAt) if (at - asked >= 10_000) checkedAt.delete(id)
-    if (order.paymentState === 'UNPAID' && order.payment?.state === 'PENDING' && order.payment.providerOrderId && !checkedAt.has(order.id)) {
-      checkedAt.set(order.id, at)
-      await Promise.race([reconcile(order.payment.providerOrderId), new Promise(done => setTimeout(done, 3_000).unref())]).catch(() => undefined)
+    for (const [id, next] of nextCheckAt) if (at >= next) nextCheckAt.delete(id)
+    if (order.paymentState === 'UNPAID' && order.payment?.state === 'PENDING' && order.payment.providerOrderId && !nextCheckAt.has(order.id)) {
+      nextCheckAt.set(order.id, at + 10_000)
+      const found = await Promise.race([reconcile(order.payment.providerOrderId), new Promise<void>(done => setTimeout(done, 3_000).unref())]).catch(() => undefined)
+      if (found === 'pending' && !await db.commercePayment.count({ where: { orderId: order.id, failedAt: { not: null } } })) nextCheckAt.set(order.id, at + 3_000)
     }
     await sendStatus(res, order.id)
   })

@@ -2271,12 +2271,22 @@ test('order stages: payment failures, the processing marker, DB-only reads and t
   assert.deepEqual([late.status, late.asked > 0, late.body.data.status, (await read(checked)).stage], [200, true, 'PAID', 'confirmed'])
   now += 10_000
   assert.deepEqual([(await check({ orderId: checked.id })).asked, (await check({ orderId: pending.id })).asked], [0, 0])
+  // Neither money nor a failure yet: asked again after 3 seconds.
+  const open = []
+  for (const wait of [0, 2_999, 1, 3_000]) {
+    now += wait
+    open.push((await check({ orderId: other.id })).asked)
+  }
+  assert.deepEqual(open, [1, 0, 1, 1])
+  now += 3_000
   // Razorpay is silent: the answer comes after 3 seconds with the state we have.
   silent = (await status(other)).data.providerOrderId
   const started = Date.now()
   const quiet = await check({ orderId: other.id })
   assert.deepEqual([quiet.status, quiet.asked, quiet.body.data.status], [200, 1, 'PENDING'])
   assert.ok(Date.now() - started >= 2_900 && Date.now() - started < 8_000)
+  now += 3_000
+  assert.equal((await check({ orderId: other.id })).asked, 0)
 })
 
 test('the customer cancel (S2): own pending direct orders only, stock back at once, a repeat is a read, later money goes to review', async t => {
