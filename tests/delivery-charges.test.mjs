@@ -1796,3 +1796,51 @@ test('the quiet refresh also runs while an e-mail waits, and never undoes a send
   const pressed = [{ ...items[0], mails: [{ state: 'waiting' }] }]
   assert.equal(mergeCharges(pressed, fresh, started)[0], pressed[0])
 })
+
+test('steps of this order: one line with the step to do now and one sentence for what comes next, in every state', async () => {
+  const { AdminOrderSteps } = await vite.ssrLoadModule('/src/pages/AdminOrderChecks.tsx')
+  const order = { reference: 'r', orderStatus: 'Paid', amountPaise: 16000, deliveryChargeStatus: 'NONE', quote: { deliveryPaise: 0 } }
+  const draw = extra => renderToString(createElement(AdminOrderSteps, { order: { ...order, ...extra } })).replaceAll('<!-- -->', '')
+  const text = html => html.replace(/<span class="ks-step-sign" aria-hidden="true">[^<]*<\/span>/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim()
+  const said = extra => text(draw(extra))
+  const unpaid = { orderStatus: 'Awaiting payment' }
+  assert.equal(said(unpaid), 'Order paid Now Delivery charge paid Later On the way Later Next: wait for the customer to pay.')
+  const failed = { ...unpaid, paymentFailed: { at: 'x', reason: 'declined' } }
+  const mail = state => ({ mails: [{ mail: 'payment_failed', state }] })
+  for (const state of ['waiting', 'sent'])
+    assert.equal(said({ ...failed, ...mail(state) }), 'Order paid Failed Delivery charge paid Later On the way Later Next: nothing to do. The customer gets an email with “Try again”.')
+  // No such email, or one that did not go: the shop calls.
+  for (const extra of [{}, mail('failed')]) assert.match(said({ ...failed, ...extra }), /Order paid Failed .* Next: call the customer\.$/)
+  assert.equal(said({ orderStatus: 'Expired' }), 'Order paid Time over Delivery charge paid Later On the way Later Nothing to do. The time to pay is over.')
+  assert.equal(said({ orderStatus: 'Payment review' }), 'Order paid Being checked Delivery charge paid Later On the way Later Next: nothing to do yet. The shop keeps checking this payment with Razorpay.')
+  assert.equal(said({}), 'Order paid Done Delivery charge paid Now On the way Later Next: type the courier charge and send it.')
+  assert.equal(said({ deliveryChargeStatus: 'SENT' }), 'Order paid Done Delivery charge paid Now On the way Later Next: wait. When the customer pays, it shows here by itself.')
+  assert.equal(said({ deliveryChargeStatus: 'PAID' }), 'Order paid Done Delivery charge paid Done On the way Now Next: give the parcel to the courier, then press “Send: order is on the way”.')
+  assert.equal(said({ deliveryChargeStatus: 'PAID', sentAt: 'x' }), 'Order paid Done Delivery charge paid Done On the way Done Done. The order is on the way.')
+  assert.equal(said({ deliveryChargeStatus: 'SENT', sentAt: 'x' }), 'Order paid Done Delivery charge paid Not paid On the way Done Done. The order is on the way.')
+  // Delivery paid with the sweets: two steps.
+  assert.equal(said({ quote: { deliveryPaise: 4000 } }), 'Order paid Done On the way Now Next: give the parcel to the courier, then press “Send: order is on the way”.')
+  // One step is marked for a screen reader, the signs are hidden, and the sentence is read when it changes.
+  const html = draw({})
+  assert.match(html, /<ol aria-label="Steps of this order">/)
+  assert.equal(html.match(/aria-current="step"/g).length, 1)
+  assert.match(html, /<li class="ks-step" data-state="now" aria-current="step"><span class="ks-step-sign" aria-hidden="true">2<\/span>/)
+  assert.match(html, /aria-live="polite"><strong>Next:<\/strong>/)
+  // Nothing for a cancelled order, or one whose money all went back.
+  assert.equal(draw({ stage: 'cancelled' }), '')
+  assert.equal(draw({ cancel: { at: null } }), '')
+  assert.equal(draw({ refunds: [{ id: 'a', amountPaise: 16000, state: 'PROCESSED' }] }), '')
+  assert.notEqual(draw({ refunds: [{ id: 'a', amountPaise: 16000, state: 'FAILED' }] }), '')
+  assert.equal(draw({ orderStatus: undefined }), '')
+  assert.match(readFileSync(new URL('../src/pages/AdminPage.tsx', import.meta.url), 'utf8'), /part="status" \/>\s+\{[^\n]*<AdminOrderSteps order=\{order\} \/>\}\s+\{[^\n]*orderCharge\(order\)\}/, 'under the status, before the delivery charge')
+})
+
+test('the quiet refresh turns an unpaid order to paid, so the step line moves by itself', async () => {
+  const { mergeCharges, waitingForCharge } = await vite.ssrLoadModule('/src/data/chargeWatch.ts')
+  const items = [{ reference: 'w', orderStatus: 'Awaiting payment', stage: 'pending', paidAt: null, sentAt: null }, { reference: 'x', orderStatus: 'Expired' },
+    { reference: 'z', orderStatus: 'Paid', stage: 'confirmed' }]
+  const started = waitingForCharge(items)
+  assert.deepEqual([...started.keys()], ['w'])
+  const answer = { reference: 'w', orderStatus: 'Paid', stage: 'confirmed', paidAt: 'then', paymentFailed: null, sentAt: 'not copied', deliveryChargeStatus: 'PAID' }
+  assert.deepEqual(mergeCharges(items, [answer], started)[0], { ...items[0], orderStatus: 'Paid', stage: 'confirmed', paidAt: 'then', paymentFailed: null, emails: undefined })
+})

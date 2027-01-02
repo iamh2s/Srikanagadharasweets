@@ -21,3 +21,16 @@
 .gd-app .ks-admin-primary.ks-check-now:hover:not(:disabled) { filter: brightness(1.12); }
 .ks-check-said { margin: 0; font-size: 13px; font-weight: 750; }
 .ks-check-said:empty { position: absolute; }
+
+/* "Steps of this order": one flat line, each step a sign, its name and a word. */
+.ks-admin-steps ol { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); margin: 0; padding: 0; list-style: none; text-align: center; }
+.ks-step { position: relative; display: grid; justify-items: center; align-content: start; gap: 2px; min-width: 0; padding-inline: 4px; }
+.ks-step + .ks-step::before { content: ''; position: absolute; top: 14px; inset-inline-end: calc(50% + 21px); width: calc(100% - 42px); height: 2px; background: var(--gd-line); }
+.ks-step-sign { display: grid; place-items: center; width: 30px; height: 30px; margin-bottom: 4px; border-radius: 50%; background: var(--gd-track); color: var(--gd-muted); font-weight: 800; }
+.ks-step[data-state='done'] .ks-step-sign { background: var(--gd-up-bg); color: var(--gd-up); }
+.ks-step[data-state='failed'] .ks-step-sign { background: var(--gd-down-bg); color: var(--gd-down); }
+.ks-step[data-state='now'] .ks-step-sign { background: var(--gd-card); color: var(--gd-ink); box-shadow: inset 0 0 0 2px var(--gd-ink); }
+.ks-step strong { font-size: 13px; font-weight: 800; line-height: 1.3; }
+.ks-step small { color: var(--gd-muted); font-size: 12px; }
+.ks-step[data-state='failed'] small { color: var(--gd-down); }
+.gd-app .ks-admin-steps > p { margin: 0; color: var(--gd-ink); font-size: 14px; line-height: 1.45; }

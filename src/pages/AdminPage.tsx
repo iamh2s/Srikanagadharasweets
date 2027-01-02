@@ -28,7 +28,7 @@ import { AdminWhatsAppPanel, type WhatsAppMessages } from './AdminWhatsAppPanel'
 import { mergeCharges, waitingForCharge, watchCharges } from '../data/chargeWatch'
 import { AdminOrderAlert } from './AdminOrderAlert'
 import { AdminCancelRefund, ConfirmedLink } from './AdminCancelRefund'
-import { AdminOrderChecks, mailSent, type OrderMail } from './AdminOrderChecks'
+import { AdminOrderChecks, AdminOrderSteps, mailSent, type OrderMail } from './AdminOrderChecks'
 import { orderNumberIn } from '../data/orderNumber'
 import { CouponsAdmin } from './AdminCoupons'
 import { orderCoupon } from './CouponCheckout'
@@ -952,7 +952,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
     }), persistent ? 200 : 0)
     return () => { window.clearTimeout(timer); controller.abort() }
   }, [section, orderRefresh, persistent, orderCursor, orderQuery, orderFrom, orderTo, orderPayment, orderStage, orderArchived])
-  // A delivery charge waiting to be paid, or an e-mail waiting to go: the list is read again, quietly, so it shows by itself. No "Loading", nothing moves.
+  // A payment or a delivery charge waited for, or an e-mail waiting to go: the list is read again, quietly, so it shows by itself. No "Loading", nothing moves.
   const charging = persistent && section === ordersSection && !orderArchived && orderStatus === 'ready' && waitingForCharge(orders).size > 0
   const shownOrders = useRef(orders)
   shownOrders.current = orders
@@ -1164,6 +1164,7 @@ function AdminWorkspace({ signOut, busy, csrfToken, photoUrl, persistent, admini
         <AdminOrderMeta order={order} part="reference" />
       </div><div className="ks-order-side">
         <AdminOrderMeta order={order} part="status" />
+        {orderRoutes && persistent && section === ordersSection && !orderArchived && <AdminOrderSteps order={order} />}
         {orderRoutes && persistent && section === ordersSection && !orderArchived && orderCharge(order)}
         <AdminOrderChecks order={order} csrfToken={csrfToken} canAct={Boolean(orderRoutes && persistent && section === ordersSection && !orderArchived)}
           queued={mail => setOrders(items => items.map(item => item.reference === order.reference ? { ...item, ...mailSent(item, mail) } : item))} />

@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { AdminRefund } from '../../shared/orderStages'
 import { formatOfferPrice } from '../data/specialOfferClient'
-import type { OrderEmails } from './AdminCourierCharge'
+import { allMoneyBack, type ChargeStatus, type OrderEmails } from './AdminCourierCharge'
 import './AdminCourierCharge.css'
 import './AdminCancelRefund.css'
 import './AdminOrderChecks.css'
@@ -99,6 +99,45 @@ function Row({ name, tone, words }: Check & { name: string }) {
     <span className="ks-check-sign" aria-hidden="true">{signs[tone]}</span>
     <span className="ks-check-text"><strong>{name}</strong><span>{words}</span></span>
   </>
+}
+
+type Step = { name: string; state: 'done' | 'now' | 'later' | 'failed'; word: string }
+
+/** "Steps of this order": where it stands and, in one sentence, what comes next. Nothing for a cancelled order or one paid back. */
+export function AdminOrderSteps({ order }: { order: CheckedOrder & {
+  stage?: string; sentAt?: string | null; amountPaise?: number; deliveryChargeStatus?: ChargeStatus; quote?: { deliveryPaise?: number } | null
+} }) {
+  const { orderStatus, sentAt, deliveryChargeStatus: charge } = order
+  if (!orderStatus || order.cancel || order.stage === 'cancelled' || allMoneyBack(order)) return null
+  const paid = orderStatus === 'Paid', review = orderStatus === 'Payment review', over = orderStatus === 'Expired'
+  const failed = !paid && !review && Boolean(order.paymentFailed)
+  // The email with "Try again": only one that is going out or went.
+  const told = order.mails?.some(mail => mail.mail === 'payment_failed' && (mail.state === 'waiting' || mail.state === 'sent'))
+  // Delivery paid with the sweets: no charge to wait for.
+  const apart = charge !== undefined && !(charge === 'NONE' && (order.quote?.deliveryPaise ?? 0) > 0)
+  const step = (name: string, state: Step['state'], word = { done: 'Done', now: 'Now', later: 'Later', failed: 'Failed' }[state]) => ({ name, state, word })
+  const steps: Step[] = [
+    paid ? step('Order paid', 'done') : failed ? step('Order paid', 'failed') : over ? step('Order paid', 'failed', 'Time over')
+      : step('Order paid', 'now', review ? 'Being checked' : 'Now'),
+    ...(!apart ? [] : [charge === 'PAID' ? step('Delivery charge paid', 'done') : sentAt ? step('Delivery charge paid', 'later', 'Not paid')
+      : step('Delivery charge paid', paid ? 'now' : 'later')]),
+    step('On the way', sentAt ? 'done' : paid && (!apart || charge === 'PAID') ? 'now' : 'later'),
+  ]
+  const [lead, next] = sentAt ? ['Done.', 'The order is on the way.']
+    : review ? ['Next:', 'nothing to do yet. The shop keeps checking this payment with Razorpay.']
+    : failed ? ['Next:', told ? 'nothing to do. The customer gets an email with “Try again”.' : 'call the customer.']
+    : over ? ['Nothing to do.', 'The time to pay is over.']
+    : !paid ? ['Next:', 'wait for the customer to pay.']
+    : apart && charge === 'NONE' ? ['Next:', 'type the courier charge and send it.']
+    : apart && charge === 'SENT' ? ['Next:', 'wait. When the customer pays, it shows here by itself.']
+    : ['Next:', 'give the parcel to the courier, then press “Send: order is on the way”.']
+  return <div className="ks-admin-courier ks-admin-steps">
+    <ol aria-label="Steps of this order">{steps.map(({ name, state, word }, index) => <li key={name} className="ks-step" data-state={state} aria-current={state === 'now' ? 'step' : undefined}>
+      <span className="ks-step-sign" aria-hidden="true">{state === 'done' ? '✓' : state === 'failed' ? '✗' : index + 1}</span>
+      <strong>{name}</strong><small>{word}</small>
+    </li>)}</ol>
+    <p aria-live="polite"><strong>{lead}</strong> {next}</p>
+  </div>
 }
 
 /** "Checks for this order": the payment, the money back and every e-mail, each e-mail with its send button. */
