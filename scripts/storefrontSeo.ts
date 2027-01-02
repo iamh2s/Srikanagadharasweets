@@ -7,7 +7,7 @@ import { getSeoPage, publicPages, seoAliases, sweetLines } from '../shared/seo'
 import { defaultSiteOrigin, getHeadFields } from '../shared/seoHead'
 import { legalLine, phoneHoursText, storeAddress, storeEmail, storePhone, internationalPhone } from '../shared/storeLocation'
 import { isCurrent, topics } from '../shared/supportTopics'
-import { ingredientLines, kitchenLine } from '../shared/sweetIngredients'
+import { alsoListedIn, ingredientLines, kitchenLine } from '../shared/sweetIngredients'
 import { deliveryPage } from '../shared/deliveryPage'
 import { sweetsStory } from '../shared/storyPage'
 import { cloudinaryMedia, firstHomeSlide, heroImageSources } from '../shared/cloudinaryMedia'
@@ -59,7 +59,10 @@ function llmsText(origin: string) {
 
 function sweetLine(slug: string) {
   const line = sweetLines[slug]
-  return line ? `<p>${escape(line.text)}${line.link ? ` ${link(productPath(line.link), line.link)}.` : ''}</p>` : ''
+  if (!line) return ''
+  const more = line.link ? ` ${link(productPath(line.link), line.link)}${escape(line.after ?? '.')}` : ''
+  const question = line.question ? `<h2>${escape(line.question[0])}</h2><p>${escape(line.question[1])}</p>` : ''
+  return `<p>${escape(line.text)}${more}</p>${question}`
 }
 
 function renderBody(page: Page) {
@@ -97,7 +100,7 @@ function renderBody(page: Page) {
     details = `<h2>${escape(assortedSweetsOffer.title)}</h2><p>${escape(assortedSweetsOffer.description)}</p><p>${
       escape(assortedSweetsOffer.details)}</p><p>₹${assortedSweetsOffer.price} · ${link('tel:' + internationalPhone, 'Call ' + storePhone)}</p>`
   } else if (category || ['/shop-all', '/sweets'].includes(page.path)) {
-    const rows = catalogProducts.filter(item => category ? item.category === category.name :
+    const rows = catalogProducts.filter(item => category ? item.category === category.name || alsoListedIn(catalogSlug(category.name), catalogSlug(item.name)) :
       page.path === '/shop-all' || item.category.includes('Sweet'))
     if (category) details = sweetLine(catalogSlug(category.name))
     if (rows.length) details += '<h2>Products</h2>' + linkList(rows.map(item => ({ path: productPath(item.name), heading: item.name })))

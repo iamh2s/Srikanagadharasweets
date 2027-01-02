@@ -40,6 +40,7 @@ import { ServicePage } from './pages/ServicePage'
 import { HomePage } from './pages/HomePage'
 
 import { fetchAnnouncements, storedAnnouncements } from './data/announcementClient'
+import { alsoListedIn } from '../shared/sweetIngredients'
 import {
   collections,
   products as bundledProducts,
@@ -648,7 +649,7 @@ function App() {
                 category
                   ? products.filter(
                       item =>
-                        (item.categorySlug ?? catalogSlug(item.category)) === category.slug,
+                        (item.categorySlug ?? catalogSlug(item.category)) === category.slug || alsoListedIn(category.slug, productSlug(item)),
                     )
                   : products
               }

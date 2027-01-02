@@ -110,7 +110,8 @@ export function AdminOrderSteps({ order }: { order: CheckedOrder & {
   stage?: string; sentAt?: string | null; amountPaise?: number; deliveryChargeStatus?: ChargeStatus; quote?: { deliveryPaise?: number } | null
 } }) {
   const { orderStatus, sentAt, deliveryChargeStatus: charge } = order
-  if (!orderStatus || order.cancel || order.stage === 'cancelled' || allMoneyBack(order)) return null
+  // An order still waiting for its delivery quote has nothing to pay yet: no line.
+  if (!orderStatus || order.cancel || order.stage === 'cancelled' || order.stage === 'awaiting_quote' || allMoneyBack(order)) return null
   const paid = orderStatus === 'Paid', review = orderStatus === 'Payment review', over = orderStatus === 'Expired'
   const failed = !paid && !review && Boolean(order.paymentFailed)
   // The email with "Try again": only one that is going out or went.

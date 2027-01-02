@@ -22,23 +22,27 @@ export function catalogTitle(name: string) {
   const title = `${name} Online in Tamil Nadu | ${brand}`
   return title.length <= 65 ? title : `${name} in Tamil Nadu | ${brand}`
 }
-// Where the sweets are made is not something the shop has said yet, so these only say where they are sent from.
+// The sweets are made in Ambur (owner, 31 Dec 2026); the kitchen's address is never published. These say where they are sent from.
 const sentence = 'from Ambur by courier all over Tamil Nadu and India.'
 export const productDescription = (name: string, description: string) =>
   `${description.trim().replace(/([^.!?])$/, '$1.')} ${name} is sent ${sentence}`
-export const categoryDescription = (name: string, examples = '') =>
+// Words of its own for a category, by its slug (2 Jan 2027).
+const categoryWords: Partial<Record<string, string>> = {
+  'ghee-sweets': `Ghee Mysore Pak and Special Laddoo in 250 g, 500 g and 1 kg packs. Sent ${sentence}`,
+}
+export const categoryDescription = (name: string, examples = '') => categoryWords[catalogSlug(name)] ??
   `Explore our ${name.toLowerCase()}${examples && ', including ' + examples}. Sent ${sentence}`
 
 // One more line about a sweet or a category, by its slug, on the page and in the built HTML: other spellings people search for,
 // and what the owner says is in it (30 and 31 Dec 2026). The meta description stays without it, so it stays short.
-export const sweetLines: Partial<Record<string, { text: string, link?: string }>> = {
+export const sweetLines: Partial<Record<string, { text: string, link?: string, after?: string, question?: [string, string] }>> = {
   baatusha: { text: 'Also called Badusha.' },
   'dry-fruit-sweets': { text: 'Kaju Katli and Kaju Roll are made with cashew. Dry Fruit Halwa has cashew, almond and pista.' },
-  'ghee-mysore-pak': { text: 'Made only with ghee. We do not add oil or vanaspati.' },
+  'ghee-mysore-pak': { text: 'Made only with ghee. We do not add oil or vanaspati.', question: ['How many pieces are in 1 kg of Ghee Mysore Pak?', '18 to 20 pieces.'] },
   'ghee-sweets': { text: 'Two of our sweets are made only with ghee, with no oil: Ghee Mysore Pak and', link: 'Special Laddoo' },
-  laddu: { text: 'Also spelled Laddoo or Ladoo.' },
+  laddu: { text: 'Also spelled Laddoo or Ladoo. Made with oil and a little ghee. Want it made only with ghee? See our', link: 'Special Laddoo', after: ', which also has a little cashew.' },
   'milk-sweets': { text: 'Milk Cake and Kalakand are made with milk. Khoya Samosa has a khoya and cashew filling.' },
-  // A text with a link ends in it.
+  // A link follows its text and ends the sentence, unless words come after it.
   'mysore-pak': { text: 'Made with oil and a little ghee. Want it made only with ghee? See our', link: 'Ghee Mysore Pak' },
   sonpapdi: { text: 'Also called Soan Papdi.' },
   'special-laddoo': { text: 'Made only with ghee. We do not add oil or vanaspati.' },
@@ -59,7 +63,7 @@ const informationPages = [
   page('/our-story', 'Our Story', 'Meet Sri Kanagadhara Sweets and discover the textures, flavours and gifting traditions behind a shared box of Indian sweets.', '/brand/laddu-maker.webp'),
   { ...page(deliveryPage.path, deliveryPage.heading, deliveryPage.description), title: `Sweets Delivery in Tamil Nadu and India | ${brand}` },
   page('/contact', 'Contact Us', 'Contact Sri Kanagadhara Sweets in Ambur for questions about products, gift boxes, bulk quantities, pre-booking and orders.'),
-  page('/faq', 'Frequently Asked Questions', 'Find answers about choosing sweets, selecting pack sizes, saving favourites and getting help from Sri Kanagadhara Sweets.'),
+  page('/faq', 'Frequently Asked Questions', 'Answers about courier delivery, payment, cancelling an order, ingredients and pack sizes at Sri Kanagadhara Sweets.'),
   page('/shipping', 'Shipping and Delivery', 'Sri Kanagadhara Sweets delivers all over India. Delivery is by courier only. After you order, we email you the courier charge and a payment link.'),
   page('/returns', 'Cancellation and Refunds', `How to cancel an order, the ${CANCEL_FEE_PERCENT}% cancellation fee, how to report damaged or wrong items, and when your money comes back.`),
   page('/privacy', 'Privacy Information', 'Learn how the storefront handles your saved shopping selections and how to contact the shop with a privacy question.'),
@@ -67,7 +71,7 @@ const informationPages = [
   page('/terms', 'Terms of Purchase', 'Prices with GST, online payment through Razorpay, order confirmation and the other terms for buying from Sri Kanagadhara Sweets.'),
   page('/grievance', 'Raise a Concern', 'Tell Sri Kanagadhara Sweets about a product, delivery or shopping concern. We acknowledge every concern within 48 hours.'),
   page('/bulk-enquiry', 'Wedding and Bulk Sweets in Tamil Nadu', 'Planning wedding gifts or sweets for the office? Enquire about quantities, preferred sweets and a quote from Sri Kanagadhara Sweets in Ambur.'),
-  page('/festival-preorders', 'Festival Sweets for Pongal and Diwali', 'Ask about festival gift boxes, seasonal sweets and booking dates. We send sweets by courier from Ambur.'),
+  page('/festival-preorders', 'Festival Sweets for Pongal and Diwali', 'Traditional sweets for your festival, made in Ambur and sent by courier all over Tamil Nadu and India.'),
 ]
 
 const collectionPages = categories.filter(category => category.route !== 'gift-boxes').map(category => {
