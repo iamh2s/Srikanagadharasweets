@@ -22,7 +22,7 @@ export function catalogTitle(name: string) {
   const title = `${name} Online in Tamil Nadu | ${brand}`
   return title.length <= 65 ? title : `${name} in Tamil Nadu | ${brand}`
 }
-// Where the sweets are made is not something the shop has said yet, so these only say where they are sent from.
+// The sweets are made in Ambur (owner, 31 Dec 2026); the kitchen's address is never published. These say where they are sent from.
 const sentence = 'from Ambur by courier all over Tamil Nadu and India.'
 export const productDescription = (name: string, description: string) =>
   `${description.trim().replace(/([^.!?])$/, '$1.')} ${name} is sent ${sentence}`
